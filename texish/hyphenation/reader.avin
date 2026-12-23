@@ -1,0 +1,244 @@
+module texish.hyphenation
+
+import avin.regex.Regex
+
+// Reading TeX hyphenation pattern files, in the dialect of the `hyph-utf8` distribution.
+
+// Everything a pattern file says: its patterns, each the letters and the values between them; the
+// words its `\hyphenation` list spells out, each with the break points its hyphens mark; and how many
+// characters must stand before and after a break.
+data PatternFile(
+    patterns: Map[string, Vector[int]],
+    exceptions: Map[string, Vector[int]],
+    minLeft: int,
+    minRight: int,
+)
+
+// Splits a pattern such as `hy3ph` into its letters, `hyph`, and the values before, between and after
+// them, `[0, 0, 3, 0, 0]`.
+parsePattern(pattern: string) -> (string, Vector[int])
+  val letters = StringWriter()
+  val values = Buffer[int]()
+  var count = 0
+  for c in pattern.chars
+    if '0' <= c <= '9'
+      values.addOne(int(c) - int('0'))
+    else
+      if values.length == count then values.addOne(0)
+      letters.write(c.toString())
+      count += 1
+  if values.length == count then values.addOne(0)
+  (letters.toString(), values.toVector)
+
+// The patterns of a pattern file, for a caller that wants nothing else from it.
+parsePatterns(content: string) -> Map[string, Vector[int]] = parse(content).patterns
+
+// Reads a pattern file. A comment runs from `%` to the end of its line. `\patterns{…}` and
+// `\hyphenation{…}` run to the brace that matches the opening one. A one-argument macro the file
+// defines is expanded where it is called. `include` answers the text of a file named by `\input`,
+// whose patterns and exceptions come under the file's own; an input it does not answer, or one that
+// is already being read, adds nothing. A text with no block and nothing included is all patterns.
+parse(content: string, include: string -> Option[string] = _ -> None) -> PatternFile =
+  readFile(content, include, Set[string]())
+
+private readFile(
+    content: string,
+    include: string -> Option[string],
+    reading: Set[string],
+) -> PatternFile
+  val stripped = stripComments(content)
+  val text = stripped.chars.toArray()
+
+  val bases = Buffer[PatternFile]()
+  for name in inputs(stripped)
+    if not reading.contains(name)
+      include(name) match
+        Some(included) -> bases.addOne(readFile(included, include, reading.incl(name)))
+        None -> ()
+
+  val defs = macroDefinitions(text)
+  val patternBlocks = blocks(text, "\\patterns{").map(expand(_, defs))
+  val exceptionBlocks = blocks(text, "\\hyphenation{").map(expand(_, defs))
+  val bare = patternBlocks.isEmpty and exceptionBlocks.isEmpty and bases.isEmpty
+
+  val patterns = Map.newBuilder[string, Vector[int]]()
+  val exceptions = Map.newBuilder[string, Vector[int]]()
+  for base in bases
+    for entry in base.patterns do patterns.addOne(entry)
+    for entry in base.exceptions do exceptions.addOne(entry)
+
+  for block in (if bare then [text] else patternBlocks)
+    for token in tokens(block) do patterns.addOne(parsePattern(token))
+  for block in exceptionBlocks
+    for token in tokens(block) do exceptions.addOne(parseException(token))
+
+  val (minLeft, minRight) = hyphenMins(content).orElse(
+    bases.headOption.map(b -> (b.minLeft, b.minRight))
+  ).getOrElse((2, 2))
+
+  PatternFile(patterns.result(), exceptions.result(), minLeft, minRight)
+
+private stripComments(content: string) -> string =
+  content.lines.map(line -> line.before("%").getOrElse(line)).mkString("\n")
+
+// An exception entry, `as-so-ciate` or a bare `project` that is never broken, as the word and the
+// break points its hyphens mark.
+private parseException(entry: string) -> (string, Vector[int])
+  val word = StringWriter()
+  val points = Buffer[int]()
+  var count = 0
+  for c in entry.chars
+    if c == '-'
+      points.addOne(count - 1)
+    else
+      word.write(c.toLower.toString())
+      count += 1
+  (word.toString(), points.toVector)
+
+private isSpace(c: char) -> bool =
+  c == ' ' or c == '\t' or c == '\n' or c == '\r' or c == '\u{b}' or c == '\u{c}'
+
+// The words of a block that are not commands.
+private tokens(block: Array[char]) -> Vector[string]
+  val out = Buffer[string]()
+  val token = StringWriter()
+  var first: Option[char] = None
+  for i in 0..block.length
+    if i < block.length and not isSpace(block(i))
+      if first.isEmpty then first = Some(block(i))
+      token.write(block(i).toString())
+    elif first.nonEmpty
+      if first != Some('\\') then out.addOne(token.toString())
+      token.clear()
+      first = None
+  out.toVector
+
+// The file names of the `\input` commands.
+private inputs(text: string) -> Vector[string] =
+  Regex("\\\\input\\s+(\\S+)").findAllMatchIn(text).flatMap(_.group(1)).toVector
+
+private startsAt(text: Array[char], at: int, expected: string) -> bool
+  var i = at
+  for c in expected.chars
+    if i >= text.length or text(i) != c then return false
+    i += 1
+  true
+
+private part(text: Array[char], from: int, until: int) -> string
+  val out = StringWriter()
+  for i in from..<until do out.write(text(i).toString())
+  out.toString()
+
+// Where the `}` stands that closes the group already open at `start`, if it is closed.
+private closing(text: Array[char], start: int) -> Option[int]
+  var depth = 1
+  var i = start
+  while i < text.length
+    text(i) match
+      '{' -> depth += 1
+      '}' ->
+        depth -= 1
+        if depth == 0 then return Some(i)
+      _ -> ()
+    i += 1
+  None
+
+// The contents of every group that `opener`, such as `\patterns{`, opens. A group never closed runs
+// to the end of the text.
+private blocks(text: Array[char], opener: string) -> Vector[Array[char]]
+  val out = Buffer[Array[char]]()
+  val width = opener.charCount
+  var i = 0
+  while i < text.length
+    if startsAt(text, i, opener)
+      val start = i + width
+      val end = closing(text, start).getOrElse(text.length)
+      out.addOne(Array.tabulate(end - start, j -> text(start + j)))
+      i = end
+    else
+      i += 1
+  out.toVector
+
+private isCommandLetter(c: char) -> bool = 'a' <= c <= 'z' or 'A' <= c <= 'Z'
+
+// The name of the command whose `\` stands at `at`, when a run of letters follows it.
+private commandName(text: Array[char], at: int) -> string
+  var end = at + 1
+  while end < text.length and isCommandLetter(text(end)) do end += 1
+  part(text, at + 1, end)
+
+// The one-argument macros the text defines with `\def` or `\edef`, by name.
+private macroDefinitions(text: Array[char]) -> Map[string, string]
+  val out = Map.newBuilder[string, string]()
+  for i in 0..<text.length
+    if startsAt(text, i, "\\def\\") or startsAt(text, i, "\\edef\\")
+      val at = if text(i + 1) == 'e' then i + 5 else i + 4
+      val name = commandName(text, at)
+      val after = at + 1 + name.charCount
+      if not name.isEmpty and startsAt(text, after, "#1{")
+        closing(text, after + 3) match
+          Some(end) -> out.addOne((name, part(text, after + 3, end)))
+          None -> ()
+  out.result()
+
+// Expands every call of a defined macro. A body may call another macro, so expansion is repeated, a
+// bounded number of times so that a macro defined in terms of itself ends.
+private expand(text: Array[char], defs: Map[string, string]) -> Array[char]
+  if defs.isEmpty then return text
+
+  var out = text
+  var rounds = 0
+  var changed = true
+  while changed and rounds < 8
+    changed = false
+    val next = StringWriter()
+    var i = 0
+    while i < out.length
+      var copied = true
+      if out(i) == '\\'
+        val name = commandName(out, i)
+        val open = i + 1 + name.charCount
+        defs.get(name) match
+          Some(body) if startsAt(out, open, "{") ->
+            closing(out, open + 1) match
+              Some(end) ->
+                next.write(body.replace("#1", part(out, open + 1, end)))
+                i = end + 1
+                changed = true
+                copied = false
+              None -> ()
+          _ -> ()
+      if copied
+        next.write(out(i).toString())
+        i += 1
+    out = next.toString().chars.toArray()
+    rounds += 1
+  out
+
+// The minima of the `hyphenmins:` block in the file's leading comments. Where a file states one pair
+// for typesetting and another for generating its patterns, the typesetting pair is taken.
+private hyphenMins(content: string) -> Option[(int, int)]
+  val comments = content.lines.takeWhile(_.startsWith("%")).map(_.drop(1))
+  val start = comments.indexWhere(_.strip == "hyphenmins:")
+  if start < 0 then return None
+
+  val region = comments.drop(start + 1).takeWhile(indent(_) > 1)
+  val block = subBlock(region, "typesetting:").orElse(subBlock(region, "generation:")).getOrElse(
+    region
+  )
+  for left in number(block, "left:"), right in number(block, "right:")
+    yield (max(1, left), max(1, right))
+
+private indent(line: string) -> int = line.takeWhile(_ == ' ').charCount
+
+private subBlock(region: Vector[string], key: string) -> Option[Vector[string]]
+  val at = region.indexWhere(_.strip == key)
+  if at < 0 then return None
+  val depth = indent(region(at))
+  Some(region.drop(at + 1).takeWhile(indent(_) > depth))
+
+// The integer written after `key`, whatever follows it.
+private number(block: Vector[string], key: string) -> Option[int] =
+  block.find(_.strip.startsWith(key)).flatMap(line ->
+    line.strip.drop(key.charCount).strip.takeWhile(c -> '0' <= c <= '9').toIntOption()
+  )

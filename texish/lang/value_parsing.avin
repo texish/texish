@@ -1,0 +1,107 @@
+module texish.lang
+
+import avin.regex.Regex
+
+// A unit whose size depends on the current font.
+data FontUnit
+  // The font's size.
+  Em
+  // The height of its x.
+  Ex
+
+// What answers the points in a font-relative unit, None where there is no font to ask.
+type FontUnits = (FontUnit) -> Option[real]
+
+// The font units of a host with no font.
+noFontUnits(_: FontUnit) -> Option[real] = None
+
+// A decimal number, and the units a length may have. The repetitions give nothing back, since no unit
+// begins with a digit or a point, so a match takes time in proportion to the text.
+private val decimal: string = raw"([+-]?(?:\d++\.?+\d*+|\.\d++))"
+private val lengthUnits: string = "pt|pc|in|cm|mm|em|ex|mu"
+
+// A length: `12pt`, `0.5in`, `1.5em`, `18mu`.
+private val lengthPattern = Regex(s"$decimal($lengthUnits)")
+
+// A stretch or shrink: a length or an infinite amount, `1fil`, `2fill`.
+private val flexPattern = Regex(s"$decimal($lengthUnits|fil|fill)")
+
+// A length with a `plus` part, a `minus` part, both in that order, or neither. Every unit may be left
+// out, which means points: a bare number is a length everywhere, so `0 plus 1fil` is a glue.
+private val gluePattern = Regex(
+  s"$decimal($lengthUnits)?${flexPart("plus")}${flexPart("minus")}"
+)
+
+private flexPart(
+    keyword: string
+) -> string = s"(?:\\s++$keyword\\s++$decimal($lengthUnits|fil|fill)?)?"
+
+// The points in one of the unit a suffix names; no suffix is points.
+private unitPoints(suffix: string, fontUnits: FontUnits) -> Option[real]
+unitPoints("" | "pt", _) = Some(1.0)
+unitPoints("pc", _) = Some(12.0)
+unitPoints("in", _) = Some(72.0)
+unitPoints("cm", _) = Some(72.0 / 2.54)
+unitPoints("mm", _) = Some(72.0 / 25.4)
+unitPoints("em", fontUnits) = fontUnits(Em)
+unitPoints("ex", fontUnits) = fontUnits(Ex)
+// a math unit is 1/18 em, the unit TeX measures math spacing in: \, is 3mu, \; is 5mu, \quad is 18mu
+unitPoints("mu", fontUnits) = fontUnits(Em).map(_ / 18.0)
+unitPoints(_, _) = None
+
+// The points in `size` of a unit.
+private measure(size: string, suffix: string, fontUnits: FontUnits) -> Option[real]
+  val factor = unitPoints(suffix, fontUnits)?
+  Some(size.toRealOption()? * factor)
+
+// The size and order of infinity of a stretch or shrink. An infinite one's size counts its own units,
+// not points. A part that is not written is no flexibility.
+private measureFlex(size: string, suffix: string, fontUnits: FontUnits) -> Option[(real, int)]
+measureFlex("", _, _) = Some((0.0, 0))
+measureFlex(size, "fil", _) = size.toRealOption().map(n -> (n, 1))
+measureFlex(size, "fill", _) = size.toRealOption().map(n -> (n, 2))
+measureFlex(size, suffix, fontUnits) = measure(size, suffix, fontUnits).map(n -> (n, 0))
+
+private parseLength(s: string, fontUnits: FontUnits) -> Option[real] = s match
+  lengthPattern(size, suffix) -> measure(size, suffix, fontUnits)
+  _ -> None
+
+// Reads a length with its unit as a `Dimen`. `em`, `ex` and `mu` take their size from `fontUnits`; where
+// it has none for them the text is no length.
+parseDimension(s: string, fontUnits: FontUnits = noFontUnits) -> Option[Value] =
+  parseLength(s, fontUnits).map(Value.Dimen)
+
+// Reads a stretch or shrink amount as its size and order of infinity: `2pt` is finite, order 0, `1fil`
+// is order 1 and `1fill` order 2. The size of an infinite amount is not in points.
+parseFlex(s: string, fontUnits: FontUnits = noFontUnits) -> Option[(real, int)] = s match
+  flexPattern(size, suffix) -> measureFlex(size, suffix, fontUnits)
+  _ -> None
+
+// Reads a glue, `12pt plus 2pt minus 1fil`. A length alone is a `Dimen`, and one with either flexible
+// part a `Glue`.
+parseGlue(s: string, fontUnits: FontUnits = noFontUnits) -> Option[Value] = s.trim match
+  gluePattern(size, suffix, stretchSize, stretchSuffix, shrinkSize, shrinkSuffix) ->
+    val natural = measure(size, suffix, fontUnits)?
+    val (stretch, stretchOrder) = measureFlex(stretchSize, stretchSuffix, fontUnits)?
+    val (shrink, shrinkOrder) = measureFlex(shrinkSize, shrinkSuffix, fontUnits)?
+    if stretchSize.isEmpty and shrinkSize.isEmpty then Some(Dimen(natural))
+    else Some(Glue(natural, stretch, shrink, stretchOrder, shrinkOrder))
+  _ -> None
+
+// Reads a run of characters as what it stands for: a number, a length with its unit, or else the text
+// itself. A whole number that would not come back digit for digit stays text, so an order number or an
+// account number is never altered by being stored; `number` still reads it where arithmetic wants one.
+parseScalar(s: string, fontUnits: FontUnits = noFontUnits) -> Value
+  val t = s.trim
+  t.toRealOption() match
+    Some(n) if not losesDigits(t, n) -> Num(n)
+    _ -> parseDimension(s, fontUnits).getOrElse(Text(s))
+
+// Whether `t`, which reads as `n`, is a whole number `n` does not hold, as 12345678901234567890 becomes
+// 1.2345678901234567e19. Only a run of digits is asked about: a decimal fraction is approximate already,
+// and almost none is held exactly, so `.7` would be refused.
+private losesDigits(t: string, n: real) -> bool = isInteger(t) and (
+  BigDecimal(t) != BigDecimal.fromRealShortest(n)
+)
+
+private isInteger(t: string) -> bool = t.forall(c -> '0' <= c <= '9' or c == '+' or c == '-')
