@@ -1,10 +1,10 @@
 module texish.engine
 
 import avin.math
-import texish.lang.TexishError
-import texish.layout.{Aligned, Box, CutoutShape, Drawing, Finite, Glue, Reporter, Rule, Side}
-import texish.layout.{Target, VRule, aligned, bandsOf, cutout, flex, inhibitBreak, penalty, vpack}
-import texish.layout.{vspace, vtopPack, wrapped}
+import texish.lang.{Outcome, TexishError}
+import texish.layout.{Aligned, Box, CutoutShape, Finite, Reporter, Rule, Side, Target}
+import texish.layout.{aboveSpace, aligned, bandsOf, cutout, flex, inhibitBreak, kept, penalty}
+import texish.layout.{vpack, vspace, vtopPack, wrapped}
 
 // Less than any difference between lengths that matters.
 private val hairsbreadth = 0.000001
@@ -12,50 +12,27 @@ private val hairsbreadth = 0.000001
 // The height of a vertical list, its glue at its natural size.
 naturalHeight(items: Seq[Box]) -> real = items.foldLeft(0.0, (sum, item) -> sum + item.height)
 
-// The box of a vertical list whose depth the glue before the next is worked out from. Glue, kerns, places
-// marked and pictures are passed over. There is none after a horizontal rule, nor in a list with no box.
-lastLine(items: Seq[Box]) -> Option[Box]
-  for i in (0..<items.length).reverse
-    val item = items(i)
-    if isHRule(item) then return None
-    if takesInterline(item) then return Some(item)
-  None
-
-// Whether the lines above and below `item` are kept their distance from it.
-takesInterline(item: Box) -> bool = item.content match
-  Rule | VRule | Drawing -> false
-  Aligned(box, _) -> takesInterline(box)
-  _ -> not item.isSpace and not item.isControl
-
-private isHRule(item: Box) -> bool = item.content match
-  Rule -> true
-  _ -> false
-
-// The glue that puts the baseline of a box `ascent` high one baseline's distance below that of `above`,
-// or a least distance where that would bring them too close.
-interlineGlue(above: Box, ascent: real, params: Parameters) -> Glue
-  val glue = params.glue(Param.baselineSkip) minus (above.descent + ascent)
-  if glue.natural < params.number(Param.lineSkipLimit) then params.glue(Param.lineSkip) else glue
-
 // A mode that builds a vertical list. Between one box and the next it puts the glue that sets lines a
 // baseline's distance apart.
 abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
-  // Whether the next box is to have no such glue before it.
-  private var glued = false
-
   items -> Seq[Box] = list.items
 
-  override add(box: Box) -> Outcome
-    if takesInterline(box) and not glued then
-      lastLine(items) match
-        Some(above) -> list.append(flex(interlineGlue(above, box.ascent, params)))?
-        None -> ()
-    if not box.isSpace and not box.isControl then glued = false
-    list.append(box)
+  override add(box: Box) -> Outcome = list.add(box)
 
   override noInterlineSkip() -> Outcome
-    glued = true
+    list.suppressLeading()
     Ok(())
+
+  // Whether a paragraph begun now is the first thing here, with nothing above it to be spaced from.
+  atHead -> bool = list.atHead
+
+  // Adds the vertical list `items`, which no page is to break inside.
+  addKept(items: Vector[Box]) -> Outcome = list.addKept(items)
+
+  // Puts a penalty of `value` above the space at the end of the list, so that it decides whether a page may end
+  // there and the space stays as it was.
+  addPenalty(value: int)
+    list.insert(aboveSpace(items), penalty(value))
 
   // Leaves room for the text to flow around at the current place: `extent` across from the margin at
   // `side` and `height` down, with the outline `shape`.
@@ -77,11 +54,10 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
     add(vspace(gap))?
     add(penalty(0))
 
-  // Puts the space between paragraphs above the first line of one, which was just added: above the glue,
-  // or at the head of a page the space, that comes before the line.
-  private spaceParagraph()
-    val length = items.length
-    if length > 1 then list.insert(length - 2, flex(params.glue(Param.parSkip)))
+  // Puts the space above a paragraph whose lines come next. There is none at the head of a box, nor of a
+  // page, where it would be dropped with the space a page breaks at.
+  private spaceParagraph() -> Outcome =
+    if atHead then Ok(()) else add(flex(params.glue(Param.parSkip)))
 
 // The contents of a `\vbox` or, with `top`, a `\vtop`, set to `target`.
 class VBoxMode(
@@ -89,10 +65,20 @@ class VBoxMode(
     target: Target,
     top: bool,
     report: Reporter,
-): VerticalMode(BoxList(), params)
+): VerticalMode(GrowingList(() -> leadingOf(params)), params)
   override box() -> Result[Option[Box], TexishError]
     val boxes = items.toVector
     Ok(Some(if top then vtopPack(boxes, target, report) else vpack(boxes, target, report)))
+
+// The contents of a `\keeptogether`, which go to the list it is in as a group no page breaks inside.
+// `atHead` is whether that list is at its head, which this is then a part of.
+class KeptMode(params: Parameters, head: bool): VerticalMode(
+  GrowingList(() -> leadingOf(params)),
+  params,
+)
+  override atHead -> bool = head and super.atHead
+
+  override box() -> Result[Option[Box], TexishError] = Ok(Some(kept(items.toVector)))
 
 // The main vertical list, which `page` cuts into pages. A box put between paragraphs stands where a line
 // of its width would.
