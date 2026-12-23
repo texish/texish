@@ -1,0 +1,257 @@
+module texish.layout
+
+import avin.math
+
+// The size of a stretch of a list, and how much it may give. Glue that stretches or shrinks without
+// limit is counted apart: any of it takes the whole of a change.
+private data Span(
+    width: real = 0.0,
+    stretch: real = 0.0,
+    shrink: real = 0.0,
+    endlessStretch: real = 0.0,
+    endlessShrink: real = 0.0,
+)
+
+// More than any badness: the line cannot be brought to its measure.
+private val hopeless = 10001.0
+
+impl Span
+  private plus(other: Span) -> Span = Span(
+    width + other.width,
+    stretch + other.stretch,
+    shrink + other.shrink,
+    endlessStretch + other.endlessStretch,
+    endlessShrink + other.endlessShrink,
+  )
+
+  private minus(other: Span) -> Span = Span(
+    width - other.width,
+    stretch - other.stretch,
+    shrink - other.shrink,
+    endlessStretch - other.endlessStretch,
+    endlessShrink - other.endlessShrink,
+  )
+
+  // How bad a line of this is when it is made longer by `change`, or shorter when negative.
+  private badness(change: real) -> real =
+    if change == 0.0 or isEndless(change) then 0.0
+    else if change > 0.0 and stretch > 0.0 then badnessAt(change / stretch)
+    else if change < 0.0 and shrink > 0.0 and -change <= shrink then badnessAt(-change / shrink)
+    else hopeless
+
+  // The class of such a line: 0 tight, 1 decent, 2 loose, 3 very loose.
+  private fitness(change: real) -> int
+    val ratio =
+      if isEndless(change) then 0.0
+      else if change > 0.0 and stretch > 0.0 then change / stretch
+      else if change < 0.0 and shrink > 0.0 then change / shrink
+      else 0.0
+    if ratio < -0.5 then 0 else if ratio < 0.5 then 1 else if ratio < 1.0 then 2 else 3
+
+  // Whether such a line is too long however far it shrinks.
+  private isOverfull(
+      change: real
+  ) -> bool = change < 0.0 and endlessShrink == 0.0 and -change > shrink
+
+  private isEndless(change: real) -> bool =
+    change > 0.0 and endlessStretch > 0.0 or change < 0.0 and endlessShrink > 0.0
+
+private badnessAt(ratio: real) -> real = math.min(10000.0, 100.0 * ratio * ratio * ratio)
+
+private spanOf(glue: Glue) -> Span
+  val (stretch, endlessStretch) =
+    if glue.stretchOrder == Finite then (glue.stretch, 0.0) else (0.0, glue.stretch)
+  val (shrink, endlessShrink) =
+    if glue.shrinkOrder == Finite then (glue.shrink, 0.0) else (0.0, glue.shrink)
+  Span(glue.natural, stretch, shrink, endlessStretch, endlessShrink)
+
+private spanOf(item: Item) -> Span = item match
+  Solid(box) -> Span(box.width)
+  Gap(_, glue) -> spanOf(glue)
+  Cost -> Span()
+  Choice(_, _, noBreak, _) -> Span(widthOf(noBreak))
+
+// The best way to come to a break: the item broken at, how many lines that makes, what they cost, the
+// class of the last, and the break before. The next line begins at item `start`, with material
+// `opening` wide before it.
+private data Break(
+    at: int,
+    lines: int,
+    demerits: real,
+    fitness: int,
+    start: int,
+    opening: real,
+    previous: Option[Break],
+)
+
+private settledFrom(measures: Vector[real]) -> int =
+  measures.lastIndexWhere(_ != measures.last) + 1
+
+// Finds the breaks of least cost through `items`, line `n` having the room `measures(n)`. There is a
+// measure for each item and one more.
+private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vector[real])
+  private val count = items.length
+
+  // What the items before each place come to. A hyphen counts only in a line ended at it.
+  private val before = items.scanLeft(Span(), (sum, item) -> sum plus spanOf(item)).toArray()
+
+  // The first item at or after each place that a line may begin with.
+  private val resume = Array.fill(count + 1, count)
+  for i in (0..<count).reverse
+    resume(i) = if items(i).isDiscardable then resume(i + 1) else i
+
+  // The first line from which every line has the same room. Breaks at one place that are both past it
+  // have the same future, whatever lines they end.
+  private val settled = settledFrom(measures)
+
+  private val margins =
+    spanOf(style.leftSkip).plus(spanOf(style.rightSkip)) with {width = 0.0}
+
+  // The items to break at, the last being the end, or `None` if every breaking has a line outside the
+  // tolerance. Each line may stretch by `emergency` more than its glue does.
+  //
+  // The breaks a line may still begin at are kept in a list, which is what the time taken depends on.
+  // One leaves it as soon as the line from it is overfull, since that line only grows; and of those
+  // that come to one place with the same class of line and the same future, only the cheapest is
+  // kept. So the list is no longer than the places in one line, however long the paragraph is.
+  solve(emergency: real) -> Option[Vector[int]]
+    val give = margins with {stretch = margins.stretch + emergency}
+    var active = Buffer(Break(-1, 0, 0.0, 1, 0, 0.0, None))
+    for i in 0..<count
+      if active.nonEmpty and mayBreak(i)
+        val (extra, penalty) = items(i) match
+          Cost(penalty, _, width) -> (width, penalty)
+          Choice(pre, _, _, penalty) -> (widthOf(pre), penalty)
+          _ -> (0.0, 0.0)
+        val opening = items(i) match
+          Choice(_, post, _, _) -> widthOf(post)
+          _ -> 0.0
+        val forced = penalty <= real(forceBreak)
+        val kept = Buffer[Break]()
+        val found = Buffer[Break]()
+        for from in active
+          val line = lineTo(i, from, give)
+          val change = measures(from.lines) - (line.width + extra)
+          if not line.isOverfull(change) then kept += from
+          val badness = line badness change
+          if badness <= style.tolerance or forced
+            val fitness = line fitness change
+            val demerits = from.demerits + cost(badness, penalty) + jump(from.fitness, fitness)
+            keepBest(
+              found,
+              Break(i, from.lines + 1, demerits, fitness, resume(i + 1), opening, Some(from)),
+            )
+        if forced then active = found
+        else
+          kept ++= found
+          active = kept
+    finish(active, give plus spanOf(style.parFillSkip))
+
+  // The breaks of the cheapest way to the end from one of `active`. The last line may be as bad as
+  // can be, short of overfull.
+  private finish(active: Buffer[Break], give: Span) -> Option[Vector[int]]
+    val ends = active.flatMap(from ->
+      val line = lineTo(count, from, give)
+      val change = measures(from.lines) - line.width
+      val badness = line badness change
+      if badness >= hopeless then None
+      else
+        val demerits = cost(math.min(badness, style.tolerance), 0.0)
+        Some((from, from.demerits + demerits + jump(from.fitness, line fitness change)))
+    )
+    // Of ways that cost the same, the one whose last line begins latest.
+    ends.reverse.minByOption((_, demerits) -> demerits).map((last, _) -> placesTo(last) :+ count)
+
+  private placesTo(last: Break) -> Vector[int]
+    val places = Buffer[int]()
+    var at = last
+    while at.previous.isDefined
+      places += at.at
+      at = at.previous.get
+    places.reverse
+
+  // What the line from the break `from` to the item at `end` comes to, with `give` added.
+  private lineTo(end: int, from: Break, give: Span) -> Span
+    val line = before(end) minus before(from.start) plus give
+    line with {width = line.width + from.opening}
+
+  // Glue is a place to break only after something that is not discardable, so a penalty that forbids a
+  // break holds for the glue after it.
+  private mayBreak(i: int) -> bool = items(i) match
+    Gap(_, glue) -> not glue.noBreak and i > 0 and not items(i - 1).isDiscardable
+    Cost(penalty, _, _) -> penalty < real(inhibitBreak)
+    Choice(_, _, _, penalty) -> penalty < real(inhibitBreak)
+    Solid -> false
+
+  private cost(badness: real, penalty: real) -> real
+    val line = style.linePenalty + badness
+    val squared = penalty * penalty
+    if penalty >= 0.0 then line * line + squared
+    else if penalty > real(forceBreak) then line * line - squared
+    else line * line
+
+  // The cost of a line of one class after a line of another.
+  private jump(from: int, to: int) -> real =
+    if math.abs(from - to) > 1 then style.adjDemerits else 0.0
+
+  // Add `to` to the breaks at its place, unless one with the same future costs less, taking out one
+  // that does not. So of ways that cost the same, the one whose last line begins latest is kept,
+  // which fills the lines before it.
+  private keepBest(breaks: Buffer[Break], to: Break)
+    val lines = math.min(to.lines, settled)
+    val i = breaks.indexWhere(b -> b.fitness == to.fitness and math.min(b.lines, settled) == lines)
+    if i < 0 then breaks += to
+    else if to.demerits <= breaks(i).demerits then breaks(i) = to
+
+impl LineBreaker
+  // `boxes` broken into the lines of least cost, or `None` where no breaking keeps every line within
+  // the tolerance, even with the emergency stretch. A paragraph of nothing but glue and penalties has
+  // no lines.
+  optimal(boxes: Vector[Box]) -> Option[Vector[TextLine]]
+    val items = itemsOf(boxes)
+    if items.isEmpty then Some([])
+    else
+      val solver = Solver(items, style, Vector.tabulate(items.length + 1, measure))
+      val emergency = style.emergencyStretch
+      solver.solve(0.0)
+        .orElse(if emergency > 0.0 then solver.solve(emergency) else None)
+        .map(breaks -> linesOf(items, breaks))
+
+  // The lines `items` make when broken at `breaks`.
+  private linesOf(items: Vector[Item], breaks: Vector[int]) -> Vector[TextLine]
+    val lines = Buffer[TextLine]()
+    var line = Buffer[Box]()
+    var start = 0
+    for end in breaks
+      for i in start..<end
+        items(i) match
+          Solid(box) -> line += box
+          Gap(box, _) -> line += box
+          Choice(_, _, noBreak, _) -> line ++= noBreak
+          Cost -> ()
+      val next = Buffer[Box]()
+      if end < items.length
+        items(end) match
+          Cost(_, true, _) -> addHyphen(line)
+          Choice(pre, post, _, _) ->
+            addPre(line, pre)
+            next ++= post
+          Gap -> if line.lastOption.exists(_.isSpace) then line.trimEnd(1)
+          Cost | Solid -> ()
+      lines += TextLine(line.toVector)
+      line = next
+      start = end + 1
+      while start < items.length and items(start).isDiscardable do start += 1
+    lines.toVector
+
+  // End `line` with a hyphen, set in one run with the letters before it.
+  private addHyphen(line: Buffer[Box]) = line.last.content match
+    Glyphs(run) -> line(line.length - 1) = like(run, run.text + "-")
+    _ -> ()
+
+  // End `line` with `pre`, a single text joining the run before it where the two are set alike.
+  private addPre(line: Buffer[Box], pre: Vector[Box]) =
+    (line.lastOption.map(_.content), pre) match
+      (Some(Glyphs(run)), [Box(_, Glyphs(end))]) if sameSetting(run, end) ->
+        line(line.length - 1) = like(run, run.text + end.text)
+      _ -> line ++= pre

@@ -1,0 +1,84 @@
+module texish.layout
+
+// The cost of a break inside a Korean word, or between two Thai clusters, where the word's edge the
+// break belongs at cannot be seen. It is far above that of a hyphen, so any break at a space is
+// preferred, and below what forbids a break, so text with no space in it still wraps.
+private val lastResortPenalty = 5000.0
+
+// A paragraph's content as line breaking sees it.
+private data Item
+  // A box, where no line ends.
+  Solid(box: Box)
+
+  // Glue, `box` holding it.
+  Gap(box: Box, glue: Glue)
+
+  // A place a line may end at a cost, which draws nothing. A line ended at a `hyphen` one gains a
+  // hyphen in the run before it, which makes it `width` wider.
+  Cost(penalty: real, hyphen: bool = false, width: real = 0.0)
+
+  // A discretionary.
+  Choice(pre: Vector[Box], post: Vector[Box], noBreak: Vector[Box], penalty: real)
+
+impl Item
+  // Whether this vanishes after a break, so that no line begins with it.
+  private isDiscardable -> bool = self match
+    Gap | Cost -> true
+    Solid | Choice -> false
+
+private widthOf(boxes: Vector[Box]) -> real = boxes.map(_.width).sum
+
+impl LineBreaker
+  // The items of a paragraph, without the discardable ones at its end.
+  private itemsOf(boxes: Vector[Box]) -> Vector[Item]
+    val items = Buffer[Item]()
+    for box in boxes
+      box.content match
+        Flex(glue) -> items += Gap(box, glue)
+        Penalty(value) -> items += Cost(real(value))
+        Discretionary(pre, post, noBreak) ->
+          items += Choice(pre, post, noBreak, style.hyphenPenalty)
+        Glyphs(run) if run.text.exists(breaksByCharacter) -> addCharacters(items, run)
+        Glyphs(run) -> addWord(items, box, run)
+        _ -> items += Solid(box)
+    items.take(items.lastIndexWhere(item -> not item.isDiscardable) + 1).toVector
+
+  // The word `run`, which `box` holds, cut at its hyphenation points. Each piece but the last has the
+  // kern to the next letter in its width, so an unbroken word is as wide as it is set whole. A hyphen
+  // takes the place of that kern.
+  private addWord(items: Buffer[Item], box: Box, run: GlyphRun)
+    val points = hyphenPoints(run)
+    if points.isEmpty then items += Solid(box)
+    else
+      val cs = run.text.chars
+      var from = 0
+      for at in points
+        val text = cs.slice(from, at).mkString("")
+        val piece = widened(like(run, text), pairKern(run, cs(at - 1), cs(at), setText))
+        items += Solid(piece)
+        items += Cost(style.hyphenPenalty, true, like(run, text + "-").width - piece.width)
+        from = at
+      items += Solid(like(run, cs.drop(from).mkString("")))
+
+  // The run `run`, in a script that does not break at spaces alone, cut wherever a line may end.
+  //
+  // The pieces are joined by glue of no width, since these scripts are set solid, that stretches by a
+  // sixth of a character and shrinks by a twentieth: enough for a line to reach the measure, and
+  // little enough that lines are filled rather than spread. Characters no line may part stay in one
+  // piece.
+  private addCharacters(items: Buffer[Item], run: GlyphRun)
+    val cs = run.text.chars
+    var from = 0
+    for at in 1..<cs.length
+      val (a, b) = (cs(at - 1), cs(at))
+      val free = Cjk.breakableBetween(a, b)
+      if free or Cjk.lastResortBetween(a, b) or Thai.breakableBetween(a, b)
+        items += Solid(like(run, cs.slice(from, at).mkString("")))
+        if not free then items += Cost(lastResortPenalty)
+        val width = like(run, a.toString()).width
+        val glue = Glue(0.0, width / 6.0, width / 20.0)
+        items += Gap(flex(glue), glue)
+        from = at
+    items += Solid(like(run, cs.drop(from).mkString("")))
+
+private breaksByCharacter(c: char) -> bool = Cjk.isCjk(c) or Cjk.isHangul(c) or Thai.isThai(c)

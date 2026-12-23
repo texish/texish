@@ -1,0 +1,113 @@
+module tests.layout
+
+// Hyphenation in line breaking. A word that has a hyphen may be broken there, with nothing added; it
+// is never given a hyphenation point beside it, where the hyphen would be doubled.
+import texish.hyphenation.Hyphenator
+import texish.layout.{Box, Color, Font, GlyphExtents, LineBreaker, ParagraphStyle, textRun}
+
+// The pieces a word is cut into, which a line wide enough for all of it has side by side.
+private pieces(word: string, h: Hyphenator, style: ParagraphStyle = ParagraphStyle()) -> Vector[
+  string,
+] = texts(
+  LineBreaker(10000.0, style, Some(h)).optimal([textRun(fixed, word, Color.black)]).get(0).boxes
+)
+
+// The fixed font as a typewriter's.
+private class Typewriter: Font
+  override typeface -> string = "typewriter"
+  override size -> real = 10.0
+  override space -> real = 6.0
+  override xHeight -> real = 10.0
+  override monospace -> bool = true
+  override glyphIndex(c: char) -> int = int(c)
+  override glyphExtents(glyph: int) -> GlyphExtents = GlyphExtents(6.0, 0.0, 6.0, 8.0, 2.0)
+
+// The fixed font, but that a hyphen is set 1 closer to what is before it, and any other character 0.5.
+private kerned(font: Font, text: string, color: Color) -> Box
+  val cs = text.chars
+  val kern = (1..<cs.length).map(i -> if cs(i) == '-' then 1.0 else 0.5).sum
+  val box = textRun(font, text, color)
+  Box(box.metrics with {width = box.width - kern}, box.content)
+
+@test("a hyphenated compound is never offered a break beside its own hyphen")
+compounds()
+  val french = patterns("fr")
+  val words = [
+    ("self-evident", english),
+    ("well-established", english),
+    ("Croyez-vous", french),
+    ("aujourd-hui", french),
+  ]
+  for (w, h) in words
+    val segments = pieces(w, h)
+    assertEq(segments.mkString(""), w)
+    assert(segments.forall(s -> not s.endsWith("-") and not s.startsWith("-")), w)
+
+@test("a word without a hyphen still offers its hyphenation points")
+plainWord() = assertEq(pieces("hyphenation", english), ["hy", "phen", "ation"])
+
+@test(
+  "a line broken at a hyphenation point ends with the hyphen in the run of the letters before it"
+)
+hyphenInRun()
+  val breaker = LineBreaker(42.0, hyphenator = Some(english))
+  val lines = breaker.optimal([word("hyphenation")]).get.map(_.boxes)
+  assertEq(lines.map(texts), [["hy", "phen-"], ["ation"]])
+
+@test("a contraction is one box, with no break before its tail")
+contractions()
+  for w in ["didn't", "didn’t", "couldn’t."] do assertEq(pieces(w, english), [w])
+  assert(pieces("Appian’s", english).last.endsWith("ian’s"))
+
+@test("a hyphen goes only between two letters")
+betweenLetters()
+  val h = Hyphenator.fromPatterns("a1b", "1 1", "a1 ", " 1b", "a1.")
+  assertEq(pieces("aab", h), ["aab"])
+  assertEq(pieces("caabcc", h), ["caa", "bcc"])
+  assert(pieces("caa bcc", h) == ["caa bcc"])
+
+@test("a word in a typewriter face is not hyphenated, nor broken at its own hyphen")
+typewriter()
+  val box = textRun(Typewriter(), "hyphenation", Color.black)
+  val breaker = LineBreaker(42.0, hyphenator = Some(english))
+  assertEq(breaker.optimal([box]).map(_.length), None)
+  val own = textRun(Typewriter(), "ab-cdef", Color.black)
+  val (lines, _) = linesAndWarnings(LineBreaker(42.0, strict), [word("wwww"), space, own])
+  assertEq(lines.map(line -> texts(line.boxes)), [["wwww"], ["ab-cdef"]])
+
+@test("a word that begins with a capital is left whole where the style says so")
+capitals()
+  val style = ParagraphStyle(hyphenateCapitals = false)
+  assertEq(pieces("Hyphenation", english), ["Hy", "phen", "ation"])
+  assertEq(pieces("Hyphenation", english, style), ["Hyphenation"])
+  assertEq(pieces("hyphenation", english, style).length, 3)
+
+@test("an unbroken word is as wide as it is set whole, and a hyphen has its own kern")
+kernsAcrossPoints()
+  val whole = kerned(fixed, "hyphenation", Color.black)
+  val wide = LineBreaker(1000.0, hyphenator = Some(english), setText = kerned)
+  assertNear(wide.optimal([whole]).get(0).boxes.map(_.width).sum, whole.width)
+  // The line is "hy" and "phen-", which with the kern between them are as wide as "hyphen-" in one.
+  val exact = kerned(fixed, "hyphen-", Color.black).width
+  val lines = LineBreaker(exact, hyphenator = Some(english), setText = kerned).optimal([whole]).get
+  assertEq(lines.map(line -> lineText(line.boxes)), ["hyphen-", "ation"])
+  assertNear(lines(0).boxes.map(_.width).sum, exact)
+
+@test("filling lines in turn puts as much of a word on a line as fits")
+greedyHyphenation()
+  val breaker = LineBreaker(42.0, strict, Some(english))
+  val (lines, warnings) = linesAndWarnings(breaker, [word("a"), space, word("hyphena")])
+  assertEq(lines.map(line -> texts(line.boxes)), [["a", "hy-"], ["phena"]])
+  assertEq(warnings, [])
+
+@test("filling lines in turn breaks a compound at its own hyphen")
+greedyCompound()
+  val breaker = LineBreaker(48.0, strict, Some(english))
+  val (lines, _) = linesAndWarnings(breaker, [word("a"), space, word("self-ev")])
+  assertEq(lines.map(line -> texts(line.boxes)), [["a", "self-"], ["ev"]])
+
+@test("a line is not measured wider for the hyphenation points it passes through")
+passedPoints()
+  val breaker = LineBreaker(78.0, hyphenator = Some(english))
+  val lines = breaker.optimal([word("hyphenation"), space, word("x")]).get
+  assertEq(lines.length, 1)

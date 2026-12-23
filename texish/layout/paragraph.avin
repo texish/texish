@@ -1,0 +1,121 @@
+module texish.layout
+
+import avin.math
+import texish.hyphenation.Hyphenator
+
+// How a text is set in a font and colour: the box of its shaped run, which carries the text. Text cut
+// or joined where a line ends is set again through one of these.
+type TextSetter = (Font, string, Color) -> Box
+
+// How a paragraph is broken and set.
+data ParagraphStyle(
+  // The badness a line may have; a line that just takes up all of its stretch has 100.
+  tolerance: real = 200.0,
+
+  // What ending a line at a hyphenation point or a discretionary costs.
+  hyphenPenalty: real = 50.0,
+
+  // What each line costs, so that fewer are preferred.
+  linePenalty: real = 10.0,
+
+  // What a tight line beside a loose one costs.
+  adjDemerits: real = 10000.0,
+
+  // Stretch lent to every line of a paragraph that cannot be broken without it.
+  emergencyStretch: real = 0.0,
+
+  // The margins at the start and the end of reading.
+  leftSkip: Glue = zeroGlue,
+  rightSkip: Glue = zeroGlue,
+
+  // How far lines are indented, from the left where positive and from the right where negative: the
+  // lines after the first `hangAfter`, or the first `-hangAfter` of them where that is negative.
+  hangIndent: real = 0.0,
+  hangAfter: int = 1,
+
+  // The glue that ends the last line.
+  parFillSkip: Glue = filGlue,
+
+  // Whether a word that begins with a capital may be hyphenated.
+  hyphenateCapitals: bool = true,
+
+  // Whether the paragraph reads from the right.
+  rightToLeft: bool = false,
+)
+
+// The boxes of one broken line, their glue not yet set. `reported` is whether the line is known to be
+// overfull and has been warned of.
+data TextLine(boxes: Vector[Box], reported: bool = false)
+
+// Breaks paragraphs into lines `hsize` wide, margins included, and sets the lines.
+//
+// A line has the room `hsize` leaves after the margins, a hanging indent, and what `insets` gives for
+// the left and right of that line, counted from 0: the room taken by figures the text flows around.
+// With no `hyphenator` no word is hyphenated.
+class LineBreaker(
+    val hsize: real,
+    val style: ParagraphStyle = ParagraphStyle(),
+    val hyphenator: Option[Hyphenator] = None,
+    val setText: TextSetter = textRun,
+    val insets: int -> (real, real) = _ -> (0.0, 0.0),
+)
+  // `boxes` as the boxes of set lines. A line that does not fit is reported. The content of each line
+  // stays in the order it was given; text that runs both ways is put in the order it is seen in between
+  // [LineBreaker.lines] and [LineBreaker.set].
+  paragraph(boxes: Vector[Box], report: Reporter) -> Vector[Box]
+    val broken = lines(boxes, report)
+    broken.zipWithIndex.map((line, n) -> set(line, n, n == broken.length - 1, report))
+
+  // `boxes` broken into lines: the best breaking there is within the tolerance, or where there is
+  // none, each line filled in turn. Setting the lines reports the ones that do not fit, except those
+  // reported already.
+  lines(boxes: Vector[Box], report: Reporter) -> Vector[TextLine] = optimal(boxes) match
+    Some(broken) if broken.nonEmpty -> broken
+    _ -> greedy(boxes, report)
+
+  // Line `n` of a paragraph, its glue set to bring it to the full width between its margins.
+  set(line: TextLine, n: int, last: bool, report: Reporter) -> Box
+    val (left, right) = margins(n)
+    val fill = if last then [flex(style.parFillSkip)] else []
+    val content = if style.rightToLeft then fill ++ line.boxes else line.boxes ++ fill
+    val warn: Reporter = if line.reported then _ -> () else report
+    hpack(flex(left) +: content :+ flex(right), To(hsize), warn, " in paragraph")
+
+  // The glue at the left and the right of line `n`. The style's margins change sides with the
+  // direction of reading; a hanging indent and the insets do not.
+  margins(n: int) -> (Glue, Glue)
+    val hung = if style.hangAfter >= 0 then n >= style.hangAfter else n < -style.hangAfter
+    val hang = if hung then style.hangIndent else 0.0
+    val inset = insets
+    val (insetLeft, insetRight) = inset(n)
+    val (left, right) =
+      if style.rightToLeft then (style.rightSkip, style.leftSkip)
+      else (style.leftSkip, style.rightSkip)
+    (
+      left plus (math.max(hang, 0.0) + insetLeft),
+      right plus (math.max(-hang, 0.0) + insetRight),
+    )
+
+  // The room line `n` has for its content.
+  measure(n: int) -> real
+    val (left, right) = margins(n)
+    hsize - left.natural - right.natural
+
+  // `text` set as `run` is.
+  private like(run: GlyphRun, text: string) -> Box
+    val set = setText
+    set(run.font, text, run.color)
+
+  // The places in the text of `run` where a hyphen may be put, as counts of the characters before
+  // them. A hyphen goes only between two letters: never beside a digit, a space or punctuation, nor
+  // beside a hyphen the word has, where it would be doubled. A monospaced word takes none.
+  private hyphenPoints(run: GlyphRun) -> Vector[int] = hyphenator match
+    Some(h) if not run.font.monospace and mayHyphenate(run.text) ->
+      val cs = run.text.chars
+      h.hyphenate(run.text)
+        .map(_ + 1)
+        .filter(at -> 0 < at < cs.length and cs(at - 1).isLetter and cs(at).isLetter)
+    _ -> []
+
+  private mayHyphenate(word: string) -> bool =
+    style.hyphenateCapitals or not word.headOption.exists(_.isUpper)

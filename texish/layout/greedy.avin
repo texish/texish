@@ -1,0 +1,138 @@
+module texish.layout
+
+impl LineBreaker
+  // `boxes` broken by filling each line in turn, whatever the lines look like. Something wider than
+  // its line's measure is reported, and put on the line all the same.
+  greedy(boxes: Vector[Box], report: Reporter) -> Vector[TextLine]
+    val rest = Deque[Box]()
+    rest.appendAll(boxes)
+    val lines = Buffer[TextLine]()
+    while rest.nonEmpty
+      lines += fillLine(rest, measure(lines.length), report)
+      // The spaces after a break go with it, but a forced break after it makes a line of its own.
+      while rest.headOption.exists(box -> box.isSpace and not isForced(box)) do rest.removeHead()
+    lines.toVector
+
+  // Take from the front of `rest` what fits in `measure`.
+  private fillLine(rest: Deque[Box], measure: real, report: Reporter) -> TextLine
+    val line = Buffer[Box]()
+    var size = 0.0
+    while rest.nonEmpty
+      val box = rest.head
+      box.content match
+        Penalty if isForced(box) ->
+          rest.removeHead()
+          return TextLine(line.toVector)
+        Discretionary(_, _, noBreak) ->
+          rest.removeHead()
+          rest.prependAll(noBreak)
+        _ if size + box.width <= measure ->
+          line += rest.removeHead()
+          size += box.width
+        _ if box.width > measure ->
+          report(
+            f"overfull line: ${describe(box)} ${box.width}%.2fpt wide does not fit the ${measure}%.2fpt measure in paragraph",
+          )
+          line += rest.removeHead()
+          runToBreak(rest, line)
+          return trimmed(line, true)
+        _ ->
+          if not hyphenated(rest, line, measure - size) then backUp(rest, line)
+          return trimmed(line, false)
+    trimmed(line, false)
+
+  // Put on `line` as much as `room` allows of the word at the front of `rest`, broken at its own hyphen
+  // if it has one and otherwise at a hyphenation point. The answer is whether any of it went on.
+  private hyphenated(
+      rest: Deque[Box],
+      line: Buffer[Box],
+      room: real,
+  ) -> bool = rest.head.content match
+    Glyphs(run) if not run.font.monospace ->
+      val split = run.text.splitOnce("-") match
+        Some((before, after)) ->
+          Some((like(run, before + "-"), after)).filter((start, _) -> start.width <= room)
+        None -> longestStart(run, room)
+      split match
+        Some((start, after)) ->
+          line += start
+          rest(0) = like(run, after)
+          true
+        None -> false
+    _ -> false
+
+  // The most of the word `run` that ends at a hyphenation point and fits in `room`, set with its hyphen,
+  // and the text left over.
+  private longestStart(run: GlyphRun, room: real) -> Option[(Box, string)]
+    var longest: Option[(Box, string)] = None
+    for at in hyphenPoints(run)
+      val start = like(run, run.text.take(at) + "-")
+      if start.width > room then return longest
+      longest = Some((start, run.text.drop(at)))
+    longest
+
+  // End `line`, where the front of `rest` does not fit, at a place where a line may end: what stands
+  // after its last breakable space goes back to `rest`, so that a parenthesis is not parted from the
+  // word it opens, nor anything from what it is tied to. Where that would leave the line with nothing
+  // on it, the line stays as it is, and one that ends against a tie runs on past it.
+  private backUp(rest: Deque[Box], line: Buffer[Box])
+    if not rest.head.isSpace or isTie(rest.head)
+      val space = line lastIndexWhere isBreakSpace
+      val carried = line.drop(space + 1)
+      if carried.nonEmpty
+        if line.take(space + 1).exists(box -> not box.isSpace)
+          line.trimEnd(carried.length + 1)
+          rest.prependAll(carried)
+        else if isTie(rest.head) or isTie(line.last) then runToBreak(rest, line)
+
+  // Move what comes before the next place a line may end from `rest` to `line`.
+  private runToBreak(rest: Deque[Box], line: Buffer[Box])
+    while rest.headOption.exists(box -> not isBreakSpace(box) and not isForced(box))
+      val box = rest.removeHead()
+      box.content match
+        Discretionary(_, _, noBreak) -> rest.prependAll(noBreak)
+        _ -> line += box
+
+// `line` without the space at its end.
+private trimmed(line: Buffer[Box], reported: bool) -> TextLine
+  if line.lastOption.exists(_.isSpace) then line.trimEnd(1)
+  TextLine(line.toVector, reported)
+
+// Whether a line may end at `box` for being space. A kern is space, but no place to break.
+private isBreakSpace(box: Box) -> bool = box.content match
+  Flex(glue) -> not glue.noBreak
+  _ -> false
+
+// Whether `box` is glue that holds what is on either side of it together.
+private isTie(box: Box) -> bool = box.content match
+  Flex(glue) -> glue.noBreak
+  _ -> false
+
+// Whether `box` ends the line it is in.
+private isForced(box: Box) -> bool = box.content match
+  Penalty(value) -> value <= forceBreak
+  _ -> false
+
+// What `box` is, for a warning.
+private describe(box: Box) -> string = box.content match
+  Glyphs(run) if run.text.isEmpty -> "a glyph box"
+  Glyphs(run) -> s"the text \"${shortened(run.text)}\""
+  Rule -> "a rule"
+  VRule -> "a vertical rule"
+  HBox -> "an hbox"
+  VBox -> "a vbox"
+  Flex -> "glue"
+  Penalty -> "a penalty"
+  HSpace -> "a hspace box"
+  VSpace -> "a vspace box"
+  Discretionary -> "a discretionary box"
+  Placed -> "a box"
+  Aligned -> "a aligned box"
+  Marginal -> "a marginal box"
+  Frame -> "a frame box"
+  Overline -> "a overline box"
+  Underline -> "a underline box"
+  Transform -> "a transform box"
+
+private shortened(text: string) -> string =
+  if text.charCount > 20 then text.take(20) + "…" else text
