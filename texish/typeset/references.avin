@@ -1,0 +1,112 @@
+module texish.typeset
+
+import texish.document.titleValue
+import texish.lang.{Outcome, Position, TexishError, Value, stripOuterBraces}
+import texish.layout.LinkTarget
+
+// Labels and the commands that print what they are at. What a label is not known to have yet is printed `??`: a
+// document is set again until everything is known.
+private registerReferences(t: Typesetting)
+  val p = t.processor
+  val refs = t.references
+  p.register("label", (_, place) -> declareLabel(t, place))
+  p.register("newlabel", (_, place) -> declareExternal(t, place))
+
+  // `\ref`, the number; `\eqref`, the same in parentheses; `\pageref`, the page as it is printed.
+  p.register("ref", (_, place) ->
+    printReference(t, place, name -> refs.refText(name) getOrElse unknown))
+  p.register("eqref", (_, place) ->
+    printReference(t, place, name -> s"(${refs.refText(name) getOrElse unknown})"))
+  p.register("pageref", (_, place) ->
+    printReference(t, place, name -> refs.refFolio(name) getOrElse unknown))
+
+  // `\autoref`, the kind of thing and its number, "Section 3.2", or the number alone where the label has no
+  // kind. `\autopageref`, "page 84", in the word the variable `pagename` holds. Neither pair is parted at the
+  // end of a line.
+  p.register("autoref", (_, place) ->
+    printTied(t, place, name ->
+      (refs.refKind(name) getOrElse "", refs.refText(name) getOrElse unknown)))
+  p.register("autopageref", (_, place) ->
+    printTied(t, place, name ->
+      val word = t.handler.get("pagename").toString().trim
+      (if word.isEmpty then "page" else word, refs.refFolio(name) getOrElse unknown)))
+
+  p.register("nameref", (_, place) -> printTitle(t, place))
+
+// What stands for what is not known.
+private val unknown = "??"
+
+// `\label{name}`: names the place, and what the last heading, caption or numbered formula set for it: its number
+// `currentlabel`, its kind `currentlabeltype` and its title `currentlabelname`.
+//
+// One name for two places is reported, and the later has it. A place is where the command and its name are written,
+// so a label set twice, as one in a caption that is measured first, is one place.
+private declareLabel(t: Typesetting, place: Option[Position]) -> Outcome
+  val argument = t.processor.readArgument(place)?
+  val name = t.processor.evalTokensExpr(stripOuterBraces(argument), place)?.toString()
+  val site = place.toVector ++ argument.flatMap(_.position)
+  val text = shown(t, "currentlabel")
+  if t.references.declaredElsewhere(name, site)
+    said(text: string) -> string = if text.isEmpty then "nothing" else s"'$text'"
+    val first = said(t.references.declaredText(name) getOrElse "")
+    val warn = t.engine.reporter(None)
+    warn(
+      s"label '$name' is defined more than once, first as $first and again as ${said(text)}; every reference to it uses the last"
+    )
+  val (kind, title) = (shown(t, "currentlabeltype"), shown(t, "currentlabelname"))
+  t.references.declare(name, text, kind, title, site)
+  t.engine.add(t.navigation.mark(LabelPoint(name)))
+
+// A variable as text, empty where it is not set.
+private shown(t: Typesetting, name: string) -> string = t.handler.get(name) match
+  Value.Undefined -> ""
+  value -> value.toString()
+
+// `\newlabel{name}{number}{kind}{title}{page}`: a label that is in another document. Any but the name may be
+// empty, and they are taken as they are written.
+private declareExternal(t: Typesetting, place: Option[Position]) -> Outcome
+  val name = t.textArgument(place)?
+  raw() -> Result[string, TexishError] = t.processor.readRawArgument(place).map(_.trim)
+  t.references.declareExternal(name, raw()?, raw()?, raw()?, raw()?)
+  Ok(())
+
+// Reads the name of a label and prints what `find` answers for it.
+private printReference(
+    t: Typesetting,
+    place: Option[Position],
+    find: string -> string,
+) -> Outcome
+  val name = t.textArgument(place)?
+  val text = find(name)
+  linkToLabel(t, name, () -> t.handler.text(text))?
+  t.processor.setResult(Value.Text(text))
+  Ok(())
+
+// Reads the name of a label and prints the two parts `find` answers for it on one line, or the second alone where
+// the first is empty.
+private printTied(
+    t: Typesetting,
+    place: Option[Position],
+    find: string -> (string, string),
+) -> Outcome
+  val name = t.textArgument(place)?
+  val (word, rest) = find(name)
+  val whole = if word.isEmpty then rest else s"$word $rest"
+  linkToLabel(t, name, () ->
+    if word.isEmpty then t.handler.text(rest) else t.handler.tiedText(word, rest))?
+  t.processor.setResult(Value.Text(whole))
+  Ok(())
+
+// `\nameref{name}`: the title a label has, set as its heading set it.
+private printTitle(t: Typesetting, place: Option[Position]) -> Outcome
+  val name = t.textArgument(place)?
+  val title = t.references.refName(name) getOrElse unknown
+  linkToLabel(t, name, () -> t.handler.titleText(t.processor, title))?
+  val value = if t.processor.readingTitle then title else titleValue(title)
+  t.processor.setResult(Value.Text(value))
+  Ok(())
+
+// Runs `body`, whose text is a link to the label, unless that is in another document.
+private linkToLabel(t: Typesetting, name: string, body: () -> Outcome) -> Outcome =
+  if t.references.isLocal(name) then t.link(LinkTarget.Within(labelDestination(name)), body)
+  else body()
