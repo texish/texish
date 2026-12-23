@@ -1,0 +1,152 @@
+module texish.typeset
+
+import avin.math
+import avin.math.Pi
+import texish.lang.{Outcome, Position, TexishError, Value, failure}
+import texish.layout.{PictureBuilder, Solid}
+
+// What an arrow ends in: a triangle, one whose back is notched, a bar across the end, or a disc on it.
+data ArrowShape
+  Triangle
+  Stealth
+  Bar
+  Dot
+
+object ArrowShape
+  // The shape a document calls `name`, in any case.
+  parse(name: string) -> Option[ArrowShape] = name.toLower match
+    "triangle" -> Some(Triangle)
+    "stealth" -> Some(Stealth)
+    "bar" -> Some(Bar)
+    "dot" -> Some(Dot)
+    _ -> None
+
+// The ends of a line that have an arrowhead.
+data HeadedEnds(start: bool, end: bool)
+
+object HeadedEnds
+  // The ends a document calls `name`.
+  parse(name: string) -> Option[HeadedEnds] = name match
+    "end" -> Some(HeadedEnds(start = false, end = true))
+    "start" -> Some(HeadedEnds(start = true, end = false))
+    "both" -> Some(HeadedEnds(start = true, end = true))
+    _ -> None
+
+// A kind of arrowhead, `length` from its tip to its back.
+data Arrowhead(shape: ArrowShape, length: real)
+
+impl Arrowhead
+  // Half as wide as the head is, for an angle at its tip of about 40 degrees.
+  private halfWidth -> real = 0.36 * length
+
+  // How far behind the tip the line that the head ends has to stop, so that it meets the head and does not
+  // show past it.
+  inset -> real = shape match
+    Triangle -> length
+    Stealth -> notch
+    Bar -> 0.0
+    Dot -> length / 2.0
+
+  // How far behind the tip the notch in the back of a stealth head is.
+  private notch -> real = 0.55 * length
+
+  // Whether the head narrows to a point at its tip, where the end of a line would show at its sides.
+  private isPointed -> bool = shape is Triangle or shape is Stealth
+
+impl PictureBuilder
+  // Draws `head` in the colour of lines, its tip at `tip`, pointing away from `from`. Where the two are one place
+  // there is no direction and nothing is drawn. The tip is drawn `beyond` farther on. The answer is how far short
+  // of the tip its line is to stop.
+  arrowhead(head: Arrowhead, from: Coordinate, tip: Coordinate, beyond: real = 0.0) -> real
+    val distance = math.hypot(tip.0 - from.0, tip.1 - from.1)
+    if distance == 0.0 then return 0.0
+    val (ux, uy) = ((tip.0 - from.0) / distance, (tip.1 - from.1) / distance)
+    // the point `back` behind the tip and `side` left of the way it points
+    at(back: real, side: real) -> Coordinate =
+      (tip.0 + (beyond - back) * ux - side * uy, tip.1 + (beyond - back) * uy + side * ux)
+    val ink = strokeInk
+    val (x, y) = at(0.0, 0.0)
+    val left = at(head.length, head.halfWidth)
+    val right = at(head.length, -head.halfWidth)
+    newPath()
+    head.shape match
+      Triangle -> outline([(x, y), left, right])
+      Stealth -> outline([(x, y), left, at(head.notch, 0.0), right])
+      Bar ->
+        val (x1, y1) = at(0.0, head.halfWidth)
+        val (x2, y2) = at(0.0, -head.halfWidth)
+        moveTo(x1, y1)
+        lineTo(x2, y2)
+      Dot ->
+        arc(x, y, head.length / 2.0, 0.0, 2.0 * Pi)
+        close()
+    if head.shape is Bar then paintWith(None, Some(ink)) else paintWith(Some(Solid(ink)), None)
+    head.inset
+
+  private outline(corners: Vector[Coordinate])
+    moveTo(corners.head.0, corners.head.1)
+    for (x, y) in corners.tail do lineTo(x, y)
+    close()
+
+  // Puts `head` at the ends of the path last tracked. A line drawn to the very end of the path would show at the
+  // sides of a pointed head, so the head covers it, its tip two widths of the line farther on.
+  private capPath(ends: HeadedEnds, head: Arrowhead)
+    val beyond = if head.isPointed then 2.0 * lineWidth else 0.0
+    if ends.end and pathEnd is Some(end)
+      arrowhead(head, (end.x - end.dx, end.y - end.dy), (end.x, end.y), beyond)
+    if ends.start and pathStart is Some(start)
+      arrowhead(head, (start.x + start.dx, start.y + start.dy), (start.x, start.y), beyond)
+
+// The arrowhead that the options `head:` and `size:` of a command ask for: a stealth head 7 long where they do
+// not say.
+private arrowheadIn(
+    options: Map[string, Value],
+    place: Option[Position],
+) -> Result[Arrowhead, TexishError]
+  val shape = options.get("head").map(_.toString()) match
+    None -> ArrowShape.Stealth
+    Some(name) -> ArrowShape.parse(name).okOrElse(() ->
+      TexishError(s"unknown arrowhead '$name' (triangle, stealth, bar, dot)", place))?
+  Ok(Arrowhead(shape, options.get("size").flatMap(_.asPoints).getOrElse(7.0)))
+
+private registerArrows(t: Typesetting)
+  t.processor.register("arrow", (_, place) -> arrow(t, place))
+
+  // `\arrowhead head:… size:… {a b}`: a head alone, its tip at `b`, pointing away from `a`.
+  t.processor.register("arrowhead", (_, place) ->
+    val drawing = t.painting("arrowhead", place)?
+    val head = arrowheadIn(t.callOptions("arrowhead", place)?, place)?
+    val (from, tip) = twoPoints(t, "arrowhead", place)?
+    drawing.arrowhead(head, from, tip)
+    Ok(()))
+
+// `\arrow heads:… head:… size:… {a b}`: a line from `a` to `b` with a head at its `end`, or at its `start` or `both`.
+// Line and heads are in one colour, that of the stroke. The line stops where it meets each head.
+private arrow(t: Typesetting, place: Option[Position]) -> Outcome
+  val drawing = t.painting("arrow", place)?
+  val options = t.callOptions("arrow", place)?
+  val head = arrowheadIn(options, place)?
+  val name = options.get("heads").fold("end", _.toString())
+  val ends = HeadedEnds.parse(name).okOrElse(() ->
+    TexishError(s"unknown \\arrow heads '$name' (end, start, both)", place))?
+  val (a, b) = twoPoints(t, "arrow", place)?
+  val ink = drawing.strokeInk
+  val atEnd = if ends.end then drawing.arrowhead(head, a, b) else 0.0
+  val atStart = if ends.start then drawing.arrowhead(head, b, a) else 0.0
+  val length = math.hypot(b.0 - a.0, b.1 - a.1)
+  if length > atStart + atEnd
+    val (ux, uy) = ((b.0 - a.0) / length, (b.1 - a.1) / length)
+    drawing.newPath()
+    drawing.moveTo(a.0 + atStart * ux, a.1 + atStart * uy)
+    drawing.lineTo(b.0 - atEnd * ux, b.1 - atEnd * uy)
+    drawing.paintWith(None, Some(ink))
+  Ok(())
+
+private twoPoints(
+    t: Typesetting,
+    name: string,
+    place: Option[Position],
+) -> Result[(Coordinate, Coordinate), TexishError]
+  val n = t.numbers(place)?
+  if n.length < 4 then failure(s"\\$name expects two points {a b}", place)
+  else Ok(((n(0), n(1)), (n(2), n(3))))
