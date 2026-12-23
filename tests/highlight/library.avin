@@ -1,0 +1,248 @@
+module tests.highlight
+
+import avin.fs
+import avin.io.{ErrorKind, IoError}
+
+import texish.code.{Category, languageFor, themeNamed}
+import texish.highlight.{DirectoryGrammars, Grammar, GrammarLibrary, GrammarSource, grammarFileName}
+
+// Finding grammars by language name: the bundled ones, those a document brings, and what each
+// failure says.
+
+// A grammar that colours only the word `zap`, as a keyword.
+private val zapGrammar = raw"""
+  {"scopeName": "source.zap", "patterns": [{"match": "\\bzap\\b", "name": "keyword.control.zap"}]}"""
+
+// Runs `body` on a new directory holding the files, given as name and content, and removes it
+// after.
+private withGrammars(files: Vector[(string, string)], body: string -> unit)
+  val dir = fs.tempDir("texish-grammar-").ok.get
+  defer dir.close()
+  for (name, content) in files do fs.writeText(fs.join([dir.path, name]), content).ok.get
+  body(dir.path)
+
+private categoryIn(grammar: Grammar, code: string, word: string) -> Category =
+  wordCategories(grammar.tokens(code).flatten, word).head
+
+private message(result: Result[Grammar, string]) -> string = result match
+  Ok(_) -> "no error"
+  Err(e) -> e
+
+@test("the bundled languages are listed, sorted")
+bundledLanguages()
+  val languages = bundledGrammars().languages()
+  assertEq(
+    languages,
+    [
+      "algol", "avin", "b", "bash", "bnf", "c", "clojure", "erlang", "fortran", "go", "haskell",
+      "java", "json", "lisp", "prolog", "python", "rust", "scala", "scheme", "simula", "smalltalk",
+      "sml", "sql", "sysl", "texish",
+    ],
+  )
+
+@test("the engine compiles every pattern of every bundled grammar, and each colours a sample")
+bundledSamples()
+  val library = bundledGrammars()
+  val samples = {
+    "algol": ("begin real x; end", "begin", Category.Keyword),
+    "avin": ("val x = 42", "val", Category.Keyword),
+    "b": ("main() { extrn a; }", "extrn", Category.Keyword),
+    "bash": ("if true; then echo hi; fi", "then", Category.Keyword),
+    "bnf": ("<digit> ::= 0 | 1", "::=", Category.Keyword),
+    "c": ("return 0;", "return", Category.Keyword),
+    "clojure": ("(defn f [x] x)", "defn", Category.Keyword),
+    "erlang": ("f(N) -> case N of 1 -> ok end.", "case", Category.Keyword),
+    "fortran": ("      CONTINUE", "CONTINUE", Category.Keyword),
+    "go": ("package main", "package", Category.Keyword),
+    "haskell": ("let n = 1", "let", Category.Keyword),
+    "java": ("class A { }", "class", Category.Keyword),
+    "json": ("[42]", "42", Category.Number),
+    "lisp": ("(defun f () 1)", "defun", Category.Keyword),
+    "prolog": ("f(X) :- g(X).", "X", Category.Variable),
+    "python": ("def f(): pass", "def", Category.Keyword),
+    "rust": ("fn main() {}", "fn", Category.Keyword),
+    "scala": ("val x = 42", "val", Category.Keyword),
+    "scheme": ("(define x 1)", "define", Category.Keyword),
+    "simula": ("Begin Integer i; End", "Begin", Category.Keyword),
+    "smalltalk": ("^self", "self", Category.Variable),
+    "sml": ("fun f x = x", "fun", Category.Keyword),
+    "sql": ("select 1", "select", Category.Keyword),
+    "sysl": ("var width = 6", "var", Category.Keyword),
+    "texish": ("// a remark", "a remark", Category.Comment),
+  }
+  for language in library.languages()
+    val grammar = library.forLanguage(language).ok.get
+    assertEq(grammar.loadWarnings(), Vector[string](), language)
+    assert(samples.contains(language), s"no sample of $language")
+    val (code, word, category) = samples(language)
+    val found = grammar.tokens(code).flatten.filter(_.text.contains(word))
+    assert(found.exists(_.category == category), s"$language: '$word' in ${grammar.tokens(code)}")
+
+@test("every mapped extension names a bundled grammar")
+mappedExtensions()
+  val languages = bundledGrammars().languages()
+  for extension in [
+    "py",
+    "sh",
+    "sc",
+    "h",
+    "scm",
+    "ss",
+    "sld",
+    "sls",
+    "sps",
+    "lsp",
+    "cl",
+    "asd",
+    "f",
+    "for",
+    "f77",
+    "f90",
+    "f95",
+    "f03",
+    "f08",
+    "hs",
+    "sig",
+    "fun",
+    "st",
+    "sim",
+    "alg",
+    "a60",
+    "pl",
+    "pro",
+    "erl",
+    "hrl",
+    "rs",
+    "clj",
+    "cljs",
+    "cljc",
+    "edn",
+    "sql",
+    "go",
+  ]
+    assert(languages.contains(languageFor(s"x.$extension")), extension)
+
+@test("an unknown language is an error that lists the languages and says where a grammar would go")
+unknownLanguage()
+  val library = GrammarLibrary(DirectoryGrammars("grammars"))
+  val e = message(library.forLanguage("nope"))
+  assertEq(
+    e,
+    s"no grammar bundled for code language 'nope' (have: ${library.languages().mkString(", ")}); " + "a grammar file 'nope.tmLanguage.json' beside the document supplies one",
+  )
+  assert(library.forLanguage("").isErr)
+
+@test("a grammar beside the document adds a language")
+besideAdds()
+  withGrammars([(grammarFileName("zap"), zapGrammar)], dir ->
+    val library = bundledGrammars()
+    val zap = library.forLanguage("zap", [DirectoryGrammars(dir)]).ok.get
+    assertEq(categoryIn(zap, "zap here", "zap"), Category.Keyword)
+    assertEq(categoryIn(zap, "zap here", "here"), Category.Plain)
+    // it is not a bundled language, and is not found without its directory
+    assert(not library.languages().contains("zap"))
+    assert(library.forLanguage("zap").isErr)
+  )
+
+@test("a grammar beside the document shadows the bundled one of its name, for that document alone")
+besideShadows()
+  withGrammars([(grammarFileName("scala"), zapGrammar)], dir ->
+    val library = bundledGrammars()
+    val beside = library.forLanguage("scala", [DirectoryGrammars(dir)]).ok.get
+    assertEq(categoryIn(beside, "val zap", "zap"), Category.Keyword)
+    assertEq(categoryIn(beside, "val zap", "val"), Category.Plain)
+    val own = library.forLanguage("scala").ok.get
+    assertEq(categoryIn(own, "val zap", "val"), Category.Keyword)
+  )
+
+@test("the first source that has a grammar gives it")
+sourceOrder()
+  withGrammars([(grammarFileName("zap"), zapGrammar)], dir ->
+    withGrammars([(grammarFileName("zap"), "{ not json")], other ->
+      val library = bundledGrammars()
+      val (good, bad) = (DirectoryGrammars(dir), DirectoryGrammars(other))
+      assert(library.forLanguage("zap", [good, bad]).isOk)
+      assert(library.forLanguage("zap", [bad, good]).isErr)
+      assert(library.forLanguage("zap", [DirectoryGrammars("no-such-dir"), good]).isOk)
+    )
+  )
+
+@test("a grammar is loaded once and kept")
+keptGrammar()
+  withGrammars([(grammarFileName("zap"), zapGrammar)], dir ->
+    val library = bundledGrammars()
+    val source = DirectoryGrammars(dir)
+    val first = library.forLanguage("zap", [source]).ok.get
+    fs.writeText(fs.join([dir, grammarFileName("zap")]), "{ not json").ok.get
+    assert(library.forLanguage("zap", [source]).ok.get == first)
+    // another library reads the file for itself
+    assert(bundledGrammars().forLanguage("zap", [source]).isErr)
+  )
+
+@test("a grammar that is no grammar is an error naming its file")
+malformedGrammars()
+  for text in [
+    "",
+    "{ not json",
+    "[]",
+    "42",
+    "{}",
+    "{\"scopeName\": 1}",
+    "{\"scopeName\": \"s\", \"patterns\": 1}",
+    "{\"scopeName\": \"s\", \"patterns\": [1]}",
+    "{\"scopeName\": \"s\", \"patterns\": [{\"match\": 1}]}",
+  ]
+    assert(Grammar.parse(text).isErr, text)
+    withGrammars([(grammarFileName("bad"), text)], dir ->
+      val e = message(bundledGrammars().forLanguage("bad", [DirectoryGrammars(dir)]))
+      assert(e.startsWith("grammar file '") and e.contains("bad.tmLanguage.json'"), e)
+    )
+
+@test("a grammar with no rules colours nothing")
+emptyGrammar()
+  val grammar = Grammar.parse("{\"scopeName\": \"source.none\"}").ok.get
+  assertEq(grammar.codeTokens("a b").flatten.map(_.category), [Category.Plain])
+
+@test("a pattern that does not compile is left out with a warning, and the rest works")
+badPattern()
+  val grammar = Grammar.parse(
+    "{\"scopeName\": \"s.x\", \"patterns\": [{\"match\": \"(\", \"name\": \"string.x\"}, " + "{\"match\": \"zap\", \"name\": \"keyword.x\"}]}"
+  ).ok.get
+  assertEq(grammar.loadWarnings().length, 1)
+  assertEq(categoryIn(grammar, "( zap", "zap"), Category.Keyword)
+
+// A source whose one grammar is there and cannot be read, and which cannot be listed.
+private object Unreadable: GrammarSource
+  override find(language: string) -> Option[string] = Some(s"far/$language")
+  override read(place: string) -> Result[string, IoError] =
+    Err(IoError(ErrorKind.PermissionDenied, "read", place))
+  override languages() -> Result[Vector[string], IoError] =
+    Err(IoError(ErrorKind.PermissionDenied, "list", "far"))
+
+@test(
+  "a grammar that cannot be read is an error naming it, and a source that cannot be listed has none"
+)
+unreadableGrammar()
+  val library = GrammarLibrary(Unreadable)
+  assertEq(
+    message(library.forLanguage("c")),
+    "cannot read grammar file 'far/c': permission denied",
+  )
+  assertEq(library.languages(), Vector[string]())
+  assertEq(GrammarLibrary(DirectoryGrammars("no-such-dir")).languages(), Vector[string]())
+
+@test("a file whose text is not UTF-8 is an error naming it")
+notText()
+  val dir = fs.tempDir("texish-grammar-").ok.get
+  defer dir.close()
+  val file = fs.join([dir.path, grammarFileName("bad")])
+  fs.writeBytes(file, [0xff, 0xfe]).ok.get
+  val e = message(bundledGrammars().forLanguage("bad", [DirectoryGrammars(dir.path)]))
+  assert(e.startsWith(s"cannot read grammar file '$file': "), e)
+
+@test("a directory of a grammar file's name is no grammar")
+directoryNamedAsGrammar()
+  val dir = fs.tempDir("texish-grammar-").ok.get
+  defer dir.close()
+  fs.createDir(fs.join([dir.path, grammarFileName("zap")])).ok.get
+  assert(DirectoryGrammars(dir.path).find("zap").isEmpty)
