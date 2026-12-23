@@ -1,0 +1,139 @@
+module tests.typeset
+
+// Listings on the pages: where they break, and how the pieces look.
+import tests.layout.{Filled, assertNear}
+import texish.layout.Color
+
+private lines(n: int, tag: string) -> string = (1..n).map(i -> s"$tag$i").mkString("\n")
+
+// The pages, from 0, that have a line beginning with `tag`.
+private pagesWith(run: Run, tag: string) -> Vector[int] =
+  run.sheetWords.zipWithIndex.filter((words, _) -> words.exists(_.startsWith(tag))).map((_, i) -> i)
+
+private assertNoneOverfull(run: Run) = assertEq(run.warnings.filter(_ contains "overfull"), [])
+
+private val small = "\\set vsize 100\n\\set codeleading 12\n"
+
+@test("a listing that is kept moves whole to the next page")
+keptWhole()
+  val source = s"\\code{${lines(5, "f")}}\n\\code{${lines(6, "L")}}"
+  assertEq(pagesWith(typeset(small + source), "L"), [0, 1])
+  val kept = typeset(small + "\\set codekeeplines 7\n" + source)
+  assertEq(pagesWith(kept, "L"), [1])
+  assertNoneOverfull(kept)
+
+@test("pages of kept listings between single lines break at the space below a listing")
+keptAmongLines()
+  val settings =
+    "\\set vsize 200\n\\set codeleading 12\n\\set codeabove 4\n\\set codebelow 4\n\\set codekeeplines 10\n"
+  val blocks = (1..12).map(k ->
+    s"Exercise $k says:\n\\code{${lines(6, s"c${k}x")}}\nand prints:\n\\code{${lines(3, s"o${k}x")}}\n\n")
+  val done = typeset(settings + blocks.mkString(""))
+  assertNoneOverfull(done)
+  assert(done.sheets.length > 3)
+  for k in 1..12
+    assertEq(pagesWith(done, s"c${k}x").length, 1)
+    assertEq(pagesWith(done, s"o${k}x").length, 1)
+
+@test("the line that introduces a kept listing goes with it")
+introduced()
+  val settings = small + "\\set codeabove 4\n\\set codebelow 4\n\\set codekeeplines 10\n"
+  val done =
+    typeset(settings + s"\\code{${lines(6, "f")}}\nIntro:\n\\code{${lines(4, "L")}}\nAfter.\n")
+  assertEq((pagesWith(done, "L"), pagesWith(done, "Intro:")), ([1], [1]))
+  assertNoneOverfull(done)
+
+@test("an import above an empty line is not left alone at the foot of a page")
+importKept()
+  val settings = small + "\\set raggedbottom 1\n\\topskip 10pt plus 60pt\n"
+    + "\\set codelinepenalty 100\n\\set codeblankpenalty -100\n\\set codeminlines 2\n"
+  val program = "\\code{import avin.io\n\nmain()\n  a\n  b\n  c}"
+  val done = typeset(settings + s"\\code{${lines(6, "f")}}\n" + program)
+  assertEq(pagesWith(done, "import"), pagesWith(done, "main()"))
+  assertNoneOverfull(done)
+
+private after(filler: int, settings: string, listing: string) -> Run = typeset(
+  settings + s"\\noindent Start.\\par\n\\vskip ${filler}pt\n\\noindent Before.\\par\n"
+    + listing
+    + "\n\n\\noindent After.\\par\n",
+)
+
+private val course = "\\set codesize {9}\n\\set codeleading {11.5}\n\\set codebackground {#f2f2f2}\n"
+  + "\\set codeabove {4pt}\n\\set codebelow {4pt}\n\\set codeminlines {4}\n\\set raggedbottom {1}\n"
+  + "\\topskip 10pt plus 60pt\n\\set codelinepenalty 100\n\\set codeblankpenalty -100\n\\set codekeeplines {10}\n"
+
+// How many of the lines of a listing of `count`, the second of them empty, each page has, at every place a
+// listing can fall in a page.
+private spread(count: int) -> Vector[Vector[int]] = (300..700 by 5).toVector.map(filler ->
+  val code = (1..count).map(i -> if i == 2 then "" else s"q$i").mkString("\n")
+  val pages = after(filler, course, s"\\code{$code}").sheetWords.map(_.filter(_.startsWith("q")))
+  assertEq(pages.flatten.length, count - 1)
+  pages.map(_.length).filter(_ > 0)
+)
+
+@test("a listing cut by a page keeps its fewest lines on both sides, wherever it falls")
+minimumKept()
+  val spreads = spread(11)
+  assert(spreads.exists(_.length == 2))
+  for pages in spreads if pages.length > 1
+    assertEq(pages.length, 2)
+    assert(pages.forall(_ >= 4), s"$pages")
+
+@test("a listing of codekeeplines lines is never broken, wherever it falls")
+neverBroken()
+  assertEq(spread(10).distinct, [[9]])
+
+private val tint = hex("#f2f2f2")
+
+// For each page with a part of the listing: how far its tint reaches above the first baseline and below the
+// last, how many lines it has, and the foot of the tint.
+private painted(filler: int, code: string) -> Vector[(real, real, int, real)]
+  val settings = "\\set codesize 9\n\\set codeleading {11.5}\n\\set codebackground {#f2f2f2}\n"
+    + "\\set codepadding 6\n\\set raggedbottom 1\n"
+  after(filler, settings, s"\\code{$code}").drawn.flatMap(page ->
+    val baselines = page.texts.filter((s, _, _) -> s.startsWith("q")).map((_, _, y) -> y)
+    val fills = page.ops.flatMap(op -> op match
+      Filled(_, y, _, height, color) if color == tint -> Some((y, y + height))
+      _ -> None
+    )
+    if baselines.isEmpty then None
+    else
+      val (top, foot) = (fills.map(_.0).min, fills.map(_.1).max)
+      Some((baselines.head - top, foot - baselines.last, baselines.length, foot))
+  )
+
+// The listing breaks at some places, and wherever it does each piece is padded as a whole listing is, and
+// fits the page.
+private assertPaddedAlike(count: int, between: string, step: int)
+  val (above, below, _, _) = painted(0, lines(3, "q"))(0)
+  var broken = 0
+  for filler in 400..640 by step
+    val pieces = painted(filler, (1..count).map(i -> s"q$i").mkString(between))
+    assertEq(pieces.map(_.2).sum, count)
+    if pieces.length > 1 then broken += 1
+    for (high, deep, _, foot) in pieces
+      assertNear(high, above)
+      assertNear(deep, below)
+      assert(foot <= 72.0 + 648.0 + 0.000001, s"after ${filler}pt a tint reaches to $foot")
+  assert(broken > 0)
+
+@test("a tinted listing cut by a page is padded on both sides of the cut, within the page")
+paddedCut() = assertPaddedAlike(12, "\n", 6)
+
+@test("a listing cut by two pages is padded on each")
+paddedTwice()
+  assert(painted(300, lines(99, "q")).length >= 3)
+  assertPaddedAlike(99, "\n", 24)
+
+@test("no empty line stands at either end of a piece of a tinted listing")
+emptyAtCut()
+  assertPaddedAlike(12, "\n\n", 6)
+  assertPaddedAlike(12, "\n\n  \n\n", 6)
+
+@test("the head and foot of a page that ships inside a listing are in the font of the text")
+footInListing()
+  val foot = "\\def footline {\\thepage}\n"
+  val done = typeset(small + foot + s"\\code{${lines(20, "L")}}")
+  assert(done.sheets.length > 1)
+  val folio = runsIn(done.sheets(0)).find(_.text == "1").get
+  assert(folio.font == done.chosen("lmroman", 10.0))
