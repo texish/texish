@@ -1,0 +1,138 @@
+module tests
+
+// Reading a TeX pattern file, and the words the pattern files break. A comment runs from its `%` to
+// the end of the line.
+import avin.fs
+import texish.hyphenation.{DirectorySource, Hyphenator, load, loadFile, parse}
+
+private marked(h: Hyphenator, word: string) -> string
+  val points = h.hyphenate(word)
+  val out = StringWriter()
+  for (c, i) in word.chars.zipWithIndex
+    out.write(c.toString())
+    if points.contains(i) then out.write("-")
+  out.toString()
+
+private language(tag: string) -> Hyphenator = load(DirectorySource("hyphenation"), tag).ok.get.get
+
+@test("a comment is read to the end of its line, not to the next space")
+patternFileComment()
+  val h = Hyphenator.fromString(
+    "\\patterns{\n% phonetic patterns b1r % etymological patterns\nra1si\n}"
+  )
+  assertEq(marked(h, "abrasive"), "abra-sive")
+
+@test("a brace inside a comment does not end the pattern block")
+patternFileCommentBrace()
+  val h = Hyphenator.fromString("\\patterns{\n% a note with a brace } in it\nra1si\n}")
+  assertEq(marked(h, "abrasive"), "abra-sive")
+
+@test("French breaks its words where French breaks them")
+patternFileFrench()
+  val h = language("fr")
+  assertEq(marked(h, "français"), "fran-çais")
+  assertEq(marked(h, "prophète"), "pro-phète")
+  assertEq(marked(h, "parole"), "pa-role")
+  assertEq(marked(h, "différent"), "dif-fé-rent")
+  assertEq(marked(h, "espérance"), "es-pé-rance")
+  assertEq(marked(h, "résurrection"), "ré-sur-rec-tion")
+  assertEq(marked(h, "miséricorde"), "mi-sé-ri-corde")
+  assertEq(marked(h, "bibliothèque"), "bi-blio-thèque")
+
+@test("Spanish and Italian likewise")
+patternFileSpanishItalian()
+  val es = language("es")
+  assertEq(marked(es, "palabra"), "pa-la-bra")
+  assertEq(marked(es, "misericordia"), "mi-se-ri-cor-dia")
+  assertEq(marked(es, "resurrección"), "re-su-rrec-ción")
+  val it = language("it")
+  assertEq(marked(it, "parola"), "pa-ro-la")
+  assertEq(marked(it, "misericordia"), "mi-se-ri-cor-dia")
+
+@test("English breaks its words where English breaks them")
+patternFileEnglish()
+  val h = language("en-us")
+  assertEq(marked(h, "hyphenation"), "hy-phen-ation")
+  assertEq(marked(h, "constitution"), "con-sti-tu-tion")
+  assertEq(marked(h, "beautiful"), "beau-ti-ful")
+
+@test("English asks for three letters after a break, and the file says so")
+patternFileEnglishMinima()
+  val h = language("en-us")
+  assertEq(marked(h, "computer"), "com-puter")
+  assertEq(marked(h, "flourishes"), "flour-ishes")
+
+@test("an unclosed group runs to the end of the text")
+patternFileUnclosed()
+  assert(parse("\\patterns{ra1si el1lo").patterns.contains("ello"))
+  assertEq(parse("\\patterns{").patterns.size, 0)
+  assertEq(parse("\\hyphenation{ta-ble").exceptions.keys.toVector, ["table"])
+
+@test("a macro defined in terms of itself ends")
+patternFileRecursiveMacro()
+  val file = parse("\\def\\a#1{#11x \\a{#1}}\n\\patterns{\\a{b}}")
+  assertEq(file.patterns.size, 1)
+  assert(file.patterns.contains("bx"))
+
+@test("a call of a macro never closed, or never defined, is left alone")
+patternFileBrokenCall()
+  val file = parse("\\def\\a#1{#1x}\n\\patterns{\\nothing{q} \\a b1c}")
+  assert(file.patterns.contains("bc"))
+  val open = parse("\\def\\a#1{#1x}\n\\patterns{\\a{q")
+  assert(open.patterns.isEmpty)
+
+@test("a macro definition never closed defines nothing")
+patternFileBrokenDefinition() =
+  assert(parse("\\patterns{el1lo}\n\\def\\a#1{#1x").patterns.contains("ello"))
+
+@test("an \\input of the file being read adds nothing")
+patternFileCycle()
+  val texts = {
+    "a.tex": "\\input b.tex\n\\patterns{a1a}",
+    "b.tex": "\\input a.tex\n\\patterns{b1b}",
+  }
+  val file = parse("\\input a.tex", name -> texts.get(name))
+  assertEq(file.patterns.keys.toVector.sorted, ["aa", "bb"])
+
+@test("the file's own patterns and minima come over those it includes")
+patternFileOverrides()
+  val base = "% hyphenmins:\n%     typesetting:\n%         left: 4\n%         right: 5\n\\patterns{a1b c1d}"
+  val include = (name: string) -> Some(base)
+  val inherited = parse("\\input base.tex\n\\patterns{a3b}", include)
+  assertEq((inherited.minLeft, inherited.minRight), (4, 5))
+  assertEq(inherited.patterns("ab"), [0, 3, 0])
+  assert(inherited.patterns.contains("cd"))
+  val own = parse("% hyphenmins:\n%   left: 1\n%   right: 0\n\\input base.tex", include)
+  assertEq((own.minLeft, own.minRight), (1, 1))
+
+@test("a header with no numbers leaves minima of two and two")
+patternFileBadHeader()
+  val file = parse("% hyphenmins:\n%     left: none\n%     right: 3\n\\patterns{a1b}")
+  assertEq((file.minLeft, file.minRight), (2, 2))
+
+@test("lines may end in a carriage return and a line feed")
+patternFileCrlf()
+  val file = parse(
+    "% hyphenmins:\r\n%   left: 2\r\n%   right: 3\r\n\\patterns{\r\nel1lo % x\r\n}\r\n"
+  )
+  assertEq(file.patterns.keys.toVector, ["ello"])
+  assertEq(file.minRight, 3)
+
+@test("a tag with no file loads nothing, as does a directory that is not there")
+patternFileMissing()
+  assert(load(DirectorySource("hyphenation"), "no-such-lang").ok.get.isEmpty)
+  assert(load(DirectorySource("no-such-directory"), "en-us").ok.get.isEmpty)
+  assert(loadFile("no-such-directory/hyph-en-us.tex").isErr)
+
+@test("a file is loaded by its own name, its \\input read from beside it")
+patternFileByName()
+  val h = loadFile("hyphenation/hyph-nb.tex").ok.get
+  assertEq(marked(h, "attende"), "at-ten-de")
+
+@test("a pattern file that is not UTF-8 is an error")
+patternFileNotUtf8()
+  val dir = fs.createTempDir("texish-hyphenation").ok.get
+  val bad: Array[byte] = [0xff, 0xfe]
+  _ = fs.writeBytes(s"$dir/hyph-xx.tex", bad)
+  assert(load(DirectorySource(dir), "xx").isErr)
+  _ = fs.removeAll(dir)
