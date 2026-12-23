@@ -20,3 +20,4 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | Tables can be set to a stated width, the space between columns taking up the difference | only natural widths existed | new |
 | 2026-12-22 | A table cell whose glue cannot stretch still takes its column's full width | it stayed narrow and pushed later columns out of line | yes |
 | 2026-12-22 | A column of negative width stays negative in a table with a `\noalign` | the `\noalign` alone changed it to 0 | yes |
+| 2026-12-22 | Code is highlighted by a binding to sysl's `highlighter` package, in `texish.highlight` | it runs the TextMate grammars unchanged on the regex engine they were written for; a port on avin's own regexes lacks matching from a position and would differ silently in POSIX classes. Cost: the Oniguruma library | no |
