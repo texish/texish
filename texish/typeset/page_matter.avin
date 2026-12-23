@@ -1,0 +1,151 @@
+module texish.typeset
+
+import avin.math
+import texish.engine.{PageMode, Param}
+import texish.lang.{Outcome, Position, TexishError, Token}
+import texish.layout.{Box, Glue, Here, PageFoot, PageTop, Placement, float}
+import texish.layout.{insert, marginal, mark, shift, zeroGlue}
+import texish.pages.levelColumns
+
+// What belongs to a page rather than to the text: marks, footnotes, floats, notes in the margin, columns, and
+// whole pages.
+private registerPageMatter(t: Typesetting)
+  val p = t.processor
+
+  // `\mark{…}` and `\submark{…}`: a text for the running heads of the page it lands on, in one of two streams.
+  p.register("mark", (_, place) -> addMark(t, place, sub = false))
+  p.register("submark", (_, place) -> addMark(t, place, sub = true))
+
+  p.register("footnote", (_, place) -> setFootnote(t, place))
+  p.register("marginalnote", (_, place) -> setMarginalNote(t, place))
+  p.register("columns", (_, place) -> setColumns(t, place))
+
+  // Each floats to the top or the foot of a page. `\midinsert` stays where it is if there is room.
+  p.register("topinsert", (_, place) -> setFloat(t, place, [PageTop]))
+  p.register("midinsert", (_, place) -> setFloat(t, place, [Here, PageTop]))
+  p.register("botinsert", (_, place) -> setFloat(t, place, [PageFoot]))
+
+  // `\shipout{…}`: content that is a page of its own, from the corner of the paper, without head, foot or
+  // number. What is on the page being filled waits.
+  p.register("shipout", (_, place) ->
+    val body = p.readBareArgument(place)?
+    val box = t.engine.hbox(body = () -> t.setTokens(body))?
+    t.pages.shipWhole(box)
+    Ok(()))
+
+private addMark(t: Typesetting, place: Option[Position], sub: bool) -> Outcome =
+  t.engine.add(mark(t.processor.evalTitleArgument(place)?.toString(), sub))
+
+// The size of the text as a part of which a footnote's number is raised.
+private val markerRise = 1.0 / 3.0
+
+// `\footnote[marker]{…}`: a raised marker here, and the note at the foot of the page it lands on. Without a
+// marker of its own the note is numbered, by the parameter `footnoteno`.
+//
+// The note begins with its marker. It is set in the text's font, smaller by `footnotescale`, its baselines
+// `footnoteleading` times that size apart, and otherwise takes nothing from the text it is written in: neither
+// its indents and margins, nor its colour.
+private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
+  val (engine, params) = (t.engine, t.engine.params)
+  val given = t.processor.readOptionalArg()
+  val body = t.processor.readBareArgument(place)?
+  val number =
+    if given.isDefined then ""
+    else
+      val next = params.number(Param.footnoteNo).toInt + 1
+      params.set(Param.footnoteNo, real(next))
+      next.toString()
+
+  val size = engine.font.size
+  val noteSize = size * params.number(Param.footnoteScale)
+  val choice = engine.fontChoice with {size = noteSize}
+  val leading = noteSize * params.number(Param.footnoteLeading)
+
+  // `after` is what stands after a number.
+  setMarker(after: string) -> Outcome = given match
+    Some(tokens) -> t.setTokens(tokens)
+    None -> engine.add(engine.textBox(number + after))
+
+  val marker = engine.hbox(body = () ->
+    engine.selectFont(choice)?
+    setMarker(""))?
+  engine.leaveVertical()
+  engine.add(shift(marker, -size * markerRise))?
+
+  val note = engine.vbox(body = () ->
+    engine.selectFont(choice)?
+    engine.setColor(engine.documentColor)
+    params.set(Param.baselineSkip, Glue(leading))
+    // a tall letter goes up into the line above, and does not push its own down
+    params.set(Param.lineSkipLimit, -1000000.0)
+    params.set(Param.leftSkip, zeroGlue)
+    params.set(Param.rightSkip, zeroGlue)
+    params.set(Param.parIndent, 0.0)
+    params.set(Param.hangIndent, 0.0)
+    engine.noIndent()
+    setMarker(".")?
+    engine.glue(params.glue(Param.spaceSkip))?
+    // whatever the note begins with, its first baseline is as far down as the others are apart
+    engine.add(engine.strut)?
+    t.setTokens(body))?
+  engine.leaveVertical()
+  engine.add(insert(note, leading))
+
+// `\marginalnote rise:length {offset}{width}{…}`: a note beside the text, `offset` right of its left edge. Its
+// top is just below the line it is written in, or `rise` higher.
+private setMarginalNote(t: Typesetting, place: Option[Position]) -> Outcome
+  val rise = t.processor.readOptionalParams(place)?.get("rise").flatMap(_.asPoints)
+  val offset = t.processor.evalArgumentExpr(place)?.asPoints.getOrElse(0.0)
+  val width = t.processor.evalArgumentExpr(place)?.asPoints.getOrElse(0.0)
+  val body = t.processor.readBareArgument(place)?
+  val note = detachedBox(t, body, Some(width))?
+  t.engine.add(marginal(note, offset, rise.getOrElse(0.0)))
+
+// `\topinsert[places]{…}` and its like. The places are letters in the order they are wanted, `h` for here, `t`
+// for the top of a page and `b` for its foot, and `usual` where there are none.
+private setFloat(
+    t: Typesetting,
+    place: Option[Position],
+    usual: Vector[Placement],
+) -> Outcome
+  val asked = t.processor.readOptionalArg().map(sourceText).getOrElse("").chars.flatMap(match
+    'h' -> Some(Here)
+    't' -> Some(PageTop)
+    'b' -> Some(PageFoot)
+    _ -> None
+  )
+  val body = t.processor.readBareArgument(place)?
+  val box = detachedBox(t, body, None)?
+  t.engine.add(float(box, if asked.isEmpty then usual else asked.toVector))
+
+// The vertical box of `body`, set `width` wide where one is given, which leaves the indent of the text it is
+// taken from as it was.
+private detachedBox(
+    t: Typesetting,
+    body: Vector[Token],
+    width: Option[real],
+) -> Result[Box, TexishError]
+  val indent = t.engine.indentNext
+  defer t.engine.indentNext = indent
+  t.engine.vbox(body = () ->
+    width.foreach(w -> t.engine.params.set(Param.hsize, w))
+    t.setTokens(body))
+
+// `\columns gap:length {n}{…}`: content in `n` columns side by side, `gap` apart, or an em. On a page they are
+// filled to its foot and go on on the next, and the last of them are made level. In a box they are level.
+private setColumns(t: Typesetting, place: Option[Position]) -> Outcome
+  val (engine, params) = (t.engine, t.engine.params)
+  val given = t.processor.readOptionalParams(place)?.get("gap").flatMap(_.asPoints)
+  val gap = given.getOrElse(engine.font.size)
+  val count = math.max(1, t.processor.evalArgumentExpr(place)?.number.getOrElse(0.0).toInt)
+  val body = t.processor.readBareArgument(place)?
+  engine.endParagraph()?
+  val width = (params.number(Param.hsize) - real(count - 1) * gap) / real(count)
+  val whole = engine.vbox(body = () ->
+    params.set(Param.hsize, width)
+    t.setTokens(body))?
+  engine.mode match
+    _: PageMode -> engine.page.addColumns(boxesIn(whole), count, gap)
+    _ ->
+      for item in levelColumns(boxesIn(whole), count, gap) do engine.add(item)?
+      Ok(())

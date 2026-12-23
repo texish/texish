@@ -1,0 +1,219 @@
+module texish.typeset
+
+import avin.math
+import texish.document.{Arrangement, FourUpBookletArrangement, NupArrangement, SimpleArrangement}
+import texish.document.TwoUpBookletArrangement
+import texish.engine.{NumberParam, Param}
+import texish.lang.{Outcome, Position, TexishError, Value, failure, formatPoints}
+
+// The page and the paper.
+private registerGeometry(t: Typesetting)
+  t.processor.register("geometry", (_, place) -> setGeometry(t, place))
+  t.processor.register("arrange", (_, place) -> setArrangement(t, place))
+
+// The options of `\geometry` that are lengths, and all of them.
+private val lengthOptions = [
+  "paperwidth", "paperheight", "margin", "hmargin", "vmargin", "left", "right", "inner", "outer",
+  "top", "bottom", "textwidth", "width", "textheight", "height", "headsep", "footskip",
+]
+
+private val allOptions = ["paper"] ++ lengthOptions ++ [
+  "landscape",
+  "portrait",
+  "centering",
+  "hcentering",
+  "vcentering",
+  "twoside",
+]
+
+// `\geometry`: the paper, `paper:` by name or `paperwidth:` and `paperheight:`, and across it and down it the
+// margins and the size of the text. Those that are given decide the others (see [Axis.solve]). It holds for the
+// whole document, whatever group it is in.
+//
+// `inner:` and `outer:` are the margins at the spine and at the edge of a document printed on both sides, which
+// they make it, unless `twoside:` says otherwise. They place the text of a page with an odd number.
+private setGeometry(t: Typesetting, place: Option[Position]) -> Outcome
+  val given = t.processor.readOptionalParams(place)?
+  given.keys.filterNot(allOptions.contains).toVector.sorted.headOption match
+    Some(unknown) ->
+      val valid = allOptions.mkString(", ")
+      return failure(s"\\geometry: unknown option '$unknown' (valid options: $valid)", place)
+    None -> ()
+  for name in lengthOptions
+    if given.get(name) is Some(value) and value.number.isEmpty
+      return failure(s"\\geometry: $name takes a length, not '$value'", place)
+
+  length(names: string*) -> Option[real] = names.flatMap(given.get).headOption.flatMap(_.number)
+  flag(name: string) -> bool = given.get(name).exists(value ->
+    not ["off", "false", "no", "0", ""].contains(value.toString().trim.toLower))
+
+  val params = t.engine.params
+  val (oldWidth, oldHeight) = (params.number(Param.paperWidth), params.number(Param.paperHeight))
+  val (namedWidth, namedHeight) = given.get("paper").map(_.toString()) match
+    None -> (oldWidth, oldHeight)
+    Some(name) -> paperSize(name) match
+      Some(size) -> size
+      None ->
+        val names = paperNames.mkString(", ")
+        return failure(
+          s"\\geometry: unknown paper size '$name' ($names, or <width>x<height> in inches or with a unit: 6x9, 148x210mm)",
+          place,
+        )
+  val upright = (
+    length("paperwidth").getOrElse(namedWidth),
+    length("paperheight").getOrElse(namedHeight),
+  )
+  val turned =
+    (flag("landscape") and upright.0 < upright.1) or (flag("portrait") and upright.0 > upright.1)
+  val (width, height) = if turned then (upright.1, upright.0) else upright
+  if t.hasBegun and (width != oldWidth or height != oldHeight)
+    return failure(
+      raw"\geometry: the paper size cannot change after page content has begun",
+      place,
+    )
+
+  val centred = flag("centering")
+  val across = horizontal.solve(
+    AxisGiven(
+      near = length("left", "inner", "hmargin", "margin"),
+      far = length("right", "outer", "hmargin", "margin"),
+      text = length("textwidth", "width"),
+      centred = centred or flag("hcentering"),
+    ),
+    width,
+    oldWidth,
+    Span(params.number(Param.hoffset), params.number(Param.hsize)),
+  )
+  val down = vertical.solve(
+    AxisGiven(
+      near = length("top", "vmargin", "margin"),
+      far = length("bottom", "vmargin", "margin"),
+      text = length("textheight", "height"),
+      centred = centred or flag("vcentering"),
+    ),
+    height,
+    oldHeight,
+    Span(params.number(Param.voffset), params.number(Param.vsize)),
+  )
+  val x = across.mapErr(message -> TexishError(s"\\geometry: $message", place))?
+  val y = down.mapErr(message -> TexishError(s"\\geometry: $message", place))?
+
+  set(param: NumberParam, value: real) -> Outcome =
+    params.setGlobal(param.name, Value.Num(value))
+  set(Param.paperWidth, width)?
+  set(Param.paperHeight, height)?
+  set(Param.hoffset, x.offset)?
+  set(Param.hsize, x.size)?
+  set(Param.voffset, y.offset)?
+  set(Param.vsize, y.size)?
+  val sided = given.contains("inner") or given.contains("outer")
+  if given.contains("twoside") then set(Param.twoSide, if flag("twoside") then 1.0 else 0.0)?
+  elif sided then set(Param.twoSide, 1.0)?
+  if length("headsep") is Some(gap) then set(Param.headSep, gap)?
+  if length("footskip") is Some(gap) then set(Param.footSkip, gap)?
+  Ok(())
+
+// Where the text begins along one side of the paper, and how far it goes.
+private data Span(offset: real, size: real)
+
+// What is given of the margins and the text along one side of the paper.
+private data AxisGiven(
+    near: Option[real],
+    far: Option[real],
+    text: Option[real],
+    centred: bool,
+)
+
+// One side of the paper, with the names its errors use for it, its margins, its text and itself.
+private data Axis(name: string, near: string, far: string, text: string, paper: string)
+
+private val horizontal = Axis("horizontal", "left", "right", "textwidth", "paperwidth")
+private val vertical = Axis("vertical", "top", "bottom", "textheight", "paperheight")
+
+// Less than any difference between lengths that matters.
+private val slack = 0.000001
+
+impl Axis
+  // Where the text is on a paper of `size`. The near margin, the text and the far margin make up the paper:
+  //
+  // - with both margins, or a margin and the text, the third is what is left;
+  // - with the text alone, it is in the middle;
+  // - with one margin, the other stays as it is and the text is what is left;
+  // - with nothing, both margins stay, or are made equal where it is to be centred.
+  //
+  // What stays is as it was in `now` on the paper of `oldSize`. Three that do not make up the paper, a margin
+  // below zero, and no room for text are errors.
+  private solve(given: AxisGiven, size: real, oldSize: real, now: Span) -> Result[Span, string]
+    if given is AxisGiven(None, None, None, false) and size == oldSize then return Ok(now)
+    val far = oldSize - now.offset - now.size
+    val span = (given.near, given.far, given.text) match
+      (Some(l), Some(h), Some(w)) ->
+        val sum = l + w + h
+        if math.abs(sum - size) > 0.01
+          return Err(
+            s"$near ${pt(l)} + $text ${pt(w)} + ${self.far} ${pt(h)} = ${pt(sum)}, but $paper is ${pt(size)}; give at most two of the three",
+          )
+        Span(l, w)
+      (Some(l), Some(h), None) -> Span(l, size - l - h)
+      (Some(l), None, Some(w)) -> Span(l, w)
+      (None, Some(h), Some(w)) -> Span(size - h - w, w)
+      (None, None, Some(w)) -> Span((size - w) / 2.0, w)
+      (Some(l), None, None) -> Span(l, size - l - far)
+      (None, Some(h), None) -> Span(now.offset, size - now.offset - h)
+      (None, None, None) ->
+        val w = size - now.offset - far
+        Span(if given.centred then (size - w) / 2.0 else now.offset, w)
+    checked(span, size)
+
+  private checked(span: Span, size: real) -> Result[Span, string]
+    val rest = size - span.offset - span.size
+    if span.size <= 0.0 then Err(
+      s"the $name margins leave no room for text: $near ${pt(span.offset)} and $far ${pt(rest + span.size)} on a $paper of ${pt(size)}",
+    )
+    elif span.offset < -slack then
+      Err(s"$text ${pt(span.size)} with $far ${pt(rest)} does not fit a $paper of ${pt(size)}")
+    elif rest < -slack then
+      Err(
+        s"$near ${pt(span.offset)} with $text ${pt(span.size)} does not fit a $paper of ${pt(size)}"
+      )
+    else Ok(span)
+
+// A length to a hundredth of a point, as the errors show it.
+private pt(points: real) -> string = s"${formatPoints(real(math.round(points * 100.0)) / 100.0)}pt"
+
+// `\arrange kind`: how pages are placed on sheets of paper, before anything is set. The kinds are `simple`, a page
+// a sheet; `two-up-booklet` and `four-up-booklet`, to be folded, with `signature:` the pages of a group,
+// `duplexshift:` how far fronts are moved left, and `binding:` left or right; and `nup`, a grid of `rows:` by
+// `cols:`.
+private setArrangement(t: Typesetting, place: Option[Position]) -> Outcome
+  val kind = sourceText(t.processor.readBareArgument(place)?).trim.toLower
+  val given = t.processor.readOptionalParams(place)?
+  whole(name: string) -> Option[int] = given.get(name).flatMap(_.number).map(_.toInt)
+  if t.hasBegun then return failure(raw"\arrange must appear before any page content", place)
+
+  booklet(make: (Option[int], real, bool) -> Arrangement) -> Result[Arrangement, TexishError]
+    val signature = whole("signature")
+    if signature.exists(pages -> pages <= 0 or pages rem 4 != 0)
+      return failure(s"\\arrange $kind: signature must be a positive multiple of 4", place)
+    val fromRight = given.get("binding").map(_.toString().toLower) match
+      None | Some("left") -> false
+      Some("right") -> true
+      _ -> return failure(s"\\arrange $kind: binding must be left or right", place)
+    val shift = given.get("duplexshift").flatMap(_.number).getOrElse(0.0)
+    Ok(make(signature, shift, fromRight))
+
+  val arrangement = kind match
+    "simple" -> SimpleArrangement
+    "two-up-booklet" -> booklet((s, shift, right) -> TwoUpBookletArrangement(s, shift, right))?
+    "four-up-booklet" -> booklet((s, shift, right) -> FourUpBookletArrangement(s, shift, right))?
+    "nup" ->
+      val (rows, cols) = (whole("rows").getOrElse(1), whole("cols").getOrElse(1))
+      if rows < 1 or cols < 1
+        return failure(raw"\arrange nup: rows and cols must be positive", place)
+      NupArrangement(rows, cols)
+    other -> return failure(
+      s"\\arrange: unknown arrangement '$other' (simple, two-up-booklet, four-up-booklet, nup)",
+      place,
+    )
+  t.pages.arrange(arrangement)
+  Ok(())
