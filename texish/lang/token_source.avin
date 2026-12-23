@@ -1,0 +1,129 @@
+module texish.lang
+
+// Tokens waiting to be read. The processor reads from a stack of these: a macro's expansion is put on top
+// of whatever called it.
+private abstract class TokenSource
+  // The next token, without taking it; end of input after the last.
+  peek() -> Token
+
+  next() -> Token
+
+  atEnd() -> bool
+
+  // Whether nothing is left, as far as can be told without reading on in a source that is live. A verbatim
+  // read must find a live source where the last token left it.
+  spent -> bool = false
+
+  // The directory of the file being read, None where the tokens are no file's.
+  directory -> Option[string] = None
+
+  // The verbatim reads of a `Tokenizer`. Only a live source has them: what was tokenized before has lost
+  // its comments and escapes.
+  readRawGroup() -> Option[string] = None
+
+  readVerb() -> Option[string] = None
+
+  readRawUntilEnd(name: string) -> Option[string] = None
+
+  readOptionalRawBracket() -> Option[string] = None
+
+// Reads a text as it is tokenized, telling the handler where in the author's files reading has got to.
+private class TextSource(
+    tokenizer: Tokenizer,
+    handler: Handler,
+    dir: Option[string],
+): TokenSource
+  override peek() -> Token = tokenizer.peek()
+
+  override next() -> Token
+    val token = tokenizer.next()
+    if tokenizer.reportsPosition and token.position is Some(place)
+      handler.sourceAt(tokenizer.source.name, place.line)
+    token
+
+  override atEnd() -> bool = tokenizer.atEnd()
+
+  override directory -> Option[string] = dir
+
+  override readRawGroup() -> Option[string] = tokenizer.readRawGroup()
+
+  override readVerb() -> Option[string] = tokenizer.readVerb()
+
+  override readRawUntilEnd(name: string) -> Option[string] = tokenizer.readRawUntilEnd(name)
+
+  override readOptionalRawBracket() -> Option[string] = tokenizer.readOptionalRawBracket()
+
+// Reads tokens already made.
+private class ListSource(tokens: Vector[Token]): TokenSource
+  private val count: int = tokens.length
+  private var index = 0
+
+  override peek() -> Token = if index < count then tokens(index) else EndOfInput(None)
+
+  override next() -> Token
+    val token = peek()
+    index += 1
+    token
+
+  override atEnd() -> bool = index >= count
+
+  override spent -> bool = index >= count
+
+// The tokens given for one parameter of a macro.
+data Argument(name: string, tokens: Vector[Token])
+
+// The argument given for `name`. Where two parameters share a name, the later one's.
+private argumentFor(arguments: Vector[Argument], name: string) -> Option[Vector[Token]]
+  var i = arguments.length - 1
+  while i >= 0
+    val argument = arguments(i)
+    if argument.name == name then return Some(argument.tokens)
+    i -= 1
+  None
+
+// Reads a macro's body with each parameter in it replaced by its argument, as if the two had been put
+// together in one list, without making that list: the body and the arguments are read where they are.
+private class ExpansionSource(body: Vector[Token], arguments: Vector[Argument]): TokenSource
+  private val count: int = body.length
+
+  // Where the body is read next.
+  private var index = 0
+
+  // The argument being read, and where. Between arguments there is none, and it is at its end.
+  private var argument: Vector[Token] = []
+  private var within = 0
+  private var argumentCount = 0
+
+  settle()
+
+  // Goes on to the next token there is: into the argument of a parameter named here, past an empty one.
+  private settle()
+    while within >= argumentCount and index < count
+      body(index) match
+        ControlSeq(name, _) -> argumentFor(arguments, name) match
+          Some(tokens) ->
+            argument = tokens
+            argumentCount = tokens.length
+            within = 0
+            index += 1
+          None -> return
+        _ -> return
+
+  override peek() -> Token
+    if within < argumentCount then argument(within)
+    elif index < count then body(index)
+    else EndOfInput(None)
+
+  override next() -> Token
+    val token = peek()
+    if within < argumentCount then within += 1 else index += 1
+    settle()
+    token
+
+  override atEnd() -> bool = within >= argumentCount and index >= count
+
+  override spent -> bool = atEnd()
+
+// What reads a macro's body with `arguments` in it.
+private expansionOf(body: Vector[Token], arguments: Vector[Argument]) -> TokenSource =
+  if arguments.isEmpty then ListSource(body) else ExpansionSource(body, arguments)

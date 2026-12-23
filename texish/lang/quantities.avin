@@ -1,0 +1,210 @@
+module texish.lang
+
+import avin.regex.Regex
+
+// Reading arguments that are quantities: numbers, lengths and glue, with the signs and factors TeX allows
+// before them.
+impl Processor
+  // Reads the options of a command, `name:value` pairs before its arguments: `\hbox to:100 {…}`. The value
+  // is what follows the colon in the same token, or else the next argument, `to:\hsize` or `to:{…}`.
+  // Reading ends at the first token that is no such pair.
+  readOptionalParams(place: Option[Position]) -> Result[Map[string, Value], TexishError]
+    var params = Map.empty[string, Value]()
+    loop
+      skipSpaces()
+      if peekToken() is not Text(s, _) then return Ok(params)
+      if s.splitOnce(":") is not Some((name, rest)) or not isName(name) then return Ok(params)
+      nextToken()
+      val value =
+        if rest.isEmpty then evalSignedArgumentExpr(place)?
+        elif isSignRun(rest) then applySigns(rest, evalSignedArgumentExpr(place)?, place)?
+        else applyFactor([Text(rest, place)], parseScalar(rest, handler.fontUnit), place)?
+      params = params.updated(name, value)
+
+  // Reads the `plus` and `minus` parts that may follow a length, `\vskip 12pt plus 2pt minus 1fil`, and
+  // answers the glue they make of it, or the length where there is neither. Spaces passed over while
+  // looking for a part that is not there are put back.
+  readGlueContinuation(natural: real, place: Option[Position]) -> Result[Value, TexishError]
+    val plus = readFlex("plus", place)?
+    val minus = readFlex("minus", place)?
+    if plus.isEmpty and minus.isEmpty then return Ok(Dimen(natural))
+    val (stretch, stretchOrder) = plus.getOrElse((0.0, 0))
+    val (shrink, shrinkOrder) = minus.getOrElse((0.0, 0))
+    Ok(Glue(natural, stretch, shrink, stretchOrder, shrinkOrder))
+
+  private readFlex(
+      keyword: string,
+      place: Option[Position],
+  ) -> Result[Option[(real, int)], TexishError]
+    val skipped = takeSpaces()
+    if peekToken() is not Text(word, _) or word != keyword
+      pushBack(skipped)
+      return Ok(None)
+    nextToken()
+    skipSpaces()
+    nextToken() match
+      Text(s, at) -> parseFlex(s, handler.fontUnit) match
+        Some(flex) -> Ok(Some(flex))
+        None -> failure(s"expected a dimension or fil/fill amount after '$keyword', got '$s'", at)
+      _ -> failure(s"expected a dimension or fil/fill amount after '$keyword'", place)
+
+  private takeSpaces() -> Vector[Token]
+    val spaces = Vector.newBuilder[Token]()
+    while peekToken() is Space(_, _) do spaces.addOne(nextToken())
+    spaces.result()
+
+  // Reads an argument that is a quantity. Signs may stand before it, in braces and out of them, an odd
+  // number of minus signs negating it: `\kern-\w`. A macro whose text is a quantity stands for it. With
+  // `factor`, a number directly before a length is that multiple of it (see `applyFactor`).
+  evalSignedArgumentExpr(
+      place: Option[Position],
+      factor: bool = true,
+  ) -> Result[Value, TexishError]
+    var signs = ""
+    loop
+      // what has ended is dropped, so that this is the depth of the source the argument is in
+      hasMoreTokens()
+      val depth = sources.length
+      readArgument(place)? match
+        [Text(s, _)] if isSignRun(s) -> signs += s
+        argument -> return applySigns(signs, evalQuantity(argument, place, factor, depth)?, place)
+
+  private evalQuantity(
+      argument: Vector[Token],
+      place: Option[Position],
+      factor: bool,
+      depth: int,
+  ) -> Result[Value, TexishError] = stripOuterBraces(argument) match
+    [Text(s, _), rest*] if isSignRun(s) and rest.exists(_ is not Space(_, _)) ->
+      applySigns(s, quantityOf(evalTokensExpr(rest.dropWhile(_ is Space(_, _)), place)?), place)
+    tokens @ [Text(s, _), ControlSeq(_, _)] if factor and isNumber(s) ->
+      applyFactor(tokens, Num(s.toReal()), place, depth)
+    tokens ->
+      val value = quantityOf(evalTokensExpr(tokens, place)?)
+      if factor then applyFactor(tokens, value, place, depth) else Ok(value)
+
+  // TeX's factor of a length: a number directly before a length, `0.48\hsize`, `-1.5\baselineskip` or
+  // `.5\wd a`, is that multiple of it. The length is a parameter, a length of the document's own, a glue
+  // for its natural size, or a dimension of a box.
+  //
+  // `tokens` were read as `value`. Where they are a number alone, the length has to follow in the source
+  // the number was read from, the one at `depth`: a number that ends a group or a macro's body is just a
+  // number, whatever comes after that. A number before a command that is no quantity, `2\par`, is one too.
+  // Before a number variable or an undefined name it is an error, since it can only have been meant for a
+  // length.
+  applyFactor(
+      tokens: Vector[Token],
+      value: Value,
+      place: Option[Position],
+      depth: int = sourceDepth,
+  ) -> Result[Value, TexishError]
+    if value is not Num(factor) then return Ok(value)
+    tokens match
+      [Text(s, _)] if isNumber(s) -> scaleByNext(factor, depth)
+      [Text(s, _), ControlSeq(name, at)] if isNumber(s) and not isBoxDimension(name) ->
+        scaleBy(factor, name, at)
+      _ -> Ok(value)
+
+  // How many sources are being read now.
+  sourceDepth -> int = sources.length
+
+  private scaleByNext(factor: real, depth: int) -> Result[Value, TexishError]
+    val skipped = Vector.newBuilder[Token]()
+    while isWithin(depth) and sources.last.peek() is Space(_, _) do skipped.addOne(take())
+    if isWithin(depth) and sources.last.peek() is ControlSeq(name, at) and mayFollowFactor(name)
+      nextToken()
+      return scaleBy(factor, name, at)
+    pushBack(skipped.result())
+    Ok(Num(factor))
+
+  private isWithin(
+      depth: int
+  ) -> bool = depth > 0 and sources.length == depth and not sources.last.atEnd()
+
+  // Whether a name after a factor is a length, or an error there; anything else has nothing to do with it.
+  private mayFollowFactor(name: string) -> bool = not isCommand(name) and (
+    handler.get(name) is Dimen(_) | Glue(_, _, _, _, _) | Num(_) | Undefined
+  )
+
+  // `factor` times the length that `name` is.
+  private scaleBy(
+      factor: real,
+      name: string,
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    if isCommand(name) then return Ok(Num(factor))
+    handler.get(name) match
+      Dimen(points) -> Ok(Dimen(factor * points))
+      Glue(natural, _, _, _, _) -> Ok(Dimen(factor * natural))
+      Num(points) if lengthParameters.contains(name) -> Ok(Dimen(factor * points))
+      Num(_) ->
+        failure(s"a factor needs a length after it, but \\$name is a number, not a length", place)
+      Undefined -> primitives.get(name) match
+        Some(primitive) if isBoxDimension(name) ->
+          clearResult()
+          primitive.run(self, place)?
+          Ok(takeResult().flatMap(_.asPoints).fold(Num(factor), points -> Dimen(factor * points)))
+        _ -> failure(s"a factor needs a length after it, but \\$name is not defined", place)
+      _ -> Ok(Num(factor))
+
+  // Whether a name is a command and no quantity: a macro, or a primitive but for those that a length is
+  // assigned with, whose name also means that length. A variable of the name does not change that.
+  private isCommand(name: string) -> bool = handler.get(name) is Macro(_, _, _) or (
+    primitives.contains(name) and not quantityPrimitives.contains(name)
+  )
+
+  // A text that reads as a length or a number, as what a macro gives, as that quantity.
+  private quantityOf(value: Value) -> Value
+  quantityOf(value @ Text(s)) = parseScalar(s, handler.fontUnit) match
+    Text(_) -> value
+    quantity -> quantity
+  quantityOf(value) = value
+
+// The length parameters of a typesetter, whose value is a bare number of points.
+private val lengthParameters: Set[string] = {
+  "parindent", "hsize", "vsize", "lineskiplimit", "emergencystretch", "hoffset", "voffset",
+  "hangindent",
+}
+
+// The primitives named after the length or glue they assign, or the dimension of a box they give.
+private val quantityPrimitives: Set[string] = lengthParameters ++ [
+  "wd",
+  "ht",
+  "dp",
+  "leftskip",
+  "rightskip",
+  "parfillskip",
+  "parskip",
+  "baselineskip",
+  "lineskip",
+  "spaceskip",
+  "xspaceskip",
+  "topskip",
+  "abovedisplayskip",
+  "belowdisplayskip",
+]
+
+private isBoxDimension(name: string) -> bool = name == "wd" or name == "ht" or name == "dp"
+
+private val numberPattern = Regex(raw"[+-]?(?:\d++\.?+\d*+|\.\d++)")
+
+private isNumber(s: string) -> bool = numberPattern.matches(s)
+
+private isSignRun(s: string) -> bool = s.nonEmpty and s.forall(c -> c == '-' or c == '+')
+
+// `value` with a run of signs before it. Only a quantity can be negated.
+private applySigns(
+    signs: string,
+    value: Value,
+    place: Option[Position],
+) -> Result[Value, TexishError]
+applySigns(signs, value, _) | signs.count("-") rem 2 == 0 = Ok(value)
+applySigns(_, Dimen(points), _) = Ok(Dimen(-points))
+applySigns(_, Num(amount), _) = Ok(Num(-amount))
+applySigns(_, Glue(natural, stretch, shrink, stretchOrder, shrinkOrder), _) = Ok(
+  Glue(-natural, -stretch, -shrink, stretchOrder, shrinkOrder)
+)
+applySigns(_, value, place) = failure(
+  s"a sign must come before a dimension, number or glue, not $value",
+  place,
+)

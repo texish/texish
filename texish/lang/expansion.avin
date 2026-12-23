@@ -1,0 +1,131 @@
+module texish.lang
+
+impl Processor
+  // Expands tokens to source text, as TeX's `\edef` does: a macro is expanded, a variable and a command
+  // that gives a value are replaced by the value, and any other command is written as it is, with what is
+  // in its arguments expanded in turn. What the text holds is live when it is read again, but for what an
+  // escape, like `\$`, wrote. With `formula`, the tokens are a formula's, whose escapes and symbols are
+  // commands to keep.
+  expandToSource(
+      tokens: Vector[Token],
+      place: Option[Position],
+      formula: bool = false,
+  ) -> Result[string, TexishError]
+    val out = SourceWriter()
+    val outerFloor = floor
+    val below = sources.length
+    val outerResult = lastResult
+    val outerText = resultText
+    floor = below
+    val outerExpansions = expansions
+    val source = ListSource(tokens)
+    sources.addOne(source)
+    defer
+      floor = outerFloor
+      expansions = outerExpansions
+      lastResult = outerResult
+      resultText = outerText
+      if sources.length > below then sources.trimEnd(sources.length - below)
+    handler.suppressing(true, () -> expandAll(source, below, out, formula)).mapErr(_.at(place))?
+    Ok(out.text)
+
+  private expandAll(
+      source: TokenSource,
+      below: int,
+      out: SourceWriter,
+      formula: bool,
+  ) -> Outcome
+    while hasMoreTokensAbove(below)
+      if sources.last === source then expansions = 0
+      take() match
+        ControlSeq(name, at) -> handler.get(name) match
+          Macro(params, body, _) -> expandMacro(name, params, body, at)?
+          Undefined ->
+            expandPrimitive(name, at, out, formula)?
+          value ->
+            if value is Mapping(entries) and takeField(peekTokenAbove(below)) is Some((field, rest))
+              if entries.get(field) is Some(entry) then out.write(entry.toString())
+              out.write(rest)
+            else out.write(value.toString())
+        token ->
+          out.writeToken(token)
+    Ok(())
+
+  private expandPrimitive(
+      name: string,
+      place: Option[Position],
+      out: SourceWriter,
+      formula: bool,
+  ) -> Outcome
+    if primitives.get(name) is Some(primitive)
+      if primitive.fixedText is Some(text) and not formula
+        out.write(escapeText(text))
+        return Ok(())
+      if primitive.givesValue
+        clearResult()
+        primitive.run(self, place)?
+        if takeResult() is Some(value) then out.write(value.toString())
+        return Ok(())
+    out.writeCommand(name)
+    Ok(())
+
+  // The body of a macro or an environment as it is stored. Outside a package it is as written.
+  //
+  // In a package, a line break with the spaces around it becomes a layout space, which separates what is
+  // on either side and sets nothing, and goes altogether at the ends of the body. A blank line stays the
+  // end of a paragraph. Spaces within a line are the author's, unless the package has declared
+  // `\codesyntax`: then every run of white space is layout.
+  moduleBody(body: Vector[Token]) -> Vector[Token]
+    if not inModuleLoad then return body
+    val out = Vector.newBuilder[Token]()
+    var i = 0
+    while i < body.length
+      if not body(i).isBlank
+        out.addOne(body(i))
+        i += 1
+      else
+        val start = i
+        var breaks = 0
+        while i < body.length and body(i).isBlank
+          if body(i) is Newline(_) then breaks += 1
+          i += 1
+        if breaks == 0 and not codeSyntax then out.addAll(body.slice(start, i))
+        elif breaks >= 2 and not codeSyntax
+          out.addAll(body.slice(start, i).filter(_ is Newline(_)).take(2))
+        elif start > 0 and i < body.length
+          out.addOne(Token.layoutSpace(body(start).position))
+    out.result()
+
+// Writes tokens as source text that reads back as the same tokens: a command's name and a letter after it
+// have a space between them.
+private class SourceWriter
+  private val out = StringWriter()
+  private var afterWord = false
+
+  text -> string = out.text
+
+  write(s: string)
+    if s.isEmpty then return ()
+    if afterWord and s.head.isLetter then out.write(" ")
+    afterWord = false
+    out.write(s)
+
+  writeCommand(name: string)
+    write(s"\\$name")
+    afterWord = name.lastOption.exists(_.isLetter)
+
+  // A token as its source. White space is one space.
+  writeToken(token: Token) = token match
+    Text(s, _) -> write(s)
+    ControlSeq(name, _) -> writeCommand(name)
+    BeginGroup(_) -> write("{")
+    EndGroup(_) -> write("}")
+    Active(c, _) -> write(c.toString())
+    Space(_, _) | Newline(_) -> write(" ")
+    EndOfInput(_) -> ()
+
+// Tokens as the source they are written as, nothing in them expanded.
+sourceText(tokens: Vector[Token]) -> string
+  val out = SourceWriter()
+  for token in tokens do out.writeToken(token)
+  out.text

@@ -1,0 +1,137 @@
+module texish.lang
+
+// How many times a `\while` may run before it is taken for one that never ends.
+val iterationLimit: int = 1_000_000
+
+// Conditionals and loops.
+private registerControl(processor: Processor)
+  processor.registerValue("if", ifCommand)
+  processor.registerValue("ifx", ifxCommand)
+  // met while a branch runs, `\else` begins the one to skip
+  processor.registerValue("else", (p, _) ->
+    p.skipToFi()
+    Ok(()))
+  processor.registerValue("fi", (_, _) -> Ok(()))
+  processor.register("for", forCommand)
+  processor.register("while", whileCommand)
+  processor.register("done", (_, _) -> Ok(()))
+
+// `\if {condition} … \else … \fi`. The branch that holds is left in the input to be processed.
+private ifCommand(processor: Processor, place: Option[Position]) -> Outcome
+  if not processor.evalArgumentExpr(place)?.truthy then processor.skipToElseOrFi()
+  Ok(())
+
+// `\ifx a b`: whether the next two tokens mean the same.
+private ifxCommand(processor: Processor, place: Option[Position]) -> Outcome
+  processor.skipSpaces()
+  val first = processor.nextToken()
+  processor.skipSpaces()
+  val second = processor.nextToken()
+  val same = (first, second) match
+    (ControlSeq(x, _), ControlSeq(y, _)) -> sameMeaning(processor, x, y)
+    (Text(x, _), Text(y, _)) -> x == y
+    _ -> false
+  if not same then processor.skipToElseOrFi()
+  Ok(())
+
+// Whether two names mean the same. Two macros do that take the same parameters and have the same body;
+// two that have no meaning do; a primitive is itself, under whatever name; and two variables do whose
+// values are equal.
+private sameMeaning(processor: Processor, x: string, y: string) -> bool =
+  (processor.handler.get(x), processor.handler.get(y)) match
+    (Macro(params, body, _), Macro(otherParams, otherBody, _)) ->
+      params.corresponds(otherParams, sameParam) and body.corresponds(otherBody, sameToken)
+    (Macro(_, _, _), _) | (_, Macro(_, _, _)) -> false
+    (Undefined, Undefined) ->
+      (processor.lookupPrimitive(x), processor.lookupPrimitive(y)) match
+        (Some(first), Some(second)) -> first === second
+        (None, None) -> true
+        _ -> false
+    (value, other) -> value sameAs other
+
+private sameToken(x: Token, y: Token) -> bool = withoutPlace(x) == withoutPlace(y)
+
+private sameParam(x: MacroParam, y: MacroParam) -> bool = x.name == y.name and (
+  (x.kind, y.kind) match
+    (Optional(default), Optional(other)) -> default.corresponds(other, sameToken)
+    (kind, other) -> kind == other
+)
+
+// `\for\name{items}{body}`: runs the body in a group of its own for each item, `\name` being the item.
+// `\forloop` tells where the loop is: `.index` and `.indexz` count from 1 and from 0, `.rindex` and
+// `.rindexz` the same from the end, and there are `.first`, `.last`, `.length` and `.element`.
+private forCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val name = processor.readControlSeqName(place)?
+  val items = processor.evalArgumentExpr(place)?.elements
+  val body = processor.readArgument(place)?
+  val length = items.length
+  for (item, i) in items.zipWithIndex
+    processor.handler.enterScope()?
+    val outcome = runIteration(processor, name, item, i, length, body)
+    val closed = processor.handler.exitScope()
+    outcome?
+    closed?
+  Ok(())
+
+private runIteration(
+    processor: Processor,
+    name: string,
+    item: Value,
+    i: int,
+    length: int,
+    body: Vector[Token],
+) -> Outcome
+  processor.handler.set(name, item)?
+  val position: SeqMap[string, Value] = {
+    "index": Num((i + 1).toReal),
+    "indexz": Num(i.toReal),
+    "first": Bool(i == 0),
+    "last": Bool(i == length - 1),
+    "length": Num(length.toReal),
+    "rindex": Num((length - i).toReal),
+    "rindexz": Num((length - i - 1).toReal),
+    "element": item,
+  }
+  processor.handler.set("forloop", Mapping(position))?
+  processor.processTokenList(body)
+
+// `\while {condition} {body}`: runs the body, in a group of its own, for as long as the condition holds. The
+// condition is evaluated each time, so it sees what the body changed with `\global`.
+private whileCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val condition = processor.readBareArgument(place)?
+  val body = processor.readArgument(place)?
+  var runs = 0
+  while processor.evalTokensExpr(condition, place)?.truthy
+    if runs >= iterationLimit
+      return failure(
+        s"\\while: stopped after $iterationLimit iterations — the condition never became false",
+        place,
+      )
+    runs += 1
+    processor.handler.enterScope()?
+    val outcome = processor.processTokenList(body)
+    val closed = processor.handler.exitScope()
+    outcome?
+    closed?
+  Ok(())
+
+impl Processor
+  // Skips the branch not taken, past the `\else` or the `\fi` that ends it. Conditionals in the branch are
+  // skipped whole.
+  skipToElseOrFi() = skipBranch(true)
+
+  // Skips past the `\fi` that ends the conditional.
+  skipToFi() = skipBranch(false)
+
+  private skipBranch(stopsAtElse: bool)
+    var depth = 1
+    while hasMoreTokens()
+      take() match
+        ControlSeq("if" | "ifx", _) -> depth += 1
+        ControlSeq("else", _) if stopsAtElse and depth == 1 ->
+          skipSpaces()
+          return ()
+        ControlSeq("fi", _) ->
+          depth -= 1
+          if depth == 0 then return ()
+        _ -> ()

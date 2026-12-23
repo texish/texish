@@ -1,0 +1,167 @@
+module tests.lang
+
+// Lengths and numbers as arguments: units, signs before a quantity, and factors of a length. The commands
+// here are those of a typesetter in small: length parameters, `\setlength`, a box's `\wd`, and `\kern`,
+// which writes the points it is given.
+import texish.lang.{FontUnit, Outcome, Position, Processor, StringHandler, Token, Value}
+
+private class FontHandler: StringHandler
+  override fontUnit(u: FontUnit) -> Option[real] = Some(if u == FontUnit.Em then 10.0 else 4.5)
+
+private assignLength(p: Processor, name: string, place: Option[Position]) -> Outcome
+  if p.peekToken() is Token.Text("=", _) then p.nextToken()
+  val value = p.evalSignedArgumentExpr(place)?
+  p.handler.set(name, value.asPoints.fold(value, Value.Num))
+
+private layoutCommands(p: Processor)
+  for name in ["hsize", "vsize", "parindent", "hoffset"]
+    p.register(name, (q, place) -> assignLength(q, name, place))
+  p.register("baselineskip", (q, place) ->
+    val natural = q.evalSignedArgumentExpr(place)?.asPoints.getOrElse(0.0)
+    q.handler.set("baselineskip", q.readGlueContinuation(natural, place)?))
+  p.register("setlength", (q, place) ->
+    val name = q.readIdentifier(place)?
+    val length = q.evalSignedArgumentExpr(place)?.asPoints.getOrElse(0.0)
+    q.handler.set(name, Value.Dimen(length)))
+  p.register("hangafter", (q, place) ->
+    q.handler.set("hangafter", q.evalSignedArgumentExpr(place, factor = false)?))
+  p.registerValue("wd", (q, place) ->
+    q.readIdentifier(place)?
+    q.outputResult(Value.Dimen(24.0)))
+  p.register("kern", (q, place) -> q.handler.text(s"<${q.evalSignedArgumentExpr(place)?}>"))
+  p.register("hskip", (q, place) ->
+    val natural = q.evalSignedArgumentExpr(place)?.asPoints.getOrElse(0.0)
+    q.handler.text(s"<${q.readGlueContinuation(natural, place)?}>"))
+  p.register("par", (_, _) -> Ok(()))
+  p.register("hbox", (q, place) ->
+    val given = q.readOptionalParams(place)?
+    q.handler.text(s"<${given.getOrElse("to", Value.Nil)}>"))
+
+private laidOut(source: string) -> Run = runWith(source, layoutCommands)
+
+private lengthAfter(source: string, name: string) -> Option[real]
+  val done = laidOut(source)
+  assertEq(done.error.map(_.message), None)
+  done.handler.get(name).asPoints
+
+private set(source: string) -> string
+  val done = laidOut(source)
+  assertEq(done.error.map(_.message), None)
+  done.handler.result
+
+@test("lengths in absolute units")
+lengthValues()
+  assertEq(valueOf(raw"\set v {12pt}"), Value.Dimen(12.0))
+  assertEq(valueOf(raw"\set v {0.5in}"), Value.Dimen(36.0))
+  assertEq(valueOf(raw"\set v {2pc}"), Value.Dimen(24.0))
+  assert(valueOf(raw"\set v {3mm}").number.exists(n -> 8.503937006 < n and n < 8.503937009))
+  assert(valueOf(raw"\set v {2.54cm}").number.exists(n -> 71.999999999 < n and n < 72.000000001))
+  assertEq(valueOf(raw"\set v {-3pt}"), Value.Dimen(-3.0))
+  assertEq(valueOf(raw"\set v {10}"), Value.Num(10.0))
+  assertEq(valueOf(raw"\set v {pointer}"), Value.Text("pointer"))
+  assertEq(valueOf(raw"\set v {1em}"), Value.Text("1em"))
+  assertEq(valueOf(raw"\set v {12pt plus 2pt minus 1fil}"), Value.Glue(12.0, 2.0, 1.0, 0, 1))
+
+@test("a value keeps the active characters in it")
+activeInValue()
+  val done = runWith(raw"\set c {#808080}\set d {#b0b0b0}", p ->
+    p.registerActive('#', (q, _, _) -> q.handler.text("#")))
+  assertEq(done.handler.get("c"), Value.Text("#808080"))
+  assertEq(done.handler.get("d"), Value.Text("#b0b0b0"))
+
+@test("font-relative units take their size from the handler")
+fontUnits()
+  val handler = FontHandler()
+  assert(Processor(handler).process(raw"\set x {1.5em}\set y {2ex}\set z {\calc{1em + 1ex}}").isOk)
+  assertEq(
+    ["x", "y", "z"].map(name -> handler.get(name)),
+    [
+      Value.Dimen(15.0),
+      Value.Dimen(9.0),
+      Value.Num(14.5),
+    ],
+  )
+
+@test("signs before a quantity")
+signs()
+  val w = raw"\set w {20pt}"
+  assertEq(set(w + raw"\kern-\w B"), "<-20pt>B")
+  assertEq(set(w + raw"\kern--\w B"), "<20pt>B")
+  assertEq(set(w + raw"\kern+\w B"), "<20pt>B")
+  assertEq(set(w + raw"\kern- \w B"), "<-20pt>B")
+  assertEq(set(w + raw"\kern - - -\w B"), "<-20pt>B")
+  assertEq(set(w + raw"\kern{-\w}B"), "<-20pt>B")
+  assertEq(set(w + raw"\kern{- \w}B"), "<-20pt>B")
+  assertEq(set(raw"\kern-2pt B"), "<-2pt>B")
+  assertEq(set(raw"\def d {5pt}\kern-\d B"), "<-5pt>B")
+  assertEq(set(raw"\def d {5pt}\kern\d B"), "<5pt>B")
+  assertEq(set(raw"\set g {5pt plus 2pt}\kern-\g B"), "<-5pt plus -2pt>B")
+  assertEq(set(raw"\set w {-20pt}\hbox to:-\w {}"), "<20pt>")
+  assertEq(set(raw"\set w {-20pt}\hbox to: -\w {}"), "<20pt>")
+  assertEq(
+    errorIn(laidOut(raw"\set s {abc}\kern-\s")).0,
+    "a sign must come before a dimension, number or glue, not abc",
+  )
+
+@test("a factor of a length")
+factors()
+  assertEq(lengthAfter(raw"\hsize 200pt \hsize 0.48\hsize", "hsize"), Some(96.0))
+  assertEq(lengthAfter(raw"\hsize 200pt \parindent .5\hsize", "parindent"), Some(100.0))
+  assertEq(lengthAfter(raw"\parindent 10pt \hoffset 2\parindent", "hoffset"), Some(20.0))
+  assertEq(lengthAfter(raw"\hsize 200pt \hoffset -0.25\hsize", "hoffset"), Some(-50.0))
+  assertEq(
+    lengthAfter(raw"\baselineskip 12pt plus 2pt \parindent -1.5\baselineskip", "parindent"),
+    Some(-18.0),
+  )
+  assertEq(lengthAfter(raw"\hsize .5\wd a ", "hsize"), Some(12.0))
+  assertEq(lengthAfter(raw"\setlength w 30pt \hsize 0.5\w", "hsize"), Some(15.0))
+  assertEq(lengthAfter(raw"\hsize 200pt \setlength w 0.25\hsize", "w"), Some(50.0))
+  assertEq(
+    lengthAfter(raw"\hsize 200pt {\hsize 100pt \parindent 0.5\hsize} \hoffset 0.5\hsize", "hoffset"),
+    Some(100.0),
+  )
+  assertEq(lengthAfter(raw"\hsize 200pt \parindent {0.1\hsize}", "parindent"), Some(20.0))
+  assertEq(set(raw"\hsize 200pt \hbox to:0.5\hsize{A}"), "<100pt>A")
+  assertEq(set(raw"\parindent 10pt \kern 3\parindent"), "<30pt>")
+  assertEq(set(raw"\hsize 100pt \hskip 0.5\hsize plus 1fil"), "<50pt plus 1fil>")
+
+@test("a number that is no factor")
+noFactor()
+  assertEq(lengthAfter(raw"\hsize 3pt \parindent 0.5in", "parindent"), Some(36.0))
+  assertEq(lengthAfter(raw"\vsize 80pt \hsize \vsize", "hsize"), Some(80.0))
+  assertEq(lengthAfter(raw"\hsize 200pt \hangafter 2 \hsize 100pt", "hangafter"), Some(2.0))
+  assertEq(set(raw"\kern 2\par"), "<2>")
+  assertEq(set("\\set par {283}\n\\kern 2\\par"), "\n<2>")
+  assertEq(set(raw"\setlength par 30pt \kern 2\par"), "<2>")
+  assertEq(set(raw"\setlength w 30pt \def w {x}\kern 2\w"), "<2>x")
+  assertEq(set(raw"\hsize 100pt {\kern 2}\hsize 50pt"), "<2>")
+  // a number that ends a macro's body has nothing to do with what follows the call
+  assertEq(set(raw"\hsize 100pt \def k {\kern 2}\k\hsize 50pt"), "<2>")
+  assertEq(lengthAfter(raw"\hsize 100pt \def k {\kern 2}\k\hsize 50pt", "hsize"), Some(50.0))
+  assertEq(set(raw"\kern 2pt x"), "<2pt>x")
+
+@test("a factor of what is no length is an error")
+factorErrors()
+  assertEq(
+    errorIn(laidOut(raw"\hsize 0.5\nosuch")),
+    (raw"a factor needs a length after it, but \nosuch is not defined", "1:11"),
+  )
+  assertEq(
+    errorIn(laidOut(raw"\set pageno {3} \hsize 0.5\pageno")).0,
+    raw"a factor needs a length after it, but \pageno is a number, not a length",
+  )
+  assert(laidOut(raw"\set n {3}\hsize {0.5\n}").error.isDefined)
+
+@test("the parts of a glue")
+glueParts()
+  assertEq(set(raw"\hskip 12pt plus 2pt minus 1fil x"), "<12pt plus 2pt minus 1fil> x")
+  assertEq(set(raw"\hskip 12pt minus 3pt"), "<12pt minus 3pt>")
+  assertEq(set(raw"\hskip {12pt} words"), "<12pt> words")
+  assertEq(
+    errorIn(laidOut(raw"\hskip 12pt plus big")).0,
+    "expected a dimension or fil/fill amount after 'plus', got 'big'",
+  )
+  assertEq(
+    errorIn(laidOut(raw"\hskip 12pt minus {1pt}")).0,
+    "expected a dimension or fil/fill amount after 'minus'",
+  )

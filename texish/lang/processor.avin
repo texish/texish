@@ -1,0 +1,386 @@
+module texish.lang
+
+import avin.collections.mutable
+
+// How deep sources of tokens may be stacked, a macro's expansion upon its caller's rest.
+val stackLimit: int = 1_000_000
+
+// How deep values may be computed inside one another. Each takes some of the program's own stack: 1,000 of
+// them fit even in a build that is not optimized, and half of that is left to what a handler adds.
+val nestingLimit: int = 500
+
+// Reads a document, expands its macros and runs its commands, telling `handler` what to set as it goes.
+//
+// Commands read their own arguments from the processor. Every function that can meet a mistake in the
+// document answers it as an error, and leaves the handler's captures and suppression, and the sources of
+// tokens, as it found them.
+//
+// `expansionLimit` is how many macros may expand out of one another, from one call in a document or a body,
+// before it is taken for one that calls itself without end. No honest document comes near it.
+class Processor(val handler: Handler, expansionLimit: int = 5_000_000)
+  // What is being read, the innermost last.
+  private val sources = Buffer[TokenSource]()
+
+  // How many sources lie under the run of tokens being processed, and do not belong to it.
+  private var floor = 0
+
+  // How many runs of tokens are being processed inside one another.
+  private var nesting = 0
+
+  // How many macros have expanded since a token was last read from the run being processed itself, and not
+  // from an expansion.
+  private var expansions = 0
+
+  private val primitives = mutable.Map[string, Primitive]()
+  private val actives = mutable.Map[char, Active]()
+
+  // The characters that are tokens of their own.
+  private var active: Set[char] = {'~'}
+
+  // What the last command or variable to give a value gave, and the text it wrote for it. None says that
+  // nothing gave a value, which is not the same as having given `Nil`.
+  private var lastResult: Option[Value] = None
+  private var resultText = ""
+
+  // Where each group open now was opened, outermost first.
+  private val openGroups = Buffer[Option[Position]]()
+
+  // The names of the environments open now, outermost first. The commands that open and close one keep it,
+  // and input that ends inside one is reported by its name.
+  val openEnvironments = Buffer[string]()
+
+  // The document's directory, and those of the packages being loaded, innermost last.
+  private val directories = Buffer[string]()
+
+  private val loadedModules = mutable.Set[string]()
+
+  // Whether a package is being loaded. A package is code: the layout of a body it defines is dropped, so
+  // that code can be indented freely without its line breaks becoming spaces in what a macro sets.
+  var inModuleLoad: bool = false
+
+  // Whether the package being loaded has declared `\codesyntax`: in the bodies it defines from there on,
+  // all white space only separates, and a space to be set is written `\space`.
+  var codeSyntax: bool = false
+
+  // Whether a title is being read, which is recorded as source: a command that stands for a character that
+  // is syntax there, like `\$`, writes it escaped.
+  var readingTitle: bool = false
+
+  // The name of the document, for what is reported about it.
+  var sourceName: Option[string] = None
+
+  registerLanguage(self)
+
+  // Binds a command to a name, in place of what the name was bound to.
+  register(name: string, command: Command) = registerPrimitive(name, Primitive(command))
+
+  // Binds a command whose result is a value, one that stands for the text it writes.
+  registerValue(name: string, command: Command) =
+    registerPrimitive(name, Primitive(command, givesValue = true))
+
+  registerPrimitive(name: string, primitive: Primitive) = primitives(name) = primitive
+
+  // The primitive a name is bound to, whether or not a macro hides it.
+  lookupPrimitive(name: string) -> Option[Primitive] = primitives.get(name)
+
+  // Makes a character active in every text read from now on.
+  registerActive(c: char, command: Active)
+    actives(c) = command
+    active = active.incl(c)
+
+  // The characters that are active: those registered, and `~`.
+  activeChars -> Set[char] = active
+
+  // Processes a document, or a part of one.
+  process(input: string) -> Outcome =
+    processTokenizer(Tokenizer(Source(input, sourceName), active, reportsPosition = true))
+
+  // Processes what a tokenizer reads. A group left open is an error at the end of the outermost input only,
+  // since a text read in the middle of a group is inside that group. After an error the groups it left open
+  // are closed, so that the next input starts clean.
+  processTokenizer(tokenizer: Tokenizer) -> Outcome
+    val outermost = sources.isEmpty
+    val base = openGroups.length
+    val environments = openEnvironments.length
+    val outcome = processSource(TextSource(tokenizer, handler, None))
+    val ended = if outcome.isOk and outermost then checkGroupsClosed(base) else outcome
+    if ended.isErr
+      while openGroups.length > base
+        openGroups.remove(openGroups.length - 1)
+        _ = handler.exitScope()
+      if openEnvironments.length > environments
+        openEnvironments.trimEnd(openEnvironments.length - environments)
+      handler.globalAssign = false
+    ended
+
+  // Processes a list of tokens where it stands, and comes back when all of them, and all they expanded to,
+  // have been.
+  processTokenList(tokens: Vector[Token]) -> Outcome = processSource(ListSource(tokens))
+
+  // As `processTokenList`, first running `start` with the list ready to be read. It is given the floor
+  // under the list, which `peekTokenAbove` must not read past, so that a command looking ahead into its own
+  // body never reads the document after it.
+  processTokenListFrom(tokens: Vector[Token], start: (int) -> Outcome) -> Outcome =
+    processSource(ListSource(tokens), start)
+
+  // Processes a text made while the document runs as part of the document. `dir` is the directory of the
+  // file it was first written in, which `sourceDir` answers while it is read; without one the text belongs
+  // to the file that is being read now.
+  processContent(content: string, dir: Option[string] = None) -> Outcome =
+    processSource(TextSource(Tokenizer(Source(content), active), handler, dir))
+
+  // Processes everything `source` holds and expands to.
+  private processSource(source: TokenSource, start: (int) -> Outcome = _ -> Ok(())) -> Outcome
+    checkNesting()?
+    val outerFloor = floor
+    val outerExpansions = expansions
+    val below = sources.length
+    floor = below
+    nesting += 1
+    defer
+      floor = outerFloor
+      expansions = outerExpansions
+      nesting -= 1
+      if sources.length > below then sources.trimEnd(sources.length - below)
+    sources.addOne(source)
+    start(below)?
+    while hasMoreTokensAbove(below)
+      if sources.last === source then expansions = 0
+      dispatch(take())?
+    Ok(())
+
+  private checkNesting() -> Outcome = if nesting < nestingLimit then Ok(()) else failure(
+    s"values are computed more than $nestingLimit deep inside one another",
+    None,
+  )
+
+  // Gives a token to the handler or runs what it stands for. An error without a position gets the token's.
+  //
+  // Anything but white space makes its source line one that is not blank, so that the line break after it
+  // does not end a paragraph. A closing brace does not: a line of only `}` still ends it, since a group
+  // that changes the font or direction is closed on its own line before the next one changes it back.
+  private dispatch(token: Token) -> Outcome
+    val outcome = token match
+      Text(s, _) ->
+        handler.lineContent()
+        handler.text(s)
+      ControlSeq(name, place) ->
+        handler.lineContent()
+        runControlSeq(name, place)
+      Space(_, _) ->
+        if token.isLayoutSpace then Ok(()) else handler.space()
+      BeginGroup(place) ->
+        handler.lineContent()
+        openGroups.addOne(place)
+        handler.enterScope()
+      EndGroup(place) ->
+        closeGroup(place)
+      Newline(_) ->
+        handler.newline()
+      Active(c, place) ->
+        handler.lineContent()
+        runActive(c, place)
+      EndOfInput(_) -> Ok(())
+    outcome match
+      Ok(_) -> outcome
+      Err(error) -> Err(error.at(token.position))
+
+  // A stray `}` is reported where it stands, and never reaches the handler, whose groups it would unbalance.
+  private closeGroup(place: Option[Position]) -> Outcome
+    if openGroups.isEmpty then return failure("Unmatched '}'", place)
+    openGroups.remove(openGroups.length - 1)
+    handler.exitScope()
+
+  // Fails if a group opened since there were `base` is still open, at the outermost. The group an open
+  // environment is in is the one its `\begin` opened, so then the environment is named.
+  private checkGroupsClosed(base: int) -> Outcome
+    if openGroups.length <= base then return Ok(())
+    val message = openEnvironments.headOption match
+      Some(name) ->
+        s"\\begin{$name} is never ended: the input ends with its environment still open"
+      None -> "a group opened here with '{' is never closed: the input ends inside it"
+    failure(message, openGroups(base))
+
+  // A macro comes before a primitive of its name, so a document can redefine any command, and a primitive
+  // before a variable, so that setting one cannot hide a command by accident.
+  private runControlSeq(name: string, place: Option[Position]) -> Outcome
+    val value = handler.get(name)
+    if value is Macro(params, body, _) then return expandMacro(name, params, body, place)
+    primitives.get(name) match
+      Some(primitive) -> primitive.run(self, place)
+      None -> value match
+        Undefined -> outputValue(handler.command(name, place)?)
+        Mapping(entries) -> takeField(peekToken()) match
+          Some((field, rest)) ->
+            outputValue(entries.getOrElse(field, Undefined))?
+            if rest.isEmpty then Ok(()) else handler.text(rest)
+          None -> outputValue(value)
+        _ -> handler.showVariable(self, name, value, asked = false)
+
+  private runActive(c: char, place: Option[Position]) -> Outcome = actives.get(c) match
+    Some(command) ->
+      command(self, c, place)
+    None ->
+      val name = activeName(c)
+      handler.get(name) match
+        Macro(params, body, _) -> expandMacro(name, params, body, place)
+        _ -> if c == '~' then handler.tie() else handler.text(c.toString())
+
+  // Takes the next token, which is `ahead`, if it is a `.name`, as in `\forloop.index`: the name, and the
+  // text after it in the same token.
+  private takeField(ahead: Token) -> Option[(string, string)] = ahead match
+    Text(s, _) if s.startsWith(".") ->
+      nextToken()
+      Some(splitField(s))
+    _ -> None
+
+  // Reads a macro's arguments and puts its expansion next in the input.
+  //
+  // Sources that have nothing left are dropped first, so a macro whose last act is to call itself runs in
+  // constant space for as long as it likes.
+  private expandMacro(
+      name: string,
+      params: Vector[MacroParam],
+      body: Vector[Token],
+      place: Option[Position],
+  ) -> Outcome
+    expansions += 1
+    if expansions > expansionLimit
+      return failure(
+        s"\\$name: stopped after $expansionLimit expansions — the macro never comes to an end",
+        place,
+      )
+    val arguments = readMacroArgs(params, place)?
+    while sources.length > floor and sources.last.spent do dropSource()
+    if sources.length >= stackLimit
+      return failure(
+        s"\\$name: macros are nested more than $stackLimit deep — one calls itself without end",
+        place,
+      )
+    sources.addOne(expansionOf(body, arguments))
+    Ok(())
+
+  // Writes a value in the document and makes it the current result. Both matter: the text is what the
+  // document sets, and the result is what an enclosing expression takes, so `\def total {\subtotal}` is
+  // worth a number and not the characters it writes.
+  outputValue(value: Value) -> Outcome
+    val shown = value.toString()
+    setResult(value, shown)
+    if shown.isEmpty then Ok(()) else handler.valueText(shown)
+
+  // As `outputValue`, for a command that computes its value: the text is written as typed text is.
+  outputResult(value: Value) -> Outcome
+    val shown = value.toString()
+    setResult(value, shown)
+    handler.text(shown)
+
+  // Makes `value` the result of what is running, for an expression to take.
+  setResult(value: Value) = setResult(value, "")
+
+  // `shown` is the text written with it, or empty where none was.
+  private setResult(value: Value, shown: string)
+    lastResult = Some(value)
+    resultText = shown
+
+  // Forgets any result, so that what `takeResult` answers is what ran since.
+  clearResult() = lastResult = None
+
+  // The result, which is forgotten. None where nothing gave one, `Some(Nil)` where one that is empty was
+  // given.
+  takeResult() -> Option[Value]
+    val result = lastResult
+    lastResult = None
+    result
+
+  // Whether there is a token to read. Sources that have ended are dropped, the last excepted.
+  hasMoreTokens() -> bool
+    while sources.nonEmpty
+      if not sources.last.atEnd() then return true
+      if sources.length == 1 then return false
+      dropSource()
+    false
+
+  // Whether there is a token to read in the sources above the lowest `lowest`.
+  private hasMoreTokensAbove(lowest: int) -> bool
+    while sources.length > lowest
+      if not sources.last.atEnd() then return true
+      dropSource()
+    false
+
+  private dropSource()
+    sources.remove(sources.length - 1)
+
+  // The next token of the source on top, which has one.
+  private take() -> Token = sources.last.next()
+
+  // The next token, without taking it; end of input where there is none.
+  peekToken() -> Token = if hasMoreTokens() then sources.last.peek() else EndOfInput(None)
+
+  // Takes the next token.
+  nextToken() -> Token = if hasMoreTokens() then take() else EndOfInput(None)
+
+  // The next token of the sources above the lowest `lowest`, end of input where they have none left. A
+  // `nextToken` after it takes the token it answered.
+  peekTokenAbove(lowest: int) -> Token =
+    if hasMoreTokensAbove(lowest) then sources.last.peek() else EndOfInput(None)
+
+  // Puts tokens back, to be read next.
+  pushBack(tokens: Vector[Token])
+    if tokens.nonEmpty then sources.addOne(ListSource(tokens))
+
+  // Puts what a tokenizer reads next in the input. `dir` is the directory of the file it reads.
+  pushTokenizer(tokenizer: Tokenizer, dir: Option[string] = None)
+    sources.addOne(TextSource(tokenizer, handler, dir))
+
+  // The directory of the file whose text is being read: the innermost included file or package, or else
+  // `currentDir`. Tokens of a macro count as the file that called it.
+  sourceDir -> string
+    var i = sources.length - 1
+    while i >= 0
+      if sources(i).directory is Some(dir) then return dir
+      i -= 1
+    currentDir
+
+  // The directory of the package being loaded, or else the document's; `.` where the host gave none.
+  currentDir -> string = directories.lastOption.getOrElse(".")
+
+  // Sets the document's directory, from which its packages are found.
+  setBaseDir(dir: string)
+    directories.clear()
+    directories.addOne(dir)
+
+  // Records that the package at this absolute path is being loaded, and answers whether it had not been
+  // before, so that each is loaded once.
+  claimModule(canonical: string) -> bool = loadedModules.add(canonical)
+
+  // Loads a package, whose text is `content` and whose directory `dir`: its definitions take effect and
+  // nothing in it is set.
+  loadModule(content: string, dir: string) -> Outcome
+    val outerModule = inModuleLoad
+    val outerSyntax = codeSyntax
+    directories.addOne(dir)
+    inModuleLoad = true
+    codeSyntax = false
+    defer
+      inModuleLoad = outerModule
+      codeSyntax = outerSyntax
+      directories.remove(directories.length - 1)
+    handler.suppressing(true, () -> processContent(content, Some(dir)))
+
+// The name a macro bound to an active character has.
+private activeName(c: char) -> string = s"active:$c"
+
+// The name after the point that `s` begins with, and the text after the name.
+private splitField(s: string) -> (string, string)
+  val rest = s.sliceFrom(1)
+  val end = rest.indexWhere(c -> not isNameChar(c))
+  if end < 0 then (rest, "") else (rest.sliceUntil(end), rest.sliceFrom(end))
+
+private isNameChar(c: char) -> bool = c.isLetterOrDigit or c == '_'
+
+// Whether `s` is a name written out: a letter, then letters, digits and underscores.
+private isName(s: string) -> bool = s.headOption.exists(_.isLetter) and s.forall(isNameChar)
+
+// The error `message` at `place`.
+failure(message: string, place: Option[Position]) -> Result[Nothing, TexishError] =
+  Err(TexishError(message, place))
