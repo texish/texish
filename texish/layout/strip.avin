@@ -1,0 +1,131 @@
+module texish.layout
+
+import avin.math
+
+// How far each strip is painted under the next one, in points. Two fills that only touch show a faint
+// line between them in raster output. It is far less than the depth of any line, so it reaches no
+// glyphs.
+private val stripOverlap = 0.5
+
+// What is drawn behind and around a listing: a fill, a frame, and a bar down the left side.
+data StripDecoration(
+    background: Option[Color] = None,
+    frame: Option[Color] = None,
+    frameWidth: real = 0.0,
+    bar: Option[Color] = None,
+    barWidth: real = 0.0,
+)
+
+// One line of a code listing: `line`, `inset` from the left edge of a strip `width` wide that carries
+// this line's slice of the listing's decoration.
+//
+// The strips of a listing touch, so that the slices read as one block, and since each is its own box a
+// page may end between any two. The `first` is higher by `above` and the `last` deeper by `below`, and
+// only these close the frame. Where a break cuts the listing, the strips on both sides of it grow by
+// `padding`, and the frame is left open. Empty lines beside a cut are dropped with it.
+//
+// `ascent` and `descent` are those of the leading, not of the line's content, so that the baselines are
+// even.
+data ListingStrip(
+    line: Box,
+    width: real,
+    inset: real,
+    ascent: real,
+    descent: real,
+    decoration: StripDecoration = StripDecoration(),
+    first: bool = false,
+    last: bool = false,
+    blank: bool = false,
+    above: real = 0.0,
+    below: real = 0.0,
+    padding: real = 0.0,
+    cutAbove: bool = false,
+    cutBelow: bool = false,
+)
+
+// The box of one line of a listing.
+listingStrip(strip: ListingStrip) -> Box
+  val high = strip.ascent + strip.above + (if strip.cutAbove then strip.padding else 0.0)
+  val deep = strip.descent + strip.below + (if strip.cutBelow then strip.padding else 0.0)
+  Box(Metrics(strip.width, high, deep), Strip(strip))
+
+impl ListingStrip
+  // Draw this line and its slice of the decoration with its baseline starting at `(x, y)`.
+  private draw(canvas: Canvas, x: real, y: real)
+    val size = listingStrip(self).metrics
+    val top = y - size.ascent
+    val bottom = y + size.descent
+    val height = bottom - top + (if last or cutBelow then 0.0 else stripOverlap)
+    decoration.background.foreach(color -> canvas.fillRect(x, top, width, height, color))
+    val edge = decoration.frameWidth
+    decoration.frame.filter(_ -> edge > 0.0).foreach(color ->
+      canvas.fillRect(x, top, edge, height, color)
+      canvas.fillRect(x + width - edge, top, edge, height, color)
+      if first then canvas.fillRect(x, top, width, edge, color)
+      if last then canvas.fillRect(x, bottom - edge, width, edge, color)
+    )
+    val bar = decoration.bar.filter(_ -> decoration.barWidth > 0.0)
+    bar.foreach(color -> canvas.fillRect(x, top, decoration.barWidth, height, color))
+    line.draw(canvas, x + inset, y)
+
+private stripOf(box: Box) -> Option[ListingStrip] = box.content match
+  Strip(strip) -> Some(strip)
+  _ -> None
+
+// What a cut drops with the empty lines beside it: the lines and the space between them, but nothing
+// that only names a point, which has its effect wherever it lands.
+private isDroppable(box: Box) -> bool = box.isSpace or stripOf(box).isDefined
+
+// The place in `items` of the last material before item `at`, if it is a strip whose listing goes on.
+private stripCutAt(items: Seq[Box], at: int) -> Option[int]
+  var j = at - 1
+  while j >= 0 and (items(j).isSpace or items(j).isBookkeeping) do j -= 1
+  if j < 0 then None
+  else stripOf(items(j)).filter(strip -> not strip.last and not strip.cutBelow).map(_ -> j)
+
+// The place of the line of code nearest to the strip at `from`, itself included, going by `step`
+// through its listing. Where there is none that way it is `from`: a listing's first and last strips
+// are never passed, so it keeps its edges.
+private codeFrom(items: Seq[Box], from: int, step: int) -> int
+  var k = from
+  while 0 <= k < items.length
+    val box = items(k)
+    box.content match
+      Strip(strip) if not strip.blank -> return k
+      Strip(strip) if (if step < 0 then strip.first else strip.last) -> return from
+      Strip -> ()
+      _ if box.isSpace or box.isBookkeeping -> ()
+      _ -> return from
+    k += step
+  from
+
+// The height a break at item `at` of `items` adds to the piece above it. That is zero unless it cuts a
+// listing, when it is the padding less the empty lines at the foot of the piece.
+cutPadding(items: Seq[Box], at: int) -> real = stripCutAt(items, at) match
+  Some(j) ->
+    val dropped = ((codeFrom(items, j, -1) + 1)..j).map(k -> items(k)).filter(isDroppable)
+    stripOf(items(j)).map(_.padding).getOrElse(0.0) - dropped.map(_.height).sum
+  None -> 0.0
+
+// The piece of a list above a break. If that cut a listing, the empty lines at the foot of the piece
+// are dropped and its last line of code is padded.
+closeCut(piece: Vector[Box]) -> Vector[Box] = stripCutAt(piece, piece.length) match
+  Some(j) ->
+    val k = codeFrom(piece, j, -1)
+    val padded = recut(piece(k), strip -> strip with {cutBelow = true})
+    val between = piece.slice(k + 1, j + 1).filterNot(isDroppable)
+    (piece.take(k) :+ padded) ++ between ++ piece.drop(j + 1)
+  None -> piece
+
+// The piece of a list below a break, which begins with no space. If the break cut a listing, the empty
+// lines at the head of the piece are dropped and its first line of code is padded.
+openCut(piece: Vector[Box]) -> Vector[Box] = piece.headOption.flatMap(stripOf) match
+  Some(strip) if not strip.first and not strip.cutAbove ->
+    val k = codeFrom(piece, 0, 1)
+    val padded = recut(piece(k), strip -> strip with {cutAbove = true})
+    piece.take(k).filterNot(isDroppable) ++ (padded +: piece.drop(k + 1))
+  _ -> piece
+
+private recut(box: Box, change: ListingStrip -> ListingStrip) -> Box = box.content match
+  Strip(strip) -> listingStrip(change(strip))
+  _ -> box
