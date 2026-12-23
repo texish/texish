@@ -1,0 +1,170 @@
+module texish.cli
+
+import avin.collections.mutable
+import avin.fs
+import avin.io
+import avin.process
+import texish.assets.{AssetSource, DirectoryAssets}
+import texish.font.{DocumentFonts, FontFiles}
+import texish.hyphenation.{Hyphenator, PatternLibrary, PatternSource}
+import texish.lang.TexishError
+import texish.layout.Box
+import texish.render.{DocumentInfo, FontLibrary, writeImages, writePdf}
+import texish.typeset.{DocumentFailure, DocumentOptions, TypesetDocument, typesetDocument}
+
+// What the program is started in.
+trait Surroundings
+  // All of standard input, or `None` where that is a terminal, with nothing to read but what is typed.
+  input() -> Option[string]
+
+  // Writes a text to standard output, or to standard error.
+  say(text: string) -> unit
+  complain(text: string) -> unit
+
+  // The trees that fonts, packages, patterns and grammars are installed in, the first to be looked in first.
+  installed -> Vector[string]
+
+// The process itself. This is all that reads the environment.
+class ThisProcess: Surroundings
+  override input() -> Option[string] =
+    if isTerminal(standardInput) then None else Some(io.readAll())
+
+  override say(text: string) -> unit = print(text)
+  override complain(text: string) -> unit = eprint(text)
+
+  override installed -> Vector[string] =
+    installedTrees(process.env("TEXISHHOME"), process.executable())
+
+private val standardInput = 0
+
+@sysl("sysl.posix.tty.is_tty")
+private isTerminal(descriptor: int) -> bool
+
+// Runs the program with `arguments`, and answers its exit status: 0 when all was done, 1 otherwise.
+run(arguments: Vector[string], around: Surroundings) -> int
+  val line = readArguments(arguments)
+  for problem in line.problems do around.complain(s"Error: $problem\n")
+  line.request match
+    ShowHelp ->
+      around.say(help)
+      0
+    ShowVersion ->
+      around.say(s"texish $version\n")
+      0
+    Typeset(_) if line.problems.nonEmpty ->
+      around.complain("Try --help for more information.\n")
+      1
+    Typeset(options) ->
+      typeset(options, around) match
+        Ok(_) -> 0
+        Err(message) ->
+          around.complain(s"texish: $message\n")
+          1
+
+private typeset(options: Options, around: Surroundings) -> Result[unit, string]
+  val source = readSource(options.input, around)?
+  val base = outputBase(options.input, options.output)
+  val directory = options.input.flatMap(
+    file -> fs.absolute(file).ok
+  ).flatMap(fs.parent).getOrElse(".")
+  val assets = DirectoryAssets(installed = around.installed)
+  val library = FontLibrary.make().mapErr(_.message)?
+  defer library.close()
+  val files = FontFiles(assets, library)
+  defer files.close()
+  val document = setIn(
+    source,
+    files,
+    DocumentOptions(
+      assets,
+      options.input,
+      directory,
+      paper = Some(options.paper),
+      patterns = patternsOf(assets, directory, around),
+    ),
+  )
+  val (messages, warnings) = document match
+    Ok(done) -> (done.messages, done.warnings)
+    Err(failure) -> (failure.messages, failure.warnings)
+  for message in messages do around.complain(message + "\n")
+  for warning in warnings do around.complain(s"Warning: $warning\n")
+  document match
+    Ok(done) -> write(done, base, options, around)
+    Err(failure) ->
+      // An earlier PDF left there would pass for this document's.
+      if options.outputType == Pdf then
+        val stale = ensureExtension(base, "pdf")
+        if fs.isFile(stale) then _ = fs.remove(stale)
+      Err(described(failure.error, options.input))
+
+private setIn(
+    source: string,
+    files: FontFiles,
+    options: DocumentOptions,
+) -> Result[TypesetDocument, DocumentFailure] =
+  typesetDocument(source, warn -> DocumentFonts(files, warn), options)
+
+// A mistake in a document, as the command line reports it: the file it is in, what it is, and the line, with a caret
+// under the place.
+described(error: TexishError, input: Option[string]) -> string
+  val file = error.position.flatMap(_.source.name).orElse(input).getOrElse("<stdin>")
+  s"$file: $error"
+
+private readSource(
+    input: Option[string],
+    around: Surroundings,
+) -> Result[string, string] = input match
+  None -> around.input().okOr("no input file given and standard input is a terminal")
+  Some(file) ->
+    if not fs.exists(file) then Err(s"file '$file' not found")
+    else if not fs.isFile(file) then Err(s"'$file' is not a regular file")
+    else if not fs.isReadable(file) then Err(s"file '$file' is not readable")
+    else fs.readText(file).mapErr(e -> s"cannot read '$file': ${e.kind.description}")
+
+// The patterns of each language, a document's own first. A file of them that cannot be read is warned of, and the
+// words of its language are then not broken.
+private patternsOf(
+    assets: AssetSource,
+    directory: string,
+    around: Surroundings,
+) -> string -> Option[Hyphenator]
+  val library = PatternLibrary(PatternSource(assets, directory))
+  val unreadable = mutable.Set[string]()
+  tag -> library.language(tag) match
+    Ok(found) -> found
+    Err(e) ->
+      if not unreadable.contains(tag)
+        unreadable += tag
+        around.complain(s"Warning: cannot read the hyphenation patterns of '$tag': ${e.message}\n")
+      None
+
+private write(
+    document: TypesetDocument,
+    base: string,
+    options: Options,
+    around: Surroundings,
+) -> Result[unit, string]
+  if document.sheets.isEmpty then return Err("the document has no pages")
+  if options.labels is Some(file)
+    fs.writeText(file, document.labels).mapErr(e -> s"cannot write $file: ${e.kind.description}")?
+    around.say(s"wrote $file\n")
+  options.outputType match
+    Pdf ->
+      val file = ensureExtension(base, "pdf")
+      writePdf(file, document.sheets, infoOf(document)).mapErr(_.message)?
+      around.say(s"wrote $file\n")
+    Png ->
+      val files = imageFiles(base, document.sheets.length)
+      writeImages(files.zip(document.sheets), options.dpi).mapErr(_.message)?
+      for file in files do around.say(s"wrote $file\n")
+  Ok(())
+
+private infoOf(document: TypesetDocument) -> DocumentInfo
+  field(name: string) -> string = document.information.getOrElse(name, "")
+  DocumentInfo(
+    field("title"),
+    field("author"),
+    field("subject"),
+    field("keywords"),
+    field("creator"),
+  )

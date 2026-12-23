@@ -1,7 +1,9 @@
 module tests.typeset
 
+import avin.io.IoError
 import tests.engine.FixedFonts
 import tests.layout.Recorder
+import texish.assets.{DiskStore, FileStore, StoredAssets}
 import texish.typeset.{DocumentFailure, DocumentOptions, TypesetDocument, typesetDocument}
 
 // Whole documents, set until their references settle.
@@ -9,12 +11,12 @@ import texish.typeset.{DocumentFailure, DocumentOptions, TypesetDocument, typese
 private settle(
     source: string,
     options: DocumentOptions = DocumentOptions(),
-) -> TypesetDocument = typesetDocument(source, FixedFonts(), options) match
+) -> TypesetDocument = typesetDocument(source, _ -> FixedFonts(), options) match
   Ok(document) -> document
   Err(failure) -> fail(failure.error.toString())
 
 private failing(source: string) -> DocumentFailure =
-  typesetDocument(source, FixedFonts()).err.getOrElse(fail("the document has no error"))
+  typesetDocument(source, _ -> FixedFonts()).err.getOrElse(fail("the document has no error"))
 
 private wordsOf(document: TypesetDocument) -> Vector[Vector[string]] = document.sheets.map(sheet ->
   val canvas = Recorder()
@@ -93,7 +95,11 @@ mistake()
   assertEq(failure.messages, ["so far"])
   assertEq(failure.warnings.length, 1)
   assertEq(failure.error.position.map(p -> (p.line, p.column)), Some((2, 6)))
-  val named = typesetDocument("\\nonsense", FixedFonts(), DocumentOptions(name = Some("a.texish")))
+  val named = typesetDocument(
+    "\\nonsense",
+    _ -> FixedFonts(),
+    DocumentOptions(name = Some("a.texish")),
+  )
   assertEq(named.err.flatMap(_.error.position).flatMap(_.source.name), Some("a.texish"))
 
 @test("a mistake that only a later pass meets stops the document")
@@ -229,3 +235,41 @@ indexTerms()
     printed(raw"\index{ADD}x\newpage\index{ADD|see{SUB}}y").contains("SUB"),
     true,
   )
+
+// The files on disk, and how often a grammar was read.
+private class CountingStore: FileStore
+  private val disk = DiskStore()
+  var grammars = 0
+
+  override hasFile(path: string) -> bool = disk.hasFile(path)
+  override filesIn(dir: string) -> Vector[string] = disk.filesIn(dir)
+  override readBytes(path: string) -> Result[Array[byte], IoError] = disk.readBytes(path)
+  override identity(path: string) -> string = disk.identity(path)
+
+  override readText(path: string) -> Result[string, IoError]
+    if path.endsWith(".tmLanguage.json") then grammars += 1
+    disk.readText(path)
+
+@test("a grammar is loaded once however often the document is set")
+grammarOnce()
+  val store = CountingStore()
+  val listing = "\\set codelang {python}\n\\begin{code}\nx = 1\n\\end{code}\n"
+  val document = settle(
+    raw"\ref{a}\set currentlabel {1}\label{a}" + "\n\n" + listing + listing,
+    DocumentOptions(StoredAssets(store)),
+  )
+  assertEq((document.passes, store.grammars), (2, 1))
+
+@test(
+  "each time a document is set it has fonts of its own, whose warnings are kept only from the last"
+)
+fontsOfEachPass()
+  var made = 0
+  val document = typesetDocument(
+    raw"\ref{a}\set currentlabel {1}\label{a}x",
+    warn ->
+      made += 1
+      warn(s"fonts $made")
+      FixedFonts(),
+  ).ok.get
+  assertEq((document.passes, made, document.warnings.toVector), (2, 2, ["fonts 2"]))

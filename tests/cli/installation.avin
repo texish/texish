@@ -1,0 +1,93 @@
+module tests.cli
+
+import avin.fs
+import avin.process
+import texish.cli.{installedTrees, treeNear}
+
+// Makes files, or directories where the name ends in `/`, below a new directory, and runs `body` with it.
+private layout(entries: Vector[string], body: string -> unit) = inDirectory(root ->
+  for entry in entries
+    if entry.endsWith("/") then assert(fs.createDirAll(s"$root/$entry").isOk)
+    else file(root, entry, "")
+  body(root)
+)
+
+@test("a package layout is found from the binary, without an environment variable")
+packageLayout()
+  layout(["bin/texish", "share/texish/fonts/LatinModernRoman/lmroman10-regular.otf"], root ->
+    assertEq(treeNear(s"$root/bin/texish"), Some(s"$root/share/texish")))
+
+@test("an unpacked archive with the tree beside the binary is found too")
+archive()
+  layout(["texish", "fonts/LatinModernRoman/lmroman10-regular.otf"], root ->
+    assertEq(treeNear(s"$root/texish"), Some(root)))
+
+@test("any one of the folders makes a tree")
+anyFolder()
+  for part in [
+    "fonts/x.otf",
+    "packages/diagram.texish",
+    "hyphenation/hyph-fr.tex",
+    "grammars/c.tmLanguage.json",
+  ]
+    layout(["bin/texish", s"share/texish/$part"], root ->
+      assertEq(treeNear(s"$root/bin/texish"), Some(s"$root/share/texish"), part))
+
+@test("the package layout wins over a bare fonts/ at the same level")
+sameLevel()
+  layout(["bin/texish", "fonts/x.otf", "share/texish/fonts/x.otf"], root ->
+    assertEq(treeNear(s"$root/bin/texish"), Some(s"$root/share/texish")))
+
+@test("a tree nearer the binary wins over one further up")
+nearer()
+  layout(["share/texish/fonts/x.otf", "nested/bin/texish", "nested/fonts/x.otf"], root ->
+    assertEq(treeNear(s"$root/nested/bin/texish"), Some(s"$root/nested")))
+
+@test("an installation with no tree at all offers nothing, nor does a file called fonts")
+noTree()
+  layout(["bin/texish", "share/texish/README.md", "fonts"], root ->
+    assertEq(treeNear(s"$root/bin/texish"), None)
+    assertEq(installedTrees(None, Some(s"$root/bin/texish")), []))
+  assertEq(treeNear("/texish"), None)
+  assertEq(installedTrees(None, None), [])
+
+@test("the walk up is bounded")
+bounded()
+  layout(["a/b/c/d/e/bin/texish", "fonts/x.otf"], root ->
+    assertEq(treeNear(s"$root/a/b/c/d/e/bin/texish"), None))
+  layout(["a/b/bin/texish", "fonts/x.otf"], root ->
+    assertEq(treeNear(s"$root/a/b/bin/texish"), Some(root), "four directories are looked in"))
+
+@test("a dependency's tree is found through the prefix the binary was reached by")
+reached()
+  val entries = [
+    "bin/",
+    "Cellar/app/1.0/bin/app",
+    "share/texish/packages/diagram.texish",
+    "Cellar/texish/1.2.3/share/texish/packages/diagram.texish",
+  ]
+  layout(entries, root ->
+    val link = s"$root/bin/app"
+    assert(fs.symlink(s"$root/Cellar/app/1.0/bin/app", link).isOk)
+    assertEq(treeNear(link), Some(s"$root/share/texish"))
+    assertEq(treeNear(fs.canonicalize(link).ok.get), None)
+    assertEq(installedTrees(None, Some(link)), [s"$root/share/texish"]))
+
+@test("a program started through a link has the tree near the link, then the one near its own file")
+bothTrees()
+  layout(["bin/", "share/texish/fonts/x.otf", "Cellar/t/1/bin/t", "Cellar/t/1/share/texish/fonts/x.otf"], made ->
+    val root = fs.canonicalize(made).ok.get
+    assert(fs.symlink("../Cellar/t/1/bin/t", s"$root/bin/t").isOk)
+    val trees = [s"$root/share/texish", s"$root/Cellar/t/1/share/texish"]
+    assertEq(installedTrees(None, Some(s"$root/bin/t")), trees)
+
+    // what the environment says comes first, and is taken as it is
+    assertEq(installedTrees(Some("/chosen"), Some(s"$root/bin/t")), "/chosen" +: trees)
+    assertEq(installedTrees(Some(""), Some(s"$root/bin/t")), trees)
+    assertEq(installedTrees(Some(trees.head), Some(s"$root/bin/t")), trees))
+
+@test("the running executable can locate itself")
+itself()
+  val program = process.executable().get
+  assert(fs.isAbsolute(program), program)
+  assert(fs.isFile(program), program)

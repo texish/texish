@@ -1,0 +1,208 @@
+module tests.cli
+
+import avin.fs
+import texish.cli.{help, version}
+
+private val formula = raw"\nosuchcommand"
+
+@test("a PDF is written, starting as one does")
+pdfWritten()
+  inDirectory(dir ->
+    val source = file(dir, "doc.texish", "A short document.\n\n")
+    assertEq(texish([source]), Ran(0, s"wrote $dir/doc.pdf\n", ""))
+    val bytes = fs.readBytes(s"$dir/doc.pdf").ok.get
+    assertEq(string.fromUtf8Lossy(bytes.slice(0, 5)), "%PDF-"))
+
+@test("a source error leaves no PDF behind, not even a stale one from an earlier run")
+stalePdf()
+  inDirectory(dir ->
+    val source = file(dir, "doc.texish", "Fine.\n\n")
+    assertEq(texish([source]).status, 0)
+    assert(fs.isFile(s"$dir/doc.pdf"))
+    file(dir, "doc.texish", s"Text.\n\n$formula\n")
+    val ran = texish([source])
+    assertEq((ran.status, ran.out), (1, ""))
+    assert(ran.err contains "nosuchcommand")
+    assert(not fs.exists(s"$dir/doc.pdf")))
+
+@test("a source error is reported as the document's name and the positioned message")
+sourceError()
+  inDirectory(dir ->
+    val source = file(dir, "booklet.script", s"Text.\n\n  $formula\n")
+    assertEq(
+      texish([source]).err,
+      s"texish: $source: Unknown command: $formula (line 3, column 3):\n  $formula\n  ^\n\n",
+    )
+    val piped = texish(["-o", s"$dir/x"], Some(formula))
+    assert(
+      piped.err.startsWith(s"texish: <stdin>: Unknown command: $formula (line 1, column 1)"),
+      piped.err,
+    )
+    assertEq(piped.status, 1))
+
+@test("a mistake in an included file is reported in that file")
+includedError()
+  inDirectory(dir ->
+    file(dir, "part.texish", s"One\n$formula")
+    val source = file(dir, "doc.texish", raw"\include{part.texish}")
+    val err = texish([source]).err
+    assert(err contains "part.texish: Unknown command", err)
+    assert(err contains "(line 2, column 1)", err))
+
+@test("one PNG a page is written, numbered where there are several")
+pngPages()
+  inDirectory(dir ->
+    val source = file(dir, "doc.texish", raw"first\newpage second")
+    val ran = texish(["-t", "png", "-r", "sd", "-o", s"$dir/page", source])
+    assertEq(ran, Ran(0, s"wrote $dir/page_1.png\nwrote $dir/page_2.png\n", ""))
+    assertEq(pixelsOf(s"$dir/page_1.png"), (816, 1056))
+    assertEq(pixelsOf(s"$dir/page_2.png"), (816, 1056)))
+
+@test("a numeric resolution sets the DPI, so at 72 one point is one pixel")
+numericDpi()
+  inDirectory(dir ->
+    assertEq(texish(["-t", "png", "-r", "72", "-o", s"$dir/px"], Some("hello")).status, 0)
+    assertEq(pixelsOf(s"$dir/px.png"), (612, 792)))
+
+@test("a trim size sets the page, so at 72 DPI a 6x9 page is 432x648 pixels")
+trim()
+  inDirectory(dir ->
+    assertEq(
+      texish(["-t", "png", "-r", "72", "-p", "6x9", "-o", s"$dir/t"], Some("hello")).status,
+      0,
+    )
+    assertEq(pixelsOf(s"$dir/t.png"), (432, 648)))
+
+@test(
+  "--paper keeps the 1in margins, so the text block fits the sheet a later \\geometry margin is measured on"
+)
+margins()
+  inDirectory(dir ->
+    val source = "\\geometry left:1in\nhello\n\n\\message{\\the\\hsize}"
+    val ran = texish(["-t", "png", "-r", "72", "-p", "6x9", "-o", s"$dir/fit"], Some(source))
+    assertEq((ran.status, ran.err), (0, "288\n")))
+
+@test("pages written into a directory with a dot in its name stay in it")
+dottedDirectory()
+  inDirectory(root ->
+    val dir = s"$root/a.b"
+    assert(fs.createDir(dir).isOk)
+    assertEq(texish(["-t", "png", "-r", "72", "-o", s"$dir/out"], Some(raw"a\newpage b")).status, 0)
+    assertEq(fs.listDir(dir).ok.get.sorted, ["out_1.png", "out_2.png"]))
+
+@test(
+  "messages, then warnings with their place, go to standard error, once however often the document is set"
+)
+said()
+  inDirectory(dir ->
+    val source = file(
+      dir,
+      "doc.texish",
+      raw"\warning{odd}\message{at \ref{a}}\set currentlabel {1}\label{a}x",
+    )
+    assertEq(texish([source]).err, s"at 1\nWarning: odd at line 1 of $source\n")
+    file(dir, "doc.texish", raw"\message{first}\nosuch")
+    assert(texish([source]).err.startsWith("first\ntexish: ")))
+
+@test("--write-labels writes the labels of the document for another to include")
+labels()
+  inDirectory(dir ->
+    val source = file(dir, "doc.texish", raw"\set currentlabel {4}\label{a}x")
+    val ran = texish(["--write-labels", s"$dir/doc.labels", source])
+    assertEq(ran, Ran(0, s"wrote $dir/doc.labels\nwrote $dir/doc.pdf\n", ""))
+    val written = fs.readText(s"$dir/doc.labels").ok.get
+    assert(written.startsWith(raw"\newlabel{a}{4}"), written)
+    val other = file(dir, "other.texish", raw"\include{doc.labels}\message{\ref{a}}x")
+    assertEq(texish([other]).err, "4\n")
+    val bad = texish(["--write-labels", s"$dir/none/l", source])
+    assertEq((bad.status, bad.err.startsWith(s"texish: cannot write $dir/none/l: ")), (1, true)))
+
+@test("an input that is not there, or no file, or not text, is an error that says so")
+badInputs()
+  inDirectory(dir ->
+    assertEq(texish([s"$dir/no"]), Ran(1, "", s"texish: file '$dir/no' not found\n"))
+    assertEq(texish([dir]), Ran(1, "", s"texish: '$dir' is not a regular file\n"))
+    assertEq(texish([""]), Ran(1, "", "texish: file '' not found\n"))
+    assert(fs.writeBytes(s"$dir/bytes", [byte(255), byte(65)]).isOk)
+    val ran = texish([s"$dir/bytes"])
+    assertEq((ran.status, ran.err.startsWith(s"texish: cannot read '$dir/bytes': ")), (1, true)))
+
+@test("without a file, a terminal is not waited on")
+terminal()
+  assertEq(texish([]), Ran(1, "", "texish: no input file given and standard input is a terminal\n"))
+
+@test("a document of no pages, and a file that cannot be written, are errors")
+nothingWritten()
+  inDirectory(dir ->
+    for kind in ["pdf", "png"]
+      assertEq(
+        texish(["-t", kind, "-o", s"$dir/x"], Some("")),
+        Ran(1, "", "texish: the document has no pages\n"),
+      )
+      val ran = texish(["-t", kind, "-o", s"$dir/none/x"], Some("x"))
+      assertEq((ran.status, ran.out), (1, ""))
+      assert(ran.err.startsWith(s"texish: cannot write $dir/none/x.$kind: "), ran.err)
+    assertEq(fs.listDir(dir).ok.get, []))
+
+@test("a command line with a mistake says so and typesets nothing")
+badLine()
+  inDirectory(dir ->
+    val source = file(dir, "doc.texish", "x")
+    val ran = texish(["--type", "gif", "--bogus", source])
+    assertEq(
+      ran,
+      Ran(
+        1,
+        "",
+        "Error: only 'pdf' or 'png' are allowed as output types\nError: Unknown option --bogus\nTry --help for more information.\n",
+      ),
+    )
+    assert(not fs.exists(s"$dir/doc.pdf")))
+
+@test("the help and the version are on standard output")
+helpAndVersion()
+  assertEq(texish(["--version"]), Ran(0, s"texish $version\n", ""))
+  assertEq(texish(["--bogus", "--help"]), Ran(0, help, "Error: Unknown option --bogus\n"))
+  assert(
+    help.startsWith(s"texish $version\nUsage: texish [options] [<input file>]\n\n  <input file>  ")
+  )
+  assert(help.endsWith("  --version                prints the current version\n"))
+
+@test("packages, patterns and grammars come from the installation, a document's own first")
+installedFiles()
+  inDirectory(dir ->
+    val own = s"$dir/home"
+    file(own, "packages/greet.texish", raw"\def greet {\message{installed}}")
+    val source = file(dir, "doc/doc.texish", raw"\use{greet}\greet x")
+    assertEq(texish([source], installed = [own, tree]).err, "installed\n")
+    file(dir, "doc/greet.texish", raw"\def greet {\message{own}}")
+    assertEq(texish([source], installed = [own, tree]).err, "own\n")
+    assert(texish([source], installed = []).err contains "font files were not found"))
+
+@test("words are hyphenated by the patterns of the installation, or a document's own")
+hyphenated()
+  inDirectory(dir ->
+    val source = file(
+      dir,
+      "doc.texish",
+      raw"\hsize 120pt The extraordinarily incomprehensible internationalization of characteristically uncomplicated representations establishes nothing.",
+    )
+    sizeOfPage() -> int
+      assertEq(texish(["-t", "png", "-r", "72", source]).status, 0)
+      inked(s"$dir/doc.png")
+    val broken = sizeOfPage()
+    file(dir, "hyph-en-us.tex", raw"\patterns{zzz1z}")
+    assert(broken > sizeOfPage(), "a file beside the document takes the place of the installed one"))
+
+// How large a PNG of black on white is, which grows with what is on it.
+private inked(file: string) -> int = fs.readBytes(file).ok.get.length
+
+@test("a document without the fonts it starts in is told which file is missing")
+noFonts()
+  val ran = texish([], Some("x"), installed = [])
+  assertEq(ran.status, 1)
+  assert(
+    ran.err contains "'lmroman' is one texish bundles, but its font files were not found",
+    ran.err,
+  )
+  assert(ran.err contains "no font source has 'fonts/", ran.err)
