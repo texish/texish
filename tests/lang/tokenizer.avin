@@ -1,0 +1,250 @@
+module tests.lang
+
+// The tokenizer: text, control sequences, groups, active characters, spaces, line endings and
+// comments, on ordinary input and at the ends of it.
+import texish.lang.{Source, Token, Tokenizer}
+
+tokenizerOf(text: string) -> Tokenizer = Tokenizer(Source(text))
+
+// Every token `tokenizer` has left, but the end of input.
+remaining(tokenizer: Tokenizer) -> Vector[Token]
+  val out = Buffer[Token]()
+  while not tokenizer.atEnd() do out.append(tokenizer.next())
+  out.toVector
+
+// One token without its position: `T` text, `C` control sequence, `A` active, `S` space.
+notation(token: Token) -> string = token match
+  Token.Text(s, _) -> s"T:$s"
+  Token.ControlSeq(name, _) -> s"C:$name"
+  Token.BeginGroup(_) -> "{"
+  Token.EndGroup(_) -> "}"
+  Token.Active(c, _) -> s"A:$c"
+  Token.Space(s, _) -> s"S:$s"
+  Token.Newline(_) -> "NL"
+  Token.EndOfInput(_) -> "END"
+
+read(text: string) -> Vector[string] = remaining(tokenizerOf(text)).map(notation)
+
+readActive(text: string, active: Set[char]) -> Vector[string] = remaining(
+  Tokenizer(Source(text), active)
+).map(notation)
+
+@test("plain text is words and spaces, then end of input")
+plainText()
+  val t = tokenizerOf("hello world")
+  assertEq(notation(t.next()), "T:hello")
+  assertEq(notation(t.next()), "S: ")
+  assertEq(notation(t.next()), "T:world")
+  assertEq(notation(t.next()), "END")
+  assertEq(notation(t.next()), "END")
+
+@test("control sequences of letters")
+controlSequences()
+  assertEq(read("\\foo\\bar"), ["C:foo", "C:bar"])
+  assertEq(read("\\foo1"), ["C:foo", "T:1"])
+  assertEq(read("\\foo bar"), ["C:foo", "S: ", "T:bar"])
+
+@test("an escaped brace or backslash is a control sequence of that character")
+escapedSpecials()
+  assertEq(read("\\{\\}"), ["C:{", "C:}"])
+  assertEq(read("\\\\x"), ["C:\\", "T:x"])
+  assertEq(read("\\%\\5\\~"), ["C:%", "C:5", "C:~"])
+
+@test("the comparison operators are one control sequence each")
+comparisonOperators()
+  assertEq(read("\\!="), ["C:!="])
+  assertEq(read("\\<="), ["C:<="])
+  assertEq(read("\\>="), ["C:>="])
+  assertEq(read("\\<"), ["C:<"])
+  assertEq(read("\\<=\\>=\\!="), ["C:<=", "C:>=", "C:!="])
+  assertEq(read("\\=="), ["C:=", "T:="])
+
+@test("a symbolic control sequence takes no following punctuation")
+symbolicAlone()
+  assertEq(read("\\,("), ["C:,", "T:("])
+  assertEq(read("\\,"), ["C:,"])
+  assertEq(read("\\;,"), ["C:;", "T:,"])
+  assertEq(read("\\;(x)"), ["C:;", "T:(x)"])
+  assertEq(read("\\!(y)"), ["C:!", "T:(y)"])
+  assertEq(read("\\+\\-\\*\\/"), ["C:+", "C:-", "C:*", "C:/"])
+
+@test("a symbolic control sequence ends at a brace, a letter or a backslash")
+symbolicEnds()
+  assertEq(read("\\<={5}"), ["C:<=", "{", "T:5", "}"])
+  assertEq(read("\\<=abc"), ["C:<=", "T:abc"])
+  assertEq(read("\\<=\\>"), ["C:<=", "C:>"])
+
+@test("an active comparison character does not join an equals sign")
+activeComparison()
+  assertEq(readActive("\\<=", {'<'}), ["C:<", "T:="])
+
+@test("a backslash before white space is a control sequence of it")
+controlSpace()
+  assertEq(read("a\\ b"), ["T:a", "C: ", "T:b"])
+  assertEq(read("a\\\nb"), ["T:a", "C:\n", "T:b"])
+  assertEq(read("a\\\r\nb"), ["T:a", "C:\r", "NL", "T:b"])
+  assertEq(read("\\\t"), ["C:\t"])
+
+@test("a backslash that ends the input is text")
+finalBackslash()
+  assertEq(read("\\"), ["T:\\"])
+  assertEq(read("a\\"), ["T:a", "T:\\"])
+
+@test("groups")
+groups()
+  assertEq(read("{hello}"), ["{", "T:hello", "}"])
+  assertEq(read("{a{b}}"), ["{", "T:a", "{", "T:b", "}", "}"])
+  assertEq(read("}{"), ["}", "{"])
+
+@test("a hash, a percent sign and a single slash are text")
+ordinaryCharacters()
+  assertEq(read("#1#2"), ["T:#1#2"])
+  assertEq(read("50%"), ["T:50%"])
+  assertEq(read("a/b"), ["T:a/b"])
+  assertEq(read("/"), ["T:/"])
+
+@test("a comment runs past the end of its line")
+comments()
+  assertEq(read("hello//comment\nworld"), ["T:hello", "T:world"])
+  assertEq(read("//only"), [])
+  assertEq(read("//"), [])
+  assertEq(read("a //\n//\n// x\nb"), ["T:a", "S: ", "T:b"])
+  assertEq(read("a///b\nc"), ["T:a", "T:c"])
+  assertEq(read("a // \\foo{\nb"), ["T:a", "S: ", "T:b"])
+  assertEq(read("a//x\r\nb"), ["T:a", "T:b"])
+  // a comment ends at a line feed, never at a lone carriage return
+  assertEq(read("a//x\rb"), ["T:a"])
+
+@test("a comment before a blank line leaves that line's newline")
+commentThenBlank() = assertEq(read("a//x\n\nb"), ["T:a", "NL", "T:b"])
+
+@test("a slash after an escaped slash begins no comment alone")
+escapedSlash()
+  assertEq(read("\\//x"), ["C:/", "T:/x"])
+  assertEq(read("\\///x"), ["C:/"])
+  assertEq(read("\\foo//x"), ["C:foo"])
+
+@test("a // in a group that opens and closes on its line is text")
+slashesInGroup()
+  assertEq(
+    read("\\mono{a // b} after"),
+    ["C:mono", "{", "T:a", "S: ", "T://", "S: ", "T:b", "}", "S: ", "T:after"],
+  )
+  assertEq(read("\\mono{//}"), ["C:mono", "{", "T://", "}"])
+  assertEq(read("{//{//}//}//x"), ["{", "T://", "{", "T://", "}", "T://", "}"])
+  assertEq(read("{// // //}"), ["{", "T://", "S: ", "T://", "S: ", "T://", "}"])
+
+@test("a // in a group left open at the end of its line is a comment")
+slashesInOpenGroup()
+  assertEq(read("\\centerline{// c\nx}"), ["C:centerline", "{", "T:x", "}"])
+  assertEq(read("{// {a}\nx}"), ["{", "T:x", "}"])
+  assertEq(read("{// c\r\nx}"), ["{", "T:x", "}"])
+  assertEq(read("{// c"), ["{"])
+  assertEq(read("{//\\}\nx}"), ["{", "T:x", "}"])
+  assertEq(read("{//\\\n}"), ["{", "}"])
+
+@test("a // in a group opened on an earlier line is a comment")
+slashesInEarlierGroup()
+  assertEq(read("{\na // b}\nc}"), ["{", "NL", "T:a", "S: ", "T:c", "}"])
+  assertEq(read("{//x\n//y}\nz"), ["{", "T:z"])
+
+@test("a // after the group closes is a comment, whatever stood in the group")
+slashesAfterGroup()
+  assertEq(read("{//}//x\ny"), ["{", "T://", "}", "T:y"])
+  assertEq(read("}//x}"), ["}"])
+
+@test("newlines")
+newlines()
+  assertEq(read("a\nb"), ["T:a", "NL", "T:b"])
+  assertEq(read("a\n\nb"), ["T:a", "NL", "NL", "T:b"])
+  assertEq(read("\n"), ["NL"])
+
+@test("a carriage return, with or without a line feed, is one newline")
+carriageReturns()
+  assertEq(read("a\r\nb"), ["T:a", "NL", "T:b"])
+  assertEq(read("a\r\n\r\nb"), read("a\n\nb"))
+  assertEq(read("one\r\ntwo"), read("one\ntwo"))
+  assertEq(read("a\rb"), ["T:a", "NL", "T:b"])
+  assertEq(read("a\r\rb"), ["T:a", "NL", "NL", "T:b"])
+  assertEq(read("a\n\rb"), ["T:a", "NL", "NL", "T:b"])
+  assertEq(read("a\r"), ["T:a", "NL"])
+
+@test("spaces and tabs together are one space token, ended by a line's end")
+spaces()
+  assertEq(read(" \t x"), ["S: \t ", "T:x"])
+  assertEq(read("a  \n  b"), ["T:a", "S:  ", "NL", "S:  ", "T:b"])
+  assertEq(read("a  "), ["T:a", "S:  "])
+  // a no-break space is text
+  assertEq(read("a\u{A0}b"), ["T:a\u{A0}b"])
+  assertEq(read("a\u{2003}b"), ["T:a", "S:\u{2003}", "T:b"])
+
+@test("active characters")
+activeCharacters()
+  assertEq(read("a~b"), ["T:a", "A:~", "T:b"])
+  assertEq(read("~~"), ["A:~", "A:~"])
+  assertEq(read("a&b"), ["T:a&b"])
+  assertEq(readActive("a&~", {'~', '&'}), ["T:a", "A:&", "A:~"])
+  assertEq(readActive("a~b", Set.empty()), ["T:a~b"])
+
+@test("an active character comes before its other meanings, but not before a comment")
+activeFirst()
+  assertEq(readActive("{\n x", {'{', '\n', ' '}), ["A:{", "A:\n", "A: ", "T:x"])
+  assertEq(readActive("/a", {'/'}), ["A:/", "T:a"])
+  assertEq(readActive("//a", {'/'}), [])
+
+@test("empty input is its end")
+emptyInput()
+  val t = tokenizerOf("")
+  assert(t.atEnd())
+  assertEq(notation(t.next()), "END")
+  assertEq(t.readRawGroup(), None)
+  assertEq(t.readVerb(), None)
+  assertEq(t.readOptionalRawBracket(), None)
+  assertEq(t.readRawUntilEnd("x"), None)
+
+@test("peeking takes nothing")
+peeking()
+  val t = tokenizerOf("a b")
+  assertEq(notation(t.peek()), "T:a")
+  assertEq(notation(t.peek()), "T:a")
+  assert(not t.atEnd())
+  assertEq(remaining(t).map(notation), ["T:a", "S: ", "T:b"])
+
+@test("a character outside the basic plane is one character")
+astralCharacters()
+  assertEq(read("𝜋x"), ["T:𝜋x"])
+  assertEq(read("\\😀x"), ["C:😀", "T:x"])
+  assertEq(read("\\𝐀b "), ["C:𝐀b", "S: "])
+  assertEq(readActive("a😀b", {'😀'}), ["T:a", "A:😀", "T:b"])
+
+@test("letters of any script name a control sequence")
+letterNames() = assertEq(read("\\été\\שלום!"), ["C:été", "C:שלום", "T:!"])
+
+@test("a byte-order mark at the start is dropped, and is text elsewhere")
+byteOrderMark()
+  assertEq(read("\u{FEFF}a"), ["T:a"])
+  assertEq(read("a\u{FEFF}"), ["T:a\u{FEFF}"])
+
+@test("the substitute control character is text like any other")
+substituteCharacter() = assertEq(read("a\u{1A}b"), ["T:a\u{1A}b"])
+
+@test("a long line of slashes in a group is read in time proportional to it", timeout: 20)
+longGroupOfSlashes()
+  val n = 100000
+  assertEq(read("{" + "// ".repeat(n) + "}").length, 2 * n + 2)
+  assertEq(read("{//".repeat(n) + "}".repeat(n)).length, 3 * n)
+
+@test("tokens as an error message names them")
+tokenDisplay()
+  val shown = remaining(tokenizerOf("ab\\foo{}~ \n")).map(_.toString())
+  assertEq(shown, ["text \"ab\"", "\\foo", "{", "}", "active char '~'", "<space>", "<newline>"])
+  assertEq(tokenizerOf("").next().toString(), "<end of input>")
+
+@test("a layout space is a space holding a line break")
+layoutSpaces()
+  val made = Token.layoutSpace(None)
+  assert(made.isLayoutSpace)
+  assertEq(made.toString(), "<space>")
+  assertEq(made.position, None)
+  assert(not tokenizerOf(" ").next().isLayoutSpace)
+  assert(not tokenizerOf("\n").next().isLayoutSpace)

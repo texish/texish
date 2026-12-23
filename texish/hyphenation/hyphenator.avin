@@ -1,0 +1,143 @@
+module texish.hyphenation
+
+import avin.collections.mutable
+import avin.fs
+import avin.io.IoError
+import avin.regex.Regex
+
+// The language a document starts in.
+val defaultLanguage = "en-us"
+
+// The tag that turns hyphenation off.
+val noLanguage = "none"
+
+// Whether `word` has a letter the default language's patterns could match: one in the Latin blocks.
+wantsDefault(word: string) -> bool = word.exists(c -> c < '\u{250}' and c.isLetter)
+
+private val markOrFormat = Regex("[\\p{M}\\p{Cf}]")
+
+private val modifierApostrophe: char = '\u{2bc}'
+
+// A node of the pattern trie: the values of the pattern that ends here, if one does.
+private class Node
+  val next = mutable.Map[char, Node]()
+  var values: Option[Vector[int]] = None
+
+// Liang's hyphenation of one language, as TeX does it. Each pattern carries digits between its
+// letters, odd ones proposing a break and even ones forbidding it, and at each place in a word the
+// highest digit of all the patterns matching there decides. A word in the exception list is broken
+// as the list says. No break leaves fewer than the language's minimum of characters on either side.
+// Places and lengths are counted in characters.
+class Hyphenator(file: PatternFile)
+  private val exceptions = file.exceptions
+  private val minLeft = file.minLeft
+  private val minRight = file.minRight
+  private val root = Node()
+  // The characters the patterns are written in, letters or not. A `.` in a pattern is a word's edge.
+  private val alphabet = mutable.Set[char]()
+
+  for (letters, values) in file.patterns
+    var node = root
+    for c in letters.chars
+      if c != '.' then alphabet.add(c)
+      node = node.next.getOrElseUpdate(c, Node())
+    node.values = Some(values)
+
+  // Where `word` may be broken: the index of the last character before each break, ascending.
+  // Characters before the first letter and after the last take no part.
+  hyphenate(word: string) -> Vector[int]
+    val cs = word.chars
+    val first = cs.indexWhere(_.isLetter)
+    if first < 0 then return []
+    val core = cs.slice(first, cs.lastIndexWhere(_.isLetter) + 1)
+    if core.length < minLeft + minRight then return []
+
+    known(core) match
+      Some(points) -> points.map(_ + first)
+      None ->
+        // A character that is no letter of the language ends a word, and each word so found is
+        // broken by itself, with the minima to itself.
+        val points = Buffer[int]()
+        var start = 0
+        while start < core.length
+          var end = start
+          while end < core.length and inWord(core(end)) do end += 1
+          if end - start >= minLeft + minRight
+            val piece = core.slice(start, end)
+            val found = known(piece).getOrElse(
+              fromPatterns(piece).filter(permitted(_, piece.length))
+            )
+            for p in found do points.addOne(p + first + start)
+          start = end + 1
+        points.toVector
+
+  // `word` cut at each break point: what stays on the line, ending in a hyphen, and what is carried
+  // over. Empty when the word cannot be broken.
+  breaks(word: string) -> Vector[(string, string)] =
+    hyphenate(word).map(i -> (word.take(i + 1) + "-", word.drop(i + 1)))
+
+  private inWord(c: char) -> bool =
+    // U+02BC is a letter to Unicode, but to a language only if the apostrophe is.
+    if c == modifierApostrophe then alphabet.contains(plainApostrophe(c))
+    else
+      c.isLetter or alphabet.contains(plainApostrophe(c)) or markOrFormat.matches(c.toString())
+
+  // A typeset apostrophe as the `'` the patterns are written with, unless they have the typeset form.
+  private plainApostrophe(c: char) -> char =
+    if (c == '\u{2019}' or c == modifierApostrophe) and not alphabet.contains(c) then '\'' else c
+
+  // What the exception list says of `word`, if it is there.
+  private known(word: Vector[char]) -> Option[Vector[int]]
+    val lower = word.map(_.toLower)
+    exceptions.get(lower.mkString("")).orElse(
+      exceptions.get(lower.map(plainApostrophe).mkString(""))
+    ).map(_.filter(permitted(_, word.length)))
+
+  private permitted(point: int, length: int) -> bool =
+    point >= minLeft - 1 and point < length - minRight
+
+  private fromPatterns(word: Vector[char]) -> Vector[int]
+    val marked = Array.tabulate(word.length + 2, i ->
+      if i == 0 or i > word.length then '.' else plainApostrophe(word(i - 1).toLower)
+    )
+    val values = Array.fill(marked.length + 1, 0)
+    for i in 0..<marked.length
+      var node = Some(root)
+      var j = i
+      while node.nonEmpty
+        val current = node.get
+        current.values match
+          Some(found) ->
+            for k in 0..<min(found.length, values.length - i)
+              values(i + k) = max(values(i + k), found(k))
+          None -> ()
+        node = if j < marked.length then current.next.get(marked(j)) else None
+        j += 1
+
+    val points = Buffer[int]()
+    for i in 2..<values.length - 2
+      if values(i) rem 2 == 1 then points.addOne(i - 2)
+    points.toVector
+
+object Hyphenator
+  // The hyphenator of a pattern file's text. An `\input` in it adds nothing.
+  fromString(content: string) -> Hyphenator = Hyphenator(parse(content))
+
+  // The hyphenator of the patterns given one by one, with minima of two and two.
+  fromPatterns(patterns: string*) -> Hyphenator =
+    Hyphenator(PatternFile(Map(patterns.map(parsePattern)*), Map.empty(), 2, 2))
+
+// The language tagged `tag` as `source` has it, or `None` when it has no file for the tag.
+load(source: PatternSource, tag: string) -> Result[Option[Hyphenator], IoError] =
+  Ok(source.language(tag)?.map(text -> Hyphenator(parse(text, included(source)))))
+
+// The language of the pattern file at `file`, whose `\input`s are read from beside it.
+loadFile(file: string) -> Result[Hyphenator, IoError]
+  val source = DirectorySource(fs.parent(file).getOrElse("."))
+  Ok(Hyphenator(parse(fs.readText(file)?, included(source))))
+
+private included(source: PatternSource) -> string -> Option[string] =
+  name ->
+    source.file(name) match
+      Ok(text) -> text
+      Err(_) -> None

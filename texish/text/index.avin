@@ -1,0 +1,331 @@
+module texish.text
+
+// The index: entries written in makeindex's syntax, turned into the lines of an index.
+//
+// An entry reads `key@display!subkey@subdisplay|encap`:
+//
+//   - `!` separates the levels: a main entry, its subentry, a sub-subentry, as deep as written;
+//   - `@` separates a level's sort key from what is printed for it. With no `@` the printed text is
+//     the key, and the key sorts by its plain text, without command names and braces, so
+//     `\ttfamily ADD` files under A, as `ADD` does, and prints in mono. A term is found by its key
+//     alone, so every spelling of a key is one entry, printed as its earliest spelling that differs
+//     from the bare key;
+//   - `|` introduces the page's encapsulator: `|name` sets the folio through the command `\name`;
+//     `|(` opens an explicit page range and `|)` closes it, `|(name` setting the whole range through
+//     `\name`; and `|name{text}` is a cross-reference, set as `\name{text}` in place of a page;
+//   - `"` quotes the character after it, so `"!`, `"@`, `"|` and `""` are literal; a special
+//     character inside braces is literal too.
+//
+// A term's pages are listed in the order they were printed, each folio once. A folio written both
+// plainly and through an encapsulator keeps the encapsulator. Consecutive folios with the same
+// encapsulator merge into a range: the same prefix and a number one higher (`4-1`, `4-2`, `4-3`
+// become `4-1–4-3`), or the next roman numeral, so a run never merges across a change of prefix.
+// Pages printed inside an explicit range are absorbed by it.
+
+import avin.collections.mutable.{LinkedMap, LinkedSet}
+
+// Where a page reference stands: a plain or encapsulated page, either end of an explicit range, or a
+// cross-reference, which names no page. A `command` of "" sets the folio as it is.
+data Encap
+  PageRef(command: string)
+  OpenRange(command: string)
+  CloseRange
+  CrossRef(command: string, target: string)
+
+// One level of an entry: the plain text it sorts by and the source text it prints as.
+data Level(key: string, display: string)
+
+data ParsedEntry(levels: Vector[Level], encap: Encap)
+
+// A reference to one page of a term; `order` is its place among all references as printed, and
+// `number` the section number the first of a term's references gives its line.
+data Ref(encap: Encap, folio: string, number: string, order: int)
+
+// One term or subterm of the finished index. Only a main entry, at level 1, has a letter group.
+data IndexLine(level: int, number: string, display: string, pages: string, group: Option[string])
+
+// The dash between the two folios of a range.
+val rangeDash = "–"
+
+// The parts of an entry. Its encapsulator is read from the text after the first `|` that is syntax.
+parseEntry(raw: string) -> ParsedEntry
+  val cs = raw.chars
+  // A character that is syntax: neither quoted nor inside braces.
+  val special = Array.fill(cs.length, false)
+  // A `"` that quotes the next character, and is dropped.
+  val quote = Array.fill(cs.length, false)
+  var depth = 0
+  var i = 0
+  while i < cs.length
+    val c = cs(i)
+    if c == '"' and not (i > 0 and cs(i - 1) == '\\')
+      quote(i) := true
+      i += 2
+    else if c == '\\' and i + 1 < cs.length and "{}\\".contains(cs(i + 1).toString())
+      // an escaped brace groups nothing
+      i += 2
+    else
+      if c == '{'
+        depth += 1
+      else if c == '}'
+        depth = if depth > 0 then depth - 1 else 0
+      else if depth == 0
+        special(i) := true
+      i += 1
+
+  val unquote = (from: int, until: int) ->
+    val out = Buffer[char]()
+    for k in from..<until
+      if not quote(k) then out += cs(k)
+    out.mkString("").trim
+
+  // The first syntax character `c` in the range, or -1.
+  val find = (c: char, from: int, until: int) ->
+    var k = from
+    while k < until and not (special(k) and cs(k) == c)
+      k += 1
+    if k < until then k else -1
+
+  val bar = find('|', 0, cs.length)
+  val main = if bar < 0 then cs.length else bar
+
+  // the levels, each split at its first `@`
+  val levels = Buffer[Level]()
+  var start = 0
+  while start >= 0
+    val bang = find('!', start, main)
+    val until = if bang < 0 then main else bang
+    val at = find('@', start, until)
+    if at < 0
+      val text = unquote(start, until)
+      levels += Level(plainText(text), text)
+    else
+      levels += Level(plainText(unquote(start, at)), unquote(at + 1, until))
+    start = if bang < 0 then -1 else bang + 1
+
+  val encap =
+    if bar < 0 then PageRef("") else parseEncap(cs.drop(bar + 1).mkString("").trim)
+  ParsedEntry(levels.toVector, encap)
+
+private parseEncap(e: string) -> Encap
+  if e.startsWith("(") then return OpenRange(e.drop(1).trim)
+  if e.startsWith(")") then return CloseRange
+  val brace = e.indexOf('{')
+  if brace >= 0 and e.endsWith("}")
+    CrossRef(e.sliceUntil(brace).trim, e.slice(brace + 1, e.byteLength - 1))
+  else
+    PageRef(e)
+
+// A command name is made of the letters of the basic multilingual plane.
+private isWordLetter(c: char) -> bool = c.isLetter and int(c) <= 0xFFFF
+
+private isSpacing(c: char) -> bool = c == ' ' or (int(c) >= 9 and int(c) <= 13)
+
+// The plain text of a piece of source: command names and braces dropped (a control symbol such as
+// `\%` keeps its character), runs of space closed up to one. Text that is nothing but markup stays
+// as it is, so that it still sorts somewhere stable.
+plainText(source: string) -> string
+  val cs = source.chars
+  val kept = Buffer[char]()
+  var i = 0
+  while i < cs.length
+    val c = cs(i)
+    if c == '\\' and i + 1 < cs.length
+      if isWordLetter(cs(i + 1))
+        i += 1
+        while i < cs.length and isWordLetter(cs(i))
+          i += 1
+        if i < cs.length and cs(i) == ' ' then i += 1
+      else
+        kept += cs(i + 1)
+        i += 2
+    else
+      if c != '{' and c != '}' then kept += c
+      i += 1
+
+  val out = Buffer[char]()
+  var inSpace = false
+  for c in kept.mkString("").trim.chars
+    if not isSpacing(c)
+      out += c
+    else if not inSpace
+      out += ' '
+    inSpace = isSpacing(c)
+  val text = out.mkString("")
+  if text.isEmpty then source.trim else text
+
+// 0 for a symbol, 1 for a number, 2 for a word, by the key's first character. A character beyond the
+// basic multilingual plane is a symbol.
+private category(key: string) -> int = key.headOption match
+  Some(c) if int(c) <= 0xFFFF -> if c.isLetter then 2 else if c.isDigit then 1 else 0
+  _ -> 0
+
+// The heading a main entry files under: its initial for a word, and makeindex's two otherwise.
+letterGroup(key: string) -> string = category(key) match
+  2 -> key.head.toUpper.toString()
+  1 -> "Numbers"
+  _ -> "Symbols"
+
+private isAsciiDigit(c: char) -> bool = c >= '0' and c <= '9'
+
+// A string as the index orders it: by UTF-16 code unit, so a character beyond the basic multilingual
+// plane (a surrogate pair, from U+D800) comes before the characters from U+E000 to U+FFFF.
+private collation(s: string) -> Vector[int] = s.chars.map(c ->
+  val n = int(c)
+  if n >= 0x10000 then n - 0x10000 + 0xD800 else if n >= 0xE000 then n + 0x100000 else n)
+
+// Symbols, then numbers in numeric order, then words, folded to lower case, with the exact key and
+// then the printed form breaking ties.
+private sortKey(l: Level) -> (int, BigInt, Vector[int], Vector[int], Vector[int])
+  val cat = category(l.key)
+  val digits = if cat == 1 then l.key.takeWhile(isAsciiDigit) else ""
+  val number = if digits.isEmpty then BigInt(0) else BigInt(digits)
+  (cat, number, collation(l.key.toLower), collation(l.key), collation(l.display))
+
+// The order of two terms in the index: negative, zero or positive.
+compareLevels(a: Level, b: Level) -> int = sortKey(a).compare(sortKey(b))
+
+private isLineBreak(c: char) -> bool =
+  c == '\n' or c == '\r' or c == '\u0085' or c == '\u2028' or c == '\u2029'
+
+// A folio that ends in a number, split into its prefix and that number.
+private numbered(folio: string) -> Option[(string, BigInt)]
+  val cs = folio.chars
+  var at = cs.length
+  while at > 0 and isAsciiDigit(cs(at - 1))
+    at -= 1
+  if at == cs.length or cs.take(at).exists(isLineBreak) then return None
+  Some((cs.take(at).mkString(""), BigInt(cs.drop(at).mkString(""))))
+
+private romanDigit(c: char) -> int = c.toLower match
+  'i' -> 1
+  'v' -> 5
+  'x' -> 10
+  'l' -> 50
+  'c' -> 100
+  'd' -> 500
+  _ -> 1000
+
+private romanValue(s: string) -> int
+  val vs = s.chars.map(romanDigit)
+  var total = 0
+  for i in 0..<vs.length
+    total += if i + 1 < vs.length and vs(i) < vs(i + 1) then -vs(i) else vs(i)
+  total
+
+private isRoman(s: string, digits: string) -> bool =
+  s.nonEmpty and s.forall(c -> digits.contains(c.toString()))
+
+// Whether folio `b` is the page after folio `a` as printed: the same prefix and a number one higher,
+// or the next roman numeral in the same case.
+follows(a: string, b: string) -> bool
+  (numbered(a), numbered(b)) match
+    (Some((pa, na)), Some((pb, nb))) -> pa == pb and nb == na + 1
+    _ ->
+      val lower = isRoman(a, "ivxlcdm") and isRoman(b, "ivxlcdm")
+      val upper = isRoman(a, "IVXLCDM") and isRoman(b, "IVXLCDM")
+      (lower or upper) and romanValue(b) == romanValue(a) + 1
+
+// A page or a range of pages in a term's list.
+private data PageItem(order: int, first: string, last: string, command: string, lastOrder: int)
+
+private renderItem(item: PageItem, link: Option[int -> string]) -> string
+  val folio = (f: string, order: int) ->
+    link match
+      Some(destination) -> s"\\hyperlink{${destination(order)}}{$f}"
+      None -> f
+  val text =
+    if item.first == item.last
+      folio(item.first, item.order)
+    else
+      folio(item.first, item.order) + rangeDash + folio(item.last, item.lastOrder)
+  if item.command.isEmpty then text else s"\\${item.command}{$text}"
+
+// The page list of one term: its pages and ranges, comma-separated, followed by its
+// cross-references. With `link`, each folio is set as a `\hyperlink` to the destination `link` names
+// for the reference's `order`, and a range links each end to its own page.
+pageList(refs: Seq[Ref], link: Option[int -> string] = None) -> string
+  val singles = Buffer[(int, string, string)]() // order, folio, command
+  val ranges = Buffer[PageItem]() // the explicit ones
+  val crossRefs = LinkedSet[(string, string)]()
+  var open: Option[(int, string, string)] = None
+
+  for r in refs.sortBy(r -> r.order)
+    r.encap match
+      CrossRef(command, target) -> crossRefs += (command, target)
+      OpenRange(command) ->
+        if open.isEmpty then open = Some((r.order, r.folio, command))
+      CloseRange ->
+        open match
+          Some((order, first, command)) ->
+            ranges += PageItem(order, first, r.folio, command, r.order)
+            open = None
+          None -> singles += (r.order, r.folio, "")
+      PageRef(command) -> singles += (r.order, r.folio, command)
+
+  // a range opened and never closed is a reference to the page it was opened on
+  open.foreach(o -> singles += o)
+
+  // each folio once, placed where it was first printed, through an encapsulator if any reference to
+  // it had one; a page inside an explicit range is covered by it unless it is set differently
+  val byFolio = LinkedMap[string, (int, string)]()
+  for (order, folio, command) in singles
+    val covered = ranges.exists(g ->
+      order >= g.order and order <= g.lastOrder and (command.isEmpty or command == g.command))
+    if not covered
+      val (first, known) = byFolio.getOrElse(folio, (order, ""))
+      byFolio(folio) := (
+        if order < first then order else first,
+        if known.isEmpty then command else known,
+      )
+
+  val items = Buffer[PageItem]()
+  // a range never closed was added last, so the folios are put back in the order printed
+  for (folio, (order, command)) in byFolio.toVector.sortBy((_, placed) -> placed.0)
+    items.lastOption match
+      Some(last) if last.command == command and follows(last.last, folio) ->
+        items(items.length - 1) := PageItem(last.order, last.first, folio, command, order)
+      _ -> items += PageItem(order, folio, folio, command, order)
+
+  // the explicit ranges join the list where they were opened
+  val all = (items.toVector ++ ranges.toVector).sortBy(item -> item.order)
+  val pages = all.map(item -> renderItem(item, link))
+  val crossed = crossRefs.toVector.map((command, target) -> s"\\$command{$target}")
+  (pages ++ crossed).mkString(", ")
+
+// A term of the index, found by its sort key alone, with the printed forms written for it.
+private class Term(val key: string)
+  val refs = Buffer[Ref]()
+  val spellings = Buffer[(int, string)]()
+  val children = LinkedMap[string, Term]()
+
+  // What the term prints as: the earliest spelling that differs from the bare key, and the bare key
+  // when every spelling is plain.
+  level() -> Level =
+    val ordered = spellings.sortBy((order, _) -> order).map((_, display) -> display)
+    Level(key, ordered.find(d -> d != key).getOrElse(key))
+
+private addLines(out: Buffer[IndexLine], term: Term, depth: int, link: Option[int -> string])
+  val children = term.children.values.toVector.map(c -> (c, c.level()))
+  for (child, level) in children.sortBy((_, l) -> sortKey(l))
+    val number = child.refs.sortBy(r -> r.order).headOption.map(r -> r.number).getOrElse("")
+    val group = if depth == 1 then Some(letterGroup(child.key)) else None
+    out += IndexLine(depth, number, level.display, pageList(child.refs, link), group)
+    addLines(out, child, depth + 1, link)
+
+// The index of `entries`, each its text and a reference to the page it was printed on: every term in
+// order, each followed by its subterms, a term that only has subterms having no pages. The entry's
+// encapsulator replaces the reference's. With `link`, every folio links to its mark (see `pageList`).
+indexLines(entries: Seq[(string, Ref)], link: Option[int -> string] = None) -> Vector[IndexLine]
+  val root = Term("")
+  for (raw, ref) in entries
+    val parsed = parseEntry(raw)
+    var term = root
+    for l in parsed.levels
+      term = term.children.getOrElseUpdate(l.key, Term(l.key))
+      term.spellings += (ref.order, l.display)
+    term.refs += Ref(parsed.encap, ref.folio, ref.number, ref.order)
+
+  val out = Buffer[IndexLine]()
+  addLines(out, root, 1, link)
+  out.toVector

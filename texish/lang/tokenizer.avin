@@ -1,0 +1,260 @@
+module texish.lang
+
+// Reads the macro language's tokens from a source, one for each call of `next`. After the last token
+// it answers end of input for ever.
+//
+// `activeChars` are the characters that are tokens of their own, fixed for the tokenizer's life; they
+// come before every other meaning a character has. `reportsPosition` says that the lines of the source
+// are the author's, to be reported as the current position; those of a text that was built, a macro
+// body or a string argument, are not.
+class Tokenizer(
+    val source: Source,
+    activeChars: Set[char] = {'~'},
+    val reportsPosition: bool = false,
+)
+  private val chars: Array[char] = source.chars
+  private val length: int = chars.length
+
+  private var offset = 0
+  private var line = 1
+  private var column = 1
+
+  private var pending: Option[Token] = None
+
+  // How many brace groups opened on the current source line are still open. A `//` inside one of them
+  // that also closes on this line is text, not a comment.
+  private var lineDepth = 0
+
+  // Before this offset, every group open on the current line is known to close on it.
+  private var closesBefore = 0
+
+  // The next token, without taking it.
+  peek() -> Token = pending match
+    Some(token) -> token
+    None ->
+      val token = readToken()
+      pending = Some(token)
+      token
+
+  // The next token.
+  next() -> Token
+    val token = peek()
+    pending = None
+    token
+
+  // Whether every token has been taken.
+  atEnd() -> bool = peek().isEndOfInput
+
+  // Reads a braced group verbatim: comments, escapes and active characters are taken literally, nested
+  // braces are balanced, and the characters between the outer braces are the answer. The next thing
+  // must be a `{`, whether peeked or not. The answer is None where it is not, or where the input ends
+  // before the group closes. This is how a URL, whose `//` would begin a comment, is read intact.
+  readRawGroup() -> Option[string]
+    pending match
+      Some(BeginGroup(_)) ->
+        pending = None
+        // counted when it was peeked; the raw read closes it again
+        if lineDepth > 0 then lineDepth -= 1
+      Some(_) -> return None
+      None ->
+        if not isAt('{') then return None
+        advance()
+
+    val start = offset
+    val startLine = line
+    var depth = 1
+    while depth > 0 and not ended
+      if chars(offset) == '{' then depth += 1
+      elif chars(offset) == '}' then depth -= 1
+      advance()
+
+    closesBefore = 0
+    if line != startLine then lineDepth = 0
+    Option.when(depth == 0, source.slice(start, offset - 1))
+
+  // Reads an argument in the style of `\verb`: the next character is the delimiter, and every character
+  // up to its next occurrence is taken literally, so `\verb|a_b\c|` gives its text exactly as written.
+  // The closing delimiter is consumed. The answer is None where a token has been peeked, since the
+  // delimiter would be lost, or where the input ends before the closing delimiter.
+  readVerb() -> Option[string]
+    if pending.isDefined or ended then return None
+    val delimiter = chars(offset)
+    advance()
+    readUntil(delimiter)
+
+  // Reads an optional verbatim argument, the `[language]` of `\code[scala]{…}`, up to the matching `]`,
+  // consuming both brackets and any blanks after them. The answer is None, with nothing read, where the
+  // next character is not `[` or a token has been peeked; and None where the input ends first.
+  readOptionalRawBracket() -> Option[string]
+    if pending.isDefined or not isAt('[') then return None
+    advance()
+    val content = readUntil(']')?
+    advanceTo(skipBlanks(offset))
+    Some(content)
+
+  // Reads literally up to the next `\end{name}`, whose braces may have blanks around them, consumes it,
+  // and answers the text before it. This is what a verbatim environment needs: nothing between its
+  // delimiters is tokenized. The answer is None where a token has been peeked, or where the input ends
+  // before the matching `\end`.
+  readRawUntilEnd(name: string) -> Option[string]
+    if pending.isDefined then return None
+    val start = offset
+    val wanted = name.chars
+    lineDepth = 0
+    closesBefore = 0
+    while not ended
+      sentinelEnd(wanted) match
+        Some(after) ->
+          val content = source.slice(start, offset)
+          advanceTo(after)
+          return Some(content)
+        None -> advance()
+    None
+
+  // The text up to the next `delimiter`, which is consumed.
+  private readUntil(delimiter: char) -> Option[string]
+    val start = offset
+    while not ended and chars(offset) != delimiter do advance()
+    if ended then return None
+    advance()
+    Some(source.slice(start, offset - 1))
+
+  // The offset past an `\end{name}` that begins here.
+  private sentinelEnd(name: Vector[char]) -> Option[int]
+    val open = skipBlanks(pastLiteral(endCommand, offset)?)
+    val opened = skipBlanks(pastLiteral(openBrace, open)?)
+    val named = skipBlanks(pastLiteral(name, opened)?)
+    pastLiteral(closeBrace, named)
+
+  // The offset past `literal`, where it stands at `from`.
+  private pastLiteral(literal: Vector[char], from: int) -> Option[int]
+    var i = 0
+    while i < literal.length
+      if from + i >= length or chars(from + i) != literal(i) then return None
+      i += 1
+    Some(from + i)
+
+  private skipBlanks(from: int) -> int
+    var i = from
+    while i < length and (chars(i) == ' ' or chars(i) == '\t') do i += 1
+    i
+
+  private ended -> bool = offset >= length
+
+  private isAt(c: char) -> bool = offset < length and chars(offset) == c
+
+  private here -> Option[Position] = Some(Position(source, line, column, offset))
+
+  private advance()
+    if chars(offset) == '\n'
+      line += 1
+      column = 1
+    else column += 1
+    offset += 1
+
+  private advanceTo(target: int)
+    while offset < target do advance()
+
+  private readToken() -> Token
+    skipComments()
+    val place = here
+    if ended then return EndOfInput(place)
+    val c = chars(offset)
+    if isActive(c)
+      advance()
+      return Active(c, place)
+    c match
+      '\\' -> readControlSeq(place)
+      '{' ->
+        advance()
+        lineDepth += 1
+        BeginGroup(place)
+      '}' ->
+        advance()
+        if lineDepth > 0 then lineDepth -= 1
+        EndGroup(place)
+      '\n' | '\r' ->
+        // A line ending is one token whether it is a line feed, a carriage return or the two together,
+        // so a blank line is two consecutive newlines in every one of the three.
+        advance()
+        if c == '\r' and isAt('\n') then advance()
+        lineDepth = 0
+        Newline(place)
+      _ if c.isWhitespace -> Space(readWhile(isLineSpace), place)
+      _ -> readText(place)
+
+  private readWhile(accept: (char) -> bool) -> string
+    val start = offset
+    while not ended and accept(chars(offset)) do advance()
+    source.slice(start, offset)
+
+  private readText(place: Option[Position]) -> Token
+    val start = offset
+    while not ended and not isSpecial(chars(offset)) and not commentHere do advance()
+    Text(source.slice(start, offset), place)
+
+  // A name of letters, or one character that is not a letter. The comparison operators `\!=`, `\<=` and
+  // `\>=` are the only longer ones: were every run of symbols one name, `\;(x)` would name `;(`.
+  private readControlSeq(place: Option[Position]) -> Token
+    advance()
+    if ended then return Text("\\", place)
+    val first = chars(offset)
+    if first.isLetter then return ControlSeq(readWhile(_.isLetter), place)
+    advance()
+    val compares = first == '!' or first == '<' or first == '>'
+    if compares and not isActive(first) and isAt('=')
+      advance()
+      ControlSeq(s"$first=", place)
+    else ControlSeq(first.toString(), place)
+
+  // A comment runs from `//` past the end of the line. A single `/` is text, and so is `%`, so "50%" and
+  // the `%` of an expression work.
+  private skipComments()
+    while commentHere
+      while not ended and chars(offset) != '\n' do advance()
+      if not ended then advance()
+      lineDepth = 0
+
+  // Whether a comment starts here: a `//`, unless it stands inside a group that opened earlier on this
+  // line and closes later on it, as in `\mono{a // b}` or `\mono{//}`. There a comment would swallow the
+  // closing brace and run the group on into the rest of the document, so the `//` cannot have been meant
+  // as one and is text. In a group that stays open to the end of the line (`\centerline{// …`) it is
+  // still a comment.
+  private commentHere -> bool = isAt('/') and offset + 1 < length and chars(offset + 1) == '/' and not (
+    lineDepth > 0 and groupClosesOnLine()
+  )
+
+  // Whether the innermost open group closes before the end of the line. Every group open between here
+  // and that closing brace closes before it too, so the line is not searched again until it is passed.
+  private groupClosesOnLine() -> bool
+    if offset < closesBefore then return true
+    var i = offset
+    var depth = 0
+    while i < length and not isLineEnd(chars(i))
+      chars(i) match
+        '\\' ->
+          i += 1
+          if i < length and isLineEnd(chars(i)) then return false
+        '{' -> depth += 1
+        '}' ->
+          if depth == 0
+            closesBefore = i
+            return true
+          depth -= 1
+        _ -> ()
+      i += 1
+    false
+
+  private isActive(c: char) -> bool = activeChars.contains(c)
+
+  private isSpecial(
+      c: char
+  ) -> bool = c == '\\' or c == '{' or c == '}' or c.isWhitespace or isActive(c)
+
+private val endCommand: Vector[char] = "\\end".chars
+private val openBrace: Vector[char] = "{".chars
+private val closeBrace: Vector[char] = "}".chars
+
+private isLineEnd(c: char) -> bool = c == '\n' or c == '\r'
+
+private isLineSpace(c: char) -> bool = c.isWhitespace and not isLineEnd(c)

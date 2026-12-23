@@ -1,0 +1,404 @@
+module texish.usfm
+
+// Translates USFM (Unified Standard Format Markers, the format Bible translations are exchanged in)
+// into texish source.
+//
+// USFM is a flat stream of backslash markers over running text. A marker is `\name` (letters, then
+// an optional level digit), and `\name*` closes a character span. Each marker becomes a call on a
+// `\usfm…` macro, so that all styling is the `usfm` package's:
+//
+// - Metadata (`\id`, `\usfm`, `\ide`, `\rem`, `\sts`) is dropped with its line.
+// - A number marker (`\c`, `\v`) becomes `\usfmc{N}` or `\usfmv{N}`.
+// - A title or heading (`\h`, `\mt`, `\s`, `\r`, `\d`, …) takes the rest of its block as a braced
+//   argument: `\usfms{1}{The Beginning}`.
+// - A paragraph or poetry line (`\p`, `\m`, `\q`, `\li`, …) becomes `\usfmp{level}` and the like,
+//   and the running text flows after it.
+// - A character span (`\wj…\wj*`) becomes `\usfmwj{…}`; a `\ref` link `\usfmref{display}{target}`.
+// - A footnote (`\f …\f*`) becomes `\usfmfootnote{caller}{…}` and a cross-reference note
+//   `\usfmxref{caller}{…}`, each inner marker (`\fr`, `\ft`, `\fqa`, …) a nested segment macro.
+// - A run of table rows becomes one `\usfmtable{columns}{cells}`.
+//
+// The backslash, braces, tilde, dollar and a doubled slash in the text are escaped.
+
+private data Tok
+  // An opening marker: its full name, the letters of the name, and its level.
+  Open(name: string, base: string, level: int)
+  // A closing marker, `\name*`.
+  Close(name: string, base: string)
+  // Literal text, with line breaks and tabs made spaces.
+  Txt(text: string)
+
+// Markers whose line is discarded: book identification and the end-of-introduction sentinel.
+private val ignored = {"id", "usfm", "ide", "rem", "sts", "toca", "ie"}
+
+// Titles and headings, whose content up to the next block marker is a braced argument.
+private val headings = {
+  "h", "toc", "mt", "mte", "ms", "mr", "s", "sr", "r", "d", "sp", "qa", "cl", "cp", "imt", "imte",
+  "is", "iot", "io"
+}
+
+// Paragraphs, poetry lines, list items and blank lines, after which the text flows.
+private val bodies = {
+  "p", "m", "pc", "pmo", "pi", "pr", "ph", "pm", "pmc", "pmr", "po", "mi", "nb", "cls", "q", "qr",
+  "qc", "qm", "qd", "li", "lim", "lh", "lf", "b", "ip", "ipi", "ipq", "ipr", "im", "imi", "imq",
+  "iq", "ili", "iex", "ib"
+}
+
+// Character spans, closed by `\name*`, each with a `\usfm…` macro.
+private val spans = {
+  "wj", "nd", "add", "bk", "tl", "qt", "qs", "sc", "em", "it", "bd", "bdit", "sup", "k", "rq", "w",
+  "fv", "ior", "iqt", "no", "dc", "pn", "png", "ord", "sig", "sls", "rb", "pro", "wg", "wh", "wa",
+  "qac", "lit"
+}
+
+// Markers inside a note, each running on to the next one or to the note's close.
+private val noteSegments = {
+  "fr", "ft", "fq", "fqa", "fqb", "fk", "fl", "fp", "fw", "fdc", "fm", "xo", "xt", "xq", "xk",
+  "xot", "xnt", "xta"
+}
+
+private val footnoteMarkers = {"f", "fe"}
+
+private val crossReferenceMarkers = {"x"}
+
+private val tableCells = {"tc", "tcr", "th", "thr"}
+
+// The markers of the book introduction.
+private val introduction = {
+  "imt", "imte", "is", "iot", "io", "ior", "iqt", "ip", "ipi", "ipq", "ipr", "im", "imi", "imq",
+  "iq", "ili", "iex", "ib"
+}
+
+// Whether a marker ends a heading or a table cell. A verse does not: a psalm's title carries one.
+private endsBlock(
+    base: string
+) -> bool = base == "c" or base == "tr" or headings(base) or bodies(base)
+
+private isNamePart(c: char) -> bool = c.isLetter or c.isDigit
+
+private isDelimiter(c: char) -> bool = c == ' ' or c == '\n' or c == '\r' or c == '\t'
+
+private openMarker(name: string) -> Tok
+  val base = name.takeWhile(_.isLetter)
+  val level = name.sliceFrom(base.byteLength).toIntOption().getOrElse(1)
+  Tok.Open(name, base, level)
+
+private tokenize(src: string) -> Buffer[Tok]
+  val toks = Buffer[Tok]()
+  val end = src.byteLength
+  var at = 0
+  while at < end
+    val slash = src.indexOf('\\', at)
+    val stop = if slash < 0 then end else slash
+    if stop > at then
+      toks += Tok.Txt(src.slice(at, stop).replace("\n", " ").replace("\r", " ").replace("\t", " "))
+    if slash < 0 then break
+    at = slash + 1
+    // `\+w` nests a marker inside another and means what `\w` does.
+    if src.startsWith("+", at) then at += 1
+    val after = src.indexWhere(not isNamePart(_), at)
+    val nameEnd = if after < 0 then end else after
+    val name = src.slice(at, nameEnd)
+    at = nameEnd
+    if src.startsWith("*", at) then
+      at += 1
+      toks += Tok.Close(name, name.takeWhile(_.isLetter))
+    else
+      // One white space character after an opening marker delimits it and is not text.
+      if at < end and isDelimiter(src.charAt(at)) then at += 1
+      toks += openMarker(name)
+  toks
+
+private isAsciiSpace(c: char) -> bool = c == ' ' or '\t' <= c <= '\r'
+
+private isKeyPart(
+    c: char
+) -> bool = 'a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_'
+
+// The first byte offset from `from` on whose character fails `f`, or the end.
+private skip(s: string, from: int, f: (char) -> bool) -> int
+  val at = s.indexWhere(c -> not f(c), from)
+  if at < 0 then s.byteLength else at
+
+// The `key="value"` pairs of an attribute list, read in one pass. Text that is not one is passed over.
+private attributes(s: string) -> Buffer[(string, string)]
+  val found = Buffer[(string, string)]()
+  val end = s.byteLength
+  var at = 0
+  while at < end
+    val start = skip(s, at, not isKeyPart(_))
+    val keyEnd = skip(s, start, isKeyPart)
+    val equals = skip(s, keyEnd, isAsciiSpace)
+    at = keyEnd
+    if keyEnd == start or not s.startsWith("=", equals) then continue
+    val quote = skip(s, equals + 1, isAsciiSpace)
+    if not s.startsWith("\"", quote) then continue
+    val close = s.indexOf('"', quote + 1)
+    if close < 0 then break
+    found += ((s.slice(start, keyEnd), s.slice(quote + 1, close)))
+    at = close + 1
+  found
+
+// Makes text safe to read as texish source. The empty group breaks a doubled slash, which would
+// start a comment; the second pass takes the pairs the first leaves in a longer run.
+private escape(s: string) -> string = s.replace("\\", "\\\\").replace("{", "\\{").replace(
+  "}", "\\}"
+).replace("~", "\\~").replace("$", "\\$").replace("//", "/{}/").replace("//", "/{}/")
+
+// The first word of a text and what follows the space after it, None when no space follows.
+private splitWord(text: string) -> (string, Option[string])
+  val s = text.dropWhile(_ == ' ')
+  val space = s.indexOf(' ')
+  if space < 0 then (s, None) else (s.sliceUntil(space), Some(s.sliceFrom(space + 1)))
+
+// Translates a USFM document into texish source, in time linear in its length. With `skipIntro`,
+// the book introduction (from its first marker to the first chapter) is left out.
+translate(src: string, skipIntro: bool = false) -> string = Walker(tokenize(src), skipIntro).run()
+
+private class Walker(toks: Buffer[Tok], skipIntro: bool)
+  private var i = 0
+  private var out = StringWriter()
+
+  run() -> string
+    while i < toks.length do step()
+    out.text
+
+  private emit(s: string) = out.write(s)
+
+  private emitText(s: string) = out.write(escape(s))
+
+  // Takes the word that opens the next text, leaving the rest of that text to be read.
+  private leadingWord() -> string
+    if i >= toks.length then return ""
+    toks(i) match
+      Txt(s) ->
+        val (word, rest) = splitWord(s)
+        rest match
+          Some(r) -> toks(i) = Tok.Txt(r)
+          None -> i += 1
+        word
+      _ -> ""
+
+  private step()
+    val tok = toks(i)
+    i += 1
+    tok match
+      Txt(s) -> emitText(s)
+      // A closing marker with no open span.
+      Close(_, _) -> ()
+      Open(name, base, level) ->
+        if skipIntro and introduction(base) then skipToChapter()
+        elif base.isEmpty or ignored(base) then skipLine()
+        elif base == "c" or base == "v" then number(base)
+        elif headings(base) then heading(base, level)
+        elif footnoteMarkers(base) or crossReferenceMarkers(base) then note(base)
+        elif base == "fig" then figure()
+        elif base == "tr" then
+          i -= 1
+          table()
+        elif not inline(name, base) and bodies(base) then
+          // A blank line has no level.
+          if base == "b" or base == "ib" then emit(s"\\usfm$base")
+          else emit(s"\\usfm$base{$level}")
+    // Any other marker is dropped and the text after it kept.
+
+  private skipToChapter()
+    while i < toks.length and not (toks(i) is Tok.Open(_, "c", _)) do i += 1
+
+  private skipLine()
+    if i < toks.length and toks(i) is Tok.Txt(_) then i += 1
+
+  private number(base: string) = emit(s"\\usfm$base{${escape(leadingWord())}}")
+
+  private heading(base: string, level: int)
+    emit(s"\\usfm$base{$level}{")
+    headingContent()
+    emit("}")
+
+  // Translates a `\ref` link or a character span, and answers whether the marker was one.
+  private inline(name: string, base: string) -> bool
+    if base == "ref" then
+      reference()
+      true
+    elif spans(base) then
+      emit(s"\\usfm$base{")
+      span(name, base)
+      emit("}")
+      true
+    else false
+
+  private headingContent()
+    while i < toks.length
+      toks(i) match
+        Txt(s) ->
+          i += 1
+          emitText(s)
+        Close(_, _) -> i += 1
+        Open(name, base, _) ->
+          if endsBlock(base) then break
+          i += 1
+          if base == "v" then number(base)
+          elif footnoteMarkers(base) or crossReferenceMarkers(base) then note(base)
+          else inline(name, base)
+
+  // A character span's content, up to its own closing marker.
+  private span(name: string, base: string)
+    while i < toks.length
+      val tok = toks(i)
+      i += 1
+      tok match
+        Close(closing, _) -> if closing == name then break
+        Txt(s) ->
+          // A pipe begins the span's attributes (`word|strong="G2532"`), which are not shown.
+          val bar = s.indexOf('|')
+          if bar < 0 then emitText(s)
+          else
+            emitText(s.sliceUntil(bar))
+            while i < toks.length and not closes(toks(i), name) do i += 1
+        Open(inner, innerBase, _) ->
+          if footnoteMarkers(innerBase) or crossReferenceMarkers(innerBase) then note(innerBase)
+          elif innerBase == "v" or innerBase == "c" then
+            // A number belongs to no span: close this one, set the number, and open it again.
+            emit("}")
+            number(innerBase)
+            emit(s"\\usfm$base{")
+          else inline(inner, innerBase)
+
+  private closes(tok: Tok, name: string) -> bool = tok match
+    Close(closing, _) -> closing == name
+    _ -> false
+
+  // The text up to the closing marker `\name*`, any other markers in it dropped.
+  private gather(name: string) -> string
+    val content = StringWriter()
+    while i < toks.length
+      val tok = toks(i)
+      i += 1
+      if closes(tok, name) then break
+      tok match
+        Txt(s) -> content.write(s)
+        _ -> ()
+    content.text
+
+  // `display|target`; with no pipe the text is both.
+  private reference()
+    val raw = gather("ref")
+    val (display, target) = raw.splitOnce("|").getOrElse((raw, raw))
+    emit(s"\\usfmref{${escape(display.trim)}}{${escape(target.trim)}}")
+
+  // An illustration, written `caption|src="file" size="col" alt="…"`, or positionally as
+  // `desc|file|size|loc|copy|caption|ref`. One with no image file is left out.
+  private figure()
+    val raw = gather("fig")
+    val (before, after) = raw.splitOnce("|").getOrElse((raw, ""))
+    val attrs = after.trim
+    var src = ""
+    var size = "col"
+    var caption = before.trim
+    if attrs.contains("=") then
+      for (key, value) in attributes(attrs)
+        key match
+          "src" -> src = value
+          "size" -> size = value
+          "alt" -> if caption.isEmpty then caption = value
+          _ -> ()
+    elif attrs.nonEmpty then
+      val fields = attrs.split('|').map(_.trim)
+      if fields.length >= 1 and fields(0).nonEmpty then src = fields(0)
+      if fields.length >= 2 and fields(1).nonEmpty then size = fields(1)
+      if fields.length >= 5 and fields(4).nonEmpty then caption = fields(4)
+    if src.nonEmpty then emit(s"\\usfmfig{${escape(src)}}{${escape(size)}}{${escape(caption)}}")
+
+  // A footnote or cross-reference note. The first word is the caller: `+` to number the note, `-`
+  // for no mark, or the mark itself.
+  private note(base: string)
+    val footnote = footnoteMarkers(base)
+    val wrapper = if footnote then "usfmfootnote" else "usfmxref"
+    val closers = if footnote then footnoteMarkers else crossReferenceMarkers
+    emit(s"\\$wrapper{${escape(leadingWord())}}{")
+    while i < toks.length
+      toks(i) match
+        Txt(s) ->
+          i += 1
+          emitText(s)
+        Close(_, closing) ->
+          i += 1
+          if closers(closing) then break
+        Open(name, inner, _) ->
+          if closers(inner) then break
+          i += 1
+          if not inline(name, inner) and noteSegments(inner) then
+            emit(s"\\usfm$inner{")
+            noteSegment(closers)
+            emit("}")
+    emit("}")
+
+  // One segment of a note, up to the next segment or the note's close, neither of which it takes.
+  private noteSegment(closers: Set[string])
+    while i < toks.length
+      toks(i) match
+        Txt(s) ->
+          i += 1
+          emitText(s)
+        Close(_, base) ->
+          if closers(base) or noteSegments(base) then break
+          i += 1
+        Open(name, base, _) ->
+          if noteSegments(base) or closers(base) then break
+          i += 1
+          inline(name, base)
+
+  // A run of rows, gathered whole so that the number of columns is known.
+  private table()
+    val rows = Buffer[Buffer[string]]()
+    while i < toks.length and toks(i) is Tok.Open(_, "tr", _)
+      i += 1
+      while i < toks.length and isBlankText(toks(i)) do i += 1
+      rows += row()
+    val columns = rows.map(_.length).maxOption.getOrElse(0)
+    if columns == 0 then return
+    emit(s"\\usfmtable{${"l".repeat(columns)}}{")
+    for (cells, r) in rows.zipWithIndex
+      for c in 0..<columns
+        if c > 0 then emit(" & ")
+        if c < cells.length then emit(cells(c))
+      if r < rows.length - 1 then emit(" \\\\ ")
+    emit("}")
+
+  private isBlankText(tok: Tok) -> bool = tok match
+    Txt(s) -> s.trim.isEmpty
+    _ -> false
+
+  // The cells of a row, each already wrapped in `\usfmth` or `\usfmtc`.
+  private row() -> Buffer[string]
+    val cells = Buffer[string]()
+    while i < toks.length
+      toks(i) match
+        Open(_, base, _) if tableCells(base) ->
+          i += 1
+          val wrapper = if base.startsWith("th") then "usfmth" else "usfmtc"
+          cells += s"\\$wrapper{${captured(() -> cellContent()).trim}}"
+        _ -> break
+    cells
+
+  // What `body` writes, kept out of the output.
+  private captured(body: () -> unit) -> string
+    val saved = out
+    out = StringWriter()
+    body()
+    val result = out.text
+    out = saved
+    result
+
+  private cellContent()
+    while i < toks.length
+      toks(i) match
+        Txt(s) ->
+          i += 1
+          emitText(s)
+        Close(_, _) -> i += 1
+        Open(name, base, _) ->
+          if tableCells(base) or endsBlock(base) then break
+          i += 1
+          if footnoteMarkers(base) or crossReferenceMarkers(base) then note(base)
+          else inline(name, base)
