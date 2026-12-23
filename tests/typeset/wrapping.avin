@@ -1,0 +1,147 @@
+module tests.typeset
+
+// Text that flows around a region at a margin, and around a figure in it.
+import tests.engine.leading
+import texish.engine.VerticalMode
+import texish.layout.{Box, Content, bandsOf, inhibitBreak}
+
+private filler(count: int) -> string =
+  (1..count).map(_ -> "The quick brown fox jumps over the lazy dog.").mkString(" ")
+
+// On a page with no end, so that every line stays on the list.
+private endless(source: string) -> Run = run(raw"\set vsize {1000000}" + source)
+
+private indents(source: string) -> Vector[real] = endless(source).lines map leading
+
+private val body = raw"\noindent " + filler(12)
+
+private linesOn(page: Box) -> Vector[Box] = page.content match
+  Content.VBox(boxes) -> boxes.filter(_.content is Content.HBox)
+  _ -> []
+
+private figures(page: Box) -> int = page.content match
+  Content.VBox(boxes) -> boxes.count(_.content is Content.Cutout(_, _, _, _, _, Some(_)))
+  _ -> 0
+
+@test("a cutout at the left moves in the lines beside it")
+leftCutout()
+  assert(indents(raw"\cutout{72}{100000}{l}" + body).forall(w -> 71.0 <= w <= 73.0))
+  val short = indents(raw"\cutout{72}{30}{l}" + body)
+  assert(71.0 <= short(0) <= 73.0)
+  assert(short.last < 1.0)
+
+@test("a cutout at the right narrows the lines beside it")
+rightCutout()
+  val plain = indents(body)
+  for side in ["r", "Right", " r"]
+    val beside = indents(s"\\cutout{72}{100000}{$side}" + body)
+    assert(beside.forall(_ < 1.0))
+    assert(beside.length > plain.length)
+
+@test("a cutout with no height changes nothing, and one with no measure is that")
+flatCutout()
+  assertEq(indents(raw"\cutout{72}{0}{l}" + body), indents(body))
+  assertEq(indents(raw"\cutout{x}{y}{l}" + body), indents(body))
+
+@test("a high cutout is beside the paragraphs that follow too")
+acrossParagraphs()
+  val both = indents(raw"\cutout{72}{100000}{l}" + body + "\n\n" + body)
+  assert(both.length > indents(body).length)
+  assert(both.forall(w -> 71.0 <= w <= 73.0))
+
+@test("text follows the outline of a cutout")
+outlines()
+  val widths = indents(raw"\cutshape{ellipse}{120}{120}{l}\noindent " + filler(40))
+  assert(widths.length > 12)
+  val widest = widths.max
+  assert(widest >= 119.0)
+  assert(widths(0) < widest)
+  assert(widths.last < 5.0)
+  val text = raw"\noindent " + filler(20)
+  val plain = indents(raw"\cutout{100}{100}{l}" + text)
+  assertEq(indents(raw"\cutshape{rect}{100}{100}{l}" + text), plain)
+  assertEq(indents(raw"\cutshape{squircle}{100}{100}{l}" + text), plain)
+
+@test("no page ends between the lines beside a cutout")
+inhibited()
+  count(source: string) -> int = endless(source).items.count(b -> b.content match
+    Content.Penalty(cost) -> cost >= inhibitBreak
+    _ -> false
+  )
+  assert(count(raw"\cutout{72}{120}{l}" + body) > count(body))
+
+@test("text flows around a figure, which may have an outline")
+wrapped()
+  val done = endless(raw"\wrapbox{l}{100}{FIG}" + body)
+  assertEq(done.items.count(_.content is Content.Cutout(_, _, _, _, _, Some(_))), 1)
+  assert(leading(done.lines(0)) >= 100.0)
+  assert(leading(done.lines.last) < 1.0)
+  assert(leading(endless(raw"\wrapbox{r}{100}{FIG}" + body).lines(0)) < 1.0)
+  val round = raw"\wrapshape{ellipse}{l}{120}{\hbox{F}\vskip 110pt}"
+  val beside = indents(round + raw"\noindent " + filler(30))
+  assert(beside(0) < beside.max)
+
+@test("a figure is as wide as it is told, or as its content where that is nothing")
+figureWidth()
+  width(source: string) -> real = endless(source + body).items.flatMap(b -> b.content match
+    Content.Cutout(_, _, _, _, _, Some(part)) -> Some(part.box.width)
+    _ -> None
+  )(0)
+  assertEq(width(raw"\wrapbox{l}{100}{\hbox{ABC}}"), 100.0)
+  assertEq(width(raw"\wrapbox{l}{0}{\hbox{ABC}}"), 18.0)
+
+@test("a figure that goes to a later page narrows the lines beside it there")
+carriedFigure()
+  val done = typeset(
+    raw"\set vsize {200}\set parindent {0}\noindent " + filler(28)
+      + "\n\n"
+      + raw"\wrapbox{l}{108}{\hbox{F}\vskip 86pt}\noindent "
+      + filler(10),
+  )
+  val pages = done.pages.map(_.box)
+  val at = pages.indexWhere(page -> figures(page) > 0)
+  assert(at > 0)
+  assertEq(pages.map(figures).sum, 1)
+  assert(linesOn(pages(0)).forall(line -> leading(line) < 80.0))
+  assert(linesOn(pages(at)).count(line -> leading(line) >= 80.0) >= 5)
+
+@test("\\clearwrap goes below the figures, and does nothing where there are none or in a line")
+cleared()
+  val figure = raw"\set topskip {0pt}\wrapbox{l}{100}{\hbox{F}\vskip 70pt}"
+  val done = endless(figure + "\none short line\n\n\\clearwrap")
+  done.typesetting.engine.mode match
+    galley: VerticalMode ->
+      assert(galley.items.map(box -> box.height).sum >= 80.0)
+      assertEq(bandsOf(galley.items).length, 0)
+    _ -> fail("in a paragraph")
+  assertEq(indents(raw"\clearwrap " + body), indents(body))
+  assertEq(typeset(raw"one \clearwrap two").sheetWords(0).take(2), ["one", "two"])
+
+@test("a figure and a float leave the indent of the paragraph after them as it was")
+indentKept()
+  after(source: string, indent: bool) -> bool
+    val done = start()
+    done.typesetting.engine.indentNext = indent
+    done.read(source)
+    done.sound.typesetting.engine.indentNext
+  for command in [raw"\wrapbox{l}{108}", raw"\wrapshape{ellipse}{l}{108}", raw"\topinsert"]
+    val source = command + raw"{\hbox{F}\vskip 4pt a caption}"
+    assertEq(after(source, true), true, source)
+    assertEq(after(source, false), false, source)
+
+@test("a region higher than a page still lets the page end")
+tooHigh()
+  assert(
+    typeset(raw"\set vsize {200}\cutout{72}{100000}{l}\noindent " + filler(30)).pages.length > 1
+  )
+
+@test("a region cannot be made in the middle of a paragraph")
+inParagraph()
+  for command in [
+    raw"cutout{1}{1}{l}",
+    raw"cutshape{rect}{1}{1}{l}",
+    raw"wrapbox{l}{1}{x}",
+    raw"wrapshape{rect}{l}{1}{x}",
+  ]
+    val name = command.split("{")(0)
+    assertEq(errorOf(s"text \\$command").0, s"\\$name must be used between paragraphs")

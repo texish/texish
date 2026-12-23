@@ -1,0 +1,138 @@
+module tests.render
+
+// Links, landmarks and the outline of a PDF, and what it says of itself, read back from the file.
+import texish.layout.{Address, Box, Color, LinkTarget, Matrix, Metrics, Part, Within}
+import texish.layout.{hbox, landmark, link, placed, textRun, transform, vbox}
+import texish.render.{DocumentInfo, PdfHeading, PdfNavigation, pdf}
+
+private word(s: string) -> Box = textRun(roman.at(10.0), s, Color.black)
+
+// A page 200 by 100 with `boxes` on it, each with its reference point at a place.
+private linkPage(boxes: Vector[(Box, real, real)]) -> Box =
+  placed(boxes.map((box, x, y) -> Part(box, x, y)), Metrics(200.0, 0.0, 100.0))
+
+private written(pages: Vector[Box], navigation: PdfNavigation = PdfNavigation()) -> string =
+  bodyOf(made(pdf(pages, navigation = navigation)))
+
+private linked(target: LinkTarget) -> string = written(
+  [linkPage([(link(word("go"), target), 10.0, 40.0)])]
+)
+
+@test("a link to an address is an annotation with it")
+addressLink()
+  val body = linked(Address("https://example.org/a?b=c&d=(e)"))
+  assertEq(count(body, "/Subtype /Link"), 1)
+  assert(body contains "https://example.org/a?b=c&d=")
+
+@test("an address is written in ASCII, with its quotes and backslashes kept")
+oddAddresses()
+  assert(linked(Address("https://x.org/é 𝔸")) contains "https://x.org/%C3%A9%20%F0%9D%94%B8")
+  assert(linked(Address("https://x.org/it's")) contains "https://x.org/it's")
+  assertEq(count(linked(Address(raw"https://x.org/a\b")), "/Subtype /Link"), 1)
+  assertEq(count(linked(Address("")), "/Subtype /Link"), 0)
+
+@test("a link in the document leads to a landmark on another page, and to none where there is none")
+landmarkLink()
+  val pages = [
+    linkPage([(link(word("go"), Within("there")), 10.0, 40.0)]),
+    linkPage([(landmark("there"), 10.0, 40.0), (word("here"), 10.0, 40.0)]),
+  ]
+  assertEq(count(written(pages), "/Subtype /Link"), 1)
+  assertEq(count(linked(Within("nowhere")), "/Subtype /Link"), 0)
+  assertEq(count(written([pages(0)]), "/Subtype /Link"), 0)
+
+@test("a destination may stand for a landmark of another name, however odd")
+namedDestinations()
+  val odd = "it's 𝔸 \\ place"
+  val pages = [
+    linkPage([(link(word("go"), Within("ref:a")), 10.0, 40.0), (landmark(odd), 10.0, 80.0)]),
+  ]
+  assertEq(count(written(pages, PdfNavigation(destinations = {"ref:a": odd})), "/Subtype /Link"), 1)
+  assertEq(count(written(pages), "/Subtype /Link"), 0)
+
+@test("a link in a link, and two landmarks of a name, are still a PDF")
+nested()
+  val inner = link(word("in"), Address("https://a.org"))
+  val outer = link(hbox([inner, word("out")]), Address("https://b.org"))
+  val body = written(
+    [linkPage([(outer, 10.0, 40.0), (landmark("a"), 0.0, 9.0), (landmark("a"), 0.0, 50.0)])]
+  )
+  assertEq(count(body, "/Subtype /Link"), 2)
+
+// The corners of the first link, from the bottom left of the page.
+private rectangle(body: string) -> Vector[real] =
+  body.splitOnce("/Rect [").get.1.splitOnce("]").get.0.words.map(_.toReal())
+
+private assertCorners(actual: Vector[real], expected: Vector[real])
+  assertEq(actual.length, 4)
+  for (a, e) in actual.zip(expected)
+    assert(e - 0.6 <= a <= e + 0.6, s"$actual is not $expected")
+
+@test("the area of a link is its box, also where that is scaled and turned")
+linkArea()
+  val box = link(placed([], Metrics(20.0, 8.0, 2.0)), Address("https://a.org"))
+  assertCorners(rectangle(written([linkPage([(box, 10.0, 40.0)])])), [10.0, 58.0, 30.0, 68.0])
+  val doubled = transform(box, Matrix(2.0, 0.0, 0.0, 2.0))
+  assertCorners(rectangle(written([linkPage([(doubled, 10.0, 40.0)])])), [10.0, 56.0, 50.0, 76.0])
+  val turned = transform(box, Matrix(0.0, 1.0, -1.0, 0.0))
+  assertCorners(rectangle(written([linkPage([(turned, 50.0, 40.0)])])), [50.0, 60.0, 60.0, 80.0])
+
+@test("the outline nests by its levels, each item leading to its landmark")
+outline()
+  val marks = ["p", "a", "b", "c"].map(name -> landmark(name))
+  val pages = [
+    linkPage([(marks(0), 0.0, 20.0), (marks(1), 0.0, 40.0)]),
+    linkPage([(marks(2), 0.0, 20.0), (marks(3), 0.0, 60.0)]),
+  ]
+  val body = written(
+    pages,
+    PdfNavigation(
+      [
+        PdfHeading(-1, "Part", "p"),
+        PdfHeading(0, "One", "a"),
+        PdfHeading(1, "Deep", "b"),
+        PdfHeading(1, "Deep", "b"),
+        PdfHeading(3, "Lost", "nowhere"),
+        PdfHeading(0, "Two", "c"),
+      ]
+    ),
+  )
+  for title in ["Part", "One", "Deep", "Two"] do assertEq(count(body, s"/Title ($title)"), 1, title)
+  assertEq(count(body, "Lost"), 0)
+  assertEq(count(body, "/Type /Outlines"), 1)
+  assertEq(written([linkPage([])]).contains("/Outlines"), false)
+
+@test("a title beyond ASCII is in the outline whole")
+oddTitles()
+  val body = written(
+    [linkPage([(landmark("a"), 0.0, 9.0)])],
+    PdfNavigation([PdfHeading(0, "É𝔸", "a")]),
+  )
+  assert(body.toLower contains "feff00c9d835dd38")
+
+@test("a document says its title, author, subject, keywords and creator")
+information()
+  val fields = {
+    "title": "A Title",
+    "author": "Someone",
+    "subject": "Things",
+    "keywords": "one, two",
+    "creator": "texish",
+    "colour": "red",
+  }
+  val info = DocumentInfo.of(fields)
+  assertEq(info, DocumentInfo("A Title", "Someone", "Things", "one, two", "texish"))
+  val body = bodyOf(made(pdf([linkPage([])], info)))
+  for text in ["A Title", "Someone", "Things", "one, two"] do assert(body contains s"($text)", text)
+  assertEq(DocumentInfo.of(Map.empty()), DocumentInfo())
+
+@test("a landmark after a line is at the top of the line")
+landmarkPlace()
+  val column = vbox([word("line"), landmark("a")])
+  val pages = [
+    placed(
+      [Part(link(word("go"), Within("a")), 0.0, 90.0), Part(column, 0.0, 40.0)],
+      Metrics(200.0, 0.0, 100.0),
+    ),
+  ]
+  assertEq(count(written(pages), "/Subtype /Link"), 1)
