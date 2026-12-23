@@ -1,10 +1,9 @@
 module texish.pages
 
 import avin.math
-import texish.layout.{Box, Glue, Natural, Placement, Reporter}
-import texish.layout.{Flex, Float, Here, Insert, Landmark, PageTop, Penalty, Strip, VSpace}
-import texish.layout.{filGlue, flex, float, forceBreak, kept, lineAbove, openCut, penalty}
-import texish.layout.{vset, vspace}
+import texish.layout.{Box, Glue, Placement, Reporter}
+import texish.layout.{Float, Here, Insert, Landmark, PageTop, Penalty, Strip, aboveSpace}
+import texish.layout.{filGlue, flex, float, forceBreak, keptGroup, lineAbove, penalty, vspace}
 
 // Collects the main vertical list and breaks it into pages.
 //
@@ -36,8 +35,8 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   private var marks = PageMarks()
   private var subMarks = PageMarks()
 
-  // What is on the page so far.
-  items -> Vector[Box] = list.toVector
+  // What is on the page so far. This is the list itself and not a copy: it changes as items are added.
+  items -> Seq[Box] = list
 
   // Whether anything but space and points is on the page yet, floats and footnotes aside.
   hasContent -> bool = list.exists(_.isMaterial)
@@ -65,25 +64,27 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
 
   // Add the vertical list `items` where no page break comes inside it: on this page if it fits, or else
   // on the next. One too tall for any page is added loose, to break where it must. Its footnotes, marks
-  // and floats go to the page, and the footnotes are counted with it.
+  // and floats go to the page, and the footnotes are counted with it. The space at its ends is not part
+  // of what is kept, so it is dropped where a page ends there.
   addKept(items: Vector[Box])
-    val (migrating, own) = vset(items, Natural, report).partition(_.isPageItem)
-    if not own.exists(_.isMaterial) then addList(items)
-    else
-      val group = kept(own)
-      val first = group.firstLine
-      val notes = migrating.filter(isNote)
-      val s = style()
-      val pad = math.max(s.topSkip.natural - first.ascent, 0.0)
-      if pad + Extent().add(group).addAll(notes).size(s) > s.height then addList(items)
-      else
+    val parts = keptGroup(items)
+    val notes = parts.migrating.filter(isNote)
+    parts.group match
+      Some(group) if fitsEmptyPage(group, notes) ->
+        for item in parts.above do add(item)
+        val first = group.firstLine
         settle()
         val room =
-          if first.isUnleaded then s.height - extent.addAll(notes).size(s)
+          if first.isUnleaded then style().height - extent.addAll(notes).size(style())
           else roomBelowNextBaseline(first.ascent, notes) + first.ascent
-        if hasContent and room < group.height then newPage()
-        add(group)
-        for item in migrating do add(item)
+        if hasContent and room < group.height then breakAt(1 + list.lastIndexWhere(not _.isSpace))
+        for item in group +: (parts.migrating ++ parts.below) do add(item)
+      _ -> addList(items)
+
+  private fitsEmptyPage(group: Box, notes: Vector[Box]) -> bool
+    val s = style()
+    val pad = math.max(s.topSkip.natural - group.firstLine.ascent, 0.0)
+    pad + Extent().add(group).addAll(notes).size(s) <= s.height
 
   // Add the vertical list `items` as rows of `count` columns with `gap` between them.
   //
@@ -132,11 +133,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // Put a penalty of `value` above the space at the end of the list, and above any marks and landmarks
   // among it, so that it decides whether a page may end there and the space stays as it was.
   addPenalty(value: int)
-    val above = list.lastIndexWhere(box -> box.content match
-      Flex | VSpace -> false
-      _ -> not box.isBookkeeping
-    )
-    insert(above + 1, penalty(value))
+    insert(aboveSpace(list), penalty(value))
 
   // Set the next line with no glue between it and what is above it.
   suppressLeading() = unleaded = true
@@ -169,13 +166,13 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // height. Asking ships no page: where a break is due, it is the room on the page as it will be then.
   room -> real
     val s = style()
-    val due = if isTooFull then pageBreak(items, s) else None
+    val due = if isTooFull then pageBreak(list.toVector, s) else None
     due match
       None ->
         val above = if topped and leadingLine.isDefined then s.leading.lineSkip.natural else 0.0
         s.height - extent.size(s) - above
       Some(at) ->
-        val carried = openCut(items.drop(at).dropWhile(_.isSpace))
+        val carried = cutAt(list.toVector, at).1
         val size = Extent().addAll(carried).size(s)
         carried.find(_.isMaterial) match
           Some(box) ->
@@ -262,19 +259,20 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
 
   // Break the page if it is too full.
   private settle()
-    if isTooFull then
-      pageBreak(items, style()).foreach(at ->
-        val (page, carried) = cutAt(items, at)
-        replaceList(page)
-        shipPage()
+    if isTooFull then pageBreak(list.toVector, style()).foreach(breakAt)
 
-        // The items carried have the glue that was put between them.
-        for item in carried do append(item)
-      )
+  // End the page at item `at` of the list, and start the next with what comes after it.
+  private breakAt(at: int)
+    val (page, carried) = cutAt(list.toVector, at)
+    replaceList(page)
+    shipPage()
+
+    // The items carried have the glue that was put between them.
+    for item in carried do append(item)
 
   // Hand over the list as a finished page and start the next, which the floats that wait go to first.
   private shipPage()
-    val page = items
+    val page = list.toVector
     val opening = page.indices.find(i -> isPageBreak(page, i)).getOrElse(page.length)
     marks = marksOf(page, opening, false, marks)
     subMarks = marksOf(page, opening, true, subMarks)

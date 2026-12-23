@@ -1,0 +1,306 @@
+module texish.engine
+
+import texish.hyphenation.{Hyphenator, defaultLanguage, wantsDefault}
+import texish.lang.{Outcome, Position, TexishError}
+import texish.layout
+import texish.layout.{Box, Color, Font, Glue, Glyphs, Natural, Reporter, Target, TextSetter, flex}
+import texish.layout.{hspace, vspace}
+
+// The font a document starts in.
+val startingFont = FontChoice("lmroman", 10.0)
+
+// What text is set with.
+private data Pen(font: Font, choice: FontChoice, color: Color)
+
+// Typesets a document: takes what it says, piece by piece, and builds lines, boxes and pages of it.
+//
+// What is being built is a stack of modes. At the bottom is the main vertical list, whose items go to
+// `page`; on it stand a paragraph, a box, a table or a formula in progress, and what is in progress in
+// those. Each piece goes to the mode on top.
+//
+// Nothing here draws, and nothing reads a document: a command of the language calls the operations here.
+// The value of every parameter is in `params`, which `page` may share. `warn` is given each warning, and
+// `patterns` the tag of a language, to answer how its words are hyphenated.
+class Engine private (
+  val params: Parameters,
+  val page: PageSink,
+  fonts: FontLibrary,
+  // Sets text in the fonts of the document.
+  val textSetter: TextSetter,
+  start: Pen,
+  warn: Reporter,
+  patterns: string -> Option[Hyphenator],
+)
+  private val modes = Buffer[Mode](PageMode(page, params))
+  private var pen = start
+
+  // The pen at the opening of each open group, which its closing brings back.
+  private val pens = Buffer[Pen]()
+
+  // The number of paragraphs begun so far.
+  private var begun = 0
+
+  // Whether the next paragraph is indented.
+  var indentNext: bool = false
+
+  // The language of the text, by its tag, which decides how it is hyphenated and how its punctuation is
+  // spaced; `None` where words are not to be hyphenated.
+  var language: Option[string] = Some(defaultLanguage)
+
+  // Where in the source the document has been read to, for warnings.
+  var position: Option[Position] = None
+
+  // The mode on top of the stack.
+  mode -> Mode = modes.last
+
+  paragraphsBegun -> int = begun
+
+  // The font of the text, and what it was chosen by.
+  font -> Font = pen.font
+  fontChoice -> FontChoice = pen.choice
+
+  // The colour of the text, and of rules.
+  color -> Color = pen.color
+
+  setColor(color: Color)
+    pen = pen with {color = color}
+
+  // The colour outside every group. What is set apart from the text that calls for it, as a footnote is,
+  // is set in this.
+  documentColor -> Color = pens.headOption.getOrElse(pen).color
+
+  // Sets text in the font chosen from now on. With another font comes its own space between words, and a
+  // distance between baselines of 1.2 times its size.
+  selectFont(choice: FontChoice) -> Outcome
+    val font = fonts.font(choice)?
+    if font != pen.font or choice != pen.choice
+      pen = pen with {font = font, choice = choice}
+      params.set(Param.baselineSkip, Glue(font.size * 1.2))
+      params.setWordSpaces(font)
+    Ok(())
+
+  // Opens a group: what is set from here on, parameters, font and colour, is undone when it closes.
+  enterGroup()
+    params.enter()
+    pens += pen
+
+  // Closes the innermost group.
+  exitGroup()
+    params.exit()
+    pen = pens.remove(pens.length - 1)
+
+  // Adds text. In a vertical list it begins a paragraph.
+  text(s: string) -> Outcome
+    leaveVertical()
+    mode.add(textBox(s))
+
+  // The box of `s` in the current font and colour.
+  textBox(s: string) -> Box = fonts.setText(font, s, color)
+
+  // Adds a space between words. It sets nothing in a vertical list, at the start of a paragraph, or
+  // where nothing has been set since the last. No line breaks at a `tied` one.
+  space(tied: bool = false) -> Outcome = mode.space(tied, false)
+
+  // Adds a space between words even where nothing has been set since the last.
+  explicitSpace(tied: bool = false) -> Outcome = mode.space(tied, true)
+
+  // Adds the space between words whatever comes before it, at the start of a paragraph and after a
+  // sentence too.
+  controlSpace() -> Outcome
+    leaveVertical()
+    mode match
+      line: HorizontalMode ->
+        line.controlSpace()
+        Ok(())
+      other -> other.add(flex(params.glue(Param.spaceSkip)))
+
+  // Adds a space no line breaks at.
+  tie() -> Outcome
+    leaveVertical()
+    mode.add(flex(params.glue(Param.spaceSkip).unbreakable))
+
+  // Adds a box to whatever is being built.
+  add(box: Box) -> Outcome = mode.add(box)
+
+  // Adds glue along the direction of the list being built.
+  glue(glue: Glue) -> Outcome = mode.add(flex(glue))
+
+  // Adds glue to a line, beginning a paragraph in a vertical list.
+  hskip(skip: Glue) -> Outcome
+    leaveVertical()
+    glue(skip)
+
+  // Adds glue to a vertical list, ending the paragraph there may be.
+  vskip(skip: Glue) -> Outcome
+    endParagraph()?
+    glue(skip)
+
+  // Adds fixed space along the direction of the list being built.
+  kern(size: real) -> Outcome = mode match
+    galley: VerticalMode -> galley.add(vspace(size))
+    other -> other.add(hspace(size))
+
+  // Says how bad a break is here.
+  penalty(value: int) -> Outcome = mode.add(layout.penalty(value))
+
+  // Adds a place a line may end, as [discretionary] makes it, beginning a paragraph in a vertical list.
+  discretionary(
+      pre: Vector[Box] = [],
+      post: Vector[Box] = [],
+      noBreak: Vector[Box] = [],
+  ) -> Outcome
+    leaveVertical()
+    mode.add(layout.discretionary(pre, post, noBreak))
+
+  // An invisible box as high and deep as a line of text stands: a baseline's distance in all.
+  strut -> Box
+    val leading = params.glue(Param.baselineSkip).natural
+    val depth = leading * 0.3
+    layout.strut(leading - depth, depth)
+
+  // Begins a paragraph if what is being built is a vertical list.
+  leaveVertical() = mode match
+    galley: VerticalMode ->
+      val paragraph = ParagraphMode(newLine(), params, position)
+      modes += paragraph
+      begun += 1
+      if indentNext then
+        paragraph.list.add(hspace(params.number(Param.parIndent), indent = true))
+    _ -> ()
+
+  // Begins a paragraph that is indented, or one that is not. In a paragraph this is for the next.
+  indent()
+    indentNext = true
+    leaveVertical()
+
+  noIndent()
+    indentNext = false
+    leaveVertical()
+
+  // Ends the paragraph being built, if one is.
+  endParagraph() -> Outcome = mode match
+    paragraph: ParagraphMode -> end()
+    _ -> Ok(())
+
+  // Begins `mode`, in what is being built.
+  push(mode: Mode)
+    modes += mode
+
+  // Ends the mode on top, which gives what it built to the one it was begun in.
+  end() -> Outcome = pop()?.finish(self)
+
+  // Ends the mode on top and answers the box it built.
+  take() -> Result[Option[Box], TexishError] = pop()?.box()
+
+  // The box of what `body` adds to an empty horizontal list, set to `target`.
+  hbox(target: Target = Natural, body: () -> Outcome) -> Result[Box, TexishError] =
+    build(HBoxMode(newLine(), target, reporter(position)), body)
+
+  // The box of what `body` adds to an empty vertical list, set to `target`, on the baseline of its last
+  // line.
+  vbox(target: Target = Natural, body: () -> Outcome) -> Result[Box, TexishError] =
+    build(VBoxMode(params, target, false, reporter(position)), body)
+
+  // As [vbox], on the baseline of its first line.
+  vtop(target: Target = Natural, body: () -> Outcome) -> Result[Box, TexishError] =
+    build(VBoxMode(params, target, true, reporter(position)), body)
+
+  // Adds what `body` adds to an empty vertical list, so that no page breaks inside it: it goes on this page
+  // if it fits, or else on the next. Its lines stand as far from the text around them as they would by
+  // themselves. What is taller than a page is added loose, and in a box there is no page to break.
+  keepTogether(body: () -> Outcome) -> Outcome
+    endParagraph()?
+    mode match
+      galley: VerticalMode ->
+        val group = KeptMode(params, galley.atHead)
+        run(group, body)?
+        galley.addKept(group.items.toVector)
+      _ -> body()
+
+  // An empty horizontal list, whose text and spaces go by the parameters in force. A mode that builds
+  // lines of its own, a table its cells, builds them in these.
+  newLine() -> HorizontalList = HorizontalList(params, textSetter)
+
+  // Ends the paragraph being built and the page.
+  newPage() -> Outcome
+    endParagraph()?
+    if modes.length == 1 then page.eject() else Ok(())
+
+  // Ends the document: everything being built, and the last page.
+  finish() -> Outcome
+    while modes.length > 1 do end()?
+    page.finish()
+
+  // What a warning about something begun at `origin` is given to. It is said to be between there and
+  // where the document has been read to by then.
+  reporter(origin: Option[Position]) -> Reporter =
+    message -> warn(message + describePlace(origin, position))
+
+  // How the words of `content` are hyphenated. The patterns of the language a document starts in are
+  // looked for only when there is a word they could be for.
+  private hyphenatorFor(content: Vector[Box]) -> Option[Hyphenator] = language match
+    Some(tag) if tag != defaultLanguage or content.exists(mayHyphenate) ->
+      val find = patterns
+      find(tag)
+    _ -> None
+
+  // Runs `body` in `mode`, as [run] does, and answers the box built. `mode` is one that makes a box.
+  private build(mode: Mode, body: () -> Outcome) -> Result[Box, TexishError]
+    run(mode, body)?
+    Ok(mode.box()?.get)
+
+  // Runs `body` in `mode`, which has ended after it. What is set in the body is undone after it, but holds
+  // for its last paragraph. When it fails nothing it began is left.
+  private run(mode: Mode, body: () -> Outcome) -> Outcome
+    val depth = modes.length
+    val groups = params.depth
+    enterGroup()
+    modes += mode
+    val outcome = runIn(mode, body)
+    modes.trimEnd(modes.length - depth)
+    while params.depth > groups do exitGroup()
+    outcome
+
+  private runIn(mode: Mode, body: () -> Outcome) -> Outcome
+    body()?
+    endParagraph()?
+    if self.mode != mode then Err(outOfOrder) else Ok(())
+
+  private pop() -> Result[Mode, TexishError] =
+    if modes.length > 1 then Ok(modes.remove(modes.length - 1)) else Err(outOfOrder)
+
+object Engine
+  // An engine that starts a document: in the font `font`, in black, with every parameter at its default,
+  // the lengths that go by the size of the text by that font's.
+  start(
+      fonts: FontLibrary,
+      page: PageSink,
+      params: Parameters = Parameters(),
+      font: FontChoice = startingFont,
+      warn: Reporter = message -> eprintln(s"Warning: $message"),
+      patterns: string -> Option[Hyphenator] = _ -> None,
+  ) -> Result[Engine, TexishError]
+    val first = fonts.font(font)?
+    params.setDefaults(first)
+    val setText: TextSetter = (font, text, color) -> fonts.setText(font, text, color)
+    Ok(Engine(params, page, fonts, setText, Pen(first, font, Color.black), warn, patterns))
+
+private val outOfOrder = TexishError("a mode was ended out of order")
+
+private mayHyphenate(box: Box) -> bool = box.content match
+  Glyphs(run) -> wantsDefault(run.text)
+  _ -> false
+
+// Where something is that reaches from `from` to `to`, as a warning ends: ` at line 31`,
+// ` at lines 31--48 of book.texish`. Nothing where neither is known.
+private describePlace(from: Option[Position], to: Option[Position]) -> string =
+  (from orElse to, to orElse from) match
+    (Some(a), Some(b)) ->
+      val (inA, inB) = (fileOf(a), fileOf(b))
+      if inA != inB then s" from line ${a.line}$inA to line ${b.line}$inB"
+      else if a.line == b.line then s" at line ${a.line}$inA"
+      else s" at lines ${a.line min b.line}--${a.line max b.line}$inA"
+    _ -> ""
+
+private fileOf(place: Position) -> string =
+  place.source.name.map(name -> s" of $name").getOrElse("")

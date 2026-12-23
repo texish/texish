@@ -1,0 +1,113 @@
+module texish.engine
+
+import texish.lang.{Outcome, TexishError}
+import texish.layout.{Box, Discretionary, FactorReset, Flex, GlyphRun, Glyphs, Reporter, Target}
+import texish.layout.{TextSetter, endsSentence, flex, hpack, kernedBetween}
+
+private val emDash = '—'
+
+// A horizontal list, in which text is joined into runs and spaces get their width.
+//
+// Text added after text of the same font and colour becomes one run with it, so that the letters on
+// either side are kerned; so they are with an unbroken discretionary between them.
+class HorizontalList(params: Parameters, setText: TextSetter)
+  private val boxes = Buffer[Box]()
+
+  // Where the space factor was last set back.
+  private var reset: Option[FactorReset] = None
+
+  // The place of the last typed space, which a space typed next would only double.
+  private var typed: Option[int] = None
+
+  // The place of the last space between words, which a dash is tied by.
+  private var beforeDash: Option[int] = None
+
+  items -> Seq[Box] = boxes
+
+  add(box: Box)
+    if opensWithDash(box) then tieBeforeDash()
+    (boxes.lastOption.map(_.content), box.content) match
+      (Some(Glyphs(left)), Glyphs(right)) if joins(left, right) ->
+        val set = setText
+        boxes(boxes.length - 1) = set(left.font, left.text + right.text, left.color)
+      (Some(Discretionary), Glyphs) if boxes.length >= 2 ->
+        val last = boxes.length - 1
+        boxes(last) = kernedBetween(boxes(last), boxes(last - 1), box, setText)
+        boxes += box
+      _ -> boxes += box
+
+  // Adds a space between words, or after a sentence where the text before it ends one. A second typed
+  // space, with nothing set since the first, adds nothing, unless it is `asked` for.
+  space(tied: bool, asked: bool)
+    if not asked and typed.exists(isLastSet) then return
+    val glue =
+      if not tied and not params.isOn(Param.frenchSpacing) and endsSentence(boxes, reset) then
+        params.glue(Param.xspaceSkip)
+      else params.glue(Param.spaceSkip)
+    typed = Some(boxes.length)
+    beforeDash = typed
+    boxes += flex(if tied then glue.unbreakable else glue)
+
+  // Adds the space between words, whatever comes before it. It is not tied to a dash.
+  controlSpace()
+    typed = Some(boxes.length)
+    boxes += flex(params.glue(Param.spaceSkip))
+
+  // Sets the space factor back to 1000: a stop that comes next ends a sentence, though it follow a
+  // capital. The text on either side is still one run.
+  resetSpaceFactor()
+    reset = boxes.lastOption.map(_.content) match
+      Some(Glyphs(run)) if isText(run) ->
+        Some(FactorReset(boxes.length - 1, run.text.charCount))
+      _ -> Some(FactorReset(boxes.length))
+
+  // Whether anything is set yet but space, the indent of a paragraph included.
+  hasContent -> bool = boxes.exists(box -> not box.isSpace and not box.isControl)
+
+  // Whether nothing has been set since the box at `at`.
+  private isLastSet(at: int) -> bool = (at + 1..<boxes.length).forall(i -> boxes(i).isControl)
+
+  // Makes a typed space at the end one that no line breaks at, so that no line begins with a dash.
+  private tieBeforeDash()
+    if beforeDash == Some(boxes.length - 1) and params.isOn(Param.emDashTie) then
+      boxes.last.content match
+        Flex(glue) -> boxes(boxes.length - 1) = flex(glue.unbreakable)
+        _ -> ()
+
+private opensWithDash(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.text.headOption == Some(emDash)
+  _ -> false
+
+// Whether a run is of characters, and not of a glyph chosen by its index, which has no text to set again.
+private isText(run: GlyphRun) -> bool = run.text.nonEmpty or run.glyphs.isEmpty
+
+private joins(left: GlyphRun, right: GlyphRun) -> bool =
+  isText(left) and isText(right) and left.font == right.font and left.color == right.color
+
+// A mode that builds a horizontal list.
+abstract class HorizontalMode(list: HorizontalList): Mode
+  items -> Seq[Box] = list.items
+
+  override add(box: Box) -> Outcome
+    list.add(box)
+    Ok(())
+
+  override space(tied: bool, asked: bool) -> Outcome
+    list.space(tied, asked)
+    Ok(())
+
+  // Adds the space between words, whatever comes before it.
+  controlSpace() = list.controlSpace()
+
+  // Sets the space factor back to 1000 here.
+  resetSpaceFactor() = list.resetSpaceFactor()
+
+// The contents of an `\hbox`, set to `target`.
+class HBoxMode(list: HorizontalList, target: Target, report: Reporter): HorizontalMode(list)
+  override box() -> Result[Option[Box], TexishError] =
+    Ok(Some(hpack(visualOrder(items.toVector, false), target, report)))
+
+// The boxes of a line in the order they are seen in from the left. Every line and every horizontal box
+// comes through here between being broken off and being set: it is where text that runs both ways is put
+// in order. `fromRight` is whether the line reads from the right.
+private visualOrder(boxes: Vector[Box], fromRight: bool) -> Vector[Box] = boxes

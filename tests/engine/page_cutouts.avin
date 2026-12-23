@@ -1,0 +1,141 @@
+module tests.engine
+
+// Figures and regions left clear where a page breaks near them. The lines are 16.8 apart, and the pages
+// 200 tall.
+import texish.engine.{Param, VerticalMode}
+import texish.lang.Outcome
+import texish.layout.{Box, Cutout, CutoutShape, Glue, LeftSide, Metrics, Rectangular, Side}
+import texish.layout.{bandsOf, inhibitBreak, penalty, placed, zeroGlue}
+
+// `count` sentences.
+private filler(count: int) -> string =
+  (1..count).map(_ -> "The quick brown fox jumps over the lazy dog.").mkString(" ")
+
+private book(vsize: real = 200.0) -> Book
+  val b = Book(vsize, 14.0)
+  b.params.set(Param.topSkip, zeroGlue)
+  b
+
+private galley(b: Setting) -> VerticalMode = b.engine.mode match
+  mode: VerticalMode -> mode
+  _ -> fail("not in a vertical list")
+
+private leave(b: Setting, width: real, height: real) =
+  done(galley(b).addCutout(Rectangular, LeftSide, width, height))
+
+private hang(b: Setting, width: real, height: real) =
+  done(galley(b).wrap(placed([], Metrics(width, height, 0.0)), LeftSide, Rectangular))
+
+// Which lines of a page are moved in.
+private movedIn(lines: Vector[Box]) -> Vector[bool] = lines.map(line -> leading(line) >= 80.0)
+
+private figures(page: Box) -> int = inside(page).count(box -> box.content match
+  Cutout(_, _, _, _, _, Some(_)) -> true
+  _ -> false
+)
+
+@test("a cutout that was shipped with its page does not narrow the next")
+shipped()
+  val b = book()
+  leave(b, 100.0, 30.0)
+  done(b paragraph filler(26))
+  done(b.engine.finish())
+  assert(b.pages.length > 1)
+  assertEq(movedIn(b.lines(0)).take(3), [true, true, false])
+  assert(not movedIn(b.lines(1)).exists(moved -> moved))
+  assertEq(bandsOf(b.sink.items).length, 0)
+
+@test("a figure carried to the next page narrows every line beside it there")
+carried()
+  val b = book()
+  done(b paragraph filler(20))
+  hang(b, 108.0, 96.0)
+  done(b paragraph filler(10))
+  done(b.engine.finish())
+  val at = b.pages.indexWhere(page -> figures(page.box) > 0)
+  assert(at > 0)
+  assertEq(b.pages.map(page -> figures(page.box)).sum, 1)
+  assert(not movedIn(b.lines(0)).exists(moved -> moved))
+  assert(movedIn(b.lines(at)).count(moved -> moved) >= 5)
+
+@test("a region left at the foot of a page goes with the text that flows around it")
+regionCarried()
+  // two lines fill the page, and the region is below them
+  val b = book(30.0)
+  done(b paragraph "one")
+  done(b paragraph "two")
+  leave(b, 100.0, 16.0)
+  done(b paragraph "beside")
+  done(b.engine.finish())
+  assertEq(b.words, [["one", "two"], ["beside"]])
+  assertEq(b.lines.map(lines -> movedIn(lines)), [[false, false], [true]])
+  assertEq(b.pages.map(page -> bandsOf(inside(page.box)).length), [0, 1])
+
+@test("a cutout higher than a page leaves the page somewhere to break")
+overTall()
+  val b = book()
+  leave(b, 72.0, 100000.0)
+  done(b paragraph filler(20))
+  done(b.engine.finish())
+  assert(b.pages.length > 1)
+  assertEq(b.warnings.filter(_.contains("overfull")).length, 0)
+
+@test("no page breaks beside a figure between two paragraphs, whatever space is between them")
+betweenParagraphs()
+  for skip in [0.0, 3.0]
+    val b = book(90.0)
+    b.params.set(Param.parSkip, Glue(2.0))
+    done(b paragraph "above")
+    done(b paragraph "over")
+    hang(b, 100.0, 60.0)
+    for text in ["one", "two", "three"]
+      done(b paragraph text)
+      if skip > 0.0 then done(b.engine.vskip(Glue(skip)))
+    done(b.engine.finish())
+    assertEq(b.words, [["above", "over"], ["one", "two", "three"]])
+    assertEq(movedIn(b.lines(1)), [true, true, true])
+
+@test(
+  "the penalty between paragraphs beside a figure is that of the parameter, and there is none past it"
+)
+penaltyBetween()
+  costs(height: real, cost: real) -> Vector[int]
+    val f = Fixture()
+    f.params.set(Param.wrapPenalty, cost)
+    leave(f, 50.0, height)
+    for text in ["one", "two", "three"] do done(f paragraph text)
+    f.items.flatMap(box -> penaltyOf(box))
+  assertEq(costs(20.0, 70.0), [70])
+  assertEq(costs(20.0, 0.0), [])
+  assertEq(costs(30.0, 10000.0), [inhibitBreak, inhibitBreak])
+  assertEq(costs(100000.0, 70.0), [])
+
+@test("a page begun by hand beside a figure has its text at the margin")
+newPageBeside()
+  val b = book()
+  hang(b, 100.0, 90.0)
+  done(b paragraph "one")
+  done(b.engine.newPage())
+  done(b paragraph "two")
+  done(b.engine.finish())
+  assertEq(b.lines.map(lines -> movedIn(lines)), [[true], [false]])
+
+@test("the space above a paragraph counts in where its lines meet a region")
+spaceCounts()
+  val f = Fixture()
+  f.params.set(Param.parSkip, Glue(30.0))
+  done(f paragraph "one")
+  leave(f, 100.0, 25.0)
+  done(f paragraph "two")
+  assertNear(leading(f.lines(1)), 20.0)
+
+@test("going past a figure leaves nothing for the text to flow around, and a page may break there")
+cleared()
+  val b = book(90.0)
+  hang(b, 100.0, 80.0)
+  done(b paragraph "one")
+  done(galley(b).clearWrap())
+  done(b paragraph "two")
+  done(b.engine.finish())
+  assertEq(b.words, [["one"], ["two"]])
+  assertEq(b.lines.map(lines -> movedIn(lines)), [[true], [false]])
