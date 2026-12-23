@@ -1,0 +1,120 @@
+module tests.typeset
+
+// `\clip`, whose shapes are an outline and paint nothing, and `\fillrule`.
+import texish.layout.{FillRule, PictureOp}
+
+// The steps of the outline of the clip among `ops`.
+private clipOutline(ops: Vector[PictureOp]) -> Vector[PictureOp] =
+  ops.slice(ops indexOf PictureOp.NewPath, ops indexOf PictureOp.ClipPath)
+
+private paintsAfter(ops: Vector[PictureOp], step: PictureOp) -> int =
+  ops.drop(ops indexOf step).count(isPaint)
+
+@test("a clip of path segments is their outline")
+clipOfSegments()
+  val ops = stepsOf(raw"\fill{red}\clip{\moveto{0 0}\lineto{10 0}\lineto{10 10}\close}")
+  assertEq(ops.count(isPaint), 0)
+  assertEq(ops.count(_ == PictureOp.ClipPath), 1)
+
+@test("each shape in a clip adds its outline and paints nothing, and a shape after it paints")
+clipOfShapes()
+  for shape in [
+    raw"\rect{0 40 100 20}",
+    raw"\circle{50 50 20}",
+    raw"\ellipse{50 50 30 10}",
+    raw"\polygon{0 0 10 0 10 10}",
+    raw"\arc{50 50 20 0 90}",
+    raw"\path{\moveto{0 0}\lineto{10 0}\lineto{10 10}\close}",
+    raw"\line{0 0 10 10}",
+  ]
+    val ops = stepsOf(raw"\fill{red}\clip{" + shape + raw"}\circle{50 50 5}")
+    assert(clipOutline(ops).length > 1, shape)
+    val after = ops.drop(ops indexOf PictureOp.ClipPath)
+    assertEq(ops.count(isPaint), 1, shape)
+    assertEq(after.filter(isPaint), [paintOf(Some(tone("red")), None)], shape)
+
+@test("several shapes in one clip are one path")
+clipOfSeveral()
+  val ops = stepsOf(
+    raw"\clip{\rect{0 0 10 10}\circle{50 50 5}\path{\moveto{80 80}\lineto{90 80}\lineto{90 90}\close}}"
+  )
+  val outline = clipOutline(ops)
+  assertEq(outline.count(_ == PictureOp.NewPath), 1)
+  assertEq(outline.count(_ == PictureOp.Close), 3)
+  assertEq(ops.count(_ == PictureOp.ClipPath), 1)
+
+@test("a circle after another shape in a clip begins by itself, so that no line joins them")
+circleInClip()
+  val outline = clipOutline(stepsOf(raw"\clip{\rect{0 0 10 10}\circle{50 50 5}}"))
+  val arc = outline.indexWhere(_ is PictureOp.Arc)
+  assertEq(outline(arc - 1), PictureOp.MoveTo(55.0, 50.0))
+
+@test("a circle outside a clip is its arc alone")
+circleAlone() = assertEq(movesIn(stepsOf(raw"\circle{50 50 5}")), [])
+
+@test("a clip ends with its group, and the shapes in the group and after it paint")
+clipInGroup()
+  val ops = stepsOf(
+    raw"\fill{red}\group{\clip{\rect{0 0 10 10}}\rect{1 1 2 2}}\circle{50 50 5}"
+  )
+  val saved = ops indexOf PictureOp.SaveState
+  val clip = ops indexOf PictureOp.ClipPath
+  val restored = ops indexOf PictureOp.RestoreState
+  assert(0 <= saved < clip < restored)
+  assertEq(ops.slice(clip, restored).count(isPaint), 1)
+  assertEq(paintsAfter(ops, PictureOp.RestoreState), 1)
+
+@test("a shape after a clip paints")
+shapeAfterClip()
+  val ops = stepsOf(raw"\clip{\rect{0 0 10 10}}\rect{1 1 2 2}")
+  assertEq(paintsAfter(ops, PictureOp.ClipPath), 1)
+
+@test("text, glyphs, arrows and boxes in a clip are errors")
+paintsInClip()
+  for (call, name) in [
+    (raw"\at{5 5}{x}", "at"),
+    (raw"\glyph{5 5}{65}", "glyph"),
+    (raw"\fontglyph{5 5}{noto}{9}{65}", "fontglyph"),
+    (raw"\arrow{0 0 10 10}", "arrow"),
+    (raw"\arrowhead{0 0 10 10}", "arrowhead"),
+  ]
+    assertEq(
+      errorOf(pictureWith(s"\\clip{$call}")).0,
+      s"\\$name paints, so it is not allowed inside \\clip (a \\clip body takes shapes and path segments only)",
+    )
+  assertEq(
+    errorOf(pictureWith(raw"\clip{\hbox{x}}")).0,
+    raw"a box paints, so it is not allowed inside \clip (a \clip body takes shapes and path segments only)",
+  )
+
+@test("a path with an arrow in a clip is an error")
+arrowInClip() = assertEq(
+  errorOf(pictureWith(raw"\clip{\path arrow:end {\moveto{0 0}\lineto{10 10}}}")).0,
+  raw"\path arrow: paints an arrowhead, so it is not allowed inside \clip",
+)
+
+@test("text after a clip is placed")
+textAfterClip() =
+  assertEq(placedIn(stepsOf(raw"\clip{\rect{0 0 10 10}}\at{5 5}{x}")).length, 1)
+
+@test("a fill rule is a step of its own, and there is none where none is asked for")
+fillRuleSteps()
+  assertEq(stepsOf(raw"\rect{0 0 1 1}").count(_ is PictureOp.SetFillRule), 0)
+  assertEq(
+    stepsOf(raw"\fillrule{evenodd}\rect{0 0 1 1}").head,
+    PictureOp.SetFillRule(FillRule.EvenOdd),
+  )
+  assertEq(stepsOf(raw"\fillrule{nonzero}"), [PictureOp.SetFillRule(FillRule.NonZero)])
+
+@test("a fill rule comes before the clip and the paint it is for")
+fillRuleFirst()
+  val ops = stepsOf(raw"\fillrule{evenodd}\clip{\rect{0 0 1 1}}\rect{0 0 1 1}")
+  val rule = ops indexOf PictureOp.SetFillRule(FillRule.EvenOdd)
+  assert(0 <= rule < ops.indexOf(PictureOp.ClipPath))
+  assert(rule < ops.indexWhere(isPaint))
+
+@test("a fill rule there is none of is an error that says which there are")
+unknownFillRule() = assertEq(
+  errorOf(pictureWith(raw"\fillrule{sideways}")).0,
+  "unknown fill rule 'sideways' (expected nonzero or evenodd)",
+)
