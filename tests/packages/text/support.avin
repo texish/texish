@@ -1,0 +1,160 @@
+module tests.packages.text
+
+// What the tests of the packages for text set documents with: the project's own packages, and files that exist
+// only in the test. `settled` sets a document until its references hold still, as the program does; `once` reads it
+// one time, and leaves what it recorded and what it shipped to look at.
+import avin.io.IoError
+import tests.engine.{FixedFonts, inside, isLine}
+import texish.engine.FontChoice
+import texish.font.Typefaces
+import texish.lang.{Outcome, TexishError}
+import texish.layout.{Font, GlyphExtents}
+import tests.layout.{Op, Recorder}
+import tests.typeset.{Run, plainLetter, start}
+import texish.assets.{Asset, AssetKind, AssetSource, DirectoryAssets, MemoryAssets}
+import texish.document.TocEntry
+import texish.layout.{Box, Content, GlyphRun}
+import texish.typeset.{DocumentFailure, DocumentOptions, TypesetDocument, typesetDocument}
+
+// The files of a document, by their paths, and what is installed with the program.
+class Beside(files: Map[string, string]): AssetSource
+  private val own = MemoryAssets(files)
+  private val installed = DirectoryAssets(installed = ["."])
+
+  override find(kind: AssetKind, name: string, from: string) -> Result[Asset, IoError] =
+    own.find(kind, name, from) match
+      Ok(file) -> Ok(file)
+      Err(_) -> installed.find(kind, name, from)
+
+  override names(kind: AssetKind, from: string) -> Vector[string] =
+    (own.names(kind, from) ++ installed.names(kind, from)).distinct.sorted
+
+// A font that knows how it was chosen, and grows with its size: a character is 0.6 of it wide, 0.8 above the
+// baseline and 0.2 below. At 10pt it has the metrics of the fonts of `FixedFonts`.
+class ChosenFont(val choice: FontChoice): Font
+  override typeface -> string = choice.typeface
+  override size -> real = choice.size
+  override space -> real = 0.6 * size
+  override monospace -> bool = choice.style contains "mono"
+  override xHeight -> real = size
+  override glyphIndex(c: char) -> int = int(c)
+  override glyphExtents(glyph: int) -> GlyphExtents =
+    GlyphExtents(0.6 * size, 0.0, 0.6 * size, 0.8 * size, 0.2 * size)
+
+class ChosenFonts: Typefaces
+  override font(choice: FontChoice) -> Result[Font, TexishError] = Ok(ChosenFont(choice))
+  override hasTypeface(name: string) -> bool = true
+  override hasMember(name: string, role: string) -> bool = name == "lmroman"
+
+  override register(
+      typeface: string,
+      file: string,
+      from: string,
+      style: Set[string],
+      ligatures: Set[char],
+  ) -> Outcome = Err(TexishError(s"font file '$file' not found"))
+
+private attempt(
+    source: string,
+    files: Map[string, string],
+) -> Result[TypesetDocument, DocumentFailure] =
+  typesetDocument(source + "\n", () -> FixedFonts(), DocumentOptions(assets = Beside(files)))
+
+// Sets a document until its references settle.
+settled(source: string, files: Map[string, string] = {}) -> TypesetDocument =
+  attempt(source, files) match
+    Ok(document) -> document
+    Err(failure) -> fail(failure.error.toString)
+
+// The message of the mistake that stops a document.
+stopped(source: string, files: Map[string, string] = {}) -> string =
+  attempt(source, files).err.fold("", _.error.message)
+
+// Reads a document one time to its end.
+once(
+    source: string,
+    files: Map[string, string] = {},
+    fonts: Typefaces = FixedFonts(),
+) -> Run
+  val run = start(Beside(files), fonts = fonts)
+  run.read(source)
+  if run.error.isEmpty then run.error = run.typesetting.finish().err
+  run.sound
+
+// As `once`, but the last page is left open, its paragraph ended.
+unfinished(source: string) -> Run
+  val run = start(Beside({}))
+  run.read(source)
+  if run.error.isEmpty then run.error = run.typesetting.engine.endParagraph().err
+  run.sound
+
+canvasOf(sheet: Box) -> Recorder
+  val canvas = Recorder()
+  sheet.drawFromTop(canvas, 0.0, 0.0)
+  canvas
+
+// What is drawn on a sheet, in order and each with its place: the runs of text, and each character of a formula, an
+// italic Latin letter as the letter.
+marksOn(sheet: Box) -> Vector[(string, real, real)]
+  var inFormula = false
+  canvasOf(sheet).ops.flatMap(op -> op match
+    Op.Text(text, x, y) ->
+      inFormula = text == ""
+      if inFormula then None else Some((text, x, y))
+    Op.Drawn(glyph, x, y, _) if inFormula -> Some((plainLetter(glyph), x, y))
+    _ -> None
+  )
+
+private isGap(c: char) -> bool = c == ' ' or c == '\u{a0}'
+
+// Text without its spaces and ties, so that where a line or a run ends makes no difference.
+closed(s: string) -> string = s.filter(c -> not isGap(c))
+
+// The text drawn on each sheet, closed up.
+sheetTexts(document: TypesetDocument) -> Vector[string] = document.sheets.map(drawnText)
+
+drawnText(sheet: Box) -> string = closed(marksOn(sheet).map(_.0).mkString(""))
+
+// Every run of text in a box, those in pictures and beside figures too, from the first.
+runsWithin(box: Box) -> Vector[GlyphRun] = box.content match
+  Content.Glyphs(run) -> [run]
+  Content.Strip(strip) -> runsWithin(strip.line)
+  _ -> inside(box) flatMap runsWithin
+
+// The lines in a box, each the outermost box of its material, from the top.
+linesWithin(box: Box) -> Vector[Box] =
+  if isLine(box) then [box] else inside(box) flatMap linesWithin
+
+// The first run that has `mark` in it, on any sheet.
+runWith(
+    run: Run,
+    mark: string,
+) -> GlyphRun = run.sheets.flatMap(runsWithin).find(_.text contains mark) match
+  Some(found) -> found
+  None -> fail(s"'$mark' is not set")
+
+// The style the first run with `mark` in it was set in, of a document in `ChosenFonts`: `bold italic`, or nothing
+// for the plain face.
+styleOf(run: Run, mark: string) -> string = runWith(run, mark).font match
+  chosen: ChosenFont -> chosen.choice.style.toVector.sorted.mkString(" ")
+  _ -> fail("a font that does not know its style")
+
+// The entries of a list, `toc` or another, as a document read once recorded them.
+listOf(run: Run, name: string) -> Vector[TocEntry]
+  run.typesetting.references.commit()
+  run.typesetting.references.list(name)
+
+// Fails unless `text` has `part` in it.
+assertHas(text: string, part: string)
+  if not text.contains(part) then fail(s"'$part' is not in '$text'")
+
+assertLacks(text: string, part: string)
+  if text.contains(part) then fail(s"'$part' is in '$text'")
+
+// Fails unless every one of `parts` is in `text`, each after the one before it.
+assertInOrder(text: string, parts: Vector[string])
+  var rest = text
+  for part in parts
+    val at = rest.indexOf(part)
+    if at < 0 then fail(s"'$part' is not in '$text' where it should be")
+    rest = rest.drop(at + part.charCount)
