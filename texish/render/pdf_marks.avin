@@ -1,0 +1,91 @@
+module texish.render
+
+import avin.collections.mutable
+import avin.math
+import dev.avinlang.cairo
+import texish.document.OutlineItem
+import texish.layout.{Address, LinkTarget, Within}
+
+// How one gets about in a PDF: its outline, from the first item to the last, each under the nearest one before it
+// of a lesser level, and the landmark that each
+// destination of a link is at. A destination that is not among them is the landmark of its own name.
+data PdfNavigation(
+    outline: Vector[OutlineItem] = [],
+    destinations: Map[string, string] = Map.empty(),
+)
+
+// The links, the landmarks and the outline of the PDF being written to `surface`. `landmarks` has the names of all
+// those on its pages: a link or a heading that would lead to any other is left out, for there is nowhere for it to
+// lead.
+//
+// Coordinates are those of the context they are given with. Cairo takes them as they are on the page, whatever
+// transformation is in force.
+private class PdfMarks(
+    surface: cairo.Surface,
+    navigation: PdfNavigation,
+    landmarks: Set[string],
+)
+  private val placed = mutable.Set[string]()
+
+  // Makes the rectangle with its top left corner at `(x, y)` lead to `target`.
+  link(
+      context: cairo.Context,
+      target: LinkTarget,
+      x: real,
+      y: real,
+      width: real,
+      height: real,
+  )
+    if attributeOf(target) is Some(attribute)
+      val corners = [(x, y), (x + width, y), (x, y + height), (x + width, y + height)].map((a, b) ->
+        context.userToDevice(a, b))
+      val (left, top) = (corners.map(_.0).min, corners.map(_.1).min)
+      val (across, down) = (corners.map(_.0).max - left, corners.map(_.1).max - top)
+      val area = [left, top, across, down].map(decimal).mkString(" ")
+      context.tagBegin(linkTag, s"$attribute rect=[$area]")
+      context.tagEnd(linkTag)
+
+  // Makes the point the landmark called `name`, unless one before it has the name. One above the top of the page
+  // is at its top.
+  landmark(context: cairo.Context, name: string, x: real, y: real)
+    if name.nonEmpty and placed.add(name)
+      val (across, down) = context.userToDevice(x, y)
+      val point = s"x=${decimal(across)} y=${decimal(math.max(0.0, down))}"
+      context.tagBegin(landmarkTag, s"name=${quoted(name)} $point")
+      context.tagEnd(landmarkTag)
+
+  // Writes the outline. A heading just like the one before it is the same entered twice, and is written once.
+  writeOutline()
+    val above = Buffer[(int, int)]()
+    var last: Option[(int, string)] = None
+    for OutlineItem(level, title, landmark) in navigation.outline
+      if landmarks.contains(landmark) and last != Some((level, title))
+        while above.nonEmpty and above.last.0 >= level do above.remove(above.length - 1)
+        val parent = above.lastOption.map(_.1).getOrElse(cairo.outlineRoot)
+        val item = surface.addOutline(parent, withoutNul(title), s"dest=${quoted(landmark)}")
+        above += (level, item)
+        last = Some((level, title))
+
+  private attributeOf(target: LinkTarget) -> Option[string] = target match
+    Address(uri) -> if uri.isEmpty then None else Some(s"uri=${quoted(asciiUri(uri))}")
+    Within(destination) ->
+      val landmark = navigation.destinations.getOrElse(destination, destination)
+      if landmarks contains landmark then Some(s"dest=${quoted(landmark)}") else None
+
+private val linkTag = "Link"
+private val landmarkTag = "cairo.dest"
+
+private decimal(value: real) -> string = f"$value%.3f"
+
+// `text` as an attribute of a tag has it.
+private quoted(text: string) -> string =
+  "'" + withoutNul(text).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+private withoutNul(text: string) -> string = text.replace("\u0000", "")
+
+// `uri` in ASCII, as a PDF must have it: a space, a control or a character beyond ASCII is the `%` codes of its
+// bytes.
+private asciiUri(uri: string) -> string = uri.chars.map(c ->
+  if ' ' < c < '\u{7f}' then c.toString()
+  else c.toString().utf8.map(b -> f"%${int(b)}%02X").mkString("")
+).mkString("")

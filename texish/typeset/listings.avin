@@ -1,0 +1,346 @@
+module texish.typeset
+
+import avin.io.{IoError, NotFound}
+import avin.math
+
+import texish.assets.Listing
+
+import texish.code.{
+  CodeRun, CodeStyle, CodeTheme, Excerpt, bodyLines, excerpt, languageFor, themeNamed
+}
+
+import texish.engine.{FontChoice, Param}
+import texish.highlight.{AssetGrammars, Grammar}
+
+import texish.lang.{
+  Outcome, Position, Processor, TexishError, Value, failure, readFileName
+}
+
+import texish.layout.{
+  Box, Color, Glue, ListingStrip, StripDecoration, hbox, inhibitBreak, listingStrip
+}
+
+// Source code and the output of programs in a document: `\verb` in a line, and listings, which are blocks of
+// lines set as they are written, one to a line.
+private registerListings(t: Typesetting)
+  t.processor.register("verb", (p, place) -> t.verb(p.readVerb(place)?))
+  t.processor.register("code", (p, place) ->
+    val language = p.readOptionalRawBracket().getOrElse("")
+    t.placeCode(language, p.readRawArgument(place)?, p.currentDir, place)
+  )
+  t.processor.register("codefile", (_, place) -> t.codeFile(place))
+  t.processor.register("verbatimfile", (_, place) ->
+    val (_, _, taken) = t.readListing("verbatimfile", ["lines", "region"], false, place)?
+    t.placePlain(taken.lines, Verbatim, place)
+  )
+  t.handler.registerRawEnvironment("code", (body, from) ->
+    t.placeCode(t.word("codelang"), body, from, None))
+  t.handler.registerRawEnvironment("verbatim", (body, _) ->
+    t.placePlain(bodyLines(body), Verbatim, None))
+
+// The two kinds of listing. Each is styled by variables of its own, whose names begin with `prefix`, so that
+// what a program prints can look different from the program.
+private data Family
+  // `\code`, `\codefile` and the environment `code`.
+  Code
+  // `\verbatimfile` and the environment `verbatim`.
+  Verbatim
+
+impl Family
+  private prefix -> string = self match
+    Code -> "code"
+    Verbatim -> "verbatim"
+
+// The typeface code is set in where `codefont` names no other.
+private val codeTypeface = "jetbrains"
+
+// How a listing looks, as the document's variables say; here `code` stands for the prefix of the family.
+private data ListingLook(
+  // `codesize`: the size of its font, in points; that of the text where it is not set.
+  size: Option[real],
+  // `codeleading`: from baseline to baseline; 1.2 times the size where it is not set.
+  leading: Option[real],
+  // `codeabove`, `codebelow`: the space around it.
+  above: real,
+  below: real,
+  // `codebackground`, `codeframe`, `codeframewidth`, `codebar`, `codebarwidth`.
+  decoration: StripDecoration,
+  // `codepadding`: between the decoration and the text, on every side.
+  padding: real,
+  // `codeminlines`: the fewest lines, empty ones not counted, that a page break leaves at either end.
+  minLines: int,
+  // `codekeeplines`: a listing of so many lines or fewer is not broken.
+  keepLines: int,
+  // `codelinepenalty`, `codeblankpenalty`: against a break between two lines, and against one straight after
+  // an empty line.
+  linePenalty: int,
+  blankPenalty: int,
+)
+
+impl ListingLook
+  private isDecorated -> bool =
+    decoration.background.isDefined or decoration.frame.isDefined or decoration.bar.isDefined
+
+  private edge -> real = if decoration.frame.isDefined then decoration.frameWidth else 0.0
+
+  // How far the text is from the left edge, and from the right one.
+  private leftInset -> real =
+    if not isDecorated then 0.0
+    else padding + (if decoration.bar.isDefined then decoration.barWidth else edge)
+
+  private rightInset -> real = if isDecorated then padding + edge else 0.0
+
+  // How bad a page break is before each line of a listing but the first.
+  private penalties(blank: Vector[bool]) -> Vector[int]
+    val before = blank.scanLeft(0, (count, empty) -> if empty then count else count + 1)
+    val whole = blank.length <= keepLines
+    (1..<blank.length).toVector.map(i ->
+      val strands = minLines > 1 and (before(i) min (before.last - before(i))) < minLines
+      if whole or strands then inhibitBreak
+      elif blank(i - 1) and not blank(i) then blankPenalty
+      else linePenalty
+    )
+
+private isBlank(runs: Vector[CodeRun]) -> bool = runs.forall(_.text.forall(_ == ' '))
+
+impl Typesetting
+  // `\verb|…|`: sets `s` in the line exactly as it is written, in the typewriter face. No line ends in it.
+  private verb(s: string) -> Outcome
+    if handler.outputSuppressed then return Ok(())
+    if handler.capturing then return handler.text(s)
+    handler.leaveVertical()
+    handler.flushSpace()?
+    handler.addBox(typewriterBox(s)?)
+
+  private typewriterBox(s: string) -> Result[Box, TexishError]
+    engine.enterGroup()
+    defer engine.exitGroup()
+    enterTypewriter()?
+    Ok(engine.exactBox(s))
+
+  // The value of a variable as a word; empty where it is not set.
+  private word(name: string) -> string = handler.get(name) match
+    Value.Undefined -> ""
+    value -> value.toString().trim
+
+  private look(family: Family) -> Result[ListingLook, TexishError]
+    setting(name: string) -> Option[real] = handler.get(family.prefix + name).asPoints
+    count(name: string, unset: int) -> int = setting(name).fold(unset, n -> int(math.round(n)))
+    val background = inkOf(family.prefix + "background")?
+    val frame = inkOf(family.prefix + "frame")?
+    val bar = inkOf(family.prefix + "bar")?
+    Ok(
+      ListingLook(
+        size = setting("size"),
+        leading = setting("leading"),
+        above = setting("above").getOrElse(0.0),
+        below = setting("below").getOrElse(0.0),
+        decoration = StripDecoration(
+          background,
+          frame,
+          setting("framewidth").getOrElse(0.4),
+          bar,
+          setting("barwidth").getOrElse(2.0),
+        ),
+        padding = setting("padding").getOrElse(4.0),
+        minLines = count("minlines", 1),
+        keepLines = count("keeplines", 0),
+        linePenalty = count("linepenalty", 0),
+        blankPenalty = count("blankpenalty", 0),
+      ),
+    )
+
+  // The colour a variable names; `None` where it is not set, or is `none`.
+  private inkOf(name: string) -> Result[Option[Color], TexishError] = word(name) match
+    "" | "none" -> Ok(None)
+    named -> Color.parse(named).map(Some).mapErr(message -> TexishError(s"$name: $message"))
+
+  // Chooses the font of a listing: the typeface that `codefont` or `verbatimfont` names, or else the code
+  // face for code, and for the rest the typewriter face of the text.
+  // A size that is asked for stands as it is, whatever `monoscale` says.
+  private selectListingFont(family: Family, size: Option[real], place: Option[Position]) -> Outcome
+    val variable = family.prefix + "font"
+    val named = word(variable)
+    val points = size.getOrElse(engine.font.size)
+    if named.nonEmpty
+      engine.selectFont(FontChoice(named, points)).mapErr(_ ->
+        TexishError(s"$variable: typeface '$named' is not loaded", place)
+      )
+    else
+      family match
+        Code -> engine.selectFont(FontChoice(codeTypeface, points))
+        Verbatim ->
+          val code = typewriter()?
+          engine.selectFont(code with {size = size.getOrElse(code.size)})
+
+  // Sets a listing written in the document, coloured as `language`, whose grammar is looked for from the
+  // directory `from`. It is plain where `language` is empty.
+  private placeCode(
+      language: string,
+      body: string,
+      from: string,
+      place: Option[Position],
+  ) -> Outcome
+    if handler.outputSuppressed then return Ok(())
+    val lines = bodyLines(body)
+    if language.isEmpty then return placePlain(lines, Code, place)
+    val grammar = grammarOf(language, from).mapErr(message -> TexishError(message, place))?
+    placeLines(grammar.styled(lines.mkString("\n"), theme), Code, place)
+
+  private placePlain(lines: Vector[string], family: Family, place: Option[Position]) -> Outcome =
+    placeLines(lines.map(line -> [CodeRun(line, CodeStyle(engine.color))]), family, place)
+
+  private grammarOf(language: string, from: string) -> Result[Grammar, string] =
+    grammars.forLanguage(language, [AssetGrammars(processor.assets, from)])
+
+  // The theme that `codetheme` names, or else the default one.
+  private theme -> CodeTheme = themeNamed(word("codetheme"))
+
+  // `\codefile lang:L lines:A-B region:R {file}`: a listing of a file, or of a part of it with the
+  // indentation common to its lines left out. The language is that of the file's extension, if there is a
+  // grammar for it. A part is coloured as it stands in the file, unless `lang:` names another language than
+  // the file's own: the rest of the file is then not in that language.
+  private codeFile(place: Option[Position]) -> Outcome
+    val (options, name, taken) =
+      readListing("codefile", ["lang", "lines", "region"], true, place)?
+    if handler.outputSuppressed then return Ok(())
+    val guess = languageFor(name)
+    val from = processor.currentDir
+    val grammar = options.get("lang") match
+      Some("") -> None
+      Some(language) ->
+        Some(grammarOf(language, from).mapErr(message -> TexishError(message, place))?)
+      None -> if guess.isEmpty then None else grammarOf(guess, from).ok
+    grammar match
+      Some(known) ->
+        val inContext = options.get("lang").forall(_ == guess)
+        placeLines(known.styledExcerpt(taken, theme, inContext), Code, place)
+      None -> placePlain(taken.lines, Code, place)
+
+  // Reads the options and the file of `\codefile` or `\verbatimfile`: what was given, the file's name, and the
+  // lines taken from it. The file is found from the directory of the one the command is in.
+  private readListing(
+      command: string,
+      allowed: Vector[string],
+      dedents: bool,
+      place: Option[Position],
+  ) -> Result[(Map[string, string], string, Excerpt), TexishError]
+    val from = processor.sourceDir
+    val given = processor.readOptionalParams(place)?
+    if given.keys.find(name -> not (allowed contains name)) is Some(unknown)
+      val known = allowed.map(name -> s"$name:").mkString(", ")
+      return failure(s"\\$command: unknown option '$unknown:' (it takes $known)", place)
+    val options = given.map((name, value) -> (name, value.toString().trim))
+    val name = readFileName(processor, place)?
+    if name.isEmpty then return failure(s"\\$command expects a file path", place)
+    val text = processor.assets.find(Listing, name, from).flatMap(_.text()).mapErr(
+      unreadableListing(command, name, _).at(place)
+    )?
+    val (lines, region) = (options.get("lines"), options.get("region"))
+    val dedent = dedents and (lines.isDefined or region.isDefined)
+    val taken = excerpt(text, lines, region, dedent).mapErr(message ->
+      TexishError(s"\\$command{$name}: $message", place)
+    )?
+    Ok((options, name, taken))
+
+  // Adds a listing to the vertical list, a box for each of `lines`. It is part of the paragraph around it: text
+  // straight after it goes on with that, and only after a blank line begins a new one.
+  //
+  // A page may break in the space below it but never in the space above, so that the line which introduces a
+  // listing is not left behind. The font it is set in ends with its boxes, and does not reach the head and foot
+  // of a page that ships while its lines are added.
+  private placeLines(
+      lines: Vector[Vector[CodeRun]],
+      family: Family,
+      place: Option[Position],
+  ) -> Outcome
+    if handler.outputSuppressed then return Ok(())
+    val look = look(family).mapErr(_.at(place))?
+    engine.endParagraph()?
+    if look.above != 0.0
+      engine.penalty(inhibitBreak)?
+      engine.glue(Glue(look.above))?
+    val (boxes, leading) = listingBoxes(lines, look, family, place)?
+    addLines(boxes, look.penalties(lines.map(isBlank)), leading)?
+    if look.below != 0.0 then engine.glue(Glue(look.below))?
+    handler.endBlock()
+
+  // Adds the lines of a listing, their baselines `leading` apart, each but the first after its penalty.
+  private addLines(boxes: Vector[Box], penalties: Vector[int], leading: Glue) -> Outcome
+    engine.enterGroup()
+    defer engine.exitGroup()
+    engine.params.set(Param.baselineSkip, leading)
+    for (box, i) in boxes.zipWithIndex
+      if i > 0 and penalties(i - 1) != 0 then engine.penalty(penalties(i - 1))?
+      engine.add(box)?
+    Ok(())
+
+  // The boxes of a listing's lines, and the distance between their baselines. A line too wide for the page is
+  // reported.
+  private listingBoxes(
+      lines: Vector[Vector[CodeRun]],
+      look: ListingLook,
+      family: Family,
+      place: Option[Position],
+  ) -> Result[(Vector[Box], Glue), TexishError]
+    engine.enterGroup()
+    defer engine.exitGroup()
+    selectListingFont(family, look.size, place)?
+    if look.leading is Some(leading) then engine.params.set(Param.baselineSkip, Glue(leading))
+    val leading = engine.params.glue(Param.baselineSkip)
+    val strut = engine.strut
+    val width = engine.params.number(Param.hsize)
+    val room = width - look.leftInset - look.rightInset
+    val boxes = Buffer[Box]()
+    for (runs, i) in lines.zipWithIndex
+      val line = hbox(lineOf(runs)?)
+      if line.width - room > 0.01 then reportOverfull(i + 1, runs, line.width - room)
+      val (first, last) = (i == 0, i == lines.length - 1)
+      boxes += (
+        if not look.isDecorated then line else listingStrip(
+          ListingStrip(
+            line,
+            width,
+            look.leftInset,
+            strut.ascent,
+            strut.descent,
+            decoration = look.decoration,
+            first = first,
+            last = last,
+            blank = isBlank(runs),
+            above = if first then look.padding + look.edge else 0.0,
+            below = if last then look.padding + look.edge else 0.0,
+            padding = look.padding,
+          ),
+        )
+      )
+    Ok((boxes.toVector, leading))
+
+  // The boxes of a line's runs, each in the cut its style asks for. An empty line is a space, so that it is as
+  // high as the others.
+  private lineOf(runs: Vector[CodeRun]) -> Result[Vector[Box], TexishError]
+    val inked = runs.filter(_.text.nonEmpty)
+    if inked.isEmpty then return Ok([engine.exactBox(" ")])
+    val boxes = Buffer[Box]()
+    for run in inked do boxes += runBox(run)?
+    Ok(boxes.toVector)
+
+  private runBox(run: CodeRun) -> Result[Box, TexishError]
+    engine.enterGroup()
+    defer engine.exitGroup()
+    val choice = engine.fontChoice
+    val bold = if run.style.bold then choice.style.incl("bold") else choice.style
+    val style = if run.style.italic then bold.incl("italic") else bold
+    engine.selectFont(choice with {style = style})?
+    engine.setColor(run.color)
+    Ok(engine.exactBox(run.text))
+
+  private reportOverfull(number: int, runs: Vector[CodeRun], excess: real)
+    val text = runs.map(_.text).mkString("")
+    val shown = if text.charCount > 40 then text.take(40) + "…" else text
+    val report = engine.reporter(engine.position)
+    report(f"overfull listing line $number (${excess}%.2fpt too wide): \"$shown\"")
+
+private unreadableListing(command: string, name: string, error: IoError) -> TexishError
+  val message = s"\\$command: cannot read file '$name' (looked for ${error.subject})"
+  TexishError(if error.kind is NotFound then message else s"$message: ${error.kind.description}")

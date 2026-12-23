@@ -1,0 +1,136 @@
+module tests.typeset
+
+import tests.pages.words
+import texish.document.TocEntry
+import texish.layout.Landmark
+
+// Labels and what refers to them, in one reading of a document.
+
+// What `\set got {…}` stores after `source`.
+private gotAfter(source: string, expression: string) -> string =
+  run(s"$source\\set got {$expression}").value("got").toString()
+
+@test("a label has the number of what is before it, and a reference to it is that")
+labelled()
+  val r = run(raw"\set currentlabel {3.1}\label{sec:intro}")
+  assertEq(r.typesetting.references.refText("sec:intro"), Some("3.1"))
+  assert(r.items.last.content is Landmark)
+  assertEq(gotAfter(raw"\set currentlabel {3.1}\label{sec:intro}", raw"\ref{sec:intro}"), "3.1")
+
+@test("a reference to no label is the placeholder")
+unknownLabel()
+  assertEq(gotAfter("", raw"\ref{ghost}"), "??")
+  assertEq(gotAfter("", raw"\eqref{ghost}"), "(??)")
+  assertEq(gotAfter("", raw"\pageref{ghost}"), "??")
+  assertEq(gotAfter("", raw"\nameref{ghost}"), "??")
+  assertEq(gotAfter("", raw"\autoref{ghost}"), "??")
+  assertEq(gotAfter("", raw"\autopageref{ghost}"), "page ??")
+
+@test("each kind of reference has its part of the label")
+kindsOfReference()
+  val label =
+    raw"\set currentlabel {3.2}\set currentlabeltype {Section}\set currentlabelname {Methods}\label{m}"
+  assertEq(gotAfter(label, raw"\eqref{m}"), "(3.2)")
+  assertEq(gotAfter(label, raw"\autoref{m}"), "Section 3.2")
+  assertEq(gotAfter(label, raw"\nameref{m}"), "Methods")
+  assertEq(gotAfter(raw"\set currentlabel {3.2}\label{m}", raw"\autoref{m}"), "3.2")
+
+@test("a label keeps the number it was set at when the number goes on")
+numberIsKept()
+  assertEq(
+    gotAfter(raw"\set currentlabel {1}\label{a}\set currentlabel {2}\label{b}", raw"\ref{a}\ref{b}"),
+    "12",
+  )
+
+@test("the name of a label is evaluated")
+computedName()
+  assertEq(gotAfter(raw"\set currentlabel {1}\set n {4}\label{eq:\n}", raw"\ref{eq:4}"), "1")
+
+@test("references print in the text, their kind tied to their number")
+printed()
+  val label = raw"\newlabel{d}{4}{Chapter}{Reading Paths}{84}"
+  val r = typeset(
+    label + raw"See \autoref{d}, \nameref{d}, \autopageref{d}, \pageref{d}, \eqref{d}."
+  )
+  assertEq(
+    r.sheetWords(0).mkString(" ").replace(" ,", ",").replace(" .", "."),
+    "See Chapter 4, Reading Paths, page 84, 84, (4).",
+  )
+  val own = typeset(label + raw"\set pagename {p.}\autopageref{d}")
+  assertEq(own.sheetWords(0), ["p.", "84"])
+
+@test("a kind and its number are on one line, wherever the line ends")
+tiedToNumber()
+  val body = (1..12).map(i -> "x".repeat(i rem 5 + 1) + raw" \autoref{d}").mkString(" ")
+  for prefix in ["", "a ", "ab ", "abc "] do
+    val source = raw"\set hsize {150}\newlabel{d}{4}{Chapter}{}{84}" + prefix + body
+    val drawn = typeset(source).drawn(0).texts
+    val kinds = drawn.filter((s, _, _) -> s == "Chapter").map((_, _, y) -> y)
+    val numbers = drawn.filter((s, _, _) -> s == "4").map((_, _, y) -> y)
+    assertEq(kinds.length, 12)
+    assertEq(kinds, numbers)
+
+@test("the space of a line break before a reference is kept, and a reference begins a paragraph")
+spaceBefore()
+  val label = raw"\set currentlabel {7}\label{k}"
+  assertEq(words(run(label + "See\n\\ref{k} now").lines(0)), ["See", "7", "now"])
+  assertEq(run(label + raw"\ref{k}").lines.length, 1)
+
+@test("a label in a paragraph leaves its line, and joins no words")
+labelMigrates()
+  val r = run(raw"\set hsize {100}\set currentlabel {1}alpha \label{here} beta gamma delta epsilon")
+  assertEq(r.items.count(_.content is Landmark), 1)
+  assertEq(r.lines.flatMap(words), ["alpha", "beta", "gamma", "delta", "epsilon"])
+
+@test("a label has the page it ships on, inside a float too")
+labelPage()
+  val r = typeset(
+    raw"\label{first}one\newpage\label{second}two\topinsert{\label{in}figure}\newpage three"
+  )
+  val refs = r.typesetting.references
+  assertEq(["first", "second", "in"].map(refs.refPage), [Some(1), Some(2), Some(2)])
+
+@test("a page is recorded as it is printed when it ships, beside its number")
+labelFolio()
+  val r = typeset(
+    raw"\def thepage {x\the\pageno}\addcontentsline{toc}{1}{1}{A}\label{a}A.\def thepage {y\the\pageno}"
+  )
+  val refs = r.typesetting.references
+  assertEq(refs.refPage("a"), Some(1))
+  assertEq(refs.refFolio("a"), Some("y1"))
+  refs.commit()
+  assertEq(refs.toc, [TocEntry(1, "1", "A", 1, "y1")])
+
+@test("one name for two places is reported, once, and the later has it")
+twice()
+  val r = run(raw"\set currentlabel {1}\label{a}\set currentlabel {2}\label{a}\set got {\ref{a}}")
+  assertEq(r.value("got").toString(), "2")
+  assertEq(r.warnings.length, 1)
+  assert(
+    r.warnings(0).contains(
+      "label 'a' is defined more than once, first as '1' and again as '2'; every reference to it uses the last"
+    )
+  )
+  assert(run(raw"\label{a}\label{a}").warnings(0).contains("first as nothing and again as nothing"))
+
+@test("one place that is set twice is no second label, and two uses of a macro are")
+onePlaceTwice()
+  assertEq(run(raw"\def twice {\repeated\repeated}\def repeated {\label{a}}\twice").warnings, [])
+  assertEq(run(raw"\def fig n {\label{\n}}\fig{a}\fig{b}").warnings, [])
+  assertEq(run(raw"\def fig n {\label{\n}}\fig{a}\fig{a}").warnings.length, 1)
+
+@test("a label of another document is printed as it was declared, and the document's own wins")
+external()
+  val declared = raw"\newlabel{f}{3}{Chapter}{Costs \$$5}{57}"
+  assertEq(
+    gotAfter(declared, raw"\autoref{f}, \nameref{f}, \pageref{f}"),
+    "Chapter 3, Costs $5, 57",
+  )
+  assertEq(gotAfter(declared + raw"\set currentlabel {1}\label{f}", raw"\ref{f}"), "1")
+
+@test("a title is printed as its heading set it, and is its characters as a value")
+titles()
+  val name = raw"\set currentlabelname {aaa~bbb}"
+  assertEq(run(name + raw"\the\currentlabelname").lines.flatMap(words), ["aaa", "bbb"])
+  val r = run(raw"\set firstmark {Costs \\$$5}\set x {\the\firstmark}")
+  assertEq(r.value("x").toString(), "Costs $5")

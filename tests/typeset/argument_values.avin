@@ -1,0 +1,118 @@
+module tests.typeset
+
+// What the commands of typesetting take as arguments: a box that a macro or a register gives, a quantity with
+// signs before it, a command that stands for a character, and a length.
+import tests.engine.assertNear
+import texish.lang.Value
+import texish.layout.Content
+
+// How far below its line the only text of `\hbox{body}` is, the text of the line before it left out.
+private lowered(prelude: string, body: string) -> real
+  val places = typeset(prelude + raw"\hbox{|" + body + "}").drawn(0).texts
+  val line = places.find((s, _, _) -> s.startsWith("|")).get.2
+  places.find((s, _, _) -> s == "X").get.2 - line
+
+private widthOf(prelude: string, body: string) -> real =
+  run(s"$prelude\\setbox r \\hbox{$body} \\set w {\\wd r}").value("w").asPoints.get
+
+// The text of a document of one line, a space where there is one between its words.
+private lineOf(source: string) -> string
+  var line = ""
+  var end = 0.0
+  for (s, x, _) in typeset(raw"\noindent " + source).drawn(0).texts
+    if line != "" and x > end + 1.0 then line += " "
+    line += s
+    end = x + 6.0 * s.charCount.toReal
+  line
+
+@test("a box may come from a macro, or from a macro that stands for one")
+boxesFromMacros()
+  val b = raw"\def b {\hbox{X}}"
+  assertNear(lowered(b, raw"A\lower 3pt\b B"), 3.0)
+  assertNear(lowered(b, raw"A\raise 3pt\b B"), -3.0)
+  assertNear(lowered(b + raw"\def c {\b}", raw"\lower 3pt\c"), 3.0)
+  assertEq(run(raw"\def b {\hbox{XY}}\setbox r \b \set w {\wd r}").value("w"), Value.Dimen(12.0))
+  assertNear(widthOf(raw"\def b {\hbox{.}}", raw"\leaders\b 30pt"), 30.0)
+  assert(errorOf(raw"\def n {abc}\setbox r \hbox{\lower 3pt\n}").0 contains "expects a box")
+
+@test("a box may come from a register, which a copy leaves as it is")
+boxesFromRegisters()
+  val x = raw"\setbox x \hbox{X}"
+  assertEq(
+    run(x + raw"\setbox r \hbox{\lower 2pt\copy x}\set v {\isvoid x}").value("v"),
+    Value.Bool(false),
+  )
+  assertNear(lowered(x, raw"\lower 2pt\box x"), 2.0)
+  assertEq(run(x + raw"\lower 2pt\box x \set v {\isvoid x}").value("v"), Value.Bool(true))
+  assertEq(
+    run(raw"\setbox x \hbox{XYZ}\setbox r \copy x \set w {\wd r}").value("w"),
+    Value.Dimen(18.0),
+  )
+
+@test("signs may stand before the quantity a command takes")
+signedArguments()
+  val w = raw"\set w {4pt}"
+  assertNear(lowered(w, raw"\lower-\w\hbox{X}"), -4.0)
+  assertNear(lowered(w, raw"\raise-\w\hbox{X}"), 4.0)
+  assertNear(widthOf(raw"\set g {5pt plus 2pt}", raw"A\hskip-\g B"), 7.0)
+  val stack = run(
+    raw"\set baselineskip {12}\set w {5pt}\setbox r \vbox{\hbox{A}\vskip-\w\hbox{B}}" + raw"\set h {\ht r}\set d {\dp r}"
+  )
+  assertNear(stack.value("h").asPoints.get + stack.value("d").asPoints.get, 17.0)
+  val added =
+    raw"\set w {3pt}\newlength{x}\setlength{x}{10pt}\addtolength{x}{-\w}\set y {\x}"
+  assertEq(run(added).value("y").asPoints, Some(7.0))
+
+@test("raise takes a factor of a length")
+raisedByFactor() = assertNear(
+  lowered(raw"\parindent 10pt ", raw"\raise 2\parindent \hbox{X}"),
+  -20.0,
+)
+
+@test("a number that ends a group does not reach what follows it")
+numberInGroup()
+  val done = run(raw"\hsize 100pt \vbox{\hrule height:2}x")
+  val box = done.items.find(_.content is Content.VBox).get
+  assertEq(box.ascent + box.descent, 2.0)
+  assertEq(lineOf(raw"\hsize 100pt \vbox{\hrule height:2}x"), "x")
+
+@test("an em is of the font a document starts with, and lengths may have any unit")
+units()
+  assertEq(run(raw"\set x {1em}").value("x"), Value.Dimen(10.0))
+  for source in [raw"\vskip {12pt}", raw"\vskip {0.25in}", raw"text \hskip {3mm} more"]
+    assertEq(attempt(source).error.map(_.message), None, source)
+
+@test("a box with no size asked for has its own, and nothing is said of it")
+naturalBoxes()
+  for source in [raw"\vbox{hello}", raw"\hbox{hello}", raw"\hbox to:100 {\hss hello\hss}"]
+    val done = run(source)
+    assertEq((done.messages, done.warnings), ([], []), source)
+  assertEq(run(raw"\hbox{hello}").items.last.width, 30.0)
+  assertEq(run(raw"\hbox to:100 {\hss hello\hss}").items.last.width, 100.0)
+
+@test("a command that sets a character is that character in a value, and keeps the space after it")
+charactersInValues()
+  shown(source: string) -> string = run(raw"\set x " + source).value("x").toString()
+  assertEq(shown(raw"{\upcase{a\ldots b}}"), "A… B")
+  assertEq(shown(raw"{\size{\ldots}}"), "1")
+  assertEq(shown(raw"{\upcase{a\dots b}}"), "A… B")
+  assertEq(shown(raw"{\downcase{A\textendash B}}"), "a– b")
+
+@test("the text of a value is the text a document sets, but for its case")
+valuesAsSet()
+  val setup = raw"\def d {+}"
+  for (command, mark) in [
+    (raw"\textendash", "–"),
+    (raw"\S", "§"),
+    (raw"\&", "&"),
+    (raw"\ldots", "…"),
+    (raw"\d", "+"),
+  ]
+    for (text, wanted) in [
+      (s"x$command y", s"x$mark y"),
+      (s"x$command{}y", s"x${mark}y"),
+      (s"$command y", s"$mark y"),
+    ]
+      assertEq(lineOf(setup + text), wanted, text)
+      val value = run(s"$setup\\set x {\\upcase{$text}}").value("x").toString()
+      assertEq(value.toLower, wanted, text)

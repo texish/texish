@@ -1,0 +1,196 @@
+module tests.typeset
+
+// Images. The library here takes a file to be the text of its size, `40x20`, and counts the files it opens.
+import tests.layout.{Imaged, assertNear, assertSize}
+import texish.assets.MemoryAssets
+import texish.engine.ImageLibrary
+import texish.layout.{Box, Content, Image}
+import texish.typeset.{decodeBase64, unpackOpacity}
+
+private class Plain(
+    val pixelWidth: int,
+    val pixelHeight: int,
+    val opacity: Array[byte] = [],
+): Image
+
+private class Plains: ImageLibrary
+  var openings = 0
+
+  override supported -> bool = true
+
+  override open(bytes: Array[byte]) -> Result[Image, string]
+    openings += 1
+    string.fromUtf8Lossy(bytes).splitOnce("x") match
+      Some((width, height)) -> Ok(Plain(width.toInt(), height.toInt()))
+      None -> Err("could not be read as a PNG image")
+
+  override stencil(width: int, height: int, opacity: Array[byte]) -> Result[Image, string] =
+    Ok(Plain(width, height, opacity))
+
+private val files = {
+  "book/a.png": "40x20",
+  "book/broken.png": "nothing",
+  "/art/a.png": "8x8",
+  "book/parts/one.texish": raw"\image{parts/b.png}",
+  "book/parts/b.png": "10x30",
+}
+
+// Reads `source` as a document in the directory `book`, and gives the library its images came from.
+private illustrated(source: string) -> (Run, Plains)
+  val library = Plains()
+  val done = start(MemoryAssets(files), images = library)
+  done.typesetting.processor.setBaseDir("book")
+  done.read(raw"\set imageScaling {1}" + source)
+  if done.error.isEmpty then done.error = done.typesetting.finish().err
+  (done, library)
+
+private imagesOn(done: Run) -> Vector[(Image, real, real)] = done.sound.drawn.flatMap(_.ops).flatMap(op -> op match
+  Imaged(image, _, _, width, height) -> Some((image, width, height))
+  _ -> None
+)
+
+private sizes(source: string) -> Vector[(real, real)] =
+  imagesOn(illustrated(source).0).map((_, width, height) -> (width, height))
+
+private problem(source: string) -> (string, string) = illustrated(source).0.failure
+
+@test("an image has its own size, a pixel being imageScaling points")
+ownSize()
+  assertEq(sizes(raw"\image{a.png}"), [(40.0, 20.0)])
+  assertEq(sizes(raw"\includegraphics{a.png}"), [(40.0, 20.0)])
+  assertEq(sizes(raw"\set imageScaling {0.5}\image{a.png}"), [(20.0, 10.0)])
+
+@test("a width or a height alone keeps the proportions, and both are as they are given")
+givenSize()
+  size(options: string) -> (real, real) = sizes(s"\\includegraphics[$options]{a.png}")(0)
+  assertEq(size("width=100pt"), (100.0, 50.0))
+  assertEq(size("height=100pt"), (200.0, 100.0))
+  assertEq(size("width=30pt, height = 90pt"), (30.0, 90.0))
+  assertEq(size("scale=2"), (80.0, 40.0))
+  assertEq(size("width=100pt,scale=3"), (100.0, 50.0))
+  assertEq(size(""), (40.0, 20.0))
+
+@test("a size may be a part of the line")
+partOfLine()
+  size(options: string) -> (real, real) =
+    sizes(raw"\set hsize {200}" + s"\\includegraphics[$options]{a.png}")(0)
+  assertEq(size(raw"width=0.5\linewidth"), (100.0, 50.0))
+  assertEq(size(raw"width=\linewidth"), (200.0, 100.0))
+
+@test("an option that is none is an error that says so")
+badOptions()
+  message(options: string) -> string = problem(s"\\includegraphics[$options]{a.png}").0
+  assertEq(message("angle=3"), raw"\includegraphics: unknown option 'angle'")
+  assertEq(message("width"), raw"\includegraphics option 'width' must be key=value")
+  assertEq(message("scale=big"), raw"\includegraphics: scale 'big' is not a number")
+  assertEq(illustrated(raw"\includegraphics[width=wide]{a.png}").0.error.isDefined, true)
+
+@test("an image is found beside the file that names it, and by its whole path")
+imageFiles()
+  assertEq(sizes(raw"\image{/art/a.png}"), [(8.0, 8.0)])
+  assertEq(sizes(raw"\include{parts/one.texish}\image{a.png}"), [(10.0, 30.0), (40.0, 20.0)])
+
+@test("an image that is not there or cannot be read is an error that names it")
+missingImages()
+  for command in ["image", "includegraphics"]
+    assertEq(
+      problem(s"ab \\$command{none.png}"),
+      (s"\\$command: image file 'book/none.png' not found", "1:25"),
+    )
+    assertEq(
+      problem(s"\\$command{broken.png}").0,
+      s"\\$command: 'book/broken.png' could not be read as a PNG image",
+    )
+
+@test("a file is opened once, and its uses share the image")
+sharedImage()
+  val (done, library) = illustrated(
+    raw"\image{a.png} \includegraphics[scale=2]{a.png} \image{./a.png}"
+  )
+  assertEq(imagesOn(done).length, 3)
+  assertEq(library.openings, 1)
+
+@test(
+  "an image stands on the baseline in its line, begins a paragraph and keeps the space before it"
+)
+imageInLine()
+  val (done, _) = illustrated("one\n\\image{a.png} two")
+  val row = done.sound.pages(0).box.content match
+    Content.VBox(boxes) -> boxes.flatMap(b -> b.content match
+      Content.HBox(inner) -> inner
+      _ -> []
+    )
+    _ -> []
+  val at = row.indexWhere(_.content is Content.Raster)
+  assert(at > 0 and row(at - 1).isSpace)
+  assertSize(row(at), 40.0, 20.0, 0.0)
+  assertEq(sizes(raw"\image{a.png}\par x").length, 1)
+
+@test("an image with no size draws nothing")
+flatImage()
+  assertEq(sizes(raw"\includegraphics[width=0pt]{a.png}"), [])
+  assertEq(sizes(raw"\set imageScaling {0}\image{a.png}"), [])
+
+@test("a bitmap in the document is unpacked and set at a size")
+bitmaps()
+  val define = raw"\defbitmap{b}{4}{1}{2}{Gw==}"
+  val (image, width, height) = imagesOn(
+    illustrated(define + raw"\usebitmap width:8pt height:2pt {b}").0
+  )(0)
+  assertEq((width, height), (8.0, 2.0))
+  image match
+    plain: Plain -> assertEq(plain.opacity.map(b -> int(b)).toVector, [0, 85, 170, 255])
+    _ -> fail("another image")
+  assertEq(sizes(define + raw"\usebitmap width:8pt {b}"), [(8.0, 2.0)])
+  assertEq(sizes(define + raw"\usebitmap{b}"), [(4.0, 1.0)])
+  assertEq(sizes(raw"\usebitmap{nosuch}x"), [])
+
+@test("a bitmap must have a size and a depth")
+badBitmaps()
+  for bad in [raw"{0}{1}{1}", raw"{1}{-1}{1}", raw"{1}{1}{0}", raw"{1}{1}{9}", raw"{40000}{1}{1}"]
+    assertEq(
+      problem(raw"\defbitmap{b}" + bad + "{AA==}").0,
+      raw"\defbitmap expects a width and a height of 1 to 32767 pixels and a depth of 1 to 8 bits",
+    )
+
+@test(
+  "a document can tell whether images are illustrated, and a bitmap is passed over where they are not"
+)
+imagesSupported()
+  assertEq(illustrated("x").0.value("imagessupported").number, Some(1.0))
+  val done = typeset(raw"\defbitmap{b}{4}{1}{2}{Gw==}x\usebitmap{b}y")
+  assertEq(done.value("imagessupported").number, Some(0.0))
+  assertEq(done.drawn(0).ops.count(_ is Imaged(_, _, _, _, _)), 0)
+
+private decoded(text: string) -> Vector[int] = decodeBase64(text).map(b -> int(b)).toVector
+
+private codes(text: string) -> Vector[int] = text.chars.map(c -> int(c)).toVector
+
+@test("base64 is read in either alphabet, its white space and padding passed over")
+base64()
+  assertEq(decoded(""), [])
+  assertEq(decoded("Zg=="), codes("f"))
+  assertEq(decoded("Zm8="), codes("fo"))
+  assertEq(decoded("Zm9v"), codes("foo"))
+  assertEq(decoded("Zm9vYg=="), codes("foob"))
+  assertEq(decoded("Zm9vYmE="), codes("fooba"))
+  assertEq(decoded("Zm9vYmFy"), codes("foobar"))
+  assertEq(decoded("Zm9vYg"), codes("foob"))
+  assertEq(decoded("+A=="), [0xf8])
+  assertEq(decoded("-A=="), [0xf8])
+  assertEq(decoded("////"), [0xff, 0xff, 0xff])
+  assertEq(decoded("____"), [0xff, 0xff, 0xff])
+  assertEq(decoded("Zm9v\n Ym\tFy"), codes("foobar"))
+  assertEq(decoded("Zm9vY"), codes("foo"))
+  assertEq(decoded("Zm*9é𝔸v"), codes("foo"))
+
+@test("packed bits are levels of opacity, one after another across the rows")
+packedBits()
+  levels(bits: Array[byte], width: int, height: int, depth: int) -> Vector[int] =
+    unpackOpacity(bits, width, height, depth).map(b -> int(b)).toVector
+  assertEq(levels([0xaa], 8, 1, 1), [255, 0, 255, 0, 255, 0, 255, 0])
+  assertEq(levels([0x1b], 4, 1, 2), [0, 85, 170, 255])
+  assertEq(levels([0xe0, 0x07], 3, 2, 3), [255, 0, 0, 0, 109, 145])
+  assertEq(levels([7, 200], 2, 1, 8), [7, 200])
+  assertEq(levels([0x80], 4, 3, 1), [255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  assertEq(levels([], 2, 1, 1), [0, 0])
