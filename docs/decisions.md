@@ -36,3 +36,6 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | The mapping from grammar scopes to colour categories is texish's own | the `highlighter` package's mapping has no operator colour for escapes and placeholders | no |
 | 2026-12-22 | A C escape such as `\0` or `\x7f` is coloured whole | the grammar says so; the earlier engine misread `{,2}` in its pattern | yes, in C listings |
 | 2026-12-22 | Every grammar error names its file | the message was bare for a bundled grammar | message |
+| 2026-12-22 | `\range` over 10 million numbers and `\repeat` over 10 million bytes are errors | they had no limit, and exhausted memory | only for runaways |
+| 2026-12-22 | `\sort` orders words by code point | it is the order of the text itself, not of its UTF-16 form | only between rare characters |
+| 2026-12-22 | `\oklchof` is bound by the typesetting processor, `\oklch` by the language | reading a colour name needs `texish.layout`, which the language does not depend on | plain templates lack `\oklchof` |
