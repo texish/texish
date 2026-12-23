@@ -7,8 +7,9 @@ import texish.lang.TexishError
 // row is `width` wide, and so is every running rule among the lines.
 //
 // The lines are given apart so that they can go into the list around the alignment, which spaces them
-// as it does any others.
-data Alignment(width: real, lines: Vector[Box])
+// as it does any others, but for those whose places are in `unleaded`: no space goes above these. The
+// place after the last line stands for what follows the alignment.
+data Alignment(width: real, lines: Vector[Box], unleaded: Vector[int] = [])
 
 impl Alignment
   // The lines one below another and touching, on the baseline of the last.
@@ -28,13 +29,25 @@ private data AlignmentPlace
   // In material that goes between rows.
   InNoalign
 
+// A cell before its width is known: what is in it, and the first and the last of the columns it stands in.
+private data Cell(material: Vector[Box], first: int, last: int)
+
+impl Cell
+  private width -> real = material.map(_.width).sum
+
 // What an alignment holds, before the widths of its columns are known.
 private data AlignmentLine
-  // The cells of a row, each the list of what is in it.
-  RowOf(cells: Vector[Vector[Box]])
+  // The cells of a row.
+  RowOf(cells: Vector[Cell])
 
   // Material between two rows.
   Interposed(boxes: Vector[Box])
+
+  // A rule under the columns from `first` to `last`.
+  RuleUnder(first: int, last: int, thickness: real, color: Color)
+
+  // The absence of space above the next line.
+  Unleaded
 
 // Builds a table of `columns` columns, of which there is at least one, from the material of its cells
 // in reading order. Each column is as wide as the widest of its cells, and each cell's glue is set to
@@ -42,8 +55,13 @@ private data AlignmentLine
 // neither runs through the whole row. No row is less than `strutAscent` high or `strutDescent` deep:
 // rows that carry a strut are evenly spaced with nothing between them.
 //
-// A row is `startRow`, then for each column `startCell`, the material, and `endCell`, then `endRow`.
-// What goes between rows is given between `startNoalign` and `endNoalign`. A document's mistakes are
+// A cell may span several columns. It is as wide as they are with the space between them, and where it
+// needs more than that, the last of them is widened. A column that every row spans on from has no width of
+// its own, and no space after it.
+//
+// A row is `startRow`, then for each cell `startCell`, the material, and `endCell`, then `endRow`; a cell
+// goes on into another column at each `spanOn`. What goes between rows is given between `startNoalign` and
+// `endNoalign`, or is a rule under some of the columns, `ruleUnder`. A document's mistakes are
 // answered as errors; calls no document could bring about, such as a row begun inside another, trap.
 class AlignmentBuilder private (
     val columns: int,
@@ -52,11 +70,16 @@ class AlignmentBuilder private (
 )
   private var place: AlignmentPlace = BetweenRows
   private val lines = Buffer[AlignmentLine]()
-  private val cells = Buffer[Vector[Box]]()
+  private val cells = Buffer[Cell]()
   private val material = Buffer[Box]()
 
-  // The column of the open cell, counted from zero, or of the next cell of the row when none is open.
-  column -> int = cells.length
+  // The first column of the open cell, or of the next where none is open, and the last it has reached.
+  private var first = 0
+  private var last = 0
+
+  // The column of the open cell, counted from zero, or of the next cell of the row when none is open. That of
+  // a cell that spans columns is the last it has reached.
+  column -> int = last
 
   // The column whose cell a column separator ends, or an error where there is no cell to end.
   separatorColumn -> Result[int, TexishError] = place match
@@ -90,6 +113,13 @@ class AlignmentBuilder private (
       place = InCell
       Ok(())
 
+  // Has the open cell go on into the next column.
+  spanOn() -> Result[unit, TexishError]
+    if place != InCell then fail("no cell is open")
+    if column + 1 == columns then return Err(TexishError("too many columns"))
+    last += 1
+    Ok(())
+
   // Put `box` at the end of the open cell, or of the material between rows. White space set as text is
   // dropped at the start of a cell and between rows; nothing else may stand between rows.
   add(box: Box) -> Result[unit, TexishError] = place match
@@ -105,7 +135,9 @@ class AlignmentBuilder private (
 
   endCell()
     if place != InCell then fail("no cell is open")
-    cells += takeMaterial()
+    cells += Cell(takeMaterial(), first, last)
+    last += 1
+    first = last
     place = InRow
 
   // End the row. It has a cell for every column.
@@ -123,6 +155,23 @@ class AlignmentBuilder private (
     lines += Interposed(takeMaterial())
     place = BetweenRows
 
+  // Has no space go above what comes next, material between rows or a row.
+  suppressLeading()
+    if place != InNoalign then fail("no material between rows is open")
+    lines += Interposed(takeMaterial())
+    lines += Unleaded
+
+  // Puts a rule `thickness` thick under the row before, across the columns from `first` to `last` and what is
+  // between them, counted from zero. It takes no room: it is drawn over the top of what comes below, so that
+  // two of them with nothing between stand at one height.
+  ruleUnder(first: int, last: int, thickness: real, color: Color) -> Result[unit, TexishError]
+    if place != BetweenRows then
+      return Err(TexishError("a rule under columns must come at the start of a row"))
+    if not (0 <= first <= last < columns) then
+      return Err(TexishError(s"no columns ${first + 1}-${last + 1} in a table of $columns"))
+    lines += RuleUnder(first, last, thickness, color)
+    Ok(())
+
   // The table, its last row ended if it is still open, with `tabskip` before the first column, between
   // each two and after the last. That glue is set to bring the table to `target`, and what cannot be
   // reached is reported once for the whole table; a cell whose own glue cannot fill its column is
@@ -138,22 +187,28 @@ class AlignmentBuilder private (
     if place == InNoalign then fail("material between rows is still open")
     if place == InCell then endCell()
     if place == InRow then closeRow("too few columns in the last row (missing \\cr?)")?
-    val widths = columnWidths()
-    val blank = spaced(widths.map(width -> hspace(width)), tabskip, target, report, context)
-    val width = math.max(0.0, blank.width)
-    val set = lines.toVector.flatMap(line -> line match
-      RowOf(cells) ->
-        val packed = packRow(cells, widths, report, context)
-        [spaced(packed, tabskip, target, _ -> (), context)]
-      Interposed(boxes) -> boxes.map(box -> spanning(box, width))
-    )
-    Ok(Alignment(width, set))
+    val grid = columnGrid(tabskip, target, report, context)
+    val width = math.max(0.0, grid.width)
+    val set = Buffer[Box]()
+    val unleaded = Buffer[int]()
+    for line in lines
+      line match
+        RowOf(cells) -> set += packRow(cells, grid, report, context)
+        Interposed(boxes) -> set ++= boxes.map(box -> spanning(box, width))
+        RuleUnder(first, last, thickness, color) ->
+          val across = math.max(0.0, grid.widthOf(first, last))
+          set += aligned(rule(across, thickness, 0.0, color), grid.leftOf(first))
+          set += vspace(-thickness)
+        Unleaded -> unleaded += set.length
+    Ok(Alignment(width, set.toVector, unleaded.toVector))
 
   private closeRow(shortRow: string) -> Result[unit, TexishError]
     if place != InRow then fail("a row ends after its last cell has")
     if column < columns then return Err(TexishError(shortRow))
     lines += RowOf(cells.toVector)
     cells.clear()
+    first = 0
+    last = 0
     place = BetweenRows
     Ok(())
 
@@ -162,33 +217,83 @@ class AlignmentBuilder private (
     material.clear()
     taken
 
-  // The width of each column: that of its widest cell, or zero where there are no rows.
-  private columnWidths() -> Vector[real]
-    val widths = Buffer[Option[real]]()
-    for _ in 0..<columns do widths += None
-    for line in lines
-      line match
-        RowOf(cells) ->
-          for (cell, i) in cells.zipWithIndex
-            val width = cell.map(_.width).sum
-            widths(i) = Some(widths(i).fold(width, widest -> math.max(widest, width)))
-        Interposed -> ()
-    widths.toVector.map(_.getOrElse(0.0))
-
-  // The cells of a row, each as wide as its column and as high and deep as the row.
-  private packRow(
-      cells: Vector[Vector[Box]],
-      widths: Vector[real],
+  // The columns side by side, set to `target`.
+  private columnGrid(
+      tabskip: Glue,
+      target: Target,
       report: Reporter,
       context: string,
-  ) -> Vector[Box]
-    val set = cells.zip(widths).map((cell, width) -> hpack(cell, To(width), report, context))
+  ) -> ColumnGrid
+    val gapped = tabskip.natural != 0.0 or tabskip.stretch != 0.0 or tabskip.shrink != 0.0
+    val items = Buffer[Box]()
+    if gapped then items += flex(tabskip)
+    for width in columnWidths(tabskip.natural)
+      items += hspace(width.getOrElse(0.0))
+      if gapped then items += flex(if width.isDefined then tabskip else zeroGlue)
+    hpack(items.toVector, target, report, context).content match
+      HBox(boxes) -> ColumnGrid(boxes, columns, gapped)
+      _ -> fail("a row of boxes is a horizontal box")
+
+  // The width of each column, `None` where every row spans on from it. `skip` is the space between two.
+  //
+  // The columns are settled from the left. The cells that end in a column all begin in it or in one already
+  // settled, so what is left of a cell beyond those before is what it needs of this one.
+  private columnWidths(skip: real) -> Vector[Option[real]]
+    val cells = lines.toVector.flatMap(match
+      RowOf(cells) -> cells
+      Interposed | RuleUnder | Unleaded -> [])
+    if cells.isEmpty then return Vector.fill(columns, Some(0.0))
+    val ending = cells.groupBy(_.last)
+    val lefts = Buffer[real](0.0)
+    for column in 0..<columns yield
+      val left = lefts(column)
+      val width = ending
+        .getOrElse(column, [])
+        .map(cell -> cell.width - (left - lefts(cell.first)))
+        .maxOption
+      lefts += width.fold(left, own -> left + own + skip)
+      width
+
+  // The cells of a row, each as wide as its columns and as high and deep as the row.
+  private packRow(
+      cells: Vector[Cell],
+      grid: ColumnGrid,
+      report: Reporter,
+      context: string,
+  ) -> Box
+    val widths = cells.map(cell -> grid.widthOf(cell.first, cell.last))
+    val set = cells.zip(widths).map((cell, width) ->
+      hpack(cell.material, To(width), report, context))
     val ascent = math.max(strutAscent, set.map(_.ascent).max)
     val descent = math.max(strutDescent, set.map(_.descent).max)
-    set.zip(widths).map((cell, width) ->
-      val packed = cell.packagedTo(ascent, descent)
-      packed with {metrics = packed.metrics with {width = width}}
-    )
+    val packed = set.zip(widths).map((cell, width) ->
+      cell.packagedTo(ascent, descent) widenedTo width)
+    val spaced = cells.zip(packed).flatMap((cell, box) -> box +: grid.after(cell.last))
+    hbox(grid.before ++ spaced) widenedTo grid.width
+
+// The columns of a table that has been set to its width: a space for each and, where the table is `gapped`, the
+// space before the first and after each. What fills the table out to its width may follow.
+private data ColumnGrid(boxes: Vector[Box], columns: int, gapped: bool)
+
+impl ColumnGrid
+  private width -> real = boxes.map(_.width).sum
+
+  // Where among the boxes a column is.
+  private at(column: int) -> int = if gapped then 2 * column + 1 else column
+
+  // What is before the first column, and between `column` and the next, or after the last.
+  private before -> Vector[Box] = boxes.take(at(0))
+  private after(column: int) -> Vector[Box] =
+    boxes.slice(at(column) + 1, if column + 1 == columns then boxes.length else at(column + 1))
+
+  // How far in `column` begins, and how wide the columns from `first` to `last` are with what is between them.
+  private leftOf(column: int) -> real = boxes.take(at(column)).map(_.width).sum
+  private widthOf(first: int, last: int) -> real =
+    boxes.slice(at(first), at(last) + 1).map(_.width).sum
+
+impl Box
+  // This, with `width` for its width.
+  private widenedTo(width: real) -> Box = self with {metrics = metrics with {width = width}}
 
 object AlignmentBuilder
   // A builder for a table of `columns` columns.
@@ -199,19 +304,6 @@ object AlignmentBuilder
   ) -> Result[AlignmentBuilder, TexishError] =
     if columns < 1 then Err(TexishError("need at least one column"))
     else Ok(AlignmentBuilder(columns, strutAscent, strutDescent))
-
-// `cells` side by side with `tabskip` around and between them, set to `target`. Where that glue is
-// nothing at all the cells touch.
-private spaced(
-    cells: Vector[Box],
-    tabskip: Glue,
-    target: Target,
-    report: Reporter,
-    context: string,
-) -> Box
-  val none = tabskip.natural == 0.0 and tabskip.stretch == 0.0 and tabskip.shrink == 0.0
-  val items = if none then cells else flex(tabskip) +: cells.flatMap(cell -> [cell, flex(tabskip)])
-  hpack(items, target, report, context)
 
 // `box`, made `width` wide where it is a running rule.
 private spanning(box: Box, width: real) -> Box = box.content match
