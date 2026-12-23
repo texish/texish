@@ -1,0 +1,70 @@
+module texish.lang
+
+import avin.io.{IoError, NotFound}
+import texish.assets.{Document, Package}
+import texish.usfm
+
+// How many files may be included inside one another before one is taken for including itself.
+val includeLimit: int = 500
+
+// The commands that read another file into the document.
+private registerFiles(processor: Processor)
+  processor.register("include", includeCommand)
+  processor.register("use", useCommand)
+  processor.register("usfm", usfmCommand)
+
+// `\include{file}`: reads a file as if its text stood here. It is found from the document's directory, in an
+// included file too, or else from the working directory.
+private includeCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val name = readFileName(processor, place)?
+  if name.isEmpty then return failure("\\include requires a file path", place)
+  if processor.openFiles >= includeLimit
+    return failure(
+      s"\\include: files are included more than $includeLimit deep inside one another",
+      place,
+    )
+  val cannotInclude = (error: IoError) ->
+    TexishError(s"Cannot include file '$name': ${error.kind.description}", place)
+  val file = processor.assets.find(Document, name, processor.currentDir).mapErr(cannotInclude)?
+  val source = Source(file.text().mapErr(cannotInclude)?, Some(name))
+  val tokenizer = Tokenizer(source, processor.activeChars, reportsPosition = true)
+  processor.pushTokenizer(tokenizer, Some(file.directory))
+  Ok(())
+
+// `\use{name}`: loads the package `name`, whose definitions take effect and whose text sets nothing. A
+// package already loaded is not loaded again. One used by a package is looked for beside that one first.
+private useCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val name = readFileName(processor, place)?
+  if name.isEmpty then return failure("\\use requires a module name", place)
+  processor.assets.find(Package, name, processor.currentDir) match
+    Err(IoError(NotFound, _, _)) ->
+      failure(
+        s"\\use: module '$name' not found on the filesystem or among the embedded modules",
+        place,
+      )
+    Err(error) -> cannotLoad(name, error, place)
+    Ok(file) ->
+      if not processor.claimModule(file.identity) then return Ok(())
+      file.text() match
+        Ok(text) -> processor.loadModule(text, file.directory, Some(file.path))
+        Err(error) -> cannotLoad(name, error, place)
+
+private cannotLoad(name: string, error: IoError, place: Option[Position]) -> Outcome =
+  failure(s"\\use: cannot load module '$name': ${error.kind.description}", place)
+
+// `\usfm{file}`: sets a book of Scripture written in USFM, found as `\include` finds a file. Its markers
+// become calls of the `\usfm…` macros of the package `usfm`, so a document decides its look by redefining
+// them. With the variable `usfmintro` at 0 the introduction of the book is left out.
+private usfmCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val name = readFileName(processor, place)?
+  if name.isEmpty then return failure("\\usfm requires a file path", place)
+  val text = processor.assets.find(Document, name, processor.currentDir).flatMap(_.text()).mapErr(
+    error -> TexishError(s"\\usfm: cannot read '$name': ${error.kind.description}", place)
+  )?
+  val skipIntro = processor.handler.get("usfmintro") is Num(0.0)
+  processor.processContent(usfm.translate(text, skipIntro))
+
+// Reads the argument that names a file or a package: its text, in which variables and macros count as what
+// they are worth.
+readFileName(processor: Processor, place: Option[Position]) -> Result[string, TexishError] =
+  processor.evalStringArgument(place).map(_.toString().trim)

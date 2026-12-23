@@ -1,0 +1,170 @@
+module texish.lang
+
+import avin.collections.mutable
+
+// How many environments may be open inside one another before one is taken for opening itself without end.
+val environmentLimit: int = 10_000
+
+// Environments, hooks, and the reading of a text as input.
+private registerEnvironments(processor: Processor)
+  val hooks = mutable.Map[string, Vector[Token]]()
+  processor.register("addtohook", (p, place) -> addToHook(p, place, hooks))
+  processor.register("usehook", (p, place) -> useHook(p, place, hooks))
+
+  val environments = mutable.Map[string, Environment]()
+  val rawEnvironments = mutable.Map[string, Vector[Token]]()
+  processor.register("newenvironment", (p, place) -> newEnvironment(p, place, environments))
+  processor.register("newrawenvironment", (p, place) ->
+    newRawEnvironment(p, place, rawEnvironments))
+  processor.register("begin", (p, place) -> begin(p, place, environments, rawEnvironments))
+  processor.register("end", (p, place) -> end(p, place, environments))
+  processor.register(endParagraphName, (p, _) -> endBody(p))
+  processor.register("scantokens", scanTokens)
+
+// What `\newenvironment` defines. The parameters are bound in the code that begins it only. `endsInParagraph`
+// says that the code that ends it runs while the last paragraph of the body is still open.
+private data Environment(
+    params: Vector[MacroParam],
+    begin: Vector[Token],
+    end: Vector[Token],
+    endsInParagraph: bool,
+)
+
+// `\addtohook name {code}`: adds code to what `\usehook name` runs, for good even in a group. The code is
+// kept as written, so it may use what is defined only later.
+private addToHook(
+    processor: Processor,
+    place: Option[Position],
+    hooks: mutable.Map[string, Vector[Token]],
+) -> Outcome
+  processor.handler.globalAssign = false
+  val name = processor.readIdentifier(place)?
+  val code = processor.moduleBody(processor.readBareArgument(place)?)
+  hooks(name) = hooks.getOrElse(name, []) ++ code
+  Ok(())
+
+// `\usehook name`: runs the code added to a hook, in the order it was added. A hook that has none does
+// nothing.
+private useHook(
+    processor: Processor,
+    place: Option[Position],
+    hooks: mutable.Map[string, Vector[Token]],
+) -> Outcome
+  val name = processor.readIdentifier(place)?
+  hooks.get(name) match
+    Some(code) -> processor.expandMacro(s"usehook $name", [], code, place)
+    None -> Ok(())
+
+// `\newenvironment name [endinpar:1] [param…] {begin} {end}`: defines an environment, for good, so that a
+// package can give one to a document.
+private newEnvironment(
+    processor: Processor,
+    place: Option[Position],
+    environments: mutable.Map[string, Environment],
+) -> Outcome
+  processor.handler.globalAssign = false
+  val name = processor.readEnvName(place)?
+  val inParagraph = processor.readOptionalParams(place)?.get("endinpar").exists(_.truthy)
+  val params = processor.readMacroParams()
+  val begin = processor.moduleBody(processor.readBareArgument(place)?)
+  val end = processor.moduleBody(processor.readBareArgument(place)?)
+  environments(name) = Environment(params, begin, end, inParagraph)
+  Ok(())
+
+// `\newrawenvironment name {code}`: defines, for good, an environment whose body is not processed where it
+// stands. The body is put as written in the variable `rawbody`, and the directory of its file in `rawdir`,
+// and the code is run in a group. It may keep both, for a later `\scantokens dir:{…}` to set the body as if
+// it stood in its own file.
+private newRawEnvironment(
+    processor: Processor,
+    place: Option[Position],
+    rawEnvironments: mutable.Map[string, Vector[Token]],
+) -> Outcome
+  processor.handler.globalAssign = false
+  val name = processor.readEnvName(place)?
+  rawEnvironments(name) = processor.moduleBody(processor.readBareArgument(place)?)
+  Ok(())
+
+// `\begin{name}`: opens a group and runs in it the code that begins the environment. An environment whose
+// body is read verbatim is all done here, its `\end` included, and so is one the handler builds.
+private begin(
+    processor: Processor,
+    place: Option[Position],
+    environments: mutable.Map[string, Environment],
+    rawEnvironments: mutable.Map[string, Vector[Token]],
+) -> Outcome
+  val name = processor.readEnvName(place)?
+  val handler = processor.handler
+  if handler.rawEnvironment(name)
+    val body = processor.readRawUntilEnd(name, place)?
+    return handler.rawEnvironmentBody(name, body, processor.currentDir)
+  if rawEnvironments.get(name) is Some(code)
+    // the file the body is in may be read to its end with it
+    val dir = processor.sourceDir
+    val body = processor.readRawUntilEnd(name, place)?
+    handler.setGlobal("rawbody", Text(body))?
+    handler.setGlobal("rawdir", Text(dir))?
+    processor.pushBack([BeginGroup(place)] ++ code ++ [EndGroup(place)])
+    return Ok(())
+  if handler.builtEnvironment(processor, name, place)? then return Ok(())
+  environments.get(name) match
+    Some(environment) ->
+      if processor.openEnvironments.length >= environmentLimit
+        return failure(
+          s"\\begin{$name}: environments are nested more than $environmentLimit deep — one begins itself without end",
+          place,
+        )
+      processor.expandMacro(s"begin{$name}", environment.params, environment.begin, place)?
+      processor.openEnvironments.addOne(name)
+      processor.pushBack([BeginGroup(place)])
+      Ok(())
+    None -> failure(s"Unknown environment '$name'", place)
+
+// `\end{name}`: ends the paragraph the body left open, runs the code that ends the environment, and closes
+// the group, in that order: the paragraph is set by what the environment set for it, and the code sees
+// what the body set.
+private end(
+    processor: Processor,
+    place: Option[Position],
+    environments: mutable.Map[string, Environment],
+) -> Outcome
+  val name = processor.readEnvName(place)?
+  val environment = environments.get(name) match
+    Some(found) -> found
+    None -> return failure(s"Unknown environment '$name'", place)
+  val open = processor.openEnvironments
+  if open.isEmpty then return failure(s"\\end{$name} with no open environment", place)
+  val innermost = open.remove(open.length - 1)
+  if innermost != name
+    return failure(s"\\end{$name} does not match \\begin{$innermost}", place)
+  val closing =
+    if environment.endsInParagraph then [ControlSeq(endParagraphName, place), EndGroup(place)]
+    else
+      endBody(processor)?
+      [EndGroup(place)]
+  processor.pushBack(environment.end ++ closing)
+  Ok(())
+
+private endBody(processor: Processor) -> Outcome
+  processor.handler.endParagraph()?
+  processor.handler.closeBlockWatch()
+  Ok(())
+
+// The command that ends the last paragraph of an environment after the code that ends it. No document can
+// write the name, a name being letters only, so none can call or redefine it.
+private val endParagraphName: string = "end@par"
+
+// `\scantokens{text}`: reads the text an argument is worth as if it had been written here, so that the
+// commands in it that read verbatim do. With `dir:D` before the argument it is read as if from a file in
+// the directory D, from which its listings are then found.
+private scanTokens(processor: Processor, place: Option[Position]) -> Outcome
+  processor.skipSpaces()
+  val dir = processor.peekToken() match
+    Text(s, _) if s.startsWith("dir:") ->
+      processor.nextToken()
+      val given = s.stripPrefix("dir:")
+      val named = if given.nonEmpty then given else processor.evalArgumentExpr(place)?.toString()
+      Some(named.trim).filter(_.nonEmpty)
+    _ -> None
+  val text = processor.evalArgumentExpr(place)?.toString()
+  if text.isEmpty then Ok(()) else processor.processContent(text, dir)
