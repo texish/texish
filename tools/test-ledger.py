@@ -152,7 +152,9 @@ def read_suites(reference):
 def read_tests():
     """The tests of texish: file below tests/ -> {function: title}."""
     tests = {}
-    declared = re.compile(r'^@test(?:\((?:raw)?"((?:\\.|[^"\\])*)"\))?\s*\n(?:@[^\n]*\n)*([A-Za-z_0-9]+)', re.M)
+    declared = re.compile(
+        r'^@test(?:\(\s*(?:raw)?"((?:\\.|[^"\\])*)"[^\n]*(?:\n\s*)?\))?\s*\n(?:@[^\n]*\n)*([A-Za-z_0-9]+)', re.M
+    )
     for file in sorted((ROOT / "tests").glob("**/*.avin")):
         found = declared.findall(file.read_text(encoding="utf-8"))
         name = file.relative_to(ROOT / "tests").as_posix().removesuffix(".avin")
