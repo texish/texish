@@ -1,0 +1,178 @@
+module texish.typeset
+
+import texish.engine.{Mode, Param, VBoxMode}
+import texish.lang.{Outcome, Position, TexishError, failure}
+import texish.layout.{Box, Natural, Target, To, filGlue, phantom, raise, shift}
+
+// Boxes built where they stand.
+private registerBoxes(t: Typesetting)
+  val engine = t.engine
+  val p = t.processor
+
+  // `\hbox`, `\vbox` and `\vtop`: content in a box, `to:` a size or `spread:` by one. The box is an item of
+  // whatever list is being built. The baseline of a `\vtop` is that of its first line.
+  for kind in ["hbox", "vbox", "vtop"]
+    p.register(kind, (_, place) -> engine.add(t.buildBox(kind, place)?))
+
+  // `\mbox{…}`: a horizontal box in a line, inside which no line breaks.
+  p.register("mbox", (_, place) -> engine.add(t.lineBox(place)?))
+  p.register("makebox", (_, place) -> makeBox(t, place))
+
+  // `\lower length \hbox{…}` and `\raise`: a box drawn lower or higher, in the room it had.
+  p.register("lower", (_, place) -> shifted(t, "lower", 1.0, place))
+  p.register("raise", (_, place) -> shifted(t, "raise", -1.0, place))
+
+  p.register("parbox", (_, place) -> paragraphBox(t, place))
+  val open = Buffer[Minipage]()
+  p.register("beginminipage", (_, place) -> beginMinipage(t, open, place))
+  p.register("endminipage", (_, place) -> endMinipage(t, open, place))
+
+  // `\phantom{…}` leaves the room its content takes, and sets nothing; `\hphantom` the width alone, and
+  // `\vphantom` the height and depth. `\smash` sets the content in room with neither height nor depth.
+  registerPhantom(t, "phantom", keepWidth = true, keepHeight = true, visible = false)
+  registerPhantom(t, "hphantom", keepWidth = true, keepHeight = false, visible = false)
+  registerPhantom(t, "vphantom", keepWidth = false, keepHeight = true, visible = false)
+  registerPhantom(t, "smash", keepWidth = true, keepHeight = false, visible = true)
+
+private registerPhantom(
+  t: Typesetting,
+  name: string,
+  keepWidth: bool,
+  keepHeight: bool,
+  visible: bool,
+) = t.processor.register(name, (p, place) ->
+  val body = p.readBareArgument(place)?
+  val box = t.engine.hbox(body = () -> t.setTokens(body))?
+  t.engine.add(phantom(box, keepWidth, keepHeight, visible)))
+
+private shifted(
+    t: Typesetting,
+    name: string,
+    direction: real,
+    place: Option[Position],
+) -> Outcome
+  val by = t.length(name, place)?
+  val box = t.boxArgument(s"\\$name expects a box (\\hbox or \\vbox)", place)?
+  t.engine.leaveVertical()
+  t.engine.add(shift(box, by * direction))
+
+// `\makebox[width][where]{…}`: an `\mbox` of a width, its content at the left with `l`, at the right with `r`, in
+// the middle with `c` or nothing, and with `s` spread by its own glue. The width may be a part of
+// `\linewidth`.
+private makeBox(t: Typesetting, place: Option[Position]) -> Outcome
+  val width = t.optionalWord()
+  val where = t.optionalWord().map(_.head).getOrElse('c')
+  val target = width match
+    Some(w) -> To(t.lengthOf(w, raw"\makebox", place)?)
+    None -> Natural
+  val body = t.processor.readBareArgument(place)?
+  val engine = t.engine
+  engine.leaveVertical()
+  t.handler.flushSpace()?
+  val fills = target is not Natural
+  val box = engine.hbox(target, () ->
+    if fills and (where == 'c' or where == 'r') then engine.glue(filGlue)?
+    t.setTokens(body)?
+    if fills and (where == 'c' or where == 'l') then engine.glue(filGlue) else Ok(()))?
+  engine.add(box)
+
+// How a paragraph box or a minipage is set: how it stands on the baseline around it, how wide it is, and, where
+// it has a height, where in it the content is.
+private data BoxShape(where: char, width: real, height: Option[real], inside: char)
+
+impl BoxShape
+  private target -> Target = height.fold(Natural, To)
+
+  // Without a height it has the baseline of its first line where it is placed by its top.
+  private hasTopBaseline -> bool = where == 't' and height.isEmpty
+
+  private fillsAbove -> bool = height.isDefined and (inside == 'b' or inside == 'c')
+  private fillsBelow -> bool = height.isDefined and (inside == 't' or inside == 'c')
+
+  // `box` as it stands in the text: by its own baseline, or with its middle on the one around it.
+  private placed(box: Box) -> Box =
+    if where == 't' or where == 'b' then box else raise(box, (box.descent - box.ascent) / 2.0)
+
+// Reads `[where][height][inside]{width}`. The first is `t`, `b` or, as where there is none, `c`; the third may be
+// `s` too, for content spread by its own glue, and is as the first where there is none.
+private readShape(
+    t: Typesetting,
+    command: string,
+    place: Option[Position],
+) -> Result[BoxShape, TexishError]
+  val where = t.optionalWord().map(_.head).getOrElse('c')
+  val height = t.optionalWord()
+  val inside = t.optionalWord().map(_.head).getOrElse(where)
+  val width = sourceText(t.processor.readBareArgument(place)?)
+  Ok(BoxShape(
+      where,
+      t.lengthOf(width, command, place)?,
+      height match
+        Some(h) -> Some(t.lengthOf(h, command, place)?)
+        None -> None,
+      inside,
+  ))
+
+// `\parbox[where][height][inside]{width}{…}`: paragraphs in a box in the line.
+private paragraphBox(t: Typesetting, place: Option[Position]) -> Outcome
+  val shape = readShape(t, raw"\parbox", place)?
+  val body = t.processor.readBareArgument(place)?
+  val engine = t.engine
+  t.handler.flushSpace()?
+  setAll() -> Outcome
+    engine.params.set(Param.hsize, shape.width)
+    if shape.fillsAbove then engine.glue(filGlue)?
+    t.setTokens(body)?
+    if shape.fillsBelow then engine.vskip(filGlue) else Ok(())
+  val box =
+    if shape.hasTopBaseline then engine.vtop(shape.target, setAll)?
+    else engine.vbox(shape.target, setAll)?
+  engine.add(shape.placed(box))
+
+// A minipage that is being read: the mode its content is built in, and the width of the lines around it.
+private data Minipage(shape: BoxShape, mode: Mode, outerWidth: real)
+
+// `\beginminipage` and `\endminipage`: a `\parbox` whose content is read as the document is, so that an
+// environment can be one.
+private beginMinipage(
+    t: Typesetting,
+    open: Buffer[Minipage],
+    place: Option[Position],
+) -> Outcome
+  val shape = readShape(t, raw"\minipage", place)?
+  val engine = t.engine
+  t.handler.flushSpace()?
+  val report = engine.reporter(engine.position)
+  val mode = VBoxMode(engine.params, shape.target, shape.hasTopBaseline, report)
+  open += Minipage(shape, mode, engine.params.number(Param.hsize))
+  engine.params.set(Param.hsize, shape.width)
+  engine.push(mode)
+  if shape.fillsAbove then engine.glue(filGlue) else Ok(())
+
+private endMinipage(
+    t: Typesetting,
+    open: Buffer[Minipage],
+    place: Option[Position],
+) -> Outcome
+  if open.isEmpty
+    return failure(raw"\endminipage without a matching \beginminipage", place)
+  val page = open.remove(open.length - 1)
+  val engine = t.engine
+  if page.shape.fillsBelow then engine.vskip(filGlue)?
+  val box = t.closeBox(page.mode, "endminipage", place)?
+  engine.params.set(Param.hsize, page.outerWidth)
+  engine.add(page.shape.placed(box))
+
+impl Typesetting
+  // Ends the paragraph there may be and then the box begun with `mode`, for the command `name`. The box must be
+  // what is being built: something begun in it and not ended is an error.
+  private closeBox(
+      mode: Mode,
+      name: string,
+      place: Option[Position],
+  ) -> Result[Box, TexishError]
+    engine.endParagraph()?
+    if engine.mode != mode
+      return failure(s"\\$name: something begun in the box has not ended", place)
+    val box = handler.setApart(() -> engine.take())?
+    Ok(box.get)

@@ -1,0 +1,223 @@
+module tests.typeset
+
+// What begins a paragraph, what ends one, and which spaces and line breaks around commands are set.
+import tests.engine.{assertNear, hasIndent, inside, isText, leading, texts}
+import texish.layout.Box
+
+// The gaps between the words of a line.
+private gaps(line: Box) -> Vector[real]
+  val found = Buffer[real]()
+  var seen = false
+  var gap = 0.0
+  for box in inside(line)
+    if isText(box)
+      if seen then found += gap
+      seen = true
+      gap = 0.0
+    else gap += box.width
+  found.toVector
+
+// The gaps in the only line of a document.
+private gapsOf(source: string) -> Vector[real]
+  val lines = run(raw"\noindent " + source).lines
+  assertEq(lines.length, 1, source)
+  gaps(lines(0))
+
+// Where each word is drawn, from the left edge of the text.
+private across(source: string) -> Vector[(string, real)] =
+  typeset(source).drawn(0).texts.map((s, x, _) -> (s, x - 72.0))
+
+private placeOf(source: string, word: string) -> real =
+  across(source).find((s, _) -> s == word) match
+    Some((_, x)) -> x
+    None -> fail(s"$word is not drawn")
+
+private val inLine = [
+  raw"\mbox{B}",
+  raw"\makebox{B}",
+  raw"\makebox[40pt][c]{B}",
+  raw"\raise 2pt\hbox{B}",
+]
+
+@test("a command of the line begins the paragraph, which is indented as others are")
+paragraphBegins()
+  val others = [raw"\vrule ", raw"\quad ", raw"\hskip 5pt ", raw"\softhyphen ", raw"\strut "]
+  for command in inLine ++ others
+    val first = run(s"$command word").lines
+    assertEq((first.length, hasIndent(first(0))), (1, false), command)
+    val next = run(s"a\n\n$command word").lines
+    assertEq((next.length, hasIndent(next(1))), (2, true), command)
+    val flush = run(s"a\n\n\\noindent$command word").lines
+    assertEq((flush.length, hasIndent(flush(1))), (2, false), command)
+  for command in inLine
+    assertEq(run(s"before $command after").lines.length, 1, command)
+    assert(not hasIndent(run(s"a\n\n\\hbox{$command}").lines(1)), command)
+
+@test("the space or the box that begins a paragraph is after its indent")
+beginsAfterIndent()
+  val plain = placeOf("A\n\nX", "X")
+  for (command, word, width) in [
+    (raw"\quad X", "X", 10.0),
+    (raw"\qquad X", "X", 20.0),
+    (raw"\hskip 10pt X", "X", 10.0),
+    (raw"\discretionary{PRE}{POST}{NOBR} after", "NOBR", 0.0),
+    (raw"\setbox b \hbox{INNER}\unhbox b", "INNER", 0.0),
+  ] do assertNear(placeOf(s"A\n\n$command", word), plain + width, 0.000001)
+
+@test("leaders begin a paragraph, and small spaces and phantoms do not")
+leadersBegin()
+  begun(source: string) -> int = run(source).typesetting.engine.paragraphsBegun
+  for command in [raw"\hrulefill", raw"\dotfill", raw"\leaders\hbox{.}{20pt}"] do
+    assertEq(begun(command), 1, command)
+  for command in [
+    raw"\,",
+    raw"\;",
+    raw"\!",
+    raw"\:",
+    raw"\phantom{X}",
+    raw"\hphantom{X}",
+    raw"\smash{X}",
+  ] do assertEq(begun(command), 0, command)
+
+@test("what belongs between lines ends the paragraph")
+paragraphEnds()
+  for command in [
+    raw"\hrule",
+    raw"\vskip 3pt",
+    raw"\vfil",
+    raw"\vss",
+    raw"\par",
+    raw"\setbox v \vbox{\hbox{VB}}\unvbox v",
+  ]
+    val lines = run(raw"\noindent before " + command + " after").lines
+    assertEq(texts(lines.head), ["before"], command)
+    assertEq(texts(lines.last), ["after"], command)
+  assertEq(run(raw"\hbox{a\hrule width:10pt b}").lines(0).width, 22.0)
+
+@test("a line break that begins a paragraph or a box sets no space")
+firstLineBreak()
+  for (broken, whole) in [
+    ("\\noindent{\nWord and more.}", raw"\noindent{Word and more.}"),
+    (
+      "\\def same a {\\a}\\noindent\\same{\nWord.}",
+      raw"\def same a {\a}\noindent\same{Word.}",
+    ),
+    ("\\indent{\nWord.}", raw"\indent{Word.}"),
+    (
+      "\\noindent\\parbox[t]{\\linewidth}{\nWord.\n}",
+      "\\noindent\\parbox[t]{\\linewidth}{Word.\n}",
+    ),
+    (
+      "\\noindent\\beginminipage[t]{80pt}\nWord.\n\\endminipage",
+      "\\noindent\\beginminipage[t]{80pt}Word.\n\\endminipage",
+    ),
+  ] do assertEq(across(broken), across(whole))
+  assertEq(gapsOf("{\nWord\nmore.}"), [6.0])
+  assertEq(run("\\noindent One.\n\n\\noindent Two.\n").lines.length, 2)
+
+@test("a line break before a box is a space")
+lineBreakBeforeBox()
+  for box in [
+    raw"\hbox{x}",
+    raw"\hbox to:20pt {x\hfil}",
+    raw"\vbox{x}",
+    raw"\raise 2pt \hbox{x}",
+    raw"\setbox b \hbox{x}one",
+  ]
+    val broken = across("\\noindent A and\n" + box + " two.")
+    assertEq(broken, across(raw"\noindent A and " + box + " two."), box)
+  assertNear(
+    placeOf("\\noindent A and\n\\hbox{x}", "x"),
+    placeOf(raw"\noindent A and\hbox{x}", "x") + 6.0,
+  )
+  assertEq(
+    across("\\noindent\\hbox{A and\n\\hbox{x} one.}"),
+    across(raw"\noindent\hbox{A and \hbox{x} one.}"),
+  )
+  val stack = run("\\noindent One.\n\n\\hbox{x}\n\\hbox{y}\n\n\\noindent Two.\n").lines
+  assertEq(stack.map(line -> inside(line) count isText), [1, 1, 1, 1])
+
+@test("a paragraph that begins with a box begins where others do, after an environment too")
+markerPlace()
+  val done = across(
+    "\\newenvironment grp {} {}\n\\noindent\\hbox to:18 {A\\hfil}one.\n\n\\begin{grp}\n" + "\\noindent\\hbox to:18 {C\\hfil}inside.\n\n\\end{grp}\n\\noindent\\hbox to:18 {D\\hfil}after.\n",
+  )
+  for marker in ["A", "C", "D"] do
+    assertEq(done.filter((s, _) -> s == marker), [(marker, 0.0)])
+
+@test("a command that sets nothing is not seen by the spaces around it")
+invisible()
+  for item in [
+    raw"\mark{m}",
+    raw"\submark{m}",
+    raw"\penalty 100",
+    raw"\set foo {3}",
+    raw"\mark{m}\penalty 50",
+  ]
+    for after in ["\n", " "] do
+      assertEq(leading(run(s"\\noindent$item${after}Text.").lines(0)), 0.0, item)
+  assertEq(
+    leading(run("a\n\n\\indent\\mark{a}\nText.").lines(1)),
+    leading(run("a\n\n\\indent\nText.").lines(1)),
+  )
+  for source in [
+    raw"aa \mark{m} bb",
+    raw"aa\mark{m} bb",
+    raw"aa \mark{m}bb",
+    "aa\n\\mark{m}\nbb",
+    raw"aa \mark{x} \mark{y} bb",
+  ] do assertEq(gapsOf(source).sum, 6.0, source)
+  assertEq(gapsOf(raw"aa\mark{m}bb").sum, 0.0)
+
+@test("a control space is always set")
+controlSpaces()
+  assertEq(gapsOf(raw"aa\ bb"), [6.0])
+  assertEq(gapsOf(raw"aa\ \ bb"), [12.0])
+  assertEq(gapsOf(raw"aa\  bb"), [6.0])
+  assertEq(gapsOf("aa\\\nbb"), [6.0])
+  assert(gapsOf("end. Next")(0) > 6.01)
+  assertEq(gapsOf(raw"end.\ Next"), [6.0])
+  assertEq(leading(run(raw"\noindent\ aa").lines(0)), 6.0)
+  assertEq(leading(run(raw"\ aa").lines(0)), 6.0)
+  assertEq(run(raw"\set x {a\ b}").value("x").toString(), "a b")
+
+@test("text goes on flush after a block, and a blank line makes it a paragraph")
+blocks()
+  val list = raw"one\par\noindent item\par\endparenv"
+  assertEq(run(list + " more").lines.map(hasIndent), [false, false, false])
+  assertEq(run(list + "\n\nmore").lines.map(hasIndent), [false, false, true])
+
+@test("a stop after a capital ends a sentence where it is told to")
+sentences()
+  assertEq(gapsOf("NASA. Next"), [6.0])
+  assert(gapsOf(raw"NASA\@. Next")(0) > 6.01)
+  assertEq(gapsOf(raw"\frenchspacing end. Next"), [6.0])
+  assert(gapsOf(raw"\frenchspacing\nonfrenchspacing end. Next")(0) > 6.01)
+
+@test("the glue between lines can be left out, once or for a group")
+interline()
+  distance(source: string) -> real
+    val places = typeset(source).drawn(0).texts.map((_, _, y) -> y)
+    places(1) - places(0)
+  assertEq(distance(raw"\hbox{a}\hbox{b}"), 12.0)
+  assertEq(distance(raw"\hbox{a}\nointerlineskip\hbox{b}"), 10.0)
+  assertEq(distance(raw"{\offinterlineskip\hbox{a}\hbox{b}}"), 10.0)
+  assertEq(distance(raw"{\offinterlineskip}\hbox{a}\hbox{b}"), 12.0)
+
+@test("dots are a character")
+dots()
+  for command in ["ldots", "dots"]
+    assertEq(run(s"a\\$command b").lines.map(line -> texts(line).mkString("")), ["a…b"])
+    assertEq(run(s"\\set x {a\\$command}").value("x").toString(), "a…")
+
+@test("a page of its own has neither head nor number")
+shipout()
+  val done = typeset(raw"\def footline {\thepage}\shipout{\hbox{cover}}one\newpage two")
+  assertEq(done.sheetWords, [["cover"], ["one", "1"], ["two", "2"]])
+
+@test("a note in the margin is beside its line")
+marginalNote()
+  words(options: string) =
+    typeset(raw"\noindent word\marginalnote " + options + "{480}{60}{aside}").drawn(0).texts
+  assertEq(words("").map((s, x, _) -> (s, x - 72.0)), [("word", 0.0), ("aside", 480.0)])
+  assertNear(words("rise:5pt ")(1).2, words("")(1).2 - 5.0)
