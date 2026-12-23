@@ -1,0 +1,162 @@
+module tests.packages.pages
+
+import avin.collections.mutable
+import tests.layout.assertNear
+import tests.packages.documents.{ProjectFiles, deep}
+import tests.typeset.{Run, start}
+import texish.engine.FontChoice
+import texish.font.Typefaces
+import texish.lang.{Outcome, TexishError}
+import texish.layout.{Content, Font, GlyphExtents, GlyphRun}
+
+// The large initial of a paragraph, `\dropcap`, in fonts whose glyphs are as large as the font: 0.6 of its size
+// wide, 0.8 of it above the baseline and 0.2 below.
+
+private class ScaledFont(val choice: FontChoice): Font
+  override typeface -> string = choice.typeface
+  override size -> real = choice.size
+  override space -> real = 0.6 * choice.size
+  override xHeight -> real = choice.size
+  override monospace -> bool = choice.style contains "mono"
+  override glyphIndex(c: char) -> int = int(c)
+  override glyphExtents(glyph: int) -> GlyphExtents =
+    GlyphExtents(0.6 * size, 0.0, 0.6 * size, 0.8 * size, 0.2 * size)
+
+private class ScaledFonts: Typefaces
+  private val made = mutable.Map[FontChoice, Font]()
+
+  override font(choice: FontChoice) -> Result[Font, TexishError] =
+    Ok(made.getOrElseUpdate(choice, ScaledFont(choice)))
+
+  override hasTypeface(name: string) -> bool = name != ""
+  override hasMember(name: string, role: string) -> bool = name == "lmroman"
+
+  override register(
+      typeface: string,
+      file: string,
+      from: string,
+      style: Set[string],
+      ligatures: Set[char],
+  ) -> Outcome = Err(TexishError(s"font file '$file' not found"))
+
+// Text as it is drawn, from `x` to `end`, on the baseline `y`.
+private data Ink(text: string, x: real, y: real, run: GlyphRun)
+
+impl Ink
+  size -> real = run.font.size
+  end -> real = x + 0.6 * size * real(text.charCount)
+
+  styled(tag: string) -> bool = run.font match
+    font: ScaledFont -> font.choice.style contains tag
+    _ -> false
+
+// The first sheet of a document that uses the package `document`.
+private class Sheet(run: Run)
+  // The runs are met in the order they are drawn in.
+  val inks: Vector[Ink] =
+    val runs = deep(run.sheets(0)).flatMap(box -> box.content match
+      Content.Glyphs(run) -> Some(run)
+      _ -> None
+    )
+    val places = run.drawn(0).texts
+    assertEq(runs.map(_.text), places.map((text, _, _) -> text))
+    runs.zip(places).map((glyphs, place) -> Ink(place.0, place.1, place.2, glyphs))
+
+  private number(name: string) -> real = run.value(name).number.get
+  left -> real = number("hoffset")
+  right -> real = left + number("hsize")
+
+  initial -> Ink = inks.maxBy(_.size)
+
+  // The lines of the text, without the initial and the number of the page.
+  lines -> Vector[Vector[Ink]] =
+    inks.filter(ink ->
+      ink.size < 12.0
+        and ink.text.exists(_.isLetter)).groupBy(_.y).toVector.sortBy((y, _) -> y).map((_, line) ->
+          line)
+
+  // How far in from the left each line begins, and from the right each ends.
+  starts -> Vector[real] = lines.map(line -> line.map(_.x).min - left)
+  ends -> Vector[real] = lines.map(line -> right - line.map(_.end).max)
+
+private sheet(source: string) -> Sheet
+  val run = start(ProjectFiles(), fonts = ScaledFonts())
+  run.read(s"\\use{document}\n$source\n")
+  if run.error.isEmpty then run.error = run.typesetting.finish().err
+  Sheet(run.sound)
+
+private val filler =
+  "ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et "
+    + "dolore magna aliqua ut enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut "
+    + "aliquip ex ea commodo consequat duis aute irure dolor in reprehenderit in voluptate velit esse "
+    + "cillum dolore eu fugiat nulla pariatur excepteur sint occaecat cupidatat non proident sunt in "
+    + "culpa qui officia deserunt mollit anim id est laborum sed ut perspiciatis unde omnis iste natus"
+
+// An initial over two lines is from the top of the capitals of the first, 8 above its baseline, down to the baseline
+// of the second, 12 below that; over three, 12 more. That is 0.8 of its size.
+private val twoLines = 12.0 + 8.0
+private val threeLines = 24.0 + 8.0
+
+private widthOf(height: real) -> real = 0.6 * height / 0.8
+
+// Checks how far in the first lines are, to a hundredth of a point.
+private assertInsets(actual: Vector[real], expected: real*)
+  assert(actual.length >= expected.length)
+  for (inset, wanted) in actual.zip(expected) do assertNear(inset, wanted, 0.01)
+
+@test("an initial is as large as its lines, and stands on the last of them")
+initialSize()
+  val opening = sheet(s"\\dropcap{L}{orem} $filler")
+  val initial = opening.initial
+  assertEq(initial.text, "L")
+  assertNear(initial.size, twoLines / 0.8, 0.01)
+  assertNear(initial.x, opening.left, 0.01)
+  assertNear(initial.y - opening.lines(0)(0).y, 12.0)
+  assertNear(initial.y, opening.lines(1)(0).y)
+
+@test("the lines beside an initial are in from it by a gap, and the rest have the full measure")
+linesBeside()
+  val opening = sheet(s"\\dropcap{L}{orem} $filler")
+  assert(opening.lines.length >= 4)
+  val inset = widthOf(twoLines) + 3.0
+  assertInsets(opening.starts, inset, inset, 0.0, 0.0)
+
+@test("an initial over three lines is larger, and three lines are in from it")
+threeDeep()
+  val opening = sheet(s"\\dropcap[3]{L}{orem} $filler")
+  assert(opening.lines.length >= 5)
+  assertNear(0.8 * opening.initial.size, threeLines, 0.01)
+  assertNear(opening.initial.y, opening.lines(2)(0).y)
+  val inset = widthOf(threeLines) + 3.0
+  assertInsets(opening.starts, inset, inset, inset, 0.0)
+
+@test("the gap between an initial and the text can be given")
+initialGap() =
+  assertInsets(sheet(s"\\dropcap[2][12]{L}{orem} $filler").starts, widthOf(twoLines) + 12.0)
+
+@test("the rest of the first word is in small capitals, or as dropcaptext says")
+firstWord()
+  rest(source: string) -> Ink = sheet(source).inks.find(_.text contains "orem").get
+  assert(rest(s"\\dropcap{L}{orem} $filler").styled("smallcaps"))
+  val bold = rest(s"\\def dropcaptext t {\\bold{\\t}}\n\\dropcap{L}{orem} $filler")
+  assert(bold.styled("bold"))
+  assert(not bold.styled("smallcaps"))
+
+@test("where text runs from the right, the lines beside an initial end short of the right edge")
+fromTheRight()
+  val opening = sheet(s"\\rtl\\dropcap{L}{orem} $filler")
+  assert(opening.lines.length >= 4)
+  val inset = widthOf(twoLines) + 3.0
+  assertInsets(opening.ends, inset, inset, 0.0)
+
+@test("a paragraph of fewer lines than its initial is set")
+shortParagraph()
+  val opening = sheet("\\dropcap{A}{lpha} beta.")
+  assert(opening.inks.exists(_.text contains "lpha"))
+  assertEq(opening.initial.text, "A")
+
+@test("the paragraph after a short one with an initial is in from the initial too")
+nextParagraph()
+  val opening = sheet("\\dropcap{L}{orem} short first line.\n\n\\noindent second paragraph runs on beside the letter here.")
+  val inset = widthOf(twoLines) + 3.0
+  assertInsets(opening.starts, inset, inset)
