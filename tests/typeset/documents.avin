@@ -6,6 +6,8 @@ import tests.engine.FixedFonts
 import tests.font.{Fixture, installed}
 import tests.layout.Recorder
 import texish.assets.{DiskStore, FileStore, StoredAssets}
+import texish.engine.FontChoice
+import texish.layout.GlyphRun
 import texish.typeset.{DocumentFailure, DocumentOptions, TypesetDocument, typesetDocument}
 
 // Whole documents, set until their references settle.
@@ -147,7 +149,7 @@ romanFolios()
 
 @test("what thepage sets does not reach the document")
 folioApart()
-  val source = raw"\set mark {before}\def thepage {{\the\pageno}\set mark {inside}}"
+  val source = raw"\set mark {before}\def thepage {{\bold{\the\pageno}}\set mark {inside}}"
     + raw"\set seen {\pageref{x}}\label{x}Text.\newpage "
   assertEq(left(source, ["seen", "mark"]), ["1", "before"])
 
@@ -197,6 +199,65 @@ indexFolios()
     ["t:1;"],
   )
 
+@test("with thepage as it is a folio is the number of the page")
+plainFolios()
+  val source = collect + raw"\contentslist{toc}{entry}\set seen {\pageref{x}}One.\newpage "
+    + raw"\addcontentsline{toc}{1}{1}{Two}\label{x}Two.\newpage "
+  assertEq(left(source, ["seen", "rec"]), ["2", "(1,2)"])
+  assertEq(
+    left(
+      raw"\set a {\thepage}\set pageno {7}\set b {\thepage}\def thepage {\Roman{\the\pageno}}\set c {\thepage}",
+      ["a", "b", "c"],
+    ),
+    ["1", "7", "VII"],
+  )
+
+@test("a folio is what thepage prints when the page ships, not where the label is")
+folioAtShipping()
+  val source =
+    raw"\set seen {\pageref{x}}Text \label{x} more.\par\def thepage {p\the\pageno}\newpage "
+  assertEq(left(source, ["seen"]), ["p1"])
+
+@test("an index has the pages before the body first, and those of each part in turn")
+indexParts()
+  val roman = raw"\def thepage {\roman{\the\pageno}}\indexlist{idx}{row}Title." + term("a")
+    + raw"\newpage Preface."
+    + term("a")
+    + raw"\newpage\global\def thepage {\the\pageno}\global\set pageno {1}Body."
+    + term("a")
+    + raw"\newpage "
+  assertEq(left(terms + roman, ["rec"]), ["a:i–ii, 1;"])
+  part(letter: string) -> string =
+    raw"\global\set pageno {1}\global\def thepage {" + letter + raw"\the\pageno}x" + term("t")
+      + raw"\newpage "
+  val parts = ["A", "B", "C"].map(part).mkString("")
+  assertEq(left(terms + raw"\indexlist{idx}{row}" + parts, ["rec"]), ["t:A1, B1, C1;"])
+  val plain = "x" + term("t") + raw"\newpage y\newpage z" + term("t") + raw"\newpage "
+  assertEq(left(terms + raw"\indexlist{idx}{row}" + plain, ["rec"]), ["t:1, 3;"])
+
+@test("a line too wide is reported from the last pass only")
+wideOnce()
+  val document = settle(
+    raw"\set hsize {200}\set seen {\ref{later}}\set currentlabel {42}\label{later}x\par\noindent " + "x".repeat(50)
+  )
+  assertEq(document.passes, 2)
+  assertEq(document.warnings.length, 1)
+  assert(document.warnings(0).contains("overfull"), document.warnings(0))
+
+@test("a name used for two places is reported once, though a pass before knew the later one")
+duplicateAfterForward()
+  val document = settle(
+    raw"See \ref{a}.\set currentlabel {1}\label{a}\set currentlabel {2}\label{a} End."
+  )
+  assertEq(document.passes, 2)
+  assertEq(document.warnings.count(_.contains("is defined more than once")), 1)
+  assertEq(wordsOf(document)(0).take(2), ["See", "2"])
+  val apart = settle(
+    raw"\set currentlabel {1}\label{a}\set currentlabel {2}\label{b}[\ref{a}] [\ref{b}]"
+  )
+  assertEq(apart.warnings, [])
+  assertEq(wordsOf(apart)(0).mkString(""), "[1][2]")
+
 @test("contents are in the order of the pages, not of their numbers")
 contentsOrder()
   val source = collect + raw"\global\def thepage {6-\the\pageno}\contentslist{toc}{entry}"
@@ -220,6 +281,33 @@ citations()
   )
   assertEq(wordsOf(document)(0).mkString(""), "As[2,1]say.")
 
+@test("the lines of an index, from the terms as they are computed")
+indexLines()
+  val row =
+    raw"\set rec {}\def row l n t p {\set rec {\cat{\rec}{[\l:\t/\p]}}}\indexlist{idx}{row}"
+  printed(source: string) -> string = left(indexing + row + source + raw"\newpage ", ["rec"])(0)
+  val form = raw"\def form asm {\index{\nth{\seq{\asm}}{1}}}"
+  // a mark a term is computed to is one, unless it is quoted
+  assertEq(printed(raw"\set w {a!b}\index{\w}x"), "[1:a/][2:b/1]")
+  assertEq(printed(raw"\set w {a" + "\"" + raw"!b}\index{\w}x"), "[1:a!b/1]")
+  assertEq(printed(raw"\index{{a!b}}x"), "[1:a!b/1]")
+  assertEq(printed(raw"\set w {zed@Z}\index{\w}x"), "[1:Z/1]")
+  // a computed term is the plain one, on one page or on two
+  assertEq(printed(form + raw"\form{ADD rd, rs}\index{ADD}x"), "[1:ADD/1]")
+  assertEq(printed(form + raw"\form{ADD rd}x\newpage\index{ADD}y"), "[1:ADD/1–2]")
+  assertEq(printed(raw"\for\i{\seq{beta alpha}}{\index{\i}}x"), "[1:alpha/1][1:beta/1]")
+  assertEq(printed(raw"\for\i{\seq{beta}}{\index{\i}}\index{beta}x"), "[1:beta/1]")
+  assertEq(
+    printed(
+      raw"\def reg n {\index{registers!\n}}\reg{general}\reg{zero}\index{registers!general}x",
+    ),
+    "[1:registers/][2:general/1][2:zero/1]",
+  )
+  assertEq(
+    printed(raw"\def form asm {\index{add@\nth{\seq{\asm}}{1}}}\form{ADD rd}\index{add}x"),
+    "[1:ADD/1]",
+  )
+
 @test("terms of an index, computed or plain, are one where they are the same")
 indexTerms()
   printed(source: string) -> string =
@@ -236,6 +324,75 @@ indexTerms()
   assertEq(
     printed(raw"\index{ADD}x\newpage\index{ADD|see{SUB}}y").contains("SUB"),
     true,
+  )
+
+// The index of a document as its last page has it, a line `[level:term|pages]` for each term.
+private class PrintedIndex(fonts: FixedFonts, runs: Vector[GlyphRun])
+  text -> string = runs.map(_.text).mkString("")
+
+  // Whether the font of `style` sets a run with `term` in it, which may hold what follows it too.
+  setsTerm(term: string, style: string) -> bool
+    val font = fonts.font(FontChoice("lmroman", 10.0, Set(style))).ok.get
+    runs.exists(run -> run.text.contains(term) and run.font == font)
+
+  // Whether `part` is set alone, in the font of `style`.
+  isSet(part: string, style: string) -> bool
+    val font = fonts.font(FontChoice("lmroman", 10.0, Set(style))).ok.get
+    runs.exists(run -> run.text == part and run.font == font)
+
+private printedIndex(source: string) -> PrintedIndex
+  val fonts = FixedFonts()
+  val format = raw"\def row l n t p {\par[\l:\t|\p]}\newpage\indexlist{idx}{row}"
+  typesetDocument(indexing + source + format, () -> fonts) match
+    Ok(document) -> PrintedIndex(fonts, runsIn(document.sheets.last))
+    Err(failure) -> fail(failure.error.toString())
+
+@test("a page of an index is set by the command its term names")
+indexPageCommands()
+  val named = printedIndex(raw"\set e {bold}\index{term|\e}x")
+  assertEq(named.text, "[1:term|1]")
+  assert(named.isSet("1", "bold"))
+  assert(not printedIndex(raw"\index{term}x").isSet("1", "bold"))
+  // of two pages, the one whose term names it, and no range is made of them
+  val computed = printedIndex(
+    raw"\def form asm {\index{\nth{\seq{\asm}}{1}|bold}}\form{ADD rd}x\newpage\index{ADD}y"
+  )
+  assertEq(computed.text, "[1:ADD|1,2]")
+  assert(computed.isSet("1", "bold"))
+
+@test(
+  "terms of an index are one where they differ in their markup, and the first that has any is printed"
+)
+indexMarkup()
+  val form = raw"\def form asm {\index{\nth{\seq{\asm}}{1}}}\form{ADD rd}"
+  assertEq(
+    printedIndex(form + raw"x\newpage\index{ADD}y\newpage\index{\bfseries ADD}z").text,
+    "[1:ADD|1–3]",
+  )
+  assertEq(
+    printedIndex(
+      raw"\def form asm {\index{\bfseries \nth{\seq{\asm}}{1}}}\form{ADD rd}\index{ADD}x",
+    ).text,
+    "[1:ADD|1]",
+  )
+  val marked = printedIndex(raw"\index{XOR}x\newpage\index{\bfseries XOR}y")
+  assert(marked.text startsWith "[1:XOR|")
+  assert(marked.setsTerm("XOR", "bold"))
+  val twice = printedIndex(raw"\index{\bfseries XOR}x\newpage\index{\itshape XOR}y")
+  assert(twice.setsTerm("XOR", "bold"))
+  assert(not twice.setsTerm("XOR", "italic"))
+
+@test("a term in small capitals is filed by its letters as they are written")
+indexSmallCapitals()
+  assertEq(
+    printedIndex(raw"\index{\allsmallcaps{TLB}}x\newpage\index{TLB}y").text,
+    "[1:TLB|1–2]",
+  )
+  assertEq(
+    printedIndex(
+      raw"\index{\allsmallcaps{TLB}}\index{\allsmallcaps{ASID}}\index{\smallcaps{PTE}}x"
+    ).text,
+    "[1:ASID|1][1:PTE|1][1:TLB|1]",
   )
 
 // The files on disk, and how often a grammar was read.
