@@ -1,0 +1,436 @@
+module tests.text
+
+// The `.bib` reader: entries, abbreviations, decoding of TeX markup, and BibTeX's name parts.
+import texish.text
+
+import texish.text.{BibEntry, BibError, BibName}
+
+private val db = raw"""
+  % a comment outside any entry
+  @string{mitp = "MIT Press"}
+  @comment{ignored @book{x, title = {no}} }
+  @Book{sicp,
+    Author    = {Abelson, Harold and Sussman, Gerald Jay},
+    title     = "Structure and {I}nterpretation of Computer Programs",
+    publisher = mitp # {, Cambridge},
+    year      = 1985,
+    month     = oct,
+  }
+  @article(hoare69,
+    author = {C. A. R. Hoare},
+    title  = {An Axiomatic Basis},
+    pages  = {576--580},
+    url    = {https://example.org/a--b~c},
+  )
+  @phdthesis{t, author = {G{\"o}del, Kurt and Jos{\'e} van der Berg and Steele, Jr., Guy L. and others},
+    title = {\emph{On} na\"ive \c{c}a~va --- or `` not''}, school = {Universit\"at Wien}}
+  @misc{w3c, author = {{World Wide Web Consortium}}, title = {\TeX{} and \LaTeX\ news}}
+  """
+
+private entriesOf(source: string) -> Vector[BibEntry] = text.parseBib(source) match
+  Ok(es) -> es
+  Err(e) -> fail(e.toString())
+
+private bibFailure(source: string) -> BibError = text.parseBib(source) match
+  Ok(es) -> fail(s"read ${es.length} entries")
+  Err(e) -> e
+
+// The warnings and the keys, or the error, of one reading.
+private read(source: string) -> (Vector[string], string)
+  val warnings = Buffer[string]()
+  val outcome = text.parseBib(source, m -> warnings.addOne(m)) match
+    Ok(es) -> es.map(e -> e.key).mkString(" ")
+    Err(e) -> e.toString()
+  (warnings.toVector, outcome)
+
+private fieldNames(e: BibEntry) -> Vector[string] = e.raw.toVector.map(f -> f.0)
+
+// The decoded value of a field of the one entry `@misc{k, …}`.
+private fieldOf(fields: string, name: string) -> string =
+  entriesOf("@misc{k, " + fields + "}").head.fields()(name)
+
+private surname(last: string) -> BibName = BibName("", "", last, "")
+
+@test("entries come back in file order with types and keys")
+bibOrder()
+  val es = entriesOf(db)
+  assertEq(es.map(e -> e.key), ["sicp", "hoare69", "t", "w3c"])
+  assertEq(es.map(e -> e.entryType), ["book", "article", "phdthesis", "misc"])
+  assertEq(text.bibKind("phdthesis"), "thesis")
+  assertEq(text.bibKind("online"), "web")
+
+@test("values: braces, quotes, numbers, @string abbreviations, # and the month names")
+bibValues()
+  val f = entriesOf(db).head.fields()
+  assertEq(f("title"), "Structure and Interpretation of Computer Programs")
+  assertEq(f("publisher"), "MIT Press, Cambridge")
+  assertEq(f("year"), "1985")
+  assertEq(f("month"), "October")
+  assertEq(f("author"), "Abelson, Harold and Sussman, Gerald Jay")
+
+@test("TeX markup is decoded to text; a URL is kept as written")
+bibMarkup()
+  val es = entriesOf(db)
+  assertEq(es(1).fields()("pages"), "576–580")
+  assertEq(es(1).fields()("url"), "https://example.org/a--b~c")
+  assertEq(es(2).fields()("title"), "On naïve ça\u{a0}va — or “ not”")
+  assertEq(es(2).fields()("school"), "Universität Wien")
+  assertEq(es(3).fields()("title"), "TeX and LaTeX news")
+
+@test("an address inside prose is kept as written, and the prose around it is decoded")
+bibAddressInProse()
+  assertEq(
+    text.decodeBib("See \\url{https://e.org/~x/a--b_c%20d#e&f} on p.~3--4"),
+    "See https://e.org/~x/a--b_c%20d#e&f on p.\u{a0}3–4",
+  )
+  assertEq(text.decodeBib("\\url{https://e.org/~x}"), "https://e.org/~x")
+  assertEq(text.decodeBib("{\\url {https://e.org/~x}}, 2001"), "https://e.org/~x, 2001")
+  assertEq(text.decodeBib("\\url{a{~b}c}~d"), "a{~b}c\u{a0}d")
+  assertEq(text.decodeBib("\\nolinkurl{~a}, \\path{~/b--c}, \\url{}"), "~a, ~/b--c,")
+  assertEq(text.decodeBib("\\emph{a~b}"), "a\u{a0}b")
+
+@test("a \\url with no argument, or one that is not closed, loses no text")
+bibAddressUnclosed()
+  assertEq(text.decodeBib("a \\url"), "a")
+  assertEq(text.decodeBib("\\url x~y"), "x\u{a0}y")
+  assertEq(text.decodeBib("\\url{x~y"), "x~y")
+  assertEq(text.decodeBib("\\url  \n {a~b} c"), "a~b c")
+
+@test("a ~ to be seen in prose is written \\textasciitilde or \\~{}")
+bibTilde()
+  assertEq(
+    text.decodeBib("e.org/{\\textasciitilde}x and e.org/\\~{}x, ma\\~{n}ana"),
+    "e.org/~x and e.org/~x, mañana",
+  )
+
+@test("names split into first, von, last and jr in all three forms")
+bibNames()
+  val es = entriesOf(db)
+  assertEq(
+    es.head.names("author"),
+    [BibName("Harold", "", "Abelson", ""), BibName("Gerald Jay", "", "Sussman", "")],
+  )
+  assertEq(es(1).names("author"), [BibName("C. A. R.", "", "Hoare", "")])
+  assertEq(
+    es(2).names("author"),
+    [
+      BibName("Kurt", "", "Gödel", ""),
+      BibName("José", "van der", "Berg", ""),
+      BibName("Guy L.", "", "Steele", "Jr."),
+      surname("others"),
+    ],
+  )
+  assertEq(es(3).names("author"), [surname("World Wide Web Consortium")])
+
+@test("a key defined twice keeps the first and warns")
+bibTwice()
+  val warnings = Buffer[string]()
+  val es = text
+    .parseBib("@misc{a, title={One}}\n@misc{a, title={Two}}", m -> warnings.addOne(m))
+    .getOrElse([])
+  assertEq(es.map(e -> e.fields()("title")), ["One"])
+  assertEq(
+    warnings.toVector,
+    ["bibliography: key 'a' is defined twice (line 2); the first is kept"],
+  )
+
+@test("a malformed entry is an error naming its line")
+bibMalformed()
+  val e = bibFailure("@misc{ok, title={x}}\n\n@book{bad, title = {unclosed}\n")
+  assertEq(e, BibError("entry 'bad' is never closed", 3))
+  assertEq(e.toString(), "line 3: entry 'bad' is never closed")
+  assertEq(
+    bibFailure("@book{k, publisher = nosuch}").reason,
+    "undefined abbreviation 'nosuch' (define it with @string)",
+  )
+
+@test("an entry gives its kind, its pages and the parts of its authors")
+bibEntryParts()
+  val e = entriesOf(
+    "@article{hoare, author = {Hoare, C. A. R.}, journal = {Communications of the ACM}, pages = {576--580}, year = 1969}"
+  ).head
+  assertEq(text.bibKind(e.entryType), "article")
+  assertEq(e.fields()("pages"), "576–580")
+  assertEq(e.names("author").head.first, "C. A. R.")
+
+@test("a ~ in a url or a doi is a character of the address, wherever it stands")
+bibAddressFields()
+  for url in ["https://e.org/~mfb21/x/", "https://e.org/a~b//~~c/d~", "~a"]
+    assertEq(fieldOf("url = {" + url + "}", "url"), url)
+  assertEq(fieldOf("doi = {10.1000/~x~y}", "doi"), "10.1000/~x~y")
+
+@test("the other characters with a meaning in texish or BibTeX are kept in an address")
+bibAddressSpecials()
+  val address = "https://e.org/a%20b_c#d&e=$f^g--h---i''j``k?x={y}"
+  assertEq(fieldOf("url = {" + address + "}", "url"), address)
+  for name in ["url", "doi", "eprint", "file", "isbn", "issn"]
+    assertEq(fieldOf(name + " = { a--~b }", name), "a--~b")
+    assertEq(fieldOf(name.toUpper + " = {a--b}", name), "a--b")
+  assertEq(fieldOf("note = {a--b}", "note"), "a–b")
+
+@test("a ~ in prose is still a tie beside an address that has one")
+bibProseBesideAddress()
+  val fields = "note = {How Plan~9 began}, url = {https://e.org/~p}"
+  assertEq(fieldOf(fields, "note"), "How Plan\u{a0}9 began")
+  assertEq(fieldOf(fields, "url"), "https://e.org/~p")
+
+@test("an address inside a howpublished or a note is kept as written")
+bibAddressInNote()
+  val fields = "howpublished = {\\url{https://e.org/~h/a--b}}, note = {See~\\url{https://e.org/~n}}"
+  assertEq(fieldOf(fields, "howpublished"), "https://e.org/~h/a--b")
+  assertEq(fieldOf(fields, "note"), "See\u{a0}https://e.org/~n")
+  assertEq(
+    fieldOf("note = {\\url{https://e.org/a---b--}, pp.~3--4}", "note"),
+    "https://e.org/a---b--, pp.\u{a0}3–4",
+  )
+
+@test("a list ending in and others has others as its last name")
+bibOthers()
+  val es = entriesOf("@misc{o, author = {Di Dee and others}}")
+  assertEq(es.head.names("author"), [BibName("Di", "", "Dee", ""), surname("others")])
+
+@test("a text with no entry is an empty database")
+bibNothing()
+  for source in ["", "   \n\t", "just prose, with {braces", "% @"]
+    if source.contains("@")
+      assertEq(bibFailure(source).reason, "expected a name, found the end of the file")
+    else
+      assertEq(entriesOf(source), [])
+
+@test("entries and fields keep their order; a repeated field keeps its place and its last value")
+bibFieldOrder()
+  val e = entriesOf("@misc{k, z = 1, a = 2, m = 3, z = 4}").head
+  assertEq(fieldNames(e), ["z", "a", "m"])
+  assertEq(e.raw("z"), "4")
+  assertEq(e.fields().toVector.map(f -> f.0), ["z", "a", "m"])
+
+@test("lines are counted to the start of each entry")
+bibLines()
+  val es = entriesOf("\n\n@misc{a}\n@misc{b,\n x = 1\n}\n\n @\n misc{c}")
+  assertEq(es.map(e -> e.line), [3, 4, 8])
+
+@test("keys keep their case and may hold any character but a comma, a space and the closer")
+bibKeys()
+  val es = entriesOf("@misc{K}@misc{k}@MISC{a{b=#\"@}@misc(x}y)@misc{é𝑥-1:2}")
+  assertEq(es.map(e -> e.key), ["K", "k", "a{b=#\"@", "x}y", "é𝑥-1:2"])
+  assertEq(es.map(e -> e.entryType), ["misc", "misc", "misc", "misc", "misc"])
+
+@test("each malformed form has its message and line")
+bibMessages()
+  val cases = [
+    ("@", "expected a name, found the end of the file", 1),
+    ("@{a}", "expected a name, found '{'", 1),
+    ("@misc", "expected '{' after @misc", 1),
+    ("@misc\n\n[a]", "expected '{' after @misc", 1),
+    ("\n@misc{}", "@misc entry has no key", 2),
+    ("@misc{ ,a=1}", "@misc entry has no key", 1),
+    ("@misc{k", "entry 'k' is never closed", 1),
+    ("@misc{k,\n a = 1,\n", "entry 'k' is never closed", 1),
+    ("@misc{k,\n a 1}", "expected '=', found '1'", 2),
+    ("@misc{k,\n a 𝕒}", "expected '=', found '𝕒'", 2),
+    ("@misc{k, a", "expected '=' before the end of the file", 1),
+    ("@misc{k, a =", "expected a value before the end of the file", 1),
+    ("@misc{k, a = }", "expected a name, found '}'", 1),
+    ("@misc{k, a = 1 #", "expected a value before the end of the file", 1),
+    ("@misc{k, a =\n {x", "unbalanced braces: a '{' is never closed", 2),
+    ("@misc{k, a =\n \"x}\"", "a quoted value is never closed", 2),
+    ("@misc{k, =1}", "expected a name, found '='", 1),
+    ("@comment{\n{}", "unbalanced braces: a '{' is never closed", 1),
+    ("@preamble{1", "expected '}' before the end of the file", 1),
+    ("@preamble(1}", "expected ')', found '}'", 1),
+    ("@string{a 1}", "expected '=', found '1'", 1),
+    ("@string(a = 1}", "expected ')', found '}'", 1),
+    ("@string{=1}", "expected a name, found '='", 1),
+    ("@misc{k, a = 12b}", "expected '=', found '}'", 1),
+  ]
+  for (source, reason, line) in cases
+    assertEq(bibFailure(source), BibError(reason, line))
+
+@test("@comment, @preamble and @string give no entry")
+bibBlocks()
+  assertEq(entriesOf("@comment{a {b} c}@Preamble{\"x\" # {y}}@STRING(A = {z})"), [])
+  // a comment with no brace takes nothing, so what follows it is read
+  assertEq(entriesOf("@comment @misc{k}").map(e -> e.key), ["k"])
+  assertEq(entriesOf("@comment(@misc{k})").map(e -> e.key), ["k"])
+
+@test("abbreviations are case-insensitive, may be redefined and hold for what follows")
+bibStrings()
+  val es = entriesOf(
+    "@string{Ab = {one}}@misc{a, x = AB # Jan}@string{ab = ab # \" two\"}@misc{b, x = ab}"
+  )
+  assertEq(es.map(e -> e.raw("x")), ["oneJanuary", "one two"])
+  assertEq(
+    bibFailure("@misc{a, x = later}@string{later = 1}").reason,
+    "undefined abbreviation 'later' (define it with @string)",
+  )
+
+@test("the twelve months are predefined")
+bibMonths()
+  val es = entriesOf(
+    "@misc{k, x = jan # feb # mar # apr # may # jun # jul # aug # sep # oct # nov # DEC}"
+  )
+  assertEq(
+    es.head.raw("x"),
+    "JanuaryFebruaryMarchAprilMayJuneJulyAugustSeptemberOctoberNovemberDecember",
+  )
+
+@test("braces nest in a quoted value, and a quote inside them does not end it")
+bibQuoted()
+  val es = entriesOf("@misc{k, a = \"x {\"} y\", b = {a \" {b} c}, c = \"}{\"}")
+  assertEq(es.head.raw("a"), "x {\"} y")
+  assertEq(es.head.raw("b"), "a \" {b} c")
+  assertEq(es.head.raw("c"), "}{")
+
+@test("a warning is told before an error further on")
+bibWarnThenFail()
+  val (warnings, outcome) = read("@misc{a}\n@misc{a}\n@misc{")
+  assertEq(warnings, ["bibliography: key 'a' is defined twice (line 2); the first is kept"])
+  assertEq(outcome, "line 3: @misc entry has no key")
+
+@test(
+    "a capital sigma ending an entry type folds to the final sigma",
+    ignore: "avin's toLower maps one character for one, so it never answers the final sigma",
+)
+bibFinalSigma()
+  assertEq(entriesOf("@ΑΣ{k}").head.entryType, "ας")
+
+@test(
+    "a capital I with a dot in a field name folds to i and a combining dot",
+    ignore: "avin's toLower maps one character for one, so U+0130 folds to a bare i",
+)
+bibDottedI()
+  assertEq(fieldNames(entriesOf("@misc{k, İX = 1}").head), ["i\u{307}x"])
+
+@test("the kinds of entry")
+bibKinds()
+  for t in ["phdthesis", "mastersthesis", "thesis"]
+    assertEq(text.bibKind(t), "thesis")
+  for t in ["online", "www", "electronic", "webpage", "url"]
+    assertEq(text.bibKind(t), "web")
+  assertEq(text.bibKind("conference"), "inproceedings")
+  assertEq(text.bibKind("inproceedings"), "inproceedings")
+  assertEq(text.bibKind("techreport"), "report")
+  assertEq(text.bibKind("report"), "report")
+  assertEq(text.bibKind("book"), "book")
+  assertEq(text.bibKind(""), "")
+
+@test("each accent has its letters")
+bibAccents()
+  assertEq(text.decodeBib("\\\"u\\'y\\`a\\^o\\~n\\=e\\.z"), "üýàôñēż")
+  assertEq(text.decodeBib("\\c{c}\\v s\\H{o}\\u{g}\\r{A}\\c s"), "çšőğÅş")
+  assertEq(text.decodeBib("{\\'E}{\\\"{O}}\\\"\\i"), "ÉÖı\u{308}")
+
+@test("an accent on a letter with no character of its own combines with it")
+bibCombining()
+  assertEq(text.decodeBib("\\\"b \\'q"), "b\u{308} q\u{301}")
+  assertEq(text.decodeBib("\\\"𝑥 \\c{𝕒} \\={é}"), "𝑥\u{308} 𝕒\u{327} é\u{304}")
+
+@test("an accent over nothing, or over more than one character, adds nothing")
+bibAccentArguments()
+  assertEq(text.decodeBib("a\\'{}b \\'{xy} \\~{} \\'"), "ab xy ~")
+  assertEq(text.decodeBib("\\' {e} \\'{\\ss}"), "é ß\u{301}")
+  // an argument ends at the first closing brace, and one never closed is taken as written
+  assertEq(text.decodeBib("\\'{a{b}c}"), "abc")
+  assertEq(text.decodeBib("\\'{x--~"), "x--~")
+  assertEq(text.decodeBib("\\'\\url{a}"), "a")
+
+@test("a letter command named like an accent needs no letter after it")
+bibAccentOrCommand()
+  assertEq(text.decodeBib("\\v{s} \\vs \\url{u} \\unknown{kept}"), "š u kept")
+  assertEq(text.decodeBib("\\v1"), "1\u{30c}")
+
+@test("special letters and words")
+bibLetters()
+  assertEq(
+    text.decodeBib("\\ss\\o\\O{}\\aa{}\\AA{}\\ae{}\\AE{}\\oe{}\\OE{}\\l{}\\L{}\\i{}\\j"),
+    "ßøØåÅæÆœŒłŁıȷ",
+  )
+  assertEq(text.decodeBib("\\textendash{}\\textemdash{}\\ldots{}\\dots"), "–—……")
+  assertEq(text.decodeBib("\\ss  a \\TeX  b \\BibTeX c \\emph  d"), "ßa TeX b BibTeX c d")
+
+@test("escaped characters are themselves, and a last backslash stays")
+bibEscapes()
+  assertEq(text.decodeBib("\\& \\% \\$ \\# \\_ \\{ \\} \\\\ \\𝑥"), "& % $ # _ { } \\ 𝑥")
+  assertEq(text.decodeBib("a\\"), "a\\")
+
+@test("dashes and quotes, to the last character")
+bibPunctuation()
+  assertEq(text.decodeBib("----- `` ''' ` ' -"), "—– “ ”' ` ' -")
+  assertEq(text.decodeBib("a--"), "a–")
+
+@test("white space closes up and the ends are trimmed, but a tie stays")
+bibSpace()
+  assertEq(text.decodeBib("  a \n\t b\u{2028}c  "), "a b c")
+  assertEq(text.decodeBib("~a~ "), "\u{a0}a\u{a0}")
+  assertEq(text.decodeBib(""), "")
+  assertEq(text.decodeBib("{}"), "")
+
+@test("von runs from the first lowercase word to the last before the final one")
+bibVon()
+  assertEq(text.parseBibName("Ann van De la Cruz"), BibName("Ann", "van De la", "Cruz", ""))
+  assertEq(text.parseBibName("von Neumann"), BibName("", "von", "Neumann", ""))
+  assertEq(text.parseBibName("jones"), surname("jones"))
+  assertEq(text.parseBibName("van der Berg, Jan"), BibName("Jan", "van der", "Berg", ""))
+  assertEq(text.parseBibName("de, Jan"), BibName("Jan", "", "de", ""))
+  // a letter beyond the basic multilingual plane does not count as lowercase
+  assertEq(text.parseBibName("A 𝕒 B"), BibName("A 𝕒", "", "B", ""))
+
+@test("commas split a name into parts, those at its end counting for nothing")
+bibCommas()
+  assertEq(text.parseBibName(""), surname(""))
+  assertEq(text.parseBibName(","), surname(""))
+  assertEq(text.parseBibName("Knuth,,"), surname("Knuth"))
+  assertEq(text.parseBibName(", Don"), BibName("Don", "", "", ""))
+  assertEq(text.parseBibName("A, B, C, D"), BibName("D", "", "A", "B"))
+  assertEq(text.parseBibName("A,, D"), BibName("D", "", "A", ""))
+
+@test("a name list splits on the word and alone")
+bibAnd()
+  assertEq(text.splitBibNames(""), [])
+  assertEq(text.splitBibNames("and  AND"), [])
+  assertEq(
+    text.splitBibNames("Andy and Sandra And Bo"),
+    [surname("Andy"), surname("Sandra"), surname("Bo")],
+  )
+
+@test("a part of a name list that holds only commas is no name")
+bibEmptyNames()
+  assertEq(text.splitBibNames(","), [])
+  assertEq(text.splitBibNames("A and , , and B"), [surname("A"), surname("B")])
+  assertEq(entriesOf("@misc{k, author = {,}, editor = \" , \"}").head.names("author"), [])
+  // a comma held by braces goes with the spaces at the ends when nothing stands beside it
+  assertEq(entriesOf("@misc{k, author = {{,}}}").head.names("author"), [])
+
+@test("a braced group is one word and one part of a name")
+bibGroups()
+  val es = entriesOf("@misc{k, author = {{Barnes and Noble, Inc.} and Jo {de la} Cruz}}")
+  assertEq(
+    es.head.names("author"),
+    [surname("Barnes and Noble, Inc."), BibName("Jo", "de la", "Cruz", "")],
+  )
+  assertEq(es.head.names("editor"), [])
+
+@test("a large database is read in time proportional to its length", timeout: 20)
+bibLarge()
+  val count = 20000
+  val source = "@string{a = {x}}\n" + (0..<count)
+    .map(k -> s"@misc{k$k, author = {A B and C D}, title = a # {--y}}\n")
+    .mkString("")
+  val es = entriesOf(source)
+  assertEq(es.length, count)
+  assertEq(es.last.line, count + 1)
+  assertEq(es.last.fields()("title"), "x–y")
+
+@test("long and malformed values are decoded in time proportional to their length", timeout: 20)
+bibLongValues()
+  val many = 200000
+  assertEq(text.decodeBib("\\'{".repeat(many)), "\\'{".repeat(many - 1))
+  assertEq(text.decodeBib("\\url{".repeat(many)).byteLength, 5 * (many - 1))
+  assertEq(text.decodeBib("-".repeat(3 * many)).charCount, many)
+  assertEq(
+    text.decodeBib("x ".repeat(many) + "\\url" + " \n".repeat(many)).byteLength,
+    2 * many - 1,
+  )
+  assertEq(text.splitBibNames("a ".repeat(many)).length, 1)
+  assertEq(text.parseBibName("a, ".repeat(many)).last, "a")
+  assertEq(bibFailure("@misc{k, a = " + "{".repeat(many)).line, 1)
