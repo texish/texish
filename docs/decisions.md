@@ -85,3 +85,4 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | A warning about a font names the line of the source | it named no line | message |
 | 2026-12-23 | The spaces in `\textsup` and `\textsub` are of the script's size | of the size of the text around it | yes |
 | 2026-12-23 | A parameter that nothing has set reads as undefined | reading it stopped the document | no |
+| 2026-12-23 | A slanted symbol in a formula is followed by its italic correction, by TeX's rules: none before a script, inside a word as in `\mathit{diff}`, or where the symbol is a whole script, radicand or part of a fraction | asked for by the course book: the P of `$P(k)$` leaned into the parenthesis | yes, in most formulas |
