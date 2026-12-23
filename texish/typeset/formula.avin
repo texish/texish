@@ -1,0 +1,197 @@
+module texish.typeset
+
+import texish.engine.Engine
+
+import texish.lang.{
+  Outcome, Position, Primitive, Processor, TexishError, Token, Value, failure, stripOuterBraces
+}
+
+import texish.layout.{Box, Flex, Float, Glue, HSpace, Insert, Landmark, Mark, Penalty, VSpace}
+
+import texish.math.{
+  Inert, ListOpener, MathAlphabet, MathBuilder, MathClass, MathStyle, MathSymbol, Op,
+  OperatorName, Space, Spaced, Symbol, alphabetChar, mathChar, mathCommand,
+}
+
+// A formula being read, or a part of one that is a list of its own.
+//
+// `isDisplay` says that it is a whole displayed formula, and `begun` is where a whole one began. Its letters
+// are set in `alphabet`, where there is one.
+class FormulaMode(
+    t: Typesetting,
+    list: MathBuilder,
+    val isDisplay: bool = false,
+    val begun: Option[Position] = None,
+    var alphabet: Option[MathAlphabet] = None,
+): ReadingMode
+  // What builds it, in the colour now in force.
+  builder -> MathBuilder
+    list.ink = t.engine.color
+    list
+
+  override isFormula -> bool = true
+
+  override text(engine: Engine, s: string) -> Outcome
+    for c in s.chars
+      alphabet.flatMap(letters -> alphabetChar(letters, c)) match
+        Some(letter) -> builder.addSymbol(MathSymbol(letter, MathClass.Ordinary))
+        None -> builder.addChar(c)
+    Ok(())
+
+  // A box is an ordinary atom. What has no size, as the place of a label has none, is none.
+  override add(box: Box) -> Outcome
+    if not t.handler.outputSuppressed
+      box.content match
+        Flex(glue) -> list.add(Space(glue))
+        HSpace -> list.add(Space(Glue(box.width)))
+        Penalty | VSpace -> ()
+        Mark | Landmark | Insert | Float -> list.add(Inert(box))
+        _ -> list.add(box)
+    Ok(())
+
+  override box() -> Result[Option[Box], TexishError] = Ok(Some(list.result))
+
+  // Adds a box as an atom of the class `cls`.
+  put(box: Box, cls: MathClass)
+    if not t.handler.outputSuppressed then list.add(box, cls)
+
+  // A `{` begins a list of its own, which is one atom of this one.
+  override group() -> Option[ReadingMode] = Some(FormulaMode(t, builder.group, alphabet = alphabet))
+
+  override active(
+      processor: Processor,
+      c: char,
+      place: Option[Position],
+  ) -> Result[bool, TexishError]
+    c match
+      '$' -> endsAt(processor, place)?
+      '^' ->
+        val field = processor.readScriptField(place)?
+        primesIn(field) match
+          Some(count) -> for _ in 0..<count do builder.addPrime()
+          None ->
+            val script = part(builder.style.sup, field)?
+            located(builder.addSuperscript(script), place)?
+      '_' ->
+        val script = part(builder.style.sub, processor.readScriptField(place)?)?
+        located(builder.addSubscript(script), place)?
+      _ -> return Ok(false)
+    Ok(true)
+
+  // Ends the formula at a `$`, which must be doubled where it is a display.
+  private endsAt(processor: Processor, place: Option[Position]) -> Outcome
+    val doubled = processor.peekToken() is Token.Active('$', _)
+    located(list.checkShift(doubled), place)?
+    if isDisplay
+      if not doubled then return failure("display math should end with $$", place)
+      processor.nextToken()
+    t.endFormula(self)
+
+  // A command that nothing defines is a symbol.
+  override command(name: string, place: Option[Position]) -> Result[Option[Value], TexishError]
+    if not t.handler.outputSuppressed
+      val symbol = if name == "dots" and operatorFollows() then "cdots" else name
+      located(builder.addCommand(symbol), place)?
+    Ok(Some(Value.Nil))
+
+  // Whether what comes next is a binary operator or a relation, between which `\dots` are centred.
+  private operatorFollows() -> bool
+    t.processor.skipSpaces()
+    val cls = t.processor.peekToken() match
+      Token.Text(s, _) -> s.headOption.map(c -> mathChar(c).cls)
+      Token.ControlSeq(name, _) -> mathCommand(name) match
+        Some(Symbol(symbol)) -> Some(symbol.cls)
+        Some(Spaced(symbol, _, _)) -> Some(symbol.cls)
+        Some(OperatorName(_, its, _)) -> Some(its)
+        _ -> None
+      _ -> None
+    cls.exists(c -> c == MathClass.Bin or c == MathClass.Rel)
+
+  // The box of a part of this formula, set in `style`.
+  part(style: MathStyle, tokens: Vector[Token]) -> Result[Box, TexishError]
+    val inner = FormulaMode(t, builder.nested(style), alphabet = alphabet)
+    t.engine.push(inner)
+    t.processor.processTokenList(tokens)?
+    if t.engine.mode != inner
+      return Err(
+        TexishError("a part of a formula ended in a different mode than it began in"),
+      )
+    Ok(t.engine.take()?.get)
+
+  // Reads an argument that is a part of this formula.
+  argument(style: MathStyle, place: Option[Position]) -> Result[Box, TexishError] =
+    part(style, t.processor.readMathArgument(place)?)
+
+// How many primes a superscript is, where it is nothing else.
+private primesIn(field: Vector[Token]) -> Option[int]
+  val marks = stripOuterBraces(field).filterNot(_.isBlank)
+  val count = marks.map(match
+    Token.ControlSeq("prime", _) -> 1
+    Token.Text(s, _) if s.forall(c -> c == '\'') -> s.byteLength
+    _ -> 0)
+  Option.when(marks.nonEmpty and count.forall(_ > 0), count.sum)
+
+// What building a formula answers, with where in the document it went wrong.
+private located(result: Result[unit, string], place: Option[Position]) -> Outcome =
+  result.mapErr(message -> TexishError(message, place))
+
+// Formulas in a line, `$…$`, and displayed ones, `$$…$$`.
+private registerFormulas(t: Typesetting)
+  t.processor.registerActive('$', (p, _, place) -> dollar(t, p, place))
+  t.atEnd(() -> t.engine.mode match
+    formula: FormulaMode if formula.begun.isDefined ->
+      failure(
+        if formula.isDisplay then "$$ without a matching close" else "$ without a matching close",
+        formula.begun,
+      )
+    _ -> Ok(()))
+
+// Begins a formula or ends one. Where text is collected, as a title is, the formula is collected as it is
+// written, to be set when the text is; where it is dropped, so is the formula.
+private dollar(t: Typesetting, p: Processor, place: Option[Position]) -> Outcome
+  val handler = t.handler
+  val diverted = handler.outputSuppressed or handler.capturing
+  if not diverted and t.engine.mode is FormulaMode then return handler.active(p, '$', place)
+  val display = p.peekToken() is Token.Active('$', _)
+  if display then p.nextToken()
+  if not diverted then return t.beginFormula(display, place)
+  val body = p.collectMathBody(display, place)?
+  if handler.capturing
+    val dollars = if display then "$$" else "$"
+    handler.text(dollars + p.expandToSource(body, place, formula = true)? + dollars)
+  else Ok(())
+
+impl Typesetting
+  // Begins a formula, in a group of its own: in the line, or between the lines as a display.
+  beginFormula(display: bool, place: Option[Position]) -> Outcome
+    if display then engine.endParagraph()?
+    else
+      handler.flushSpace()?
+      engine.leaveVertical()
+    val style = if display then MathStyle.Display else MathStyle.Text
+    val builder = MathBuilder(mathFamily()?, style, engine.color, ListOpener.Shift)
+    engine.enterGroup()
+    engine.push(FormulaMode(self, builder, display, place))
+    Ok(())
+
+  // Ends `formula`, the mode on top, and sets it.
+  endFormula(formula: FormulaMode) -> Outcome
+    val box = engine.take()?.get
+    engine.exitGroup()
+    if formula.isDisplay then placeDisplay(box, formula.builder.equationNumber)
+    else engine.add(box)
+
+  // Binds a command of formulas. Outside one the name means what it did before, or is an error.
+  formulaCommand(name: string, action: (FormulaMode, Option[Position]) -> Outcome)
+    val inText = processor.lookupPrimitive(name)
+    val command = (p: Processor, place: Option[Position]) -> engine.mode match
+      formula: FormulaMode -> action(formula, place)
+      _ -> inText match
+        Some(primitive) ->
+          val run = primitive.run
+          run(p, place)
+        None -> failure(s"\\$name is only allowed in math mode", place)
+    processor.registerPrimitive(
+      name,
+      Primitive(command, inText.flatMap(_.fixedText), inText.exists(_.givesValue)),
+    )

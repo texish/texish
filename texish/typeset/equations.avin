@@ -1,0 +1,222 @@
+module texish.typeset
+
+import texish.lang.{Num, Outcome, Position, Processor, TexishError, Token, Value, failure}
+import texish.layout.Box
+import texish.math.{Alternating, ArrayBox, ArrayPattern, Gathered, MathBuilder, MathStyle}
+
+// The counter of numbered equations, and what prints it.
+private val equationCounter = "equation"
+private val printedEquation = "theequation"
+
+// An environment that is a display: of one formula, or, with a `pattern`, of the rows of an array.
+private data DisplayKind(name: string, pattern: Option[ArrayPattern], isNumbered: bool)
+
+private val displays = [
+  DisplayKind("equation", None, true),
+  DisplayKind("equation*", None, false),
+  DisplayKind("align", Some(Alternating), true),
+  DisplayKind("align*", Some(Alternating), false),
+  DisplayKind("gather", Some(Gathered), true),
+  DisplayKind("gather*", Some(Gathered), false),
+]
+
+// Displays that are environments, and the numbers of their rows.
+//
+// In `equation`, `align` and `gather` each row has a number, which `\theequation` prints and `\label` sees as
+// `currentlabel`. A document that defines an environment of one of those names has its own.
+private registerEquations(t: Typesetting)
+  val rows = RowNumbers(t)
+  for kind in displays
+    t.handler.registerEnvironment(kind.name, (p, place) -> display(t, rows, kind, p, place))
+
+  t.processor.registerValue(printedEquation, (p, place) ->
+    p.outputValue(p.evalBodyExpr(
+        command("value", place) ++ inBraces([Token.Text(equationCounter, place)], place),
+        place,
+    )?))
+
+  // `\nonumber` and `\notag`: no number on this row.
+  for name in ["nonumber", "notag"]
+    t.formulaCommand(name, (_, _) -> rows.withdraw())
+
+  // `\tag{…}`: this for the number of the row, in parentheses unless there is a star.
+  t.formulaCommand("tag", (formula, place) ->
+    val starred = t.processor.readStarFlag(place) is [Token.Text("1", _)]
+    val text = t.processor.readBareArgument(place)?
+    if rows.isOpen then rows.replace(text, starred, place)
+    elif formula.isDisplay
+      located(formula.builder.setEquationNumber(rows.printed(text, starred, place)?, false), place)
+    else failure(raw"\tag is only allowed in display math", place))
+
+private command(name: string, place: Option[Position]) -> Vector[Token] = [
+  Token.ControlSeq(name, place)
+]
+
+private inBraces(tokens: Vector[Token], place: Option[Position]) -> Vector[Token] =
+  [Token.BeginGroup(place)] ++ tokens ++ [Token.EndGroup(place)]
+
+// The number of the row of a display that is being read.
+private class RowNumbers(t: Typesetting)
+  private var number: Option[Box] = None
+
+  // Whether the counter has been stepped for this row.
+  private var counted = false
+
+  // Whether a row is being read.
+  var isOpen = false
+
+  // Reads a row with `body`, and answers its number. `marks` are its `\tag` or `\nonumber`, which are run first,
+  // so that a `\label` anywhere in the row has the number the row ends with.
+  row(
+      numbered: bool,
+      marks: Vector[Token],
+      place: Option[Position],
+      body: () -> Outcome,
+  ) -> Result[Option[Box], TexishError]
+    val outer = (number, counted, isOpen)
+    number = None
+    counted = false
+    isOpen = true
+    defer
+      number = outer.0
+      counted = outer.1
+      isOpen = outer.2
+    t.engine.enterGroup()
+    defer t.engine.exitGroup()
+    if marks.nonEmpty then t.processor.processTokenList(marks)?
+    elif numbered then count(place)?
+    body()?
+    Ok(number)
+
+  // Gives the row the next number.
+  private count(place: Option[Position]) -> Outcome
+    counted = true
+    val counter = inBraces([Token.Text(equationCounter, place)], place)
+    t.processor.processTokenList(command("stepcounter", place) ++ counter)?
+    show(command(printedEquation, place), false, place)
+
+  // Takes the number of the row away, and has the next row take it.
+  withdraw() -> Outcome
+    number = None
+    if not counted then return Ok(())
+    counted = false
+    val counter = inBraces([Token.Text(equationCounter, None)], None)
+    val back = inBraces([Token.Text("-1", None)], None)
+    t.processor.processTokenList(command("addtocounter", None) ++ counter ++ back)
+
+  // Has `text` for the number of the row.
+  replace(text: Vector[Token], bare: bool, place: Option[Position]) -> Outcome
+    withdraw()?
+    show(text, bare, place)
+
+  private show(text: Vector[Token], bare: bool, place: Option[Position]) -> Outcome
+    number = Some(printed(text, bare, place)?)
+    val label = t.processor.evalBodyExpr(text, place)?.toString().trim
+    t.handler.set("currentlabel", Value.Text(label))
+
+  // A number as it is set: in the font of the text, and in parentheses unless `bare`.
+  printed(text: Vector[Token], bare: bool, place: Option[Position]) -> Result[Box, TexishError]
+    val shown = if bare then text else [Token.Text("(", place)] ++ text ++ [Token.Text(")", place)]
+    t.engine.hbox(body = () -> t.setTokens(shown))
+
+// Reads and sets a display. Where text is collected it is collected as it is written, and where it is dropped so
+// is the display.
+private display(
+    t: Typesetting,
+    rows: RowNumbers,
+    kind: DisplayKind,
+    p: Processor,
+    place: Option[Position],
+) -> Result[bool, TexishError]
+  if kind.isNumbered and p.definedEnvironments.contains(kind.name) then return Ok(false)
+  if t.engine.mode is FormulaMode
+    return failure(
+      s"the ${kind.name} environment makes its own display, so it is not allowed in math mode",
+      place,
+    )
+  val body = p.collectEnvBody(kind.name, place)?
+  if t.handler.outputSuppressed then return Ok(true)
+  if t.handler.capturing
+    val source = p.expandToSource(body, place, formula = true)?
+    t.handler.text(s"\\begin{${kind.name}}$source\\end{${kind.name}}")?
+    return Ok(true)
+
+  t.beginFormula(true, place)?
+  t.engine.mode match
+    formula: FormulaMode -> kind.pattern match
+      Some(pattern) -> setRows(t, rows, formula, pattern, body, kind.isNumbered, place)?
+      None -> setEquation(t, rows, formula, body, kind.isNumbered, place)?
+    _ -> ()
+  Ok(true)
+
+private setEquation(
+    t: Typesetting,
+    rows: RowNumbers,
+    formula: FormulaMode,
+    body: Vector[Token],
+    numbered: bool,
+    place: Option[Position],
+) -> Outcome
+  val (marks, rest) = takeMarks(body)
+  var given = false
+  val number = rows.row(numbered, marks, place, () ->
+    t.processor.processTokenList(rest)?
+    given = formula.builder.equationNumber.isDefined
+    // a number written with \eqno stands for the one the row would have had
+    if given then rows.withdraw() else Ok(()))?
+  if number is Some(box) then located(formula.builder.setEquationNumber(box, false), place)?
+  t.endFormula(formula)
+
+private setRows(
+    t: Typesetting,
+    rows: RowNumbers,
+    formula: FormulaMode,
+    pattern: ArrayPattern,
+    body: Vector[Token],
+    numbered: bool,
+    place: Option[Position],
+) -> Outcome
+  val cells = Vector.newBuilder[Vector[Box]]()
+  val numbers = Vector.newBuilder[Option[Box]]()
+  for row in splitRows(body)
+    val (marks, rest) = takeMarks(row)
+    val boxes = Vector.newBuilder[Box]()
+    numbers.addOne(rows.row(numbered, marks, place, () ->
+      for cell in splitCells(rest) do boxes.addOne(formula.part(pattern.cellStyle, cell)?)
+      Ok(()))?)
+    cells.addOne(boxes.result())
+  val lines = formula.builder.lines(cells.result(), pattern)
+  t.engine.take()?
+  t.engine.exitGroup()
+  t.placeLines(lines, numbers.result(), false)
+
+// The `\tag`, `\nonumber` and `\notag` of a row, with what they take, and the rest of it.
+private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
+  val marks = Vector.newBuilder[Token]()
+  val rest = Vector.newBuilder[Token]()
+  var depth = 0
+  // the argument of a \tag: still to come, or the depth it is open at
+  var awaited = false
+  var inTag = 0
+  for token in row
+    if inTag > 0
+      inTag += nesting(token)
+      marks.addOne(token)
+    elif awaited
+      marks.addOne(token)
+      token match
+        Token.BeginGroup(_) ->
+          awaited = false
+          inTag = 1
+        Token.Text("*", _) -> ()
+        _ -> if not token.isBlank then awaited = false
+    else
+      token match
+        Token.ControlSeq("tag", _) if depth == 0 ->
+          awaited = true
+          marks.addOne(token)
+        Token.ControlSeq("nonumber" | "notag", _) if depth == 0 -> marks.addOne(token)
+        _ ->
+          depth += nesting(token)
+          rest.addOne(token)
+  (marks.result(), rest.result())
