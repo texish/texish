@@ -14,6 +14,7 @@ Each layer depends only on those above it in this table.
 | `texish.layout` | colours, glue, boxes, the `Font` and `Canvas` traits, pictures, modes, line breaking, page builder |
 | `texish.font` | OpenType tables, shaping, bidi, font selection |
 | `texish.math` | math classes, styles, spacing, symbols, lists and boxes |
+| `texish.code`, `texish.highlight` | excerpts, languages and colour themes of code listings; the grammar engine |
 | `texish.document` | cross-references, the multi-pass driver, page arrangements |
 | `texish.render` | the Cairo implementations of `Font` and `Canvas` |
 | `main.avin` | the command line |

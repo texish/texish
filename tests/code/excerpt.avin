@@ -1,0 +1,303 @@
+module tests.code
+
+import texish.code.{
+  CodeRun, CodeToken, Marker, Category, dedent, excerpt, expandTabs, fileLines, marker
+}
+
+import texish.code.{parseRange, select, styledLines, themeNamed}
+
+private val source = """
+    object Main:
+      // tag::main[]
+      def main(): Unit =
+        // tag::body[]
+        val x = 1
+
+        println(x)
+        // end::body[]
+        # tag::other[]
+        done()
+        # end::other[]
+      // end::main[]
+    """
+
+// A code excerpt (a range or a region) dedented, the whole file exact.
+private sel(range: Option[string] = None, region: Option[string] = None) -> Vector[string] =
+  select(source, range, region, range.isDefined or region.isDefined).ok.get
+
+private err(
+    text: string,
+    range: Option[string] = None,
+    region: Option[string] = None,
+) -> string = select(text, range, region).err.get
+
+@test("takes the whole file without its marker lines")
+wholeFile()
+  assertEq(
+    sel(),
+    ["object Main:", "  def main(): Unit =", "    val x = 1", "", "    println(x)", "    done()"],
+  )
+
+@test("takes an inclusive 1-based line range, numbered as in the file")
+lineRange()
+  assertEq(sel(range = Some("5-7")), ["val x = 1", "", "println(x)"])
+  assertEq(sel(range = Some("1")), ["object Main:"])
+
+@test("takes open-ended ranges")
+openRanges()
+  assertEq(sel(range = Some("10-")), ["done()"])
+  assertEq(sel(range = Some("-1")), ["object Main:"])
+
+@test("drops marker lines inside a range")
+markersInRange()
+  assertEq(sel(range = Some("3-6")), ["def main(): Unit =", "  val x = 1"])
+
+@test("takes a region, dedented")
+region()
+  assertEq(sel(region = Some("body")), ["val x = 1", "", "println(x)"])
+
+@test("strips the markers of nested and other regions from a region")
+nestedRegions()
+  assertEq(
+    sel(region = Some("main")),
+    ["def main(): Unit =", "  val x = 1", "", "  println(x)", "  done()"],
+  )
+
+@test("recognises # markers as well as //")
+hashMarkers()
+  assertEq(sel(region = Some("other")), ["done()"])
+
+@test("joins the pieces of a region tagged more than once")
+joinedPieces()
+  val text = "// tag::a[]\none\n// end::a[]\ntwo\n// tag::a[]\nthree\n// end::a[]\n"
+  assertEq(select(text, region = Some("a"), dedent = true), Ok(["one", "three"]))
+
+@test("keeps a line that merely mentions a marker")
+mentionedMarker()
+  assertEq(marker("println(\"// tag::x[]\")"), None)
+  assertEq(marker("  // tag::x[]  "), Some(Marker.RegionStart("x")))
+  assertEq(marker("-- end::x.y-z[]"), Some(Marker.RegionEnd("x.y-z")))
+
+@test("a marker takes any of the four openers, and nothing after its brackets")
+markerEdges()
+  assertEq(marker(";tag::a_1[]"), Some(Marker.RegionStart("a_1")))
+  for line in [
+    "",
+    "//",
+    "tag::a[]",
+    "// tag::[]",
+    "// tag::a[] x",
+    "// tag::é[]",
+    "// tag::😀[]",
+    "/* tag::a[] */",
+  ]
+    assertEq(marker(line), None)
+
+@test("dedents by the common leading white space only")
+commonWhitespace()
+  assertEq(dedent(["    a", "      b", "", "    c"]), ["a", "  b", "", "c"])
+
+@test("dedenting nothing, blank lines, or lines with different white space")
+dedentEdges()
+  assertEq(dedent(Vector[string]()), Vector[string]())
+  assertEq(dedent(["   ", ""]), ["   ", ""])
+  assertEq(dedent(["  a", "   "]), ["a", ""])
+  assertEq(dedent([" \ta", "  b"]), ["\ta", " b"])
+  assertEq(dedent(["\ta", "  b"]), ["\ta", "  b"])
+  assertEq(dedent(["  😀", "   x"]), ["😀", " x"])
+
+@test("tolerates CRLF line endings")
+crlf()
+  val text = "a\r\n// tag::r[]\r\n  b\r\n// end::r[]\r\n"
+  assertEq(select(text, region = Some("r"), dedent = true), Ok(["b"]))
+
+@test("a final line ending starts no line, and only one is taken off")
+finalLineEnding()
+  assertEq(fileLines(""), [""])
+  assertEq(fileLines("a"), ["a"])
+  assertEq(fileLines("a\n"), ["a"])
+  assertEq(fileLines("a\r\n"), ["a"])
+  assertEq(fileLines("a\n\n"), ["a", ""])
+  assertEq(fileLines("a\r\n\r\nb"), ["a", "", "b"])
+
+@test("blank lines around an excerpt are trimmed and those inside kept")
+trimmedBlanks()
+  assertEq(select("\n \na\n\nb\n\t\n"), Ok(["a", "", "b"]))
+  assertEq(select("\u00a0\n"), Ok(["\u00a0"]))
+
+@test("reports an unknown region, naming the ones there are")
+unknownRegion()
+  assertEq(err(source, region = Some("nope")), "no region 'nope' (it has: main, body, other)")
+  assertEq(err("x\n", region = Some("nope")), "no region 'nope' (the file marks no regions)")
+
+@test("reports an unclosed region, one opened twice and one closed unopened")
+brokenRegions()
+  assertEq(
+    err("// tag::r[]\nx\n", region = Some("r")),
+    "region 'r' opened at line 1 is never closed",
+  )
+  assertEq(
+    err("// tag::r[]\n// tag::r[]\n", region = Some("r")),
+    "region 'r' is opened again at line 2 before it is closed",
+  )
+  assertEq(
+    err("x\n// end::r[]\n", region = Some("r")),
+    "region 'r' is closed at line 2 but was never opened",
+  )
+
+@test("reports an empty region and an empty file")
+emptySelections()
+  assertEq(err("// tag::r[]\n// end::r[]\n", region = Some("r")), "region 'r' is empty")
+  assertEq(err(""), "the file is empty")
+  assertEq(err("\n \n"), "the file is empty")
+  assertEq(err("a\n\nb\n", range = Some("2")), "line range '2' selects only blank lines")
+  assertEq(err("// tag::r[]\n", range = Some("1")), "line range '1' selects only blank lines")
+
+@test("reports an empty range")
+emptyRange()
+  assertEq(err(source, range = Some("7-5")), "empty line range '7-5': it ends before it starts")
+  assertEq(
+    err(source, range = Some("40-50")),
+    "empty line range '40-50': the file has only 12 lines",
+  )
+  assertEq(err("a", range = Some("2")), "empty line range '2': the file has only 1 line")
+  assertEq(
+    err(source, range = Some("x")),
+    "bad line range 'x' (expected N, A-B, A- or -B, counting from 1)",
+  )
+
+@test("reads each form of a line range and refuses the rest")
+rangeForms()
+  assertEq(parseRange(" 3 "), Ok((3, Some(3))))
+  assertEq(parseRange("2 - 4"), Ok((2, Some(4))))
+  assertEq(parseRange("2-"), Ok((2, None)))
+  assertEq(parseRange("-4"), Ok((1, Some(4))))
+  assertEq(parseRange("4-2"), Ok((4, Some(2))))
+  for spec in [
+    "",
+    "-",
+    "0",
+    "0-3",
+    "3-0",
+    "1-2-3",
+    "--1",
+    "a-",
+    "-b",
+    "1-b",
+    "99999999999999999999",
+    "😀",
+  ]
+    assertEq(
+      parseRange(spec),
+      Err(s"bad line range '$spec' (expected N, A-B, A- or -B, counting from 1)"),
+    )
+
+@test("a range past the end stops at the last line")
+rangePastEnd()
+  assertEq(select("a\nb\n", range = Some("2-9")), Ok(["b"]))
+
+@test("refuses a range and a region together")
+both()
+  assertEq(
+    err(source, range = Some("1-2"), region = Some("main")),
+    "give lines: or region:, not both",
+  )
+
+@test("expands each tab to the next 8-column stop, as a terminal shows it")
+tabs()
+  assertEq(expandTabs("one\ttwo\tthree"), "one     two     three")
+  assertEq(expandTabs("\tx"), "        x")
+  assertEq(expandTabs("1234567\tx"), "1234567 x")
+  assertEq(expandTabs("12345678\tx"), "12345678        x")
+  assertEq(expandTabs("a\t\tb"), "a               b")
+  assertEq(expandTabs("no tabs"), "no tabs")
+  assertEq(expandTabs(""), "")
+  assertEq(expandTabs("😀\tx"), "😀       x")
+
+@test("tabs are expanded before dedenting, so the file's own columns are kept")
+tabsBeforeDedent()
+  assertEq(select("\tif x:\n\t\ty\n", dedent = true), Ok(["if x:", "        y"]))
+  assertEq(select("  a\n\tb\n", dedent = true), Ok(["a", "      b"]))
+  assertEq(select("  a\n\tb\n"), Ok(["  a", "        b"]))
+
+@test("a whole file and undedented excerpts keep every leading space")
+exactSpaces()
+  val grid = "     |A    B\n    1|\n    2|\n"
+  assertEq(select(grid), Ok(["     |A    B", "    1|", "    2|"]))
+  assertEq(select(grid, range = Some("2-3")), Ok(["    1|", "    2|"]))
+  assertEq(select("  x = 1\n    y = 2\n"), Ok(["  x = 1", "    y = 2"]))
+
+@test("a region or line range cut from inside a function sits at the margin")
+excerptAtMargin()
+  val src = "def f() =\n  // tag::body[]\n  val x = 1\n    x\n  // end::body[]\n"
+  assertEq(select(src, region = Some("body"), dedent = true), Ok(["val x = 1", "  x"]))
+  assertEq(select(src, range = Some("3-4"), dedent = true), Ok(["val x = 1", "  x"]))
+
+private val hall = """
+    actor Hall(seats: int) receives Msg
+      var left = seats
+
+      // tag::arms[]
+      receive
+        Book(n) ->
+          left -= n
+
+        _ -> stay
+      // end::arms[]
+
+    main() = run()
+    """
+
+private val arms = ["receive", "  Book(n) ->", "    left -= n", "", "  _ -> stay"]
+
+@test("an excerpt carries the file as far as its last line, marker lines left out")
+excerptContext()
+  val byRange = excerpt(hall, range = Some("5-9"), dedent = true).ok.get
+  val byRegion = excerpt(hall, region = Some("arms"), dedent = true).ok.get
+  assertEq(byRange.lines, arms)
+  assertEq(byRegion, byRange)
+  assertEq(byRange.context.length, 8)
+  assertEq(byRange.context.head, "actor Hall(seats: int) receives Msg")
+  assertEq(byRange.context.last, "    _ -> stay")
+
+private joined(runs: Vector[Vector[CodeRun]]) -> Vector[string] =
+  runs.map(line -> line.map(run -> run.text).mkString(""))
+
+@test("the runs of every excerpt join to exactly its lines")
+runsJoin()
+  // one token for each character, so the indentation to strip spans many runs, and one for the lot
+  val n = fileLines(hall).length
+  for a in 1..n
+    for b in a..n
+      for strip in [true, false]
+        excerpt(hall, range = Some(s"$a-$b"), dedent = strip).ok match
+          None -> ()
+          Some(e) ->
+            val text = e.context.mkString("\n")
+            val whole = [CodeToken(text, Category.Plain)]
+            val single = text.chars.map(c -> CodeToken(c.toString(), Category.Plain))
+            for tokens in [whole, single]
+              assertEq(
+                joined(e.runs(styledLines(tokens, themeNamed("onelight")))),
+                e.lines,
+                s"$a-$b $strip",
+              )
+
+@test("an excerpt that starts inside a block comment keeps the comment's colour")
+startsInsideComment()
+  val e = excerpt(
+    "/* one\n   return two\n   three */\nreturn 0;\n",
+    range = Some("2-4"),
+    dedent = true,
+  ).ok.get
+  val tokens = [
+    CodeToken("/* one\n   return two\n   three */", Category.Comment),
+    CodeToken("\n", Category.Plain),
+    CodeToken("return", Category.Keyword),
+    CodeToken(" 0;", Category.Plain),
+  ]
+  val theme = themeNamed("onelight")
+  val rows = e.runs(styledLines(tokens, theme))
+  assertEq(joined(rows), ["   return two", "   three */", "return 0;"])
+  assertEq(rows.head.map(run -> run.style).distinct, [theme(Category.Comment)])
+  assertEq(rows(2).head, CodeRun("return", theme(Category.Keyword)))
