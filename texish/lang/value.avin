@@ -1,0 +1,123 @@
+module texish.lang
+
+import avin.math
+
+// An object of the program the language runs in, a box, a font or a colour, that a variable can hold and
+// the language only passes on. The host takes its own back with a type pattern, `Native(b: Box)`.
+trait HostObject: Display
+
+// What a variable holds and an expression gives.
+data Value
+  Text(text: string)
+  Num(amount: real)
+  Bool(holds: bool)
+  Sequence(items: Vector[Value])
+  // Entries under text keys, in the order they were declared.
+  Mapping(entries: SeqMap[string, Value])
+  // A macro: its parameters, its unexpanded body and where it was defined.
+  Macro(params: Vector[MacroParam], body: Vector[Token], position: Option[Position])
+  // A length, in points.
+  Dimen(points: real)
+  // A point in a picture, its coordinates in points. `\point` makes one and `\coordinate` stores it;
+  // `(name)` references, `\xof` and `\yof` read it back.
+  Point(x: real, y: real)
+  // Flexible space. Stretch and shrink each have their own order of infinity (0 finite, 1 fil, 2 fill),
+  // so `12pt plus 2pt minus 1fil`, a finite stretch with an infinite shrink, can be written. The glue
+  // parameters of an engine are these values too.
+  Glue(natural: real, stretch: real, shrink: real, stretchOrder: int = 0, shrinkOrder: int = 0)
+  // The empty value.
+  Nil
+  // What a name that was never set stands for.
+  Undefined
+  Native(host: HostObject)
+
+impl Value
+  // Whether the value counts as true where a condition is wanted, in `\if`, `\while` and `\filter`
+  // alike. This is the one rule for all of them, so that a condition written as arithmetic means the
+  // same in each.
+  //
+  // Nothing, zero, an empty sequence and the text `0`, `false` or blank are false, and every other value
+  // is true. The text cases make a condition read the same whether it arrives as a value or as the
+  // characters of one.
+  truthy -> bool = self match
+    Bool(b) -> b
+    Num(n) -> n != 0.0
+    Text(s) ->
+      val t = s.trim
+      t.nonEmpty and t != "0" and t.toLower != "false"
+    Nil | Undefined -> false
+    Sequence(items) -> items.nonEmpty
+    _ -> true
+
+  // The value as a number, where arithmetic expects one. A length is its size in points. A text counts
+  // when the whole of it is a number (`5`, `-2.5`) or a length in an absolute unit (`1in`, `3mm`), so a
+  // variable holding either works in `\calc`, `\round` and a picture coordinate as the literal would. A
+  // font-relative text (`1em`) does not, there being no font here. A glue is its natural size, as TeX
+  // reads \baselineskip where a length is wanted: `\calc{2 * baselineskip}` must work.
+  number -> Option[real] = self match
+    Num(n) -> Some(n)
+    Dimen(p) -> Some(p)
+    Text(s) ->
+      val t = s.trim
+      t.toRealOption().orElse(parseLength(t, noFontUnits))
+    Glue(natural, _, _, _, _) -> Some(natural)
+    _ -> None
+
+// A value as the document shows it. A glue is written in the syntax it is read from, so what `\the`
+// gives can be read again.
+impl Display for Value
+  display(out: Writer, spec: FormatSpec)
+    val shown = self match
+      Text(s) -> s
+      Num(n) -> formatNumber(n)
+      Bool(b) -> b.toString()
+      Sequence(items) -> items.map(_.toString()).mkString("[", ", ", "]")
+      Mapping(entries) -> entries.iterator().map((k, v) -> s"$k: $v").mkString("{", ", ", "}")
+      Macro(_, _, _) -> "<macro>"
+      Dimen(p) -> s"${formatPoints(p)}pt"
+      Point(x, y) -> s"(${formatNumber(x)}, ${formatNumber(y)})"
+      Glue(natural, stretch, shrink, stretchOrder, shrinkOrder) ->
+        val plus = formatFlex("plus", stretch, stretchOrder)
+        val minus = formatFlex("minus", shrink, shrinkOrder)
+        s"${formatPoints(natural)}pt$plus$minus"
+      Nil -> ""
+      Undefined -> "<undefined>"
+      Native(host) -> host.toString()
+    out.writeField(shown, spec)
+
+private formatFlex(keyword: string, size: real, order: int) -> string
+formatFlex(_, 0.0, _) = ""
+formatFlex(keyword, size, 0) = s" $keyword ${formatPoints(size)}pt"
+formatFlex(keyword, size, order) = s" $keyword ${formatPoints(size)}fi${"l".repeat(order)}"
+
+// A length in points as TeX prints it: rounded to five decimal places, TeX's own precision, so that
+// accumulated error such as 22.500000000000004 disappears; no trailing zeros, and a whole value bare. A
+// tie goes to the even digit, judged on the decimal the number prints as.
+formatPoints(points: real) -> string
+formatPoints(points) | not points.isFinite = formatNonFinite(points)
+formatPoints(points) = BigDecimal.fromRealShortest(points).round(5).stripTrailingZeros.toString()
+
+// A number as the document shows it. A whole one has no point, and past the range of a `long` shows as
+// the nearest `long`. Any other has the fewest digits that read back as the same number, in scientific
+// form, `1.0E-4`, below a thousandth and from ten million up.
+formatNumber(number: real) -> string
+formatNumber(number)
+  | not number.isFinite = formatNonFinite(number)
+  | _ = number.toLongOption match
+    Some(n) if n.toReal == number -> n.toString()
+    Some(_) if 0.001 <= math.abs(number) < 1e7 -> number.toString()
+    Some(_) -> formatScientific(number)
+    None -> (if number > 0.0 then long.MaxValue else long.MinValue).toString()
+
+private formatScientific(number: real) -> string
+  val decimal = BigDecimal.fromRealShortest(math.abs(number))
+  val digits = decimal.unscaled.toString()
+  val exponent = digits.byteLength - decimal.scale - 1
+  val fraction = if digits.byteLength == 1 then "0" else digits.sliceFrom(1)
+  s"${if number < 0.0 then "-" else ""}${digits.head}.${fraction}E$exponent"
+
+private formatNonFinite(number: real) -> string
+formatNonFinite(number)
+  | number.isNaN = "NaN"
+  | number > 0.0 = "Infinity"
+  | _ = "-Infinity"

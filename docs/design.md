@@ -36,8 +36,8 @@ Each layer depends only on those above it in this table.
 
 | Stage | Contents | State |
 |---|---|---|
-| 1a | positions, errors, tokens, tokenizer, values, dimension and glue parsing | in progress |
-| 1b | processor: macros, arguments, scopes, expressions, `Handler` | |
+| 1a | positions, errors, tokens, tokenizer, values, dimension and glue parsing | done |
+| 1b | processor: macros, arguments, scopes, expressions, `Handler` | in progress |
 | 1c | language primitives: control, data, strings, arithmetic, environments, counters, modules | |
 | 2 | boxes, modes, line breaking, hyphenation, page builder | |
 | 3 | OpenType, shaping, bidi | |
