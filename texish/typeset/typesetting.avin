@@ -5,43 +5,49 @@ import texish.assets.{AssetSource, DirectoryAssets}
 import texish.document.ReferenceTable
 
 import texish.engine.{
-  DocumentPages, Engine, FontChoice, FontLibrary, Param, Parameters, startingFont
+  DocumentPages, Engine, FontChoice, ImageLibrary, NoImages, Param, Parameters, startingFont
 }
 
+import texish.font.Typefaces
 import texish.highlight.{AssetGrammars, GrammarLibrary}
 import texish.hyphenation.Hyphenator
 import texish.lang.{Outcome, Processor, TexishError, Value}
-import texish.layout.{Box, Reporter, To}
+import texish.layout.{Box, Color, Reporter, To}
 import texish.pages.Running
 
 // A document being typeset, and everything its commands work with. A command reads its arguments from
 // `processor`, and builds with `engine`, or with `handler` where a line break before the command may still
 // stand for a space.
 class Typesetting private (
-    val engine: Engine,
-    val handler: TypesettingHandler,
-    val processor: Processor,
-    val pages: PageOutput,
-    val navigation: Navigation,
+  val engine: Engine,
+  val fonts: Typefaces,
+  val handler: TypesettingHandler,
+  val processor: Processor,
+  val pages: PageOutput,
+  val images: ImageShelf,
+  val languages: Languages,
+  val navigation: Navigation,
+
+  // The grammars that listings are coloured by, each loaded when a listing first asks for it.
+  val grammars: GrammarLibrary,
 )
   // What the document says of itself, by the field: its `title`, its `author` and so on. It is known when the
   // document has ended.
   val information = mutable.Map[string, string]()
+
+  // The colour of the paper, for every sheet: the last the document chose.
+  var pageColor: Color = Color.white
 
   private val endings = Buffer[() -> Outcome]()
 
   // The cross-references, as this pass over the document and the one before it found them.
   references -> ReferenceTable = navigation.references
 
-  // The grammars that listings are coloured by, each loaded when a listing first asks for it.
-  val grammars: GrammarLibrary = GrammarLibrary(AssetGrammars(processor.assets, "."))
-
   // Typesets a document, or a part of one.
   process(source: string) -> Outcome = processor.process(source)
 
   // Ends the document and ships the last page.
   finish() -> Outcome
-    defer grammars.close()
     for action in endings do action()?
     endings.clear()
     engine.finish()?
@@ -86,17 +92,21 @@ class Typesetting private (
 object Typesetting
   // Starts a document in the font `font` of `fonts`. Each finished sheet goes to `ship`, what the document
   // says with `\message` to `tell`, and each warning to `warn`. `assets` is where the files it names are
-  // found, and `patterns` answers how the words of the language with a tag are hyphenated. `references` has what
-  // the pass before this one over the document found.
+  // found, and `images` what opens the images among them. `patterns` answers how the words of the language with
+  // a tag are hyphenated, where the document has not loaded patterns of its own. `references` has what the pass
+  // before this one over the document found. `grammars` are those of its listings, which the caller closes;
+  // without them they are looked for among `assets`.
   start(
-      fonts: FontLibrary,
+      fonts: Typefaces,
       ship: Box -> unit,
       assets: AssetSource = DirectoryAssets(),
       font: FontChoice = startingFont,
       tell: Reporter = message -> eprintln(message),
       warn: Reporter = message -> eprintln(s"Warning: $message"),
       patterns: string -> Option[Hyphenator] = _ -> None,
+      images: ImageLibrary = NoImages,
       references: ReferenceTable = ReferenceTable(),
+      grammars: Option[GrammarLibrary] = None,
   ) -> Result[Typesetting, TexishError]
     val params = Parameters()
     val output = PageOutput(params, ship)
@@ -106,12 +116,27 @@ object Typesetting
       body -> output.deliver(body),
       message -> warnings.report(message),
     )
-    val engine = Engine.start(fonts, page, params, font, warn, patterns)?
+    val languages = Languages(patterns)
+    val engine =
+      Engine.start(fonts, page, params, font, warn, tag -> languages.hyphenator(tag))?
     warnings.engine = Some(engine)
+    fonts.warnTo(message ->
+      val report = engine.reporter(engine.position)
+      report(message))
     val handler = TypesettingHandler(engine, tell, warn)
+    handler.set("imagessupported", Value.Num(if images.supported then 1.0 else 0.0))?
     val navigation = Navigation(references)
-    val typesetting =
-      Typesetting(engine, handler, Processor(handler, assets), output, navigation)
+    val typesetting = Typesetting(
+      engine,
+      fonts,
+      handler,
+      Processor(handler, assets),
+      output,
+      ImageShelf(images, assets),
+      languages,
+      navigation,
+      grammars.getOrElse(GrammarLibrary(AssetGrammars(assets, "."))),
+    )
     output.onPage(page ->
       val number = params.number(Param.pageNo).toInt
       navigation.place(page, number, () -> typesetting.folio()))

@@ -70,3 +70,18 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | A document whose references never settle gets a warning | its page numbers may be wrong, and nothing said so | message |
 | 2026-12-23 | `\message` prints from the last pass only | each pass repeated it | messages |
 | 2026-12-23 | A contents title breaks between its words | a long title could not break; one inside a link is still one box | yes, for long titles |
+| 2026-12-23 | A numbered display is centred on the whole line, as TeX does, or in the space left where that is tight | it was always centred in the space left beside the number | yes, for numbered displays |
+| 2026-12-23 | An equation number that does not fit beside its display goes on a line of its own | it ran into the formula | yes |
+| 2026-12-23 | `equation`, `align` and `gather` number their rows, unless the document defines them itself | asked for by the course book; older documents keep their own | new |
+| 2026-12-23 | `\text` in a script is as small as the script | as amsmath does | yes |
+| 2026-12-23 | `\mono`, `\sans` and `\serif` in a script are as small as the script | as `\text` is; they were set at full text size | yes |
+| 2026-12-23 | A `$` that is never closed is an error where it was opened | the message pointed at the end of the document | message |
+| 2026-12-23 | A word wider than the line is hyphenated where it can be | it stood out into the margin whole, when no good breaks existed | yes |
+| 2026-12-23 | A document without the fonts it starts in stops, naming the file that is missing | the core families were compiled into the program | installation |
+| 2026-12-23 | An error in an included file or a package names that file | it named the main document | message |
+| 2026-12-23 | A document of no pages is an error | a PDF of one point square, or no PNG at all | yes |
+| 2026-12-23 | The program looks in every installation tree it finds, in order | only in the first | installation |
+| 2026-12-23 | A link to a place the document has not got is no link | the same, but Cairo would send it to the top of a page | no |
+| 2026-12-23 | A warning about a font names the line of the source | it named no line | message |
+| 2026-12-23 | The spaces in `\textsup` and `\textsub` are of the script's size | of the size of the text around it | yes |
+| 2026-12-23 | A parameter that nothing has set reads as undefined | reading it stopped the document | no |

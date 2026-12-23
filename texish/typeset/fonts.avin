@@ -1,0 +1,212 @@
+module texish.typeset
+
+import texish.engine.FontChoice
+import texish.font.{MonoScale, Typefaces}
+import texish.lang.{Outcome, Position, TexishError, Token, Value, failure}
+import texish.layout.{GlyphExtents, shift}
+
+// How a command of the text goes on from the font it is in.
+private type FontChange = FontChoice -> FontChoice
+
+// Choosing the font of the text. What is chosen holds to the end of the group.
+private registerFonts(t: Typesetting)
+  registerFontChoices(t)
+  registerDeclarations(t)
+  registerSpans(t)
+  registerGlyphMeasures(t)
+
+  // `\ttdefault{family}` and `\sfdefault{family}`: the families whose typewriter and sans-serif stand in for
+  // those of a family without one.
+  t.processor.register("ttdefault", (_, place) ->
+    t.fonts.typewriterFamily = t.familyArgument("ttdefault", place)?
+    Ok(()))
+  t.processor.register("sfdefault", (_, place) ->
+    t.fonts.sansFamily = t.familyArgument("sfdefault", place)?
+    Ok(()))
+
+  // `\textsub{…}` and `\textsup{…}`: a script in the text, smaller than it, below its baseline or above.
+  t.processor.register("textsub", (_, place) -> t.textScript(subscriptDrop, place))
+  t.processor.register("textsup", (_, place) -> t.textScript(-superscriptRise, place))
+
+private registerFontChoices(t: Typesetting)
+  val p = t.processor
+
+  // `\typeface{name}`: another typeface, in its plain style, at the size of the text.
+  p.register("typeface", (_, place) ->
+    p.evalArgumentExpr(place)? match
+      Value.Text(name) -> t.changeFont(_.family(name), place)
+      _ -> failure(raw"\typeface expects a typeface name", place))
+
+  // `\font{typeface}{size}{style}`: the style is the tags of it, parted by spaces, or `regular`.
+  p.register("font", (_, place) ->
+    val typeface = p.evalArgumentExpr(place)?
+    val size = p.evalArgumentExpr(place)?
+    val style = p.evalArgumentExpr(place)?
+    (typeface, size.asPoints, style) match
+      (Value.Text(name), Some(points), Value.Text(tags)) ->
+        t.chooseFont(FontChoice(name, points, styleOf(tags)), place)
+      _ -> failure(raw"\font expects <typeface> <size> <style>", place))
+
+  // `\fontsize{size}`: another size, in the typeface and style of the text.
+  p.register("fontsize", (_, place) ->
+    p.evalArgumentExpr(place)?.asPoints match
+      Some(points) -> t.changeFont(_.sized(points), place)
+      None -> failure(raw"\fontsize expects a number", place))
+
+  // `\fontscale{factor}{style}`: the typeface of the text at a part of its size, in the style given.
+  p.register("fontscale", (_, place) ->
+    val factor = p.evalArgumentExpr(place)?
+    val style = p.evalArgumentExpr(place)?
+    (factor, style) match
+      (Value.Num(by), Value.Text(tags)) ->
+        t.changeFont(font -> font.scaled(by) with {style = styleOf(tags)}, place)
+      _ -> failure(raw"\fontscale expects <factor> <style>", place))
+
+  // `\loadfont{name}{file}`: a font file as the typeface `name`, looked for from the directory of the document
+  // it is named in.
+  p.register("loadfont", (_, place) ->
+    val name = p.evalArgumentExpr(place)?
+    val file = p.evalArgumentExpr(place)?
+    (name, file) match
+      (Value.Text(typeface), Value.Text(named)) ->
+        t.fonts.register(typeface, named, p.currentDir).mapErr(_.at(place))
+      _ -> failure(raw"\loadfont expects <name> <path>", place))
+
+// Commands that change the font for the rest of the group.
+private registerDeclarations(t: Typesetting)
+  declare(name: string, change: FontChange) =
+    t.processor.register(name, (_, place) -> t.changeFont(change, place))
+  declare("itshape", _.italic)
+  declare("slshape", _.slanted)
+  declare("scshape", _.smallCaps)
+  declare("allscshape", _.allSmallCaps)
+  declare("upshape", _.upright)
+  declare("bfseries", _.bold)
+  declare("mdseries", _.notBold)
+  declare("rmfamily", _.roman)
+  declare("sffamily", _.sans)
+  declare("normalfont", _.plain)
+  t.processor.register("ttfamily", (_, place) -> t.enterTypewriter(place))
+
+// Commands that set their argument in another font.
+//
+// No line breaks at the spaces of one that is `shapebreaklimit` characters or fewer, which is none where that
+// is not set, and for `\mono` `monobreaklimit`, which is 20 where that is not set. In a formula `\mono`, `\sans` and
+// `\serif` set text, and the others change nothing.
+private registerSpans(t: Typesetting)
+  val limit = SpanLimit("shapebreaklimit", 0.0)
+  shape(name: string, change: FontChange) = t.processor.register(name, (p, place) ->
+    t.fontSpan(p.readContentArgument(place)?, limit, () -> t.changeFont(change, place)))
+  shape("bold", _.bold)
+  shape("italic", _.italic)
+  shape("slanted", _.slanted)
+  shape("smallcaps", _.smallCaps)
+  shape("allsmallcaps", _.allSmallCaps)
+  role(name: string, change: FontChange) = t.processor.register(name, (_, place) ->
+    t.roleSpan(limit, () -> t.changeFont(change, place), place))
+  role("sans", _.sans)
+  role("serif", _.roman)
+  t.processor.register("mono", (_, place) ->
+    t.roleSpan(SpanLimit("monobreaklimit", 20.0), () -> t.enterTypewriter(place), place))
+
+// `\glyphwidth{typeface}{size}{code}`, `\glyphheight` and `\glyphdepth`: how far the ink of a character reaches to the
+// right of where the character begins, above its baseline and below it, in points.
+private registerGlyphMeasures(t: Typesetting)
+  measured(name: string, measure: GlyphExtents -> real) =
+    t.processor.registerValue(name, (p, place) ->
+      val typeface = t.textArgument(place)?
+      val size = t.length(name, place)?
+      val code = t.wholeNumber(name, place)?
+      val c = characterOf(code).okOr(
+        TexishError(s"\\$name: $code is not a Unicode codepoint", place)
+      )?
+      val font = t.fonts.font(FontChoice(typeface, size)).mapErr(_.at(place))?
+      p.outputResult(Value.Num(measure(font.glyphExtents(font.glyphIndex(c))))))
+  measured("glyphwidth", _.inkRight)
+  measured("glyphheight", _.ascent max 0.0)
+  measured("glyphdepth", _.descent max 0.0)
+
+// A span this long or shorter is not broken: so many characters as `variable` says, or `unset`.
+private data SpanLimit(variable: string, unset: real)
+
+// The size of a script in the text, and how far it is from the baseline, as parts of the size of the text.
+private val scriptSize = 0.7
+private val subscriptDrop = 0.18
+private val superscriptRise = 0.42
+
+impl Typesetting
+  // Sets the text in `choice` from here on. A typewriter is that of `monofont`, where the document names one.
+  private chooseFont(choice: FontChoice, place: Option[Position] = None) -> Outcome =
+    engine.selectFont(fonts.withMonoFont(choice, word("monofont"))).mapErr(_.at(place))
+
+  private changeFont(change: FontChange, place: Option[Position] = None) -> Outcome =
+    chooseFont(change(engine.fontChoice), place)
+
+  // The typewriter face for the text as it is now: of the family `monofont` names, or else the one that goes
+  // with the text, and of a size `monoscale` says.
+  private typewriter() -> Result[FontChoice, TexishError] =
+    fonts.mono(engine.fontChoice, word("monofont"), MonoScale.read(word("monoscale")))
+
+  private enterTypewriter(place: Option[Position] = None) -> Outcome =
+    engine.selectFont(typewriter().mapErr(_.at(place))?).mapErr(_.at(place))
+
+  // Reads the name of a family there is.
+  private familyArgument(
+      command: string,
+      place: Option[Position],
+  ) -> Result[string, TexishError]
+    val name = textArgument(place)?
+    if fonts.hasTypeface(name) then Ok(name)
+    else failure(s"\\$command: typeface '$name' is not loaded", place)
+
+  // Sets `body` in the font that `change` goes on to. The change is in a group of its own, so that the distance
+  // between lines and the spaces of the text are as they were after it. A line break before the command is a
+  // space of the text around it.
+  private fontSpan(body: Vector[Token], limit: SpanLimit, change: () -> Outcome) -> Outcome
+    if setsText and not handler.inFormula then handler.flushSpace()?
+    engine.enterGroup()
+    defer engine.exitGroup()
+    change()?
+    val most = handler.get(limit.variable).asPoints.getOrElse(limit.unset)
+    val short = 0.0 < most and real(spanLength(body)) <= most
+    handler.tyingSpaces(short, () -> processor.processTokenList(body))
+
+  // As [fontSpan], for a member of the family, which is text in a formula too.
+  private roleSpan(limit: SpanLimit, change: () -> Outcome, place: Option[Position]) -> Outcome
+    val body = processor.readContentArgument(place)?
+    engine.mode match
+      formula: FormulaMode if setsText ->
+        setWords(formula, () ->
+          engine.hbox(body = () -> handler.setApart(() -> fontSpan(body, limit, change))))
+      _ -> fontSpan(body, limit, change)
+
+  // Whether what is read now is set, and neither dropped nor collected as a text.
+  private setsText -> bool = not handler.outputSuppressed and not handler.capturing
+
+  // Reads content and sets it as a script, its baseline `drop` times the size of the text below that of the
+  // text.
+  private textScript(drop: real, place: Option[Position]) -> Outcome
+    val body = processor.readBareContentArgument(place)?
+    if not setsText then return processor.processTokenList(body)
+    val size = engine.font.size
+    engine.leaveVertical()
+    handler.flushSpace()?
+    val script = engine.hbox(body = () ->
+      changeFont(_.scaled(scriptSize), place)?
+      setTokens(body))?
+    engine.add(shift(script, size * drop))
+
+// The tags of a style as it is written, `bold italic`. `regular` is no tag.
+private styleOf(tags: string) -> Set[string] =
+  tags.toLower.words.toSet.excl("regular")
+
+// How many characters a span has, a space, a tie and a command each being one.
+private spanLength(body: Vector[Token]) -> int = body.map(match
+  Token.Text(s, _) -> s.charCount
+  Token.Space(_, _) | Token.Newline(_) | Token.Active(_, _) | Token.ControlSeq(_, _) -> 1
+  _ -> 0
+).sum
+
+// The character with a code, where there is one.
+private characterOf(code: int) -> Option[char] =
+  if 0 <= code < 0xD800 or 0xE000 <= code <= 0x10FFFF then Some(char(code)) else None
