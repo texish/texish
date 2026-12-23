@@ -13,53 +13,48 @@ impl LineBreaker
       while rest.headOption.exists(box -> box.isSpace and not isForced(box)) do rest.removeHead()
     lines.toVector
 
-  // Take from the front of `rest` what fits in `measure`.
+  // Take from the front of `rest` what fits in `measure`. The line keeps its discretionaries until it is
+  // known where it ends.
   private fillLine(rest: Deque[Box], measure: real, report: Reporter) -> TextLine
     val line = Buffer[Box]()
     var size = 0.0
     while rest.nonEmpty
       val box = rest.head
-      box.content match
-        Penalty if isForced(box) ->
-          rest.removeHead()
-          return TextLine(line.toVector)
-        Discretionary(_, _, noBreak) ->
-          rest.removeHead()
-          rest.prependAll(noBreak)
-        _ if size + box.width <= measure ->
-          line += rest.removeHead()
-          size += box.width
-        _ if box.width > measure ->
-          report(
-            f"overfull line: ${describe(box)} ${box.width}%.2fpt wide does not fit the ${measure}%.2fpt measure in paragraph",
-          )
-          line += rest.removeHead()
-          runToBreak(rest, line)
-          return trimmed(line, true)
-        _ ->
-          if not hyphenated(rest, line, measure - size) then backUp(rest, line)
-          return trimmed(line, false)
-    trimmed(line, false)
+      if isForced(box)
+        rest.removeHead()
+        return trimmed(unbroken(line), false)
+      else if size + box.width <= measure
+        line += rest.removeHead()
+        size += box.width
+      else if box.content is Discretionary
+        line += rest.removeHead()
+        return backUp(rest, line, measure)
+      else
+        startOf(box, measure - size) match
+          Some((start, after)) ->
+            line += start
+            rest(0) = after
+            return trimmed(unbroken(line), false)
+          None if box.width > measure and startOf(box, measure).isEmpty ->
+            report(
+              f"overfull line: ${describe(box)} ${box.width}%.2fpt wide does not fit the ${measure}%.2fpt measure in paragraph",
+            )
+            line += rest.removeHead()
+            return runToBreak(rest, line, true)
+          None -> return backUp(rest, line, measure)
+    trimmed(unbroken(line), false)
 
-  // Put on `line` as much as `room` allows of the word at the front of `rest`, broken at its own hyphen
-  // if it has one and otherwise at a hyphenation point. The answer is whether any of it went on.
-  private hyphenated(
-      rest: Deque[Box],
-      line: Buffer[Box],
-      room: real,
-  ) -> bool = rest.head.content match
+  // As much of the word `box` as `room` allows, broken at its own hyphen if it has one and otherwise at a
+  // hyphenation point, and what is left over. The first ends with a hyphen, and neither is empty.
+  private startOf(box: Box, room: real) -> Option[(Box, Box)] = box.content match
     Glyphs(run) if not run.font.monospace ->
       val split = run.text.splitOnce("-") match
         Some((before, after)) ->
-          Some((like(run, before + "-"), after)).filter((start, _) -> start.width <= room)
+          Some((like(run, before + "-"), after))
+            .filter((start, rest) -> start.width <= room and rest.nonEmpty)
         None -> longestStart(run, room)
-      split match
-        Some((start, after)) ->
-          line += start
-          rest(0) = like(run, after)
-          true
-        None -> false
-    _ -> false
+      split.map((start, after) -> (start, like(run, after)))
+    _ -> None
 
   // The most of the word `run` that ends at a hyphenation point and fits in `room`, set with its hyphen,
   // and the text left over.
@@ -71,33 +66,75 @@ impl LineBreaker
       longest = Some((start, run.text.drop(at)))
     longest
 
-  // End `line`, where the front of `rest` does not fit, at a place where a line may end: what stands
-  // after its last breakable space goes back to `rest`, so that a parenthesis is not parted from the
-  // word it opens, nor anything from what it is tied to. Where that would leave the line with nothing
-  // on it, the line stays as it is, and one that ends against a tie runs on past it.
-  private backUp(rest: Deque[Box], line: Buffer[Box])
-    if not rest.head.isSpace or isTie(rest.head)
-      val space = line lastIndexWhere isBreakSpace
-      val carried = line.drop(space + 1)
-      if carried.nonEmpty
-        if line.take(space + 1).exists(box -> not box.isSpace)
-          line.trimEnd(carried.length + 1)
-          rest.prependAll(carried)
-        else if isTie(rest.head) or isTie(line.last) then runToBreak(rest, line)
+  // End `line`, where the front of `rest` does not fit, at the last place where a line may end: a
+  // breakable space, a discretionary whose `pre` fits, or a hyphenation point. What stands after it goes
+  // back to `rest`, so that a parenthesis is not parted from the word it opens, nor anything from what
+  // it is tied to.
+  //
+  // Where there is no such place, a line with a discretionary is broken at its first one, too long as it
+  // is, so that what is shown there is never left out; and one that ends against a tie runs on past it.
+  // Any other stays as it is.
+  private backUp(rest: Deque[Box], line: Buffer[Box], measure: real) -> TextLine
+    if rest.headOption.exists(isBreakSpace) then return trimmed(unbroken(line), false)
+    for i in (0..<line.length).reverse
+      val before = line.take(i)
+      val room = measure - before.map(_.width).sum
+      line(i).content match
+        Flex(glue) if not glue.noBreak and hasContent(before) ->
+          rest.prependAll(line.drop(i + 1))
+          return trimmed(unbroken(before), false)
+        Discretionary(pre, _, _) if widthOf(pre) <= room and hasContent(before) ->
+          return brokenAt(rest, line, i, false)
+        _ ->
+          startOf(line(i), room) match
+            Some((start, after)) ->
+              rest.prependAll(after +: line.drop(i + 1))
+              return trimmed(unbroken(before) :+ start, false)
+            None -> ()
+    val first = (0..<line.length).find(i ->
+      line(i).content is Discretionary and hasContent(line.take(i))
+    )
+    first match
+      Some(i) -> brokenAt(rest, line, i, false)
+      None if rest.headOption.exists(isTie) or line.lastOption.exists(isTie) ->
+        runToBreak(rest, line, false)
+      None -> trimmed(unbroken(line), false)
 
-  // Move what comes before the next place a line may end from `rest` to `line`.
-  private runToBreak(rest: Deque[Box], line: Buffer[Box])
+  // End `line` at the discretionary at `i`: it gains the `pre`, and what comes after the discretionary
+  // goes back to `rest` behind the `post`.
+  private brokenAt(rest: Deque[Box], line: Buffer[Box], i: int, reported: bool) -> TextLine =
+    line(i).content match
+      Discretionary(pre, post, _) ->
+        rest.prependAll(post ++ line.drop(i + 1))
+        val ended = unbroken(line.take(i)).toBuffer()
+        addPre(ended, pre)
+        trimmed(ended.toVector, reported)
+      _ -> trimmed(unbroken(line), reported)
+
+  // End `line` at the next place in `rest` where a line may end, taking what comes before it.
+  private runToBreak(rest: Deque[Box], line: Buffer[Box], reported: bool) -> TextLine
     while rest.headOption.exists(box -> not isBreakSpace(box) and not isForced(box))
-      val box = rest.removeHead()
-      box.content match
-        Discretionary(_, _, noBreak) -> rest.prependAll(noBreak)
-        _ -> line += box
+      line += rest.removeHead()
+      if line.last.content is Discretionary
+        return brokenAt(rest, line, line.length - 1, reported)
+    trimmed(unbroken(line), reported)
+
+// `line` with each discretionary in it as it stands unbroken.
+private unbroken(line: Seq[Box]) -> Vector[Box] =
+  line.toVector.flatMap(box -> box.content match
+    Discretionary(_, _, noBreak) -> noBreak
+    _ -> [box]
+  )
+
+// Whether there is anything but space in `boxes`.
+private hasContent(boxes: Seq[Box]) -> bool = boxes.exists(box -> not box.isSpace)
 
 // `line` without the space at its end, which what migrates out of the line does not hide.
-private trimmed(line: Buffer[Box], reported: bool) -> TextLine
+private trimmed(line: Vector[Box], reported: bool) -> TextLine
   val last = line lastIndexWhere (box -> not box.migrates)
-  if last >= 0 and line(last).isSpace then line.remove(last)
-  TextLine(line.toVector, reported)
+  val kept =
+    if last >= 0 and line(last).isSpace then line.take(last) ++ line.drop(last + 1) else line
+  TextLine(kept, reported)
 
 // Whether a line may end at `box` for being space. A kern is space, but no place to break.
 private isBreakSpace(box: Box) -> bool = box.content match
