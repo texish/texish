@@ -1,0 +1,46 @@
+# texish: design
+
+texish is a native typesetting engine: a TeX-class layout core driven by its own macro language. It
+writes PDF and PNG through Cairo and shows pages in a window.
+
+## Structure
+
+Each layer depends only on those above it in this table.
+
+| Module | Holds |
+|---|---|
+| `texish.lang` | source positions, errors, tokens, tokenizer, values, macro processor, language primitives, the `Handler` trait |
+| `texish.layout` | boxes, glue, modes, line breaking, hyphenation, page builder, arrangements |
+| `texish.font` | OpenType tables, shaping, bidi, font selection |
+| `texish.math`, `texish.picture` | math lists and boxes; vector graphics |
+| `texish.render` | the drawing trait and its Cairo implementation |
+| `main.avin` | the command line |
+
+## Decisions
+
+- **The language core knows nothing of typesetting.** The processor reports to a `Handler`. A handler
+  that collects a string makes the core testable alone and usable as a template engine.
+- **Errors are values.** A document error is a `TexishError` holding the message and its source position,
+  carried by `Result` and `?`. A trap means a bug in texish, never a mistake in a document.
+- **A position is plain data**: the source, and a line and column in it. Errors show the source line
+  with a caret under the place.
+- **Boxes are a sum type**, so drawing and measuring are checked for coverage.
+- **The engine and the drawing backend are separate traits.** Layout asks for metrics; only shipping a
+  page draws. Fixed test metrics let layout be tested with no graphics library.
+- **texish shapes its own text** and hands the backend positioned glyphs.
+- **Points everywhere.** Resolution exists only in raster output.
+- **All assets come through one interface** (fonts, packages, hyphenation, grammars, images), so where
+  they are found can change without touching the engine.
+
+## Status
+
+| Stage | Contents | State |
+|---|---|---|
+| 1a | positions, errors, tokens, tokenizer, values, dimension and glue parsing | in progress |
+| 1b | processor: macros, arguments, scopes, expressions, `Handler` | |
+| 1c | language primitives: control, data, strings, arithmetic, environments, counters, modules | |
+| 2 | boxes, modes, line breaking, hyphenation, page builder | |
+| 3 | OpenType, shaping, bidi | |
+| 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | |
+| 5 | math, pictures, references, index, Scripture, code listings, packages | |
+| 6 | window, documentation, release | |
