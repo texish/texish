@@ -1,0 +1,211 @@
+module texish.lang
+
+// Evaluating tokens to a value, without setting anything.
+impl Processor
+  // Reads an argument and answers the value of what it holds.
+  evalArgumentExpr(place: Option[Position]) -> Result[Value, TexishError] =
+    evalTokensExpr(readBareArgument(place)?, place)
+
+  // Reads an argument that is a title, which running heads and contents lists repeat from a heading. A tie
+  // in any other value is the character `~`, since the value may be a URL or a file name; in a title it is
+  // the tie the heading sets, so a title with one is run as content, and is the text it sets. The value is
+  // source, with `\~` and `\$` still escaped in it.
+  evalTitleArgument(place: Option[Position]) -> Result[Value, TexishError]
+    val tokens = readBareArgument(place)?
+    val outer = readingTitle
+    readingTitle = true
+    defer readingTitle = outer
+    if tokens.exists(_ is Active('~', _)) then evalBodyExpr(tokens, place)
+    else evalTokensExpr(tokens, place)
+
+  // Reads an argument of a string function, where characters written out are those characters and not the
+  // number they would read as: `\upcase{007}` is 007. Anything else is a value as everywhere.
+  evalStringArgument(place: Option[Position]) -> Result[Value, TexishError] =
+    readBareArgument(place)? match
+      [Text(s, _)] -> Ok(Text(s))
+      tokens -> evalTokensExpr(tokens, place)
+
+  // The value of a run of tokens: a variable's, a field's of a map, what a command or a macro gives for the
+  // arguments after it, or else a number, a length, a glue or a text. A text may have variables and
+  // commands in it.
+  evalTokensExpr(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError]
+    // a group that is the whole of it is only an expression in parentheses
+    var inner = tokens
+    while isWrappingGroup(inner) do inner = inner.slice(1, inner.length - 1)
+    inner match
+      [] -> Ok(Nil)
+      [ControlSeq(name, at)] -> evalName(name, at)
+      [ControlSeq(name, _), Text(s, _)] if s.startsWith(".") ->
+        handler.get(name) match
+          Mapping(entries) -> Ok(entries.getOrElse(splitField(s).0, Undefined))
+          _ -> Ok(Undefined)
+      [ControlSeq(name, at), rest*] -> evalCall(name, at, rest, inner, place)
+      _ -> evalMixedTokens(inner, place)
+
+  // The value of a name that stands alone.
+  private evalName(name: string, place: Option[Position]) -> Result[Value, TexishError] =
+    handler.get(name) match
+      Macro(params, body, _) -> evalMacroExpr(params, body, [], place)
+      Undefined -> primitives.get(name) match
+        None -> Ok(Undefined)
+        Some(primitive) -> primitive.fixedText match
+          Some(text) -> Ok(Text(literalText(text)))
+          None ->
+            // it may read an argument that is again a command alone, and so on, `\+\+\+`
+            checkNesting()?
+            nesting += 1
+            defer nesting -= 1
+            clearResult()
+            handler.suppressing(true, () -> primitive.run(self, place))?
+            Ok(takeResult().getOrElse(Undefined))
+      value -> Ok(value)
+
+  // The value of a name with more tokens, `rest`, after it; `tokens` is all of them.
+  private evalCall(
+      name: string,
+      at: Option[Position],
+      rest: Vector[Token],
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Value, TexishError] = handler.get(name) match
+    Macro([], _, _) if not rest.forall(_.isBlank) -> evalMacroRun(tokens, place)
+    Macro(params, body, _) -> evalMacroExpr(params, body, rest, at)
+    value -> primitives.get(name) match
+      Some(primitive) if primitive.fixedText.isEmpty ->
+        // Run as content, since a command may steer what follows it: `\if` leaves the branch it chose to
+        // be processed next.
+        evalBodyExpr(tokens, at)
+      None if value is not Undefined and rest.forall(_.isBlank) -> Ok(value)
+      _ -> evalMixedTokens(tokens, place)
+
+  // The value of macros without parameters, one or more, and what follows them. Such a macro reads nothing
+  // of what follows, so the value is their text and then that of the rest.
+  private evalMacroRun(
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    val text = StringWriter()
+    var rest = tokens
+    while (rest is [ControlSeq(name, at), more*]
+        and not more.forall(_.isBlank)
+        and handler.get(name) is Macro(
+          [],
+          body,
+          _,
+        ))
+      text.write(evalMacroExpr([], body, [], at)?.toString())
+      rest = more
+    rest match
+      [Text(s, _)] -> text.write(s)
+      _ -> text.write(evalTokensExpr(rest, place)?.toString())
+    Ok(Text(text.text))
+
+  // The value of text and commands together. Where each command in it is a fixed text or a variable it is
+  // read as a text with those in it, so a glue or a colour stays what it is. Where one does something, it
+  // is run as content, and is the text it sets.
+  private evalMixedTokens(
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    // A closed formula is content too: a handler collects it as its source, where a symbol like `\pi` would
+    // be looked up as a command here. A `$` alone is the character.
+    val dollars = tokens.count(_ is Active('$', _))
+    if dollars > 0 and dollars rem 2 == 0 then return evalBodyExpr(tokens, place)
+    val inlined = inlineLiterals(tokens, 0)?
+    if inlined.exists(runs) then evalBodyExpr(tokens, place) else Ok(evalText(inlined))
+
+  // Whether a token is a command that does something, a macro or a primitive with no fixed text.
+  private runs(token: Token) -> bool = token match
+    ControlSeq(name, _) -> handler.get(name) match
+      Macro(_, _, _) -> true
+      Undefined -> primitives.get(name).exists(_.fixedText.isEmpty)
+      _ -> false
+    _ -> false
+
+  // The tokens with every command that stands for a fixed text, and every macro without parameters whose
+  // body comes down to text, replaced by that text. A name that nothing defines goes to the handler, to
+  // which it may be a mistake in a value as it is in a document.
+  private inlineLiterals(tokens: Vector[Token], depth: int) -> Result[Vector[Token], TexishError]
+    if not tokens.exists(_ is ControlSeq(_, _)) then return Ok(tokens)
+    val out = Vector.newBuilder[Token]()
+    for token in tokens
+      if token is ControlSeq(name, at)
+        handler.get(name) match
+          Macro([], body, _) if depth < inlineLimit ->
+            val inlined = inlineLiterals(body, depth + 1)?
+            if inlined.exists(_ is ControlSeq(_, _)) then out.addOne(token) else out.addAll(inlined)
+          Undefined -> primitives.get(name) match
+            Some(primitive) -> primitive.fixedText match
+              Some(text) -> out.addOne(Text(literalText(text), at))
+              None -> out.addOne(token)
+            None -> handler.command(name, at)? match
+              Nil | Undefined -> ()
+              value -> out.addOne(Text(value.toString(), at))
+          _ -> out.addOne(token)
+      else out.addOne(token)
+    Ok(out.result())
+
+  // Tokens with nothing to run in them, as a value: a number, a length or a glue where they read as one,
+  // or else their text. An active character is itself, so the colour `#808080` is not taken for a number.
+  // A variable is its value as shown, and a name with none is nothing.
+  private evalText(tokens: Vector[Token]) -> Value = stripOuterBraces(tokens) match
+    [Text(s, _)] -> parseScalar(s, handler.fontUnit)
+    [ControlSeq(name, _)] -> handler.get(name)
+    parts ->
+      val out = StringWriter()
+      for part in parts
+        part match
+          Text(s, _) -> out.write(s)
+          Space(s, _) -> out.write(s)
+          Newline(_) -> out.write("\n")
+          Active(c, _) -> out.writeChar(c)
+          ControlSeq(" " | "\n" | "\r" | "\t", _) -> out.write(" ")
+          ControlSeq(name, _) -> handler.get(name) match
+            Undefined | Nil | Macro(_, _, _) -> ()
+            value -> value.display(out, FormatSpec())
+          _ -> ()
+      if out.isEmpty then Nil
+      else parseGlue(out.text, handler.fontUnit).getOrElse(Text(out.text))
+
+  // The value of a macro that takes its arguments from `rest`.
+  private evalMacroExpr(
+      params: Vector[MacroParam],
+      body: Vector[Token],
+      rest: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    if params.isEmpty then return evalSource(ListSource(body))
+    val below = sources.length
+    val source = ListSource(rest)
+    if rest.nonEmpty then pushSource(source)
+    val arguments = readMacroArgs(params, place)
+    // what the macro left of `rest`, some of it put back perhaps, is no part of the document
+    if below < sources.length and sources(below) === source
+      dropSourcesAbove(below)
+    evalSource(expansionOf(body, arguments?))
+
+  // The value of tokens that may be more than one statement, `\set a {2}\calc{a * 3}`. They are run as
+  // content, with the text they write collected instead of set. The value is the last result given where
+  // the text is no more than that result shows as, or is nothing; so a number stays a number. Where more
+  // was written the value is all of the text, as `Item \the\n` is its whole sentence.
+  //
+  // Output is collected even while it is suppressed around this, as it is when a package loads.
+  evalBodyExpr(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError] =
+    evalSource(ListSource(tokens)).mapErr(_.at(place))
+
+  private evalSource(source: TokenSource) -> Result[Value, TexishError]
+    clearResult()
+    val printed = handler.suppressing(false, () -> handler.capture(() -> processSource(source)))?
+    takeResult() match
+      Some(value) if printed == resultText or printed.trim == value.toString().trim -> Ok(value)
+      result -> if printed.nonEmpty then Ok(Text(printed)) else Ok(result.getOrElse(Nil))
+
+  // What a command that stands for `text` adds to a value: the text, or its source while a title is read.
+  literalText(text: string) -> string = if readingTitle then escapeText(text) else text
+
+// How deep in one another macros are looked into for a body that is only text.
+private val inlineLimit: int = 32
+
+// `text` as it is written in a source, each character that is syntax there escaped.
+escapeText(text: string) -> string = text.flatMap(c ->
+  if "$~{}\\".contains(c.toString()) then s"\\$c" else c.toString())

@@ -1,0 +1,191 @@
+module texish.lang
+
+// What an action on a document answers: nothing, or the mistake that stopped it.
+type Outcome = Result[unit, TexishError]
+
+// What the processor drives as it expands and runs a document: a typesetter, or a collector of text. The
+// events come one by one, as they happen. The handler also holds the document's variables.
+//
+// A handler raises an error without a position; the processor adds that of the token it is handling.
+trait Handler
+  // Where text goes while it is being collected instead of set, as a value made of what a macro writes is.
+  var sink: Option[StringWriter] = None
+
+  // Whether output is dropped, as it is while an expression is evaluated or a package loads.
+  var outputSuppressed: bool = false
+
+  // Set by a `\global` prefix and taken by the next assignment, which it makes global.
+  var globalAssign: bool = false
+
+  // Whether output written now is collected. Suppression wins: a capture collects the text a body writes,
+  // and an expression evaluated in that body, a condition or the argument of a `\set`, writes none, though
+  // the command that computes it both sets a result and writes it.
+  capturing -> bool = sink.isDefined and not outputSuppressed
+
+  // Deals with output that is not for the document now, collecting it or dropping it, and answers whether
+  // it did. Every output method of a handler begins with it.
+  diverted(s: string) -> bool
+    if outputSuppressed then return true
+    sink match
+      Some(out) ->
+        out.write(s)
+        true
+      None -> false
+
+  // Runs `body` with its output collected, and answers the text. Captures nest, and the one in progress
+  // is resumed however `body` ends. The variables are the document's own.
+  capture(body: () -> Outcome) -> Result[string, TexishError]
+    val collected = StringWriter()
+    val outer = sink
+    sink = Some(collected)
+    defer sink = outer
+    body()?
+    Ok(collected.text)
+
+  // Runs `body` with any capture in progress suspended. Content built into a box is not text a capture
+  // collects, so what builds a box runs under this.
+  uncaptured[A](body: () -> A) -> A
+    val outer = sink
+    sink = None
+    defer sink = outer
+    body()
+
+  // Runs `body` with output dropped, or not, and puts back what it was however `body` ends.
+  suppressing[A](suppress: bool, body: () -> A) -> A
+    val outer = outputSuppressed
+    outputSuppressed = suppress
+    defer outputSuppressed = outer
+    body()
+
+  // Text of the document.
+  text(s: string) -> Outcome
+
+  // The text of a value: a variable, or what a string function gives. The tokenizer has not split it at
+  // its spaces as it has a text that was typed, so a typesetting handler does.
+  valueText(s: string) -> Outcome = text(s)
+
+  // White space within a line.
+  space() -> Outcome
+
+  // A tie, `~`: a space where a line may not break.
+  tie() -> Outcome = text(tieText)
+
+  // A line break.
+  newline() -> Outcome
+
+  // A space asked for by name, `\space`, set even where a typed one would be redundant.
+  explicitSpace() -> Outcome = space()
+
+  // A control space, `\ `: always set, at the start of a paragraph too, and never as wide as a sentence's.
+  controlSpace() -> Outcome = explicitSpace()
+
+  // A variable's value, `Undefined` where it has none.
+  get(name: string) -> Value
+
+  // Sets a variable until the enclosing group closes.
+  set(name: string, value: Value) -> Outcome
+
+  // Sets a variable for good: visible now and still set after every group has closed.
+  setGlobal(name: string, value: Value) -> Outcome
+
+  // Opens a group.
+  enterScope() -> Outcome
+
+  // Closes the innermost group.
+  exitScope() -> Outcome
+
+  // Ends the paragraph being set, if the handler has any.
+  endParagraph() -> Outcome = Ok(())
+
+  // Says that an environment is ending: a block that ended its body, a list or a listing, does not decide
+  // the indent of what follows the environment.
+  closeBlockWatch() = ()
+
+  // Says that something other than white space has been read, so the source line it is on is not blank,
+  // even where, like `\set`, it sets nothing.
+  lineContent() = ()
+
+  // Whether a formula is being set.
+  inFormula -> bool = false
+
+  // Writes a variable's value and makes it the current result. `asked` tells `\the\name` from a plain
+  // `\name`. A handler that records headings sets a title as its heading did.
+  showVariable(processor: Processor, name: string, value: Value, asked: bool) -> Outcome =
+    processor.outputValue(value)
+
+  // Whether `\begin{name}` opens an environment whose body is read verbatim and given to
+  // `rawEnvironmentBody`.
+  rawEnvironment(name: string) -> bool = false
+
+  // Sets the body of such an environment, its spaces and line breaks as written. `from` is the directory
+  // of the file it is in, where a file the body needs is looked for first.
+  rawEnvironmentBody(name: string, body: string, from: string) -> Outcome = Ok(())
+
+  // Runs a command that is no macro, primitive or variable, and answers its value, `Nil` where it has
+  // none.
+  command(name: string, place: Option[Position]) -> Result[Value, TexishError]
+
+  // The points in a unit that depends on the current font, None where there is no font.
+  fontUnit(_: FontUnit) -> Option[real] = None
+
+  // Says that reading has reached `line` of the file named `file`, None where the source has no name.
+  sourceAt(file: Option[string], line: int) = ()
+
+  // Reports a document's or a package's own `\warning`. A handler that knows the source line being set
+  // reports that one.
+  warnHere(message: string, place: Option[Position]) = warning(message, place)
+
+  // Reports a warning.
+  warning(message: string, place: Option[Position])
+    val sentence = place.fold(message, p -> p.describe(message))
+    eprintln(s"Warning: $sentence")
+
+// U+00A0 NO-BREAK SPACE: a tie written as text, and the character that, typed, is read as a tie.
+val tieText: string = "\u{A0}"
+
+// Collects what a document writes as a string.
+open class StringHandler: Handler
+  private val output = StringWriter()
+  private val scopes = Scopes()
+
+  // What has been written so far.
+  result -> string = output.text
+
+  override text(s: string) -> Outcome
+    if not diverted(s) then output.write(s)
+    Ok(())
+
+  override space() -> Outcome = text(" ")
+
+  override newline() -> Outcome = text("\n")
+
+  override get(name: string) -> Value = scopes.get(name)
+
+  override set(name: string, value: Value) -> Outcome
+    scopes.set(name, value)
+    Ok(())
+
+  override setGlobal(name: string, value: Value) -> Outcome
+    scopes.setGlobal(name, value)
+    Ok(())
+
+  override enterScope() -> Outcome
+    scopes.enter()
+    Ok(())
+
+  override exitScope() -> Outcome
+    scopes.exit()
+    Ok(())
+
+  // An unknown command does nothing.
+  override command(name: string, place: Option[Position]) -> Result[Value, TexishError] = Ok(Nil)
+
+// Collects a template's text, with the entries of `data` set as variables before it starts.
+class TemplateHandler(data: Map[string, Value]): StringHandler
+  for (name, value) in data do _ = set(name, value)
+
+// Fills a template in: the text `template` writes with the entries of `data` as its variables.
+renderTemplate(template: string, data: Map[string, Value] = {}) -> Result[string, TexishError]
+  val handler = TemplateHandler(data)
+  Processor(handler).process(template)?
+  Ok(handler.result)

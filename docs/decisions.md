@@ -21,3 +21,8 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | A table cell whose glue cannot stretch still takes its column's full width | it stayed narrow and pushed later columns out of line | yes |
 | 2026-12-22 | A column of negative width stays negative in a table with a `\noalign` | the `\noalign` alone changed it to 0 | yes |
 | 2026-12-22 | Code is highlighted by a binding to sysl's `highlighter` package, in `texish.highlight` | it runs the TextMate grammars unchanged on the regex engine they were written for; a port on avin's own regexes lacks matching from a position and would differ silently in POSIX classes. Cost: the Oniguruma library | no |
+| 2026-12-22 | An accent over a single letter sits at the attachment point its font gives | the font's designer placed it; the earlier engine centred on half the width by accident of a wrapping box | yes, slightly |
+| 2026-12-22 | A formula sets each size from its own font (text, script, scriptscript) | sizes are chosen once, not rescaled at every use | no |
+| 2026-12-22 | A symbol keeps the colour in force where it was entered | a colour change later in the formula recoloured some large operators | yes |
+| 2026-12-22 | A runaway document stops with an error: 5 million expansions from one call, a million stacked sources, 500 nested evaluations | it ran out of memory or stack instead | only for runaways |
+| 2026-12-22 | A braced argument that is never closed is an error at its opening brace | the place to look is where it opened | message |
