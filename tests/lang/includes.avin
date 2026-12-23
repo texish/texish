@@ -1,0 +1,245 @@
+module tests.lang
+
+// Reading another file into a document: `\include`, `\usfm` and `\readbibtex`.
+import texish.assets.MemoryAssets
+
+import texish.lang.{
+  Bool, includeLimit, Mapping, Position, Processor, Sequence, StringHandler, Text, Undefined, Value
+}
+
+@test("an included file is read as if it stood in the document")
+includeReads()
+  val files = {"doc/a.texish": raw"\def greeting {Hello from included file!}"}
+  assertEq(writtenWith(files, raw"\include{a.texish}\greeting"), "Hello from included file!")
+  assertEq(writtenWith({"doc/a": "x~y"}, raw"<\include{a}>"), "<x\u{A0}y>")
+  assertEq(writtenWith({"doc/a": ""}, raw"<\include{a}>"), "<>")
+  assertEq(writtenWith({"doc/my file": "x"}, raw"\include{my file}"), "x")
+  assertEq(writtenWith({"doc/a~b": "x"}, raw"\include{a~b}"), "x")
+  assertEq(writtenWith({"doc/ch/one": "x"}, raw"\set n {one}\include{ch/\n}"), "x")
+
+@test("a file is included again each time")
+includeAgain() = assertEq(writtenWith({"doc/a": "x"}, raw"\include{a}\include{a}"), "xx")
+
+@test("a file is included from the document's directory, or else from the working directory")
+includePlaces()
+  assertEq(writtenWith({"doc/a": "doc", "a": "work"}, raw"\include{a}"), "doc")
+  assertEq(writtenWith({"a": "work"}, raw"\include{a}"), "work")
+  assertEq(writtenWith({"/x/a": "root"}, raw"\include{/x/a}"), "root")
+
+@test("an included file names others from the document's directory, and is where its listings are")
+includeNested()
+  val files = {
+    "doc/ch/one": raw"\include{ch/two}\where",
+    "doc/ch/two": "2",
+    "doc/ch/deep/three": raw"\where",
+  }
+  val handler = StringHandler()
+  val processor = Processor(handler, MemoryAssets(files))
+  processor.setBaseDir("doc")
+  processor.register("where", (p, _) -> p.handler.text(s"(${p.sourceDir} ${p.currentDir})"))
+  val outcome = processor.process(raw"\include{ch/one}\include{ch/deep/three}\where")
+  assertEq(outcome.err.map(_.message), None)
+  assertEq(handler.result, "2(doc/ch doc)(doc/ch/deep doc)(doc doc)")
+
+@test("a body kept from an included file is read again as from that file")
+includeRawDirectory()
+  val files = {"doc/sub/part": raw"\begin{keep}x\end{keep}"}
+  val source = raw"\newrawenvironment keep {\global\set d {\rawdir}}\include{sub/part}\d"
+  assertEq(writtenWith(files, source), "doc/sub")
+
+@test("a file that cannot be included is an error")
+includeErrors()
+  assertEq(
+    errorIn(runAmong(MemoryAssets({}), raw"ab\include{no.texish}")),
+    ("Cannot include file 'no.texish': no such file or directory", "1:3"),
+  )
+  assertEq(errorOf(raw"\include{}"), (raw"\include requires a file path", "1:1"))
+
+@test("an error in an included file is placed in that file, by the name it was included by")
+includeErrorPlace()
+  val done = runAmong(MemoryAssets({"doc/a": "x\n\\+{1}{y}"}), "\n\n\n\\include{a}")
+  assertEq(errorIn(done), ("Cannot add 1 and y", "2:1"))
+  assertEq(done.error.flatMap(_.position).flatMap(_.source.name), Some("a"))
+
+@test("a file that includes itself is stopped")
+includeEndless()
+  for text in [raw"\include{a}", "x\\include{a}\n"]
+    assertEq(
+      errorIn(runAmong(MemoryAssets({"doc/a": text}), raw"\include{a}")).0,
+      raw"\include: " + s"files are included more than $includeLimit deep inside one another",
+    )
+
+private val usfmStubs = raw"""
+\def usfmc n {[c\n]}
+\def usfmv n {[v\n]}
+\def usfmp n {(p)}
+\def usfmq n {(q\n)}
+\def usfms n t {<s:\t>}
+\def usfmip {(ip)}
+\def usfmwj t {<wj>\t</wj>}
+\def usfmref d t {ref(\d)}
+\def usfmfootnote b {[fn:\b]}
+\def usfmfr t {\t}
+\def usfmft t {\t}
+\def usfmfqa t {\t}
+"""
+
+@test("a book of Scripture is set by the macros for its markers")
+usfmReads()
+  val book = raw"""
+\id MRK Test
+\usfm 3.1
+\c 1
+\s1 The Beginning
+\p \v 1 In the beginning\f + \fr 1:1 \ft Or \fqa start\f* was the Word.
+"""
+  val out = writtenWith({"doc/mark.usfm": book}, usfmStubs + raw"\usfm{mark.usfm}")
+  val parts = [
+    "[c1]", "<s:The Beginning", "[v1]", "In the beginning", "[fn:", "start", "was the Word.",
+  ]
+  for part in parts
+    assert(out.contains(part), s"$part in $out")
+  assert(not out.contains("MRK"), out)
+  assert(not out.contains("3.1"), out)
+
+@test("a book of Scripture may be named by an absolute path")
+usfmAbsolute()
+  val files = {"/books/john.usfm": "\\p \\wj Follow Me.\\wj* he said.\n"}
+  val out = writtenWith(files, usfmStubs + raw"\usfm{/books/john.usfm}")
+  assert(out.contains("<wj>Follow Me.</wj> he said."), out)
+
+@test("the number of a first verse can be left out by the macro for verses")
+usfmVerseNumbers()
+  val out = written(
+    raw"\def usfmversenum n {[v\n]}" + raw"\def usfmv n {\if {\= {\n} {1}}\else\usfmversenum{\n}\fi}"
+      + raw"\usfmv{1}first \usfmv{2}second \usfmv{1-2}range"
+  )
+  assertEq(out, "first [v2]second [v1-2]range")
+
+@test("the introduction of a book is left out where the document says so")
+usfmIntroduction()
+  val files = {"doc/a.usfm": "\\ip Written by Mark.\n\\c 1\n\\p\n\\v 1 Text.\n"}
+  val whole = writtenWith(files, usfmStubs + raw"\usfm{a.usfm}")
+  val scripture = writtenWith(files, usfmStubs + raw"\set usfmintro {0}\usfm{a.usfm}")
+  assert(whole.contains("Written by Mark"), whole)
+  assert(not scripture.contains("Written by Mark"), scripture)
+  assert(scripture.contains("[c1]") and scripture.contains("Text."), scripture)
+  assertEq(writtenWith(files, usfmStubs + raw"\set usfmintro {1}\usfm{a.usfm}"), whole)
+
+@test("a book of Scripture that is not there is an error")
+usfmErrors()
+  assertEq(
+    errorIn(runAmong(MemoryAssets({}), raw"\usfm{no.usfm}")),
+    (raw"\usfm: cannot read 'no.usfm': no such file or directory", "1:1"),
+  )
+  assertEq(errorOf(raw"\usfm{}").0, raw"\usfm requires a file path")
+
+private val works = raw"""
+@book{sicp, author = {Harold Abelson and Gerald Jay Sussman},
+  title = {Structure and Interpretation of Computer Programs}, publisher = {MIT Press},
+  address = {Cambridge, MA}, year = 1985,
+  annotation = {SICPNOTE}}
+@article{hoare, author = {Hoare, C. A. R.}, title = {An Axiomatic Basis for Computer Programming},
+  journal = {Communications of the ACM}, volume = 12, number = 10, pages = {576--580}, year = 1969}
+"""
+
+// The database a document reads, as a value.
+private database(text: string) -> Value
+  val done = runAmong(MemoryAssets({"doc/w.bib": text}), raw"\set v {\readbibtex{w.bib}}")
+  assertEq(done.error.map(_.message), None)
+  done.handler.get("v")
+
+// What `path`, keys of maps one inside the other, leads to.
+private entryAt(value: Value, path: string*) -> Value = path.foldLeft(value, (at, key) -> at match
+  Mapping(entries) -> entries.getOrElse(key, Undefined)
+  _ -> Undefined)
+
+@test("a database is a map of works, with decoded fields and split names")
+bibtexReads()
+  val read = database(works)
+  assert(read is Mapping(_))
+  if read is Mapping(entries) then assertEq(entries.keys.toVector, ["sicp", "hoare"])
+  assertEq(entryAt(read, "hoare", "key"), Text("hoare"))
+  assertEq(entryAt(read, "hoare", "kind"), Text("article"))
+  assertEq(entryAt(read, "hoare", "entrytype"), Text("article"))
+  assertEq(entryAt(read, "hoare", "pages"), Text("576–580"))
+  assertEq(entryAt(read, "sicp", "annotation"), Text("SICPNOTE"))
+  assertEq(entryAt(read, "sicp", "year"), Text("1985"))
+  val name = (first: string, last: string) -> Mapping(
+    {
+      "first": Text(first),
+      "von": Text(""),
+      "last": Text(last),
+      "jr": Text(""),
+    }
+  )
+  assertEq(entryAt(read, "hoare", "authors"), Sequence([name("C. A. R.", "Hoare")]))
+  assertEq(
+    entryAt(read, "sicp", "authors"),
+    Sequence([name("Harold", "Abelson"), name("Gerald Jay", "Sussman")]),
+  )
+  assertEq(entryAt(read, "sicp", "editors"), Sequence([]))
+  assertEq(entryAt(read, "sicp", "authorsothers"), Undefined)
+
+@test("a list of names that goes on says so")
+bibtexOthers()
+  val read = database("@book{k, author = {Aye, Ann and others}, editor = {Bee, Bo}}")
+  assertEq(entryAt(read, "k", "authorsothers"), Bool(true))
+  assertEq(entryAt(read, "k", "editorsothers"), Undefined)
+  if entryAt(read, "k", "authors") is Sequence(names) then assertEq(names.length, 1)
+  else fail("no authors")
+
+@test("a thesis has a type, its own or the usual one, and a note is an annotation")
+bibtexThesis()
+  val read = database(
+    "@phdthesis{a, title={T}}@mastersthesis{b, title={T}}@thesis{c, title={T}}" + "@phdthesis{d, type={Habilitation}, annote={N}}@book{e, annote={N}, annotation={M}}"
+  )
+  val types = ["a", "b", "c", "d", "e"].map(k -> entryAt(read, k, "thesistype"))
+  assertEq(
+    types,
+    [Text("PhD thesis"), Text("Master's thesis"), Text("Thesis"), Text("Habilitation"), Undefined],
+  )
+  assertEq(entryAt(read, "a", "kind"), Text("thesis"))
+  assertEq(entryAt(read, "d", "annotation"), Text("N"))
+  assertEq(entryAt(read, "e", "annotation"), Text("M"))
+
+@test("an empty database is an empty map, and a database sets no text")
+bibtexSetsNothing()
+  assertEq(database(""), Mapping({}))
+  assertEq(writtenWith({"doc/w.bib": works}, raw"<\readbibtex{w.bib}>"), "<>")
+
+@test("a database is found beside the file that reads it, and nowhere else")
+bibtexPlaces()
+  val files = {
+    "doc/ch/one": raw"\global\set v {\readbibtex{w.bib}}",
+    "doc/ch/w.bib": "@book{inner, title={T}}",
+    "doc/w.bib": "@book{outer, title={T}}",
+  }
+  val done = runAmong(MemoryAssets(files), raw"\include{ch/one}")
+  assertEq(entryAt(done.handler.get("v"), "inner", "key"), Text("inner"))
+  assertEq(
+    errorIn(runAmong(MemoryAssets({"w.bib": works}), raw"\readbibtex{w.bib}")),
+    (raw"\readbibtex: cannot read file 'w.bib' (looked for doc/w.bib)", "1:1"),
+  )
+  assertEq(errorOf(raw"\readbibtex{}").0, raw"\readbibtex expects a file path")
+
+@test("a database that is malformed is an error naming the line")
+bibtexMalformed()
+  val (message, _) = errorIn(
+    runAmong(MemoryAssets({"doc/w.bib": "\n@book{k, title = {T"}), raw"\readbibtex{w.bib}")
+  )
+  assert(message.startsWith(raw"\readbibtex{w.bib}: line 2: "), message)
+
+private class WarningHandler: StringHandler
+  val warnings = Buffer[string]()
+
+  override warning(message: string, place: Option[Position]) = warnings.addOne(message)
+
+@test("a key given twice is a warning, and the first work is kept")
+bibtexTwice()
+  val handler = WarningHandler()
+  val assets = MemoryAssets({"w.bib": "@book{k, title={A}}\n@book{k, title={B}}"})
+  assert(Processor(handler, assets).process(raw"\set v {\readbibtex{w.bib}}").isOk)
+  assertEq(entryAt(handler.get("v"), "k", "title"), Text("A"))
+  assertEq(handler.warnings.length, 1)
+  assert(handler.warnings(0).startsWith("w.bib: "), handler.warnings(0))

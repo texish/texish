@@ -1,0 +1,462 @@
+module tests.highlight
+
+import avin.regex.Regex
+
+import texish.code.{Comment, Keyword, Number, Plain, Punctuation, StringText, Variable}
+import texish.code.{colourThemes, themeNamed}
+import texish.highlight.Token
+
+// The colours and scopes the grammar of avin gives.
+
+private val contract = "keyword.other.contract.avin"
+private val function = "entity.name.function.avin"
+private val declaration = "keyword.declaration.avin"
+private val typeName = "entity.name.type.avin"
+private val modifier = "storage.modifier.avin"
+private val control = "keyword.control.avin"
+
+private val asciiNonWord = Regex(raw"[^A-Za-z0-9_]+")
+private val nonWord = Regex(raw"[^\p{L}\p{M}\p{N}_]+")
+
+private avin(code: string) -> Vector[Token] = tokensOf("avin", code)
+
+// The scopes of each occurrence of `word`, in order: plain names beside each other share a token.
+private scopesIn(code: string, word: string) -> Vector[Vector[string]]
+  val found = avin(code).flatMap(t -> nonWord.split(t.text).filter(_ == word).map(_ -> t.scopes))
+  assert(not found.isEmpty, s"no '$word' in $code")
+  found
+
+private firstIs(code: string, word: string, scope: string) =
+  assert(scopesIn(code, word).head.contains(scope), s"'$word' as $scope in: $code")
+
+private firstIsNot(code: string, word: string, prefix: string) =
+  assert(
+    not scopesIn(code, word).head.exists(_.startsWith(prefix)),
+    s"'$word' not $prefix in: $code",
+  )
+
+private isContract(code: string, word: string)
+  for scopes in wordScopes(avin(code), word) do assert(
+    scopes.contains(contract),
+    s"'$word' in: $code",
+  )
+
+private isPlain(code: string, word: string)
+  val toks = avin(code).filter(t -> asciiNonWord.split(t.text).contains(word))
+  assert(not toks.isEmpty, code)
+  for t in toks do assert(not t.scopes.contains(contract), s"'$word' in: $code")
+
+// Whether each occurrence of `word` in `code`, in order, is coloured as a keyword.
+private keywords(code: string, word: string) -> Vector[bool] =
+  avin(code).flatMap(t ->
+    asciiNonWord.split(t.text).filter(_ == word).map(_ -> t.category == Keyword)
+  )
+
+@test("avin: distinguishes keywords, strings, interpolations and comments")
+avinDistinguishes()
+  val ink = colourThemes("onelight")
+  val lines = bundled("avin").styled(
+    "val s = s\"a${x}b\" // note\nwhile x do match",
+    themeNamed("onelight"),
+  )
+  val keyword = inkOf(lines(0), "val")
+  assertEq(keyword, ink.inkOf(Keyword))
+  assertEq(inkOf(lines(0), "b"), ink.inkOf(StringText))
+  assertEq(inkOf(lines(0), "note"), ink.inkOf(Comment))
+  val hole = lines(0).find(_.text.contains("$")).get
+  assert(hole.color != ink.inkOf(StringText))
+  assertEq(inkOf(lines(1), "while"), keyword)
+  assertEq(inkOf(lines(1), "match"), keyword)
+
+@test("avin: colours every name a binding defines, and the word operators")
+avinBindings()
+  val toks = avin("var lo, hi = 0, 10\nval g, _ = f()\nif a and not b then x div y")
+  for n in ["lo", "hi", "g"] do has(toks, n, "variable.other.definition.avin")
+  has(toks, "_", "variable.language.placeholder.avin")
+  for w in ["and", "not", "div"] do has(toks, w, "keyword.operator.word.avin")
+
+@test("avin: require, ensure and invariant begin a clause")
+avinClauses()
+  isContract("half(n: int) -> int\n  require n >= 0, s\"half of $n\"\n  n div 2", "require")
+  isContract("half(n: int) -> int\n  ensure result * 2 <= n\n  n div 2", "ensure")
+  isContract("data Span(lo: int, hi: int)\n  invariant lo <= hi", "invariant")
+  isContract("  require (-n < 0)", "require")
+  isContract("  require not s.isEmpty", "require")
+  isContract("  ensure (result > 0)", "ensure")
+
+@test("avin: the clause words are ordinary names elsewhere")
+avinClauseWordsAsNames()
+  for w in ["require", "ensure", "invariant"]
+    for code in [
+      s"  $w(x)",
+      s"  $w = 3",
+      s"  $w + 1",
+      s"  $w is None",
+      s"  $w match",
+      s"  self.$w",
+      s"  val $w = 1",
+      s"data D($w: bool)",
+    ]
+      isPlain(code, w)
+
+@test("avin: old( is a keyword inside an ensure clause and nowhere else")
+avinOld()
+  isContract("  ensure n == old(n) + 1", "old")
+  isContract("  ensure n > 0, s\"was ${old(n)}\"", "old")
+  isPlain("  require n == old(n)", "old")
+  isPlain("  ensure n == old", "old")
+  isPlain("  ensure n == Lib.old(n)", "old")
+  isPlain("  val a = old(n)", "old")
+
+@test("avin: an ensure clause covers its continuation lines and ends at the body")
+avinEnsureLines()
+  isContract("  ensure n > 0\n    and n == old(n) + 1\n  n", "old")
+  isContract("  ensure result match\n    Some(x) -> x == old(n)\n    None -> true\n  n", "old")
+  isPlain("  ensure n > 0\n  old(n)", "old")
+  isPlain("  ensure n > 0\n\n  old(n)", "old")
+  isPlain("  ensure n > 0\n\nold(n)", "old")
+  val next = avin("  ensure n > 0\n  require m > 0\n  val k = 1")
+  has(next, "require", contract)
+  has(next, "val", declaration)
+
+@test("avin: the message of an ensure clause is still a string with its escapes and holes")
+avinEnsureMessage()
+  val toks = avin("  ensure n > 0, s\"bad\\n $n of ${m}\"")
+  hasTrimmed(toks, "bad", "string.quoted.double.interpolated.avin")
+  has(toks, "\\n", "constant.character.escape.avin")
+  assert(scopesOfAll(toks, "n").last.contains("variable.other.interpolated.avin"))
+
+@test("avin: within and where follow the base of a type declaration")
+avinWithin()
+  isContract("type Percent = int within 0..100", "within")
+  isContract("type Small = long within -10..10", "within")
+  isContract("type Lower = char within 'a'..'z'", "within")
+  isContract("type Half = int within (7 mod 3)..9", "within")
+  isContract("type Port = int within 1..65535 where self != 80", "within")
+  isContract("type Port = int within 1..65535 where self != 80", "where")
+  isContract("type Name = string where not self.isEmpty", "where")
+  isContract("private type Name = string\n  where not self.isEmpty", "where")
+  isContract("opaque type Port = int within 1..65535", "within")
+
+@test("avin: within and where are ordinary names elsewhere")
+avinWithinAsName()
+  isPlain("within(timeout)", "within")
+  isPlain("f(within = 3)", "within")
+  isPlain("val a = b within c", "within")
+  val member = wordScopes(avin("type Even = int where self.where"), "where")
+  assertEq(member.map(_.contains(contract)), [true, false])
+  isPlain("type T = int\nval a = x where y", "where")
+
+@test("avin: distinct and opaque are coloured before type, which keeps its colour and its name's")
+avinDistinct()
+  for w in ["distinct", "opaque"]
+    for lead in ["", "private "]
+      val toks = avin(s"$lead$w type Kilograms = real")
+      hasTrimmed(toks, w, modifier)
+      hasTrimmed(toks, "type", declaration)
+      hasTrimmed(toks, "Kilograms", typeName)
+      hasTrimmed(toks, "real", "support.type.primitive.avin")
+      if lead != "" then hasTrimmed(toks, "private", modifier)
+    for code in [s"val $w = 1", s"  $w(x)", s"  $w + 1"]
+      assert(not anyScope(avin(code).filter(_.text.contains(w)), modifier), code)
+
+@test("avin: a plain alias, and the declaration after it")
+avinAlias()
+  val toks = avin("type Parsed[T] = Result[T, E]\nmain()\n  val x = 1")
+  hasTrimmed(toks, "type", declaration)
+  hasTrimmed(toks, "Parsed", typeName)
+  hasTrimmed(toks, "Result", typeName)
+  hasTrimmed(toks, "main", function)
+  hasTrimmed(toks, "val", declaration)
+
+@test("avin: the clause words take the keyword category")
+avinClauseCategory()
+  val toks = avin(
+    "distinct type A = real\ntype B = int within 0..9 where self != 3\n  require a\n  ensure b == old(b)"
+  )
+  for w in ["distinct", "type", "within", "where", "require", "ensure", "old"]
+    assertEq(toks.filter(_.text.trim == w).map(_.category).distinct, [Keyword], w)
+
+private val avinRing = """
+  class Ring[T](limit: int)
+    size -> int = count
+
+    first -> T
+      require size > 0, "the ring is empty"
+      self(0)
+    private last -> Option[T] // the newest
+      None
+    area -> real
+      2.0
+    pair -> (T, T)
+      (first, first)
+  """
+
+@test("avin: a member without a parameter list is named as one, whatever its result and body")
+avinMembers()
+  for w in ["size", "last", "area", "pair"] do firstIs(avinRing, w, function)
+  assertEq(scopesIn(avinRing, "first").map(_.contains(function)), [true, false, false])
+  firstIs(avinRing, "Ring", typeName)
+  firstIs(avinRing, "class", declaration)
+  firstIs(avinRing, "private", modifier)
+
+@test(
+  "avin: so it is in a trait, an object, a data type and an impl, and after a header over lines"
+)
+avinMembersOf()
+  for head in [
+    "trait Seq[T]",
+    "private object Main",
+    "data Tree[T]",
+    "impl Show for Tree",
+    "impl[T] Show for List[T]",
+    "open class A(\n  x: int\n)",
+  ]
+    firstIs(s"$head\n  first -> T\n    x", "first", function)
+
+@test("avin: a class whose constructor is private is declared as any other")
+avinPrivateConstructor()
+  for head in [
+    "class Rational private (num: BigInt, den: BigInt) derives Eq, Hash",
+    "open class Rational private (val num: int)",
+    "abstract class Rational private ()",
+    "private class Rational private (num: int): Sized",
+    "class Rational[T] private (num: T)",
+    "class Rational private (\n  num: int,\n)",
+  ]
+    val code = head + "\n  half -> int\n    1"
+    firstIs(code, "class", declaration)
+    firstIs(code, "Rational", typeName)
+    assert(scopesIn(code, "private").forall(_.contains(modifier)), code)
+    firstIs(code, "half", function)
+  // still an ordinary name elsewhere
+  firstIsNot("val class = 1", "class", declaration)
+
+@test("avin: a match arm is no member")
+avinArms()
+  val member = "class A\n  name(x: T) -> T = x match\n    other -> None\n  size -> int = 1"
+  firstIsNot(member, "other", function)
+  firstIs(member, "size", function)
+  val top = "class A\n  size -> int = 1\n\nname(x: T) -> T = x match\n  other -> None"
+  firstIsNot(top, "other", function)
+
+@test("avin: in is a keyword between a loop's names and what they range over")
+avinIn()
+  for code in [
+    "for x in xs",
+    "for (a, b) in pairs do f(a)",
+    "for x in [1, 2]",
+    "for i in -1 ..< n",
+    "  row in 0..<3",
+    "for all x in xs: x > 0",
+    "for c in \"abc\"",
+  ]
+    firstIs(code, "in", control)
+  for code in ["for x in in.rest", "for x in in[2]"]
+    assertEq(scopesIn(code, "in").map(_.contains(control)), [true, false], code)
+
+@test("avin: in is an ordinary name anywhere else")
+avinInAsName()
+  for code in [
+    "in.skip(at)",
+    "f(in, x)",
+    "val in = 1",
+    "parse(in: Input) -> int = 1",
+    "x + in",
+    "return in",
+    "if in then 1",
+    "in(3)",
+  ]
+    firstIsNot(code, "in", "keyword")
+
+@test("avin: a name is coloured the same in any script")
+avinScripts()
+  val grammar = bundled("avin")
+  shape(code: string, name: string, title: string) -> Vector[(string, Vector[string])] =
+    grammar.tokens(code.replace("NAME", title).replace("name", name)).flatten.map(t ->
+      (t.text.replace(title, "NAME").replace(name, "name"), t.scopes)
+    )
+  val codes = [
+    "data NAME", "class NAME(x: int)", "trait NAME[T]", "object NAME", "class A extends NAME(1)",
+    "type NAME = int", "actor NAME(x: int)", "machine NAME", "val x: NAME = y",
+    "def name(x: int) -> int = x", "name(x: int) -> int = x", "name() = 1", "  y = name(x)",
+    "class A\n  name -> int = 1", "val name = 1", "val (name, b) = p", "val a, name = p",
+    "name\"text\"", "s\"$name%d ${name}\"", "given name: A = b", "f(using name: A)", "end name",
+    "  end NAME", "for name in names", "for x in name", "in name", "import name.NAME",
+    "module name.b", "@name", "name[int](x)", "x: NAME[+T]", "state NAME", "require name > 0",
+    "name.with", "name.select",
+  ]
+  for (name, title) in [
+    ("größe", "Größe"),
+    ("élan", "Élan"),
+    ("δx", "Δelta"),
+    ("жук", "Жук"),
+    ("x٣", "X٣"),
+  ]
+    for code in codes
+      assertEq(shape(code, name, title), shape(code, "naame", "Naame"), s"$code with $name")
+  firstIs("class Größe", "Größe", typeName)
+  assert(scopesIn("  y = größe(x)", "größe").head.exists(_.startsWith("entity.name.function")))
+
+@test("avin: a name in a script without capitals is a value's, and is declared like any other")
+avinNoCapitals()
+  firstIs("data 名前", "名前", typeName)
+  assert(scopesIn("  y = 名前(x)", "名前").head.exists(_.startsWith("entity.name.function")))
+  firstIs("val 名前 = 1", "名前", "variable.other.definition.avin")
+  assert(not scopesIn("x: 名前", "名前").flatten.exists(_.startsWith("entity.name.type")))
+
+@test("avin: a keyword is no keyword inside a longer name")
+avinLongerNames()
+  for code in ["ifä = 1", "äif = 1", "x = forö", "x = öin", "inté = 1"]
+    assert(not anyScope(avin(code), "keyword.control"), code)
+    assert(not anyScope(avin(code), "support.type"), code)
+
+@test("avin: end is a keyword only where it closes a block by name")
+avinEnd()
+  for code in [
+    "  end while",
+    "end choose",
+    "  end match // the end",
+  ] do firstIs(code, "end", control)
+  for code in [
+    "val end: Parser[unit]",
+    "  end = live",
+    "  end -= 1",
+    "  end.close()",
+    "  end()",
+    "  end",
+    "s.slice(at, end)",
+    "x end",
+  ]
+    firstIsNot(code, "end", "keyword")
+
+@test("avin: with is a keyword only before the fields a copy changes")
+avinWith()
+  for code in ["p with {x = 3}", "p with{x = 3}"] do firstIs(
+    code,
+    "with",
+    "keyword.operator.word.avin",
+  )
+  for code in [
+    "m.with(b -> f(b))",
+    "h.with",
+    "val with = 1",
+    "f(i, with, c)",
+    "class H(val with: int)",
+  ]
+    firstIsNot(code, "with", "keyword")
+  firstIs("class C[T]\n  with(y: T) -> C[T] = self", "with", function)
+
+private val avinConnection = """
+  actor Connection(log: Channel[string]) receives ConnMsg
+    var tries = 0
+
+    state Idle
+      Open -> Connecting
+      _ -> stay
+    state Ready(socket: Socket) // open
+      enter
+        log.send("up")
+      leave
+        socket.close()
+      Send(b) ->
+        socket.write(b)
+        stay
+    receive
+      Close -> if tries > 0 then stay else Idle
+    stopping
+      log.close()
+  """
+
+@test("avin: every word of an actor's declaration and body is a keyword")
+avinActor()
+  for w in ["actor", "receives", "enter", "leave", "receive", "stopping"]
+    assertEq(keywords(avinConnection, w), [true], w)
+  assertEq(keywords(avinConnection, "state"), [true, true])
+  assertEq(keywords(avinConnection, "stay"), [true, true, true])
+  hasTrimmed(avin(avinConnection), "Connection", typeName)
+
+@test("avin: a machine takes the same words, and either may be private or generic")
+avinMachine()
+  val machine =
+    "private machine Door[T] receives Event\n  state Closed\n    enter\n      x()\n    _ -> stay"
+  for w in ["private", "machine", "receives", "state", "enter", "stay"]
+    assertEq(keywords(machine, w), [true], w)
+  assertEq(keywords("actor Cache[K: Hash](limit: int) receives Msg[K, V]", "receives"), [true])
+  assertEq(keywords("actor Pair receives (int, string)", "receives"), [true])
+
+@test("avin: an actor's header over several lines is one declaration")
+avinActorHeader()
+  val code = "actor Log(\n  out: Channel[string],\n  name: string\n) receives string\n  receive\n    s -> out.send(s)"
+  assertEq(keywords(code, "receives"), [true])
+  assertEq(keywords(code, "receive"), [true])
+
+@test("avin: inside an actor's body the words are ordinary names in any other position")
+avinActorWordsAsNames()
+  body(line: string) -> string = s"actor A receives int\n  $line"
+  for w in ["state", "receive", "enter", "leave", "stopping", "stay"]
+    for line in [s"$w = 9", s"$w(x)", s"self.$w", s"$w.join()", s"val $w = 1", s"f($w)"]
+      assertEq(keywords(body(line), w), [false], line)
+  assertEq(keywords(body("state match"), "state"), [false])
+  assertEq(keywords(body("receives = 9"), "receives"), [true, false])
+
+@test(
+  "avin: outside an actor's body they are ordinary names, and the body ends with its indentation"
+)
+avinActorWordsOutside()
+  for w in ["receive", "enter", "leave", "stopping", "stay"]
+    assertEq(keywords(s"main()\n  $w", w), [false], w)
+    val after = keywords(s"actor A receives int\n  receive\n    _ -> f()\n\nmain()\n  $w", w)
+    assertEq(after.last, false, w)
+  assertEq(keywords("main()\n  state Closed", "state"), [false])
+  for w in ["actor", "machine"]
+    for code in [s"$w(x: int) -> int = x", s"  val $w = 1", s"  $w + 1", s"f(p.$w)"]
+      assertEq(keywords(code, w), [false], code)
+
+@test("avin: the code of an actor's body, and what follows it, is coloured as any other")
+avinActorBody()
+  val toks = avin(avinConnection + "\nmain()\n  val c = 1")
+  hasTrimmed(toks, "var", declaration)
+  hasTrimmed(toks, "tries", "variable.other.definition.avin")
+  hasTrimmed(toks, "Socket", typeName)
+  hasTrimmed(toks, "up", "string.quoted.double.avin")
+  hasTrimmed(toks, "main", function)
+  assertEq(keywords("actor A receives int\n  bump()\n    ensure n == old(n) + 1", "old"), [true])
+
+@test("avin: derive and select are keywords where they begin their forms")
+avinDerive()
+  assertEq(keywords("derive Describe for T", "derive"), [true])
+  assertEq(keywords("derive(x: int) -> int = x", "derive"), [false])
+  assertEq(keywords("  derive + 1", "derive"), [false])
+  assertEq(keywords("  select\n    ch.receive() as Some(v) -> v", "select"), [true])
+  assertEq(keywords("  val v = select // first\n    x -> v", "select"), [true])
+  for code in ["  xs.select", "  select(xs)", "  val select = 1"]
+    assertEq(keywords(code, "select"), [false], code)
+
+@test("avin: code in a hole is coloured as code, not as a variable or as the string")
+avinHole()
+  val toks = avin("val s = f\"total ${\"#\" repeat n} of ${count + 1}\"")
+  // a plain name in a hole is plain, as it is outside one
+  for w in ["repeat", "n", "count"] do assertEq(wordCategories(toks, w), [Plain], w)
+  // a string, a number and an operator keep their own categories
+  assertEq(wordCategories(toks, "#"), [StringText])
+  assertEq(wordCategories(toks, "\""), [StringText])
+  assertEq(wordCategories(toks, "1"), [Number])
+  assert(wordCategories(toks, "+") != [StringText])
+  // the string's own text and the hole's braces are unchanged
+  assertEq(wordCategories(toks, "total"), [StringText])
+  assertEq(wordCategories(toks, "of"), [StringText])
+  assertEq(wordCategories(toks, "${"), [Punctuation])
+
+@test("avin: a name in braces nested in a hole is plain too, and the short form is a variable")
+avinHoleNested()
+  assertEq(wordCategories(avin("val s = f\"${xs.map({ x => x + 1 })}\""), "x"), [Plain])
+  assertEq(wordCategories(avin("val s = f\"a $name b\""), "name"), [Variable])
+
+@test("avin: a name in a hole takes the theme's default ink, not the variable red")
+avinHoleInk()
+  val ink = colourThemes("onelight")
+  val line = bundled("avin").styled("val s = f\"${\"#\" repeat n}\"", themeNamed("onelight")).head
+  val run = line.find(_.text.contains("repeat")).get
+  assertEq(run.color, ink.inkOf(Plain))
+  assert(run.color != ink.inkOf(Variable))

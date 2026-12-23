@@ -1,0 +1,222 @@
+module texish.lang
+
+import avin.math
+
+// Sequences, ranges and maps: making them, taking them apart and reading them.
+
+// The most numbers `\range` makes.
+val rangeLimit: long = 10_000_000
+
+private registerSeqMap(processor: Processor)
+  processor.register("seq", seqCommand)
+  processor.registerValue("words", wordsCommand)
+  processor.registerValue("range", rangeCommand)
+  processor.registerValue("cat", catCommand)
+  processor.registerValue("head", headCommand)
+  processor.registerValue("tail", tailCommand)
+  processor.registerValue("last", lastCommand)
+  processor.register("map", mapCommand)
+  processor.register("mapset", mapSetCommand)
+  processor.registerValue("mapget", mapGetCommand)
+  processor.registerValue("maphas", mapHasCommand)
+  processor.register("mapdel", mapDelCommand)
+  processor.registerValue("keys", keysCommand)
+  processor.registerValue("values", valuesCommand)
+
+// Makes `value` the result of a command and writes it in the document. A sequence or a map is only the
+// result: it is data, and sets nothing.
+giveData(processor: Processor, value: Value) -> Outcome
+  processor.setResult(value)
+  value match
+    Sequence(_) | Mapping(_) -> Ok(())
+    _ ->
+      val shown = value.toString()
+      if shown.isEmpty then Ok(()) else processor.handler.valueText(shown)
+
+// The items of a `\seq` or `\map` literal, each evaluated. White space outside braces separates them, so a
+// braced item keeps the spaces in it.
+private literalItems(processor: Processor, tokens: Vector[Token]) -> Vector[Value]
+  val items = Vector.newBuilder[Value]()
+  var current = Vector.newBuilder[Token]()
+  var pending = false
+  var depth = 0
+  for token in tokens
+    if depth == 0 and (token is Space(_, _) or token is Newline(_))
+      if pending
+        items.addOne(processor.evalText(current.result()))
+        current = Vector.newBuilder[Token]()
+        pending = false
+    else
+      token match
+        BeginGroup(_) -> depth += 1
+        EndGroup(_) -> depth -= 1
+        _ -> ()
+      current.addOne(token)
+      pending = true
+  if pending then items.addOne(processor.evalText(current.result()))
+  items.result()
+
+// `\seq{a b c}`: a sequence of the items written. A variable or a macro without parameters that holds a
+// text, alone in the braces, stands for the words of it.
+private seqCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val tokens = processor.readBareArgument(place)?
+  var items = literalItems(processor, tokens)
+  if tokens is [ControlSeq(_, _)]
+    items = items match
+      [Text(s)] -> wordItems(processor, s, place)
+      [Macro(_, _, _)] -> processor.evalTokensExpr(tokens, place)? match
+        Text(s) -> wordItems(processor, s, place)
+        value -> [value]
+      other -> other
+  giveData(processor, Sequence(items))
+
+// The words of a text as the items written out would be, numbers where they read as numbers.
+private wordItems(processor: Processor, s: string, place: Option[Position]) -> Vector[Value] =
+  splitWords(s).map(word -> processor.evalText([Token.Text(word, place)]))
+
+// The runs of `s` between its ASCII white space: spaces, tabs, line breaks, form feeds. A no-break space is
+// part of a word.
+private splitWords(s: string) -> Vector[string]
+  val words = Vector.newBuilder[string]()
+  var word = StringWriter()
+  for c in s.chars
+    if " \t\n\u{B}\u{C}\r".contains(c.toString())
+      if not word.isEmpty
+        words.addOne(word.text)
+        word = StringWriter()
+    else word.writeChar(c)
+  if not word.isEmpty then words.addOne(word.text)
+  words.result()
+
+// `\words{text}`: the words of one text, as a sequence of texts.
+private wordsCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val text = processor.evalStringArgument(place)?.toString()
+  giveData(processor, Sequence(splitWords(text).map(word -> Value.Text(word))))
+
+// `\range{start}{end}`: the whole numbers from one to the other, both included.
+private rangeCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val start = rangeBound(processor, "start", place)?
+  val end = rangeBound(processor, "end", place)?
+  val length = long(end) - long(start) + 1
+  if length > rangeLimit
+    return failure(s"\\range: a range of $length numbers is more than $rangeLimit", place)
+  val items = Vector.newBuilder[Value]()
+  for i in 0..<int(math.max(length, 0)) do items.addOne(Num(real(start + i)))
+  giveData(processor, Sequence(items.result()))
+
+private rangeBound(
+    processor: Processor,
+    which: string,
+    place: Option[Position],
+) -> Result[int, TexishError]
+  val value = processor.evalArgumentExpr(place)?
+  value.number match
+    Some(n) -> Ok(wholePart(n))
+    None -> failure(s"Range $which must be a number, got $value", place)
+
+// The whole part of a number; one out of range is the nearest there is, short of the least `int`, so that
+// one may be taken from it, and what is not a number is 0.
+wholePart(x: real) -> int
+wholePart(x)
+  | x.isNaN = 0
+  | x >= real(int.MaxValue) = int.MaxValue
+  | x <= -real(int.MaxValue) = -int.MaxValue
+  | _ = int(x)
+
+// `\cat{a}{b}`: two values joined as text.
+private catCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val first = processor.evalStringArgument(place)?
+  val second = processor.evalStringArgument(place)?
+  giveData(processor, Text(s"$first$second"))
+
+// `\head{items}`: the first item of a sequence or character of a text, `Nil` where there is none.
+private headCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val value = processor.evalArgumentExpr(place)? match
+    Sequence(items) -> items.headOption.getOrElse(Nil)
+    Text(s) -> s.headOption.fold(Nil, c -> Value.Text(c.toString()))
+    _ -> Nil
+  giveData(processor, value)
+
+// `\tail{items}`: all but the first. The variable `seq` is set to it too.
+private tailCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val value = processor.evalArgumentExpr(place)? match
+    Sequence(items) if items.nonEmpty -> Value.Sequence(items.tail)
+    Text(s) if s.nonEmpty -> Value.Text(s.tail)
+    _ -> Nil
+  giveData(processor, value)?
+  processor.handler.set("seq", value)
+
+// `\last{items}`: the last item or character.
+private lastCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val value = processor.evalArgumentExpr(place)? match
+    Sequence(items) -> items.lastOption.getOrElse(Nil)
+    Text(s) -> s.lastOption.fold(Nil, c -> Value.Text(c.toString()))
+    _ -> Nil
+  giveData(processor, value)
+
+// `\map{key value …}`: a map that keeps its entries in the order written.
+private mapCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val items = literalItems(processor, processor.readBareArgument(place)?)
+  if items.length rem 2 != 0
+    return failure("Map requires an even number of elements (key-value pairs)", place)
+  var entries: SeqMap[string, Value] = {}
+  for i in 0..<items.length by 2
+    entries = entries.updated(items(i).toString(), items(i + 1))
+  giveData(processor, Mapping(entries))
+
+// `\mapset name {key} {value}`: stores a value under a key in the map `name` holds, making the map where
+// it holds none. A `\global` before it makes the assignment global.
+private mapSetCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val name = processor.readIdentifier(place)?
+  val global = takeGlobal(processor)
+  val key = processor.evalArgumentExpr(place)?.toString()
+  val value = processor.evalArgumentExpr(place)?
+  val entries: SeqMap[string, Value] = processor.handler.get(name) match
+    Mapping(held) -> held
+    _ -> {}
+  assign(processor, name, Mapping(entries.updated(key, value)), global)
+
+// The name and key that `\mapget` and `\maphas` take, and the map's entry under the key, None where there
+// is none or the variable is no map.
+private mapEntry(
+    processor: Processor,
+    place: Option[Position],
+) -> Result[Option[Value], TexishError]
+  val name = processor.readIdentifier(place)?
+  val key = processor.evalArgumentExpr(place)?.toString()
+  processor.handler.get(name) match
+    Mapping(entries) -> Ok(entries.get(key))
+    _ -> Ok(None)
+
+// `\mapget name {key}`: the value under a key, `Undefined` where there is none.
+private mapGetCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val entry = mapEntry(processor, place)?
+  giveData(processor, entry.getOrElse(Undefined))
+
+// `\maphas name {key}`: whether there is one.
+private mapHasCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val entry = mapEntry(processor, place)?
+  giveData(processor, Bool(entry.isDefined))
+
+// `\mapdel name {key}`: takes a key out of the map, if it is there. A `\global` before it makes the
+// assignment global.
+private mapDelCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val name = processor.readIdentifier(place)?
+  val global = takeGlobal(processor)
+  val key = processor.evalArgumentExpr(place)?.toString()
+  processor.handler.get(name) match
+    Mapping(entries) -> assign(processor, name, Mapping(entries.removed(key)), global)
+    _ -> Ok(())
+
+// `\keys{map}` and `\values{map}`: in the map's order; empty for what is no map.
+private keysCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val keys = processor.evalArgumentExpr(place)? match
+    Mapping(entries) -> entries.iterator().map((k, _) -> Value.Text(k)).toVector
+    _ -> []
+  giveData(processor, Sequence(keys))
+
+private valuesCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val values = processor.evalArgumentExpr(place)? match
+    Mapping(entries) -> entries.iterator().map((_, v) -> v).toVector
+    _ -> []
+  giveData(processor, Sequence(values))

@@ -1,0 +1,169 @@
+module tests.lang
+
+// Loading packages with `\use`, and the layout of the bodies they define.
+import avin.fs
+import texish.assets.{AssetSource, DirectoryAssets, MemoryAssets}
+import texish.lang.{Processor, StringHandler}
+
+// Runs a document that stands in the directory `doc`.
+runAmong(assets: AssetSource, source: string) -> Run
+  val handler = StringHandler()
+  val processor = Processor(handler, assets)
+  processor.setBaseDir("doc")
+  Run(handler, processor, processor.process(source).err)
+
+// What a document in the directory `doc` writes, with these files, by their paths, to read.
+writtenWith(files: Map[string, string], source: string) -> string
+  val done = runAmong(MemoryAssets(files), source)
+  assertEq(done.error.map(_.message), None)
+  done.handler.result
+
+@test("a package's definitions take effect, and its text sets nothing")
+useLoads()
+  val files = {"doc/greet.texish": "Prose, and the blank line below.\n\n\\def greet {hello}\n"}
+  assertEq(writtenWith(files, raw"\use{greet}\greet"), "hello")
+  assertEq(writtenWith(files, raw"\use{greet}"), "")
+  assertEq(writtenWith(files, raw"\use{greet.texish}\greet"), "hello")
+  assertEq(writtenWith(files, raw"\use greet \greet"), "hello")
+  assertEq(writtenWith(files, raw"\set p {greet}\use{\p}\greet"), "hello")
+
+@test("a package is loaded once, by whatever path it is named")
+useOnce()
+  val files = {"doc/counter.texish": "\\set loaded {\\calc{\\loaded + 1}}\n"}
+  assertEq(
+    writtenWith(files, raw"\set loaded {0}\use{counter}\use{counter}\the\loaded"),
+    "1",
+  )
+  assertEq(
+    writtenWith(files, raw"\set loaded {0}\use{counter}\use{../doc/counter.texish}\the\loaded"),
+    "1",
+  )
+
+@test("two packages may use each other")
+useMutual()
+  val files = {
+    "doc/a.texish": raw"\use{b}\def fromA {A}",
+    "doc/b.texish": raw"\use{a}\def fromB {B}",
+  }
+  assertEq(writtenWith(files, raw"\use{a}\fromA\fromB"), "AB")
+
+@test("a package is looked for beside the package that uses it first")
+useRelative()
+  assertEq(
+    writtenWith(
+      {"doc/a.texish": "\\use{b}\n", "doc/b.texish": "\\def fromB {B}\n"},
+      raw"\use{a}\fromB",
+    ),
+    "B",
+  )
+  val files = {
+    "doc/lib/a.texish": raw"\use{b}",
+    "doc/lib/b.texish": raw"\def which {lib}",
+    "doc/b.texish": raw"\def which {doc}",
+  }
+  assertEq(writtenWith(files, raw"\use{lib/a}\which\use{b}\which"), "libdoc")
+
+@test("a line break in a package's body sets nothing")
+useBodyLayout()
+  assertEq(writtenWith({"doc/m.texish": "\\def ab {a\nb}\n"}, raw"\use{m}\ab"), "ab")
+  assertEq(
+    writtenWith({"doc/m.texish": "\\def ab {\n    a   \n      b\n  }\n"}, raw"\use{m}\ab"),
+    "ab",
+  )
+  assertEq(writtenWith({"doc/m.texish": "\\def ab {\n  a b\n}\n"}, raw"\use{m}\ab"), "a b")
+  assertEq(writtenWith({"doc/m.texish": "\\def r t {\\t }\n"}, raw"\use{m}\r{x}y"), "x y")
+  assertEq(
+    writtenWith({"doc/m.texish": "\\newenvironment e {a\nb}{c\nd}\n"}, raw"\use{m}\begin{e}\end{e}"),
+    "abcd",
+  )
+
+@test("a hook and a raw environment of a package drop its layout too")
+useCodeLayout()
+  assertEq(
+    writtenWith({"doc/m.texish": "\\addtohook h {\n  a\n  b\n}\n"}, raw"\use{m}\usehook h"),
+    "ab",
+  )
+  assertEq(
+    writtenWith(
+      {"doc/m.texish": "\\newrawenvironment r {\n  <\n  \\rawbody\n  >\n}\n"},
+      "\\use{m}\\begin{r}a\nb\\end{r}",
+    ),
+    "<a\nb>",
+  )
+
+@test("a macro of the document itself keeps its line break")
+documentBodyLayout() = assertEq(writtenWith({}, "\\def ab {a\nb}\\ab"), "a\nb")
+
+@test("a blank line in a package's body ends a paragraph")
+useBlankLine()
+  assertEq(writtenWith({"doc/m.texish": "\\def para {a\n\nb}\n"}, raw"\use{m}\para"), "a\n\nb")
+  assertEq(
+    writtenWith({"doc/m.texish": "\\def para {\n  a\n    \n  b\n}\n"}, raw"\use{m}\para"),
+    "a\n\nb",
+  )
+
+@test("spaces in a package that declares codesyntax only separate, in that package only")
+useCodeSyntax()
+  val code = "\\codesyntax\n\\def ab {\n  \\if {1} a \\else b \\fi c\n}\n\\def sp {a \\space b}\n"
+  assertEq(writtenWith({"doc/m.texish": code}, raw"\use{m}\ab"), "ac")
+  assertEq(writtenWith({"doc/m.texish": code}, raw"\use{m}\sp"), "a b")
+  val two = {
+    "doc/a.texish": "\\codesyntax\n\\def fa {x y}\n",
+    "doc/b.texish": "\\def fb {x y}\n",
+  }
+  assertEq(writtenWith(two, raw"\use{a}\use{b}\fa|\fb"), "xy|x y")
+
+@test("codesyntax belongs in a package")
+codeSyntaxOutside() = assertEq(
+  errorOf(raw"\codesyntax"),
+  (raw"\codesyntax can only be used in a package (a \use'd module)", "1:1"),
+)
+
+@test("a package that is not there, or has no name, is an error")
+useMissing()
+  assertEq(
+    errorIn(runAmong(MemoryAssets({}), raw"x\use{nothingHere}")),
+    (
+      raw"\use: module 'nothingHere' not found on the filesystem or among the embedded modules",
+      "1:2",
+    ),
+  )
+  assertEq(errorOf(raw"\use{}"), (raw"\use requires a module name", "1:1"))
+  assertEq(errorOf(raw"\use{ }").0, raw"\use requires a module name")
+
+@test("an error in a package is placed in the package's file")
+useErrorPlace()
+  val done = runAmong(MemoryAssets({"doc/m.texish": "\\def a {}\n \\+{1}{x}"}), raw"\use{m}")
+  assertEq(errorIn(done), ("Cannot add 1 and x", "2:2"))
+  assertEq(done.error.flatMap(_.position).flatMap(_.source.name), Some("doc/m.texish"))
+  assertEq((done.processor.inModuleLoad, done.processor.currentDir), (false, "doc"))
+
+@test("a package that is not text is an error")
+useNotText()
+  val dir = fs.createTempDir("texish-use").ok.get
+  val bad: Array[byte] = [0xff, 0xfe]
+  assert(fs.writeBytes(s"$dir/bad.texish", bad).isOk)
+  val done = runAmong(DirectoryAssets(dir), raw"\use{bad}")
+  assert(errorIn(done).0.startsWith(raw"\use: cannot load module 'bad': "), errorIn(done).0)
+  _ = fs.removeAll(dir)
+
+@test("every package in the tree loads, and sets nothing")
+useShipped()
+  for file in fs.listDir("packages").ok.get
+    loadsQuietly(file)
+
+private loadsQuietly(file: string)
+  val done = runAmong(DirectoryAssets(), s"\\use{$file}")
+  assertEq((file, done.error.map(_.message)), (file, None))
+  assertEq((file, done.handler.result), (file, ""))
+
+@test("an installed package is found, and one beside the document hides it")
+useInstalled()
+  val files = {
+    "home/packages/installed.texish": "\\def fromInstall {found}\n",
+    "home/packages/m.texish": "\\def which {installed}\n",
+    "doc/m.texish": "\\def which {local}\n",
+  }
+  val assets = MemoryAssets(files, installed = ["home"])
+  assertEq(runAmong(assets, raw"\use{installed}\fromInstall").handler.result, "found")
+  assertEq(runAmong(assets, raw"\use{m}\which").handler.result, "local")

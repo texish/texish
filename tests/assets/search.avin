@@ -1,0 +1,116 @@
+module tests.assets
+
+// Where files are looked for, in memory and on disk.
+import avin.fs
+import avin.io.{InvalidUtf8, IoError, NotFound}
+
+import texish.assets.{
+  AssetKind, AssetSource, Bibliography, DirectoryAssets, Document, Font, Grammar, Image, Listing,
+  MemoryAssets, MemoryStore, Package, Patterns, StoredAssets
+}
+
+// A tree in which every file holds its own path.
+private tree(paths: string*) -> AssetSource = MemoryAssets(
+  Map(paths.map(p -> (p, p))*),
+  working = "work",
+  installed = ["home", "env"],
+)
+
+// The path of the file found, or of the first place looked at after a `!`.
+private located(
+    source: AssetSource,
+    kind: AssetKind,
+    name: string,
+    from: string = "doc",
+) -> string = source.find(kind, name, from) match
+  Ok(asset) ->
+    assertEq(asset.text().ok, Some(asset.identity))
+    asset.path
+  Err(error) ->
+    assertEq(error.kind, NotFound)
+    s"!${error.subject}"
+
+@test("a file that ships is found beside the asker, in the working directory, then in each tree")
+shippedOrder()
+  val shipped = [
+    (Package, "box", "packages", "box.texish"),
+    (Patterns, "en-us", "hyphenation", "hyph-en-us.tex"),
+    (Grammar, "avin", "grammars", "avin.tmLanguage.json"),
+  ]
+  for (kind, name, folder, file) in shipped
+    val places = [
+      s"doc/$file",
+      s"work/$file",
+      s"home/$folder/$file",
+      s"env/$folder/$file",
+      s"work/$folder/$file",
+    ]
+    for i in 0..<places.length
+      assertEq(located(tree(places.drop(i)*), kind, name), places(i))
+    assertEq(located(tree("home/other", file), kind, name), s"!doc/$file")
+
+@test("a font is found by its place in a tree")
+fontOrder()
+  val file = "fonts/a/b.otf"
+  val places = [s"doc/$file", s"work/$file", s"home/$file", s"env/$file"]
+  for i in 0..<places.length
+    assertEq(located(tree(places.drop(i)*), Font, file), places(i))
+
+@test("text is found beside the document or from the working directory, and nowhere else")
+documentOrder()
+  val everywhere = tree("doc/a.txt", "work/a.txt", "home/a.txt", "home/packages/a.txt")
+  assertEq(located(everywhere, Document, "a.txt"), "doc/a.txt")
+  assertEq(located(everywhere, Document, "a.txt", from = "x"), "work/a.txt")
+  assertEq(located(tree("home/a.txt"), Document, "a.txt"), "!doc/a.txt")
+
+@test("what a document quotes is found beside the file that names it only")
+quotedOrder()
+  for kind in [Listing, Bibliography, Image]
+    assertEq(located(tree("doc/a.txt", "work/a.txt"), kind, "a.txt"), "doc/a.txt")
+    assertEq(located(tree("work/a.txt", "home/a.txt"), kind, "a.txt"), "!doc/a.txt")
+
+@test("a name may have its ending already, or directories, or be an absolute path")
+assetNames()
+  val source = tree("doc/box.texish", "doc/sub/in.texish", "/abs/p.texish", "doc/hyph-no.tex")
+  assertEq(located(source, Package, "box.texish"), "doc/box.texish")
+  assertEq(located(source, Package, "sub/in"), "doc/sub/in.texish")
+  assertEq(located(source, Package, "/abs/p"), "/abs/p.texish")
+  assertEq(located(source, Patterns, "hyph-no.tex"), "doc/hyph-no.tex")
+  assertEq(located(source, Package, ""), "!doc/.texish")
+  assertEq(located(source, Document, ""), "!doc")
+
+@test("a file has one identity however its path is written")
+assetIdentity()
+  val source = tree("doc/a.txt")
+  val plain = source.find(Document, "a.txt", "doc").ok.get
+  val winding = source.find(Document, "../doc/./a.txt", "doc/").ok.get
+  assertEq(plain.identity, winding.identity)
+  assert(plain.path != winding.path)
+  assertEq((plain.directory, winding.directory), ("doc", "doc/../doc/."))
+
+@test("bytes in memory are read as they are, and as text only where they are UTF-8")
+memoryBytes()
+  val bad: Array[byte] = [0x61, 0xff]
+  val source = StoredAssets(MemoryStore({"a": bad, "é": "né".utf8}))
+  val asset = source.find(Image, "a", ".").ok.get
+  assertEq(asset.bytes().ok.map(_.toVector), Some(bad.toVector))
+  assertEq(asset.text().err, Some(IoError(InvalidUtf8(1), "read", "./a")))
+  assertEq(source.find(Document, "é", ".").ok.get.text().ok, Some("né"))
+  assert(MemoryStore({}).readBytes("a").isErr)
+
+@test("files on disk are found and read, a directory of the name being no file")
+diskAssets()
+  val dir = fs.createTempDir("texish-assets").ok.get
+  assert(fs.createDirAll(s"$dir/doc/box.texish").isOk)
+  assert(fs.writeText(s"$dir/home/packages/box.texish", "installed", createParents = true).isOk)
+  val source = DirectoryAssets(working = s"$dir/doc", installed = [s"$dir/home"])
+  val asset = source.find(Package, "box", s"$dir/doc").ok.get
+  assertEq(asset.path, s"$dir/home/packages/box.texish")
+  assertEq((asset.text().ok, asset.bytes().ok.map(_.length)), (Some("installed"), Some(9)))
+  assertEq(
+    asset.identity,
+    source.find(Package, "../home/packages/box", s"$dir/doc").ok.get.identity,
+  )
+  assert(source.find(Package, "nothing", dir).isErr)
+  _ = fs.removeAll(dir)
+  assertEq(asset.text().err.map(_.kind), Some(NotFound))

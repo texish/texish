@@ -9,8 +9,9 @@ Each layer depends only on those above it in this table.
 
 | Module | Holds |
 |---|---|
-| `texish.lang` | source positions, errors, tokens, tokenizer, values, macro processor, language primitives, the `Handler` trait |
+| `texish.assets` | where files are found: documents, packages, patterns, grammars, images, fonts |
 | `texish.hyphenation`, `texish.text`, `texish.usfm` | hyphenation patterns; index, bibliography and number formats; Scripture markup |
+| `texish.lang` | source positions, errors, tokens, tokenizer, values, macro processor, language primitives, the `Handler` trait |
 | `texish.layout` | colours, glue, boxes, the `Font` and `Canvas` traits, pictures, modes, line breaking, page builder |
 | `texish.font` | OpenType tables, shaping, bidi, font selection |
 | `texish.math` | math classes, styles, spacing, symbols, lists and boxes |
