@@ -93,3 +93,5 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | `\arrow heads:` with a value it does not know is an error | the arrow had no head, and nothing said so | message |
 | 2026-12-23 | `\glyph` and `\fontglyph` refuse a number that is no character | nothing was drawn | message |
 | 2026-12-23 | After a line break in a table cell, only material brings the space back, not glue or a kern | the space came at the start of the new line | yes, slightly |
+| 2026-12-23 | The packages take the typeface of what they set besides the text from `\docfont`, and of headings and titles from `\headingfont`, which follows it; each piece has a style macro over them (`\sectionstyle`, `\headlinestyle`, `\caltitlestyle`) | each macro named Latin Modern, so a document in another typeface had to redefine it whole | no |
+| 2026-12-23 | A digit under a barcode is centred by its width | it was taken to be half an em wide, as those of Latin Modern Sans are | no |
