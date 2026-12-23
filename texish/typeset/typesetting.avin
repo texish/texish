@@ -1,0 +1,111 @@
+module texish.typeset
+
+import texish.assets.{AssetSource, DirectoryAssets}
+
+import texish.engine.{
+  DocumentPages, Engine, FontChoice, FontLibrary, Param, Parameters, startingFont
+}
+
+import texish.highlight.{AssetGrammars, GrammarLibrary}
+import texish.hyphenation.Hyphenator
+import texish.lang.{Outcome, Processor, TexishError, Value}
+import texish.layout.{Box, Reporter, To}
+import texish.pages.Running
+
+// A document being typeset, and everything its commands work with. A command reads its arguments from
+// `processor`, and builds with `engine`, or with `handler` where a line break before the command may still
+// stand for a space.
+class Typesetting private (
+    val engine: Engine,
+    val handler: TypesettingHandler,
+    val processor: Processor,
+    val pages: PageOutput,
+)
+  private val endings = Buffer[() -> Outcome]()
+
+  // The grammars that listings are coloured by, each loaded when a listing first asks for it.
+  val grammars: GrammarLibrary = GrammarLibrary(AssetGrammars(processor.assets, "."))
+
+  // Typesets a document, or a part of one.
+  process(source: string) -> Outcome = processor.process(source)
+
+  // Ends the document and ships the last page.
+  finish() -> Outcome
+    defer grammars.close()
+    for action in endings do action()?
+    endings.clear()
+    engine.finish()?
+    pages.finish()
+    Ok(())
+
+  // Has `action` run when the document has been read, before its last page is finished.
+  atEnd(action: () -> Outcome)
+    endings += action
+
+  // Whether anything has been set, after which the paper stays as it is.
+  hasBegun -> bool =
+    engine.paragraphsBegun > 0 or engine.page.items.nonEmpty or pages.shipped > 0
+
+  // The number of the page being filled or shipped as the document prints it: what `\thepage` gives.
+  folio() -> Result[string, TexishError] = processor.handler.get("thepage") match
+    Value.Macro(_, body, place) -> apart(() ->
+      processor.evalBodyExpr(body, place).map(_.toString().trim))
+    _ -> Ok(arabicFolio)
+
+  private arabicFolio -> string = engine.params.number(Param.pageNo).toInt.toString()
+
+  // Runs `body` in a group of its own, apart from the text being set.
+  private apart[A](body: () -> A) -> A
+    engine.enterGroup()
+    defer engine.exitGroup()
+    handler.isolated(body)
+
+  // What the macros `headline` and `footline` set, each on a line as wide as the text. They are run anew for
+  // each page.
+  private runningLines() -> Result[Running, TexishError]
+    Ok(Running(head = runningLine("headline")?, foot = runningLine("footline")?))
+
+  private runningLine(name: string) -> Result[Option[Box], TexishError] = handler.get(name) match
+    Value.Macro(_, body, _) ->
+      val width = To(engine.params.number(Param.hsize))
+      handler
+        .isolated(() -> engine.hbox(width, () -> processor.processTokenList(body)))
+        .map(box -> Some(box))
+    _ -> Ok(None)
+
+object Typesetting
+  // Starts a document in the font `font` of `fonts`. Each finished sheet goes to `ship`, what the document
+  // says with `\message` to `tell`, and each warning to `warn`. `assets` is where the files it names are
+  // found, and `patterns` answers how the words of the language with a tag are hyphenated.
+  start(
+      fonts: FontLibrary,
+      ship: Box -> unit,
+      assets: AssetSource = DirectoryAssets(),
+      font: FontChoice = startingFont,
+      tell: Reporter = message -> eprintln(message),
+      warn: Reporter = message -> eprintln(s"Warning: $message"),
+      patterns: string -> Option[Hyphenator] = _ -> None,
+  ) -> Result[Typesetting, TexishError]
+    val params = Parameters()
+    val output = PageOutput(params, ship)
+    val warnings = PageWarnings(warn)
+    val page = DocumentPages(
+      params,
+      body -> output.deliver(body),
+      message -> warnings.report(message),
+    )
+    val engine = Engine.start(fonts, page, params, font, warn, patterns)?
+    warnings.engine = Some(engine)
+    val handler = TypesettingHandler(engine, tell, warn)
+    val typesetting = Typesetting(engine, handler, Processor(handler, assets), output)
+    output.running = () -> typesetting.runningLines()
+    registerFamilies(typesetting)
+    Ok(typesetting)
+
+// Reports what is wrong with a page with where the document has been read to, which the engine knows.
+private class PageWarnings(warn: Reporter)
+  var engine: Option[Engine] = None
+
+  report(message: string)
+    val report = engine.fold(warn, e -> e.reporter(None))
+    report(message)

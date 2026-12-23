@@ -18,6 +18,7 @@ Each layer depends only on those above it in this table.
 | `texish.document` | cross-references, the multi-pass driver, page arrangements |
 | `texish.engine` | the modes text is set in, their parameters, the `FontLibrary` trait |
 | `texish.font` | the catalogue of typefaces, font selection and fallback, OpenType tables, shaping, bidi; the `TypefaceSource` trait |
+| `texish.typeset` | the handler that sets a document on the engine, the commands of typesetting by family, and `Typesetting`, which puts it all together |
 | `texish.render` | the Cairo and FreeType implementations of `Font`, `Canvas` and `TypefaceSource` |
 | `main.avin` | the command line |
 
@@ -41,6 +42,27 @@ Each layer depends only on those above it in this table.
 - **Points everywhere.** Resolution exists only in raster output.
 - **All assets come through one interface** (fonts, packages, hyphenation, grammars, images), so where
   they are found can change without touching the engine.
+
+## Adding commands
+
+**A family** is `registerX(t: Typesetting)` in a file of its own in `texish/typeset`, and one line in the list in
+`families.avin`. It binds each command with `t.processor.register(name, (p, place) -> …)`, or with
+`registerValue` where the command gives a value. Arguments that several families read are in `arguments.avin`:
+`t.length`, `t.glue`, `t.wholeNumber`, `t.lengthOf`, `t.lineBox`, `t.readBox`, and `t.assign` for a setting that
+`\global` applies to. Content is read with `p.readBareArgument` and run with `t.setTokens` inside `engine.hbox` or
+`engine.vbox`, never with braces of its own: the last paragraph is then broken with the settings made in it. A
+command that belongs to a line calls `engine.leaveVertical()` first.
+
+**A mode** that reads a document its own way extends `ReadingMode`, and is pushed with `engine.push`. It says
+what text, ties, line breaks, groups, the characters `$ ^ _ # &` and commands that nothing defines do in it. A
+character that begins a mode in a line of text, as `$` does, is bound again with `registerActive`, and passes
+on to `t.handler.active` what it does not take.
+
+**A built environment** is `t.handler.registerEnvironment(name, build)`, where `build` reads from the processor up to
+`\end` and answers whether it took the environment. One whose body is verbatim is `registerRawEnvironment`.
+
+**A test** says `run(source)` for the vertical list, `typeset(source)` for the pages, or `errorOf(source)`; see
+`tests/typeset/harness.avin`.
 
 ## Status
 
