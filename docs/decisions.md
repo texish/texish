@@ -45,3 +45,7 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | A file name is evaluated, so `\include{ch/\n}` works | commands in it were dropped silently | yes |
 | 2026-12-22 | 500 nested files or 10,000 nested environments are an error, and hooks count as expansions | runaways ended in a crash | only for runaways |
 | 2026-12-22 | A `.bib` file that is not UTF-8 is an error | its letters would come out wrong | only for such files |
+| 2026-12-22 | `\parskip` takes the value in force where the paragraph ends | kept from the earlier engine; TeX takes the value where the paragraph starts | no |
+| 2026-12-22 | A `\vskip` written at the head of a page stays; only `\parskip` is dropped there | kept from the earlier engine: a space asked for by hand is meant | no |
+| 2026-12-22 | `\wrappenalty` also holds between paragraphs beside a figure | a page could break there and leave the figure alone | yes |
+| 2026-12-22 | Space at the ends of a `\keeptogether` group stays outside it | a page break drops it, as it drops other space | yes |
