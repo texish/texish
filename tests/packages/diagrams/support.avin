@@ -1,0 +1,146 @@
+module tests.packages.diagrams
+
+// What the tests of the packages that draw diagrams look at: every picture of a document replayed through its
+// transformations, so that what a package draws in a frame of its own is found where it lands in the picture.
+import avin.math
+import tests.engine.{FixedFonts, inside}
+import tests.typeset.{drawingIn, picturesIn, Run, start}
+import texish.assets.DirectoryAssets
+import texish.font.Typefaces
+import texish.lang.Value
+import texish.layout.{Anchor, Box, Color, Content, Matrix, Paint, PictureOp}
+
+type Spot = (real, real)
+
+// A path that has been painted, and what it was painted with. A curve counts by its ends.
+data Shape(points: Vector[Spot], fill: Option[Color], stroke: Option[Color])
+
+// What is placed in a picture: its text, and the anchor that was put on the point.
+data Label(text: string, anchor: Anchor, at: Spot, box: Box)
+
+// A picture as it was drawn.
+class Diagram(val box: Box)
+  val ops: Vector[PictureOp] = drawingIn(box).ops
+  private val shapesDrawn = Buffer[Shape]()
+  private val labelsDrawn = Buffer[Label]()
+
+  shapes -> Vector[Shape] = shapesDrawn.toVector
+  labels -> Vector[Label] = labelsDrawn.toVector
+  texts -> Vector[string] = labels.map(_.text)
+  points -> Vector[Spot] = shapes.flatMap(_.points)
+  strokes -> Vector[Color] = shapes.flatMap(_.stroke)
+  fills -> Vector[Color] = shapes.flatMap(_.fill)
+
+  // Carries out the steps.
+  replay()
+    var matrix = Matrix.identity
+    var kept = List[Matrix]()
+    var points = Vector[Spot]()
+    for op in ops
+      op match
+        PictureOp.SaveState -> kept = matrix :: kept
+        PictureOp.RestoreState ->
+          matrix = kept.head
+          kept = kept.tail
+        PictureOp.Concat(first) -> matrix = matrix times first
+        PictureOp.NewPath -> points = []
+        PictureOp.MoveTo(x, y) -> points = points :+ matrix.map(x, y)
+        PictureOp.LineTo(x, y) -> points = points :+ matrix.map(x, y)
+        PictureOp.CurveTo(_, _, _, _, x, y) -> points = points :+ matrix.map(x, y)
+        PictureOp.Arc(x, y, r, from, to, _) ->
+          for angle in [from, to] do
+            points = points :+ matrix.map(x + r * math.cos(angle), y + r * math.sin(angle))
+        PictureOp.PaintPath(fill, stroke) ->
+          shapesDrawn += Shape(points, fill flatMap solid, stroke)
+        PictureOp.Place(placed, anchor, x, y) ->
+          labelsDrawn += Label(textOf(placed), anchor, matrix.map(x, y), placed)
+        _ -> ()
+
+  label(text: string) -> Label = labels.find(_.text == text) match
+    Some(found) -> found
+    None -> fail(s"no label '$text' in $texts")
+
+  // Whether a point drawn is this one.
+  reaches(x: real, y: real) -> bool = points.exists(near(_, (x, y)))
+
+  // Whether a path was drawn along just these points.
+  traces(path: Spot*) -> bool =
+    shapes.exists(shape -> shape.stroke.isDefined and alike(shape.points, path.toVector))
+
+  // Checks that a path was drawn along each of these.
+  shows(paths: Vector[Spot]*)
+    for path in paths do
+      if not traces(path*) then fail(s"no line $path in ${shapes.map(_.points)}")
+
+  // The outlines of more than two points.
+  outlines -> Vector[Vector[Spot]] =
+    shapes.filter(shape -> shape.stroke.isDefined and shape.points.length > 2).map(_.points)
+
+  // The straight lines.
+  segments -> Vector[(Spot, Spot)] = shapes flatMap match
+    Shape([from, to], _, Some(_)) -> Some((from, to))
+    _ -> None
+
+  clips -> bool = ops contains PictureOp.ClipPath
+  dashes -> bool = ops.exists(isDash)
+
+private isDash(op: PictureOp) -> bool = op match
+  PictureOp.SetDash(pattern, _) -> pattern.nonEmpty
+  _ -> false
+
+private solid(paint: Paint) -> Option[Color] = paint match
+  Paint.Solid(color) -> Some(color)
+  _ -> None
+
+// The text of a box: a space for each space in it, and `‾` before what has a line over it.
+textOf(box: Box) -> string = box.content match
+  Content.Glyphs(run) -> run.text
+  Content.HSpace | Content.Flex | Content.Filled -> " "
+  Content.Overline(inner, _, _, _) -> "‾" + textOf(inner)
+  _ -> inside(box).map(textOf).mkString("")
+
+close(a: real, b: real) -> bool = b - 0.000001 <= a <= b + 0.000001
+near(a: Spot, b: Spot) -> bool = close(a.0, b.0) and close(a.1, b.1)
+
+alike(a: Vector[Spot], b: Vector[Spot]) -> bool =
+  a.length == b.length and a.zip(b).forall((p, q) -> near(p, q))
+
+assertAt(actual: Spot, x: real, y: real)
+  if not near(actual, (x, y)) then fail(s"$actual is not ($x, $y)")
+
+// Reads a document that may use the packages to its end, or to its first mistake.
+attempted(source: string, fonts: Typefaces = FixedFonts()) -> Run
+  val done = start(DirectoryAssets(installed = ["."]), fonts = fonts)
+  done.read(source)
+  if done.error.isEmpty then done.error = done.typesetting.finish().err
+  done
+
+// The pictures on the pages of a document that has been read.
+diagramsOf(done: Run) -> Vector[Diagram] =
+  done.sound.pages.flatMap(page -> picturesIn(page.box)).map(box ->
+    val diagram = Diagram(box)
+    diagram.replay()
+    diagram
+  )
+
+diagrams(source: string) -> Vector[Diagram] = diagramsOf(attempted(source))
+
+// The only picture of a document.
+diagram(source: string) -> Diagram = only(diagrams(source))
+
+only(found: Vector[Diagram]) -> Diagram = found match
+  [one] -> one
+  _ -> fail(s"${found.length} pictures and not one")
+
+// Checks that a document stops with an error that says each of `parts`.
+refuses(source: string, parts: string*)
+  val message = attempted(source).failure.0
+  for part in parts do
+    if not (message contains part) then fail(s"'$message' does not say '$part'")
+
+// The point that a package has named.
+pinOf(done: Run, name: string) -> Spot = done.value(s"($name)") match
+  Value.Point(x, y) -> (x, y)
+  other -> fail(s"'$name' is not a point but $other")
+
+tone(name: string) -> Color = Color.parse(name).ok.get
