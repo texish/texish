@@ -1,0 +1,348 @@
+module texish.layout
+
+import avin.math
+import avin.math.Pi
+
+// An end of a path: where it is, and the direction the path travels in there, of any length but zero.
+data PathEnd(x: real, y: real, dx: real, dy: real)
+
+// How far ink may lie outside the declared size of a picture before it is reported.
+val pictureTolerance = 0.5
+
+// What a builder keeps itself of the drawing state, which a group restores. `strokeChosen` is whether the
+// stroke has been set, to a colour or to none.
+private data BuilderState(
+    fill: Option[Paint] = None,
+    stroke: Option[Color] = None,
+    strokeChosen: bool = false,
+    fillOpacity: real = 1.0,
+    strokeOpacity: real = 1.0,
+    fillRule: FillRule = NonZero,
+    lineWidth: real = 1.0,
+    x: real = 0.0,
+    y: real = 0.0,
+)
+
+// Builds a picture step by step, in coordinates with the y axis pointing up.
+//
+// A shape is painted with the colours set when it is drawn; setting others later leaves it as it is. A
+// shape drawn with no fill, and before any stroke is set or turned off, is stroked in `ink`, the colour
+// of the text around the picture.
+class PictureBuilder(var ink: Color = Color.black)
+  private val kept = Buffer[PictureOp]()
+  private var state = BuilderState()
+  private val saved = Buffer[BuilderState]()
+  private var clipping = false
+
+  // The ends of the path being tracked, as far as it has been drawn.
+  private var tracking = false
+  private var start: Option[(real, real)] = None
+  private var startWay: Option[(real, real)] = None
+  private var end: Option[(real, real)] = None
+  private var endWay: Option[(real, real)] = None
+
+  // The drawing so far.
+  picture -> Picture = Picture(kept.toVector)
+
+  // The end of the last line or curve, which a relative coordinate is measured from.
+  currentPoint -> (real, real) = (state.x, state.y)
+
+  // Measure relative coordinates from `(x, y)` until the next line or curve.
+  setCurrentPoint(x: real, y: real)
+    state = state with {x = x, y = y}
+
+  // The point `(x, y)`, measured from the current point when it is `relative`.
+  resolve(x: real, y: real, relative: bool) -> (real, real) =
+    if relative then (state.x + x, state.y + y) else (x, y)
+
+  // Whether a clip is being drawn, where shapes give their outlines and nothing is painted.
+  inClip -> bool = clipping
+
+  setFill(paint: Paint)
+    state = state with {fill = Some(paint)}
+
+  setFill(color: Color) = setFill(Solid(color))
+
+  noFill()
+    state = state with {fill = None}
+
+  setStroke(color: Color)
+    state = state with {stroke = Some(color), strokeChosen = true}
+
+  noStroke()
+    state = state with {stroke = None, strokeChosen = true}
+
+  // Multiply the opacity of every fill from here on by `opacity`, held to 0.0 to 1.0. It replaces the
+  // opacity set before.
+  setFillOpacity(opacity: real)
+    state = state with {fillOpacity = math.max(0.0, math.min(1.0, opacity))}
+
+  // As [PictureBuilder.setFillOpacity], for strokes.
+  setStrokeOpacity(opacity: real)
+    state = state with {strokeOpacity = math.max(0.0, math.min(1.0, opacity))}
+
+  // The fill in force, its opacity taken in.
+  fill -> Option[Paint] = state.fill.map(_ faded state.fillOpacity)
+
+  // The stroke that has been set, its opacity taken in.
+  stroke -> Option[Color] = state.stroke.map(_ faded state.strokeOpacity)
+
+  // The colour of a mark that ends a line, as an arrowhead does: the stroke, or else the fill, or else
+  // the ink around the picture.
+  strokeInk -> Color = stroke.orElse(fill.map(_.plainColor)).getOrElse(ink)
+
+  // The colour of a mark that is an area, as a glyph is: the fill, or else the stroke, or else the ink
+  // around the picture.
+  fillInk -> Color = fill.map(_.plainColor).orElse(stroke).getOrElse(ink)
+
+  fillRule -> FillRule = state.fillRule
+
+  setFillRule(rule: FillRule)
+    state = state with {fillRule = rule}
+    kept += SetFillRule(rule)
+
+  lineWidth -> real = state.lineWidth
+
+  setLineWidth(width: real)
+    state = state with {lineWidth = width}
+    kept += SetLineWidth(width)
+
+  // Draw lines broken: `pattern` holds the lengths drawn and left out in turn, begun `offset` into them.
+  // With none they are solid.
+  setDash(pattern: Vector[real], offset: real = 0.0) = kept += SetDash(pattern, offset)
+
+  setLineCap(cap: LineCap) = kept += SetLineCap(cap)
+  setLineJoin(join: LineJoin) = kept += SetLineJoin(join)
+
+  // Draw what follows in coordinates that `matrix` maps to those in force.
+  transform(matrix: Matrix) = kept += Concat(matrix)
+
+  translate(dx: real, dy: real) = transform(Matrix.identity with {dx = dx, dy = dy})
+  scale(sx: real, sy: real) = transform(Matrix(sx, 0.0, 0.0, sy))
+
+  // Turn what follows counter-clockwise about the origin.
+  rotate(radians: real)
+    val c = math.cos(radians)
+    val s = math.sin(radians)
+    transform(Matrix(c, -s, s, c))
+
+  // Run `body`, and put the drawing state back as it was. The answer is that of `body`.
+  group[T](body: -> T) -> T
+    saved += state
+    kept += SaveState
+    val result = body
+    kept += RestoreState
+    state = saved.remove(saved.length - 1)
+    result
+
+  // Keep what follows, to the end of the group, to what is inside the shapes and paths that `body`
+  // draws, which together are one path and are not painted. The answer is that of `body`.
+  clip[T](body: -> T) -> T
+    kept += NewPath
+    val outer = clipping
+    clipping = true
+    val result = body
+    clipping = outer
+    kept += ClipPath
+    result
+
+  // Run `body`, noting where the path it draws starts and ends, for [PictureBuilder.pathStart] and
+  // [PictureBuilder.pathEnd]. The answer is that of `body`.
+  track[T](body: -> T) -> T
+    tracking = true
+    start = None
+    startWay = None
+    end = None
+    endWay = None
+    val result = body
+    tracking = false
+    result
+
+  // The start of the path last tracked, and the direction it leaves in; `None` where it goes nowhere.
+  pathStart -> Option[PathEnd] = pathEndOf(start, startWay)
+
+  // The end of the path last tracked, and the direction it arrives in; `None` where it goes nowhere.
+  pathEnd -> Option[PathEnd] = pathEndOf(end, endWay)
+
+  private pathEndOf(place: Option[(real, real)], way: Option[(real, real)]) -> Option[PathEnd] =
+    for (x, y) in place, (dx, dy) in way yield PathEnd(x, y, dx, dy)
+
+  // Note a line or curve to `(x, y)`, where `leaving` and `arriving` are the directions it may have at
+  // its start and its end, the first that has a length being the one it has.
+  private note(leaving: Vector[(real, real)], arriving: Vector[(real, real)], x: real, y: real)
+    if tracking then
+      start = start orElse Some(currentPoint)
+      startWay = startWay orElse leaving.find(hasLength)
+      endWay = arriving.find(hasLength) orElse endWay
+      end = Some((x, y))
+
+  // Begin a new path, but in a clip, whose shapes are all one path.
+  newPath()
+    if not clipping then kept += NewPath
+
+  moveTo(x: real, y: real)
+    if tracking then start = start orElse Some((x, y))
+    kept += MoveTo(x, y)
+    setCurrentPoint(x, y)
+
+  lineTo(x: real, y: real)
+    val way = [(x - state.x, y - state.y)]
+    note(way, way, x, y)
+    kept += LineTo(x, y)
+    setCurrentPoint(x, y)
+
+  // A cubic Bézier curve to `(x, y)`, which leaves toward `(x1, y1)` and arrives from `(x2, y2)`.
+  curveTo(x1: real, y1: real, x2: real, y2: real, x: real, y: real)
+    val (x0, y0) = currentPoint
+    note(
+      [(x1 - x0, y1 - y0), (x2 - x0, y2 - y0), (x - x0, y - y0)],
+      [(x - x2, y - y2), (x - x1, y - y1), (x - x0, y - y0)],
+      x,
+      y,
+    )
+    kept += CurveTo(x1, y1, x2, y2, x, y)
+    setCurrentPoint(x, y)
+
+  // An arc of the circle of radius `r` about `(cx, cy)`, from the angle `from` to `to`, in radians:
+  // counter-clockwise, or clockwise when `negative`. A line joins the path so far to its start.
+  arc(cx: real, cy: real, r: real, from: real, to: real, negative: bool = false)
+    val way = if negative then -1.0 else 1.0
+    val x = cx + r * math.cos(to)
+    val y = cy + r * math.sin(to)
+    if tracking then
+      start = start orElse Some((cx + r * math.cos(from), cy + r * math.sin(from)))
+      note(
+        [(-way * math.sin(from), way * math.cos(from))],
+        [(-way * math.sin(to), way * math.cos(to))],
+        x,
+        y,
+      )
+    kept += Arc(cx, cy, r, from, to, negative)
+    setCurrentPoint(x, y)
+
+  // A straight line back to the start of the subpath, joined to it there.
+  close() = kept += Close
+
+  // Paint the path with the fill and the stroke in force. In a clip this does nothing.
+  paint()
+    if not clipping then
+      val plain = not state.strokeChosen and state.fill.isEmpty
+      val line = if plain then Some(ink faded state.strokeOpacity) else stroke
+      kept += PaintPath(fill, line)
+
+  // Paint the path with the colours given and not those in force.
+  paintWith(fill: Option[Paint], stroke: Option[Color]) = kept += PaintPath(fill, stroke)
+
+  line(x1: real, y1: real, x2: real, y2: real) = polyline([(x1, y1), (x2, y2)])
+
+  // A rectangle with a corner at `(x, y)`, the opposite one `width` right of it and `height` above.
+  rect(x: real, y: real, width: real, height: real) =
+    polygon([(x, y), (x + width, y), (x + width, y + height), (x, y + height)])
+
+  circle(cx: real, cy: real, r: real)
+    newPath()
+    detach(cx + r, cy)
+    arc(cx, cy, r, 0.0, 2.0 * Pi)
+    close()
+    paint()
+
+  // An ellipse with its axes level and upright, `rx` and `ry` from its centre to its sides.
+  ellipse(cx: real, cy: real, rx: real, ry: real)
+    val kx = rx * quarterHandle
+    val ky = ry * quarterHandle
+    newPath()
+    moveTo(cx + rx, cy)
+    curveTo(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry)
+    curveTo(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy)
+    curveTo(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry)
+    curveTo(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
+    close()
+    paint()
+
+  // The closed shape with these corners. With none there is nothing to draw.
+  polygon(points: Vector[(real, real)])
+    if points.nonEmpty then
+      newPath()
+      through(points)
+      close()
+      paint()
+
+  // The open line through these points. With none there is nothing to draw.
+  polyline(points: Vector[(real, real)])
+    if points.nonEmpty then
+      newPath()
+      through(points)
+      paint()
+
+  // An arc drawn by itself, as [PictureBuilder.arc] takes one.
+  arcShape(cx: real, cy: real, r: real, from: real, to: real, negative: bool = false)
+    newPath()
+    detach(cx + r * math.cos(from), cy + r * math.sin(from))
+    arc(cx, cy, r, from, to, negative)
+    paint()
+
+  private through(points: Vector[(real, real)])
+    val (x, y) = points.head
+    moveTo(x, y)
+    for (px, py) in points.tail do lineTo(px, py)
+
+  // Begin a subpath for a shape that starts with an arc, where another shape may be in the path before
+  // it and a line would join them.
+  private detach(x: real, y: real)
+    if clipping then moveTo(x, y)
+
+  // Draw `box` upright with its `anchor` at `(x, y)`.
+  place(box: Box, anchor: Anchor, x: real, y: real) = kept += Place(box, anchor, x, y)
+
+  // Draw `box` with its reference point at the current point.
+  add(box: Box) = place(box, Baseline, state.x, state.y)
+
+  // The box of the drawing.
+  //
+  // Along an axis whose size is given the box has that size and its edge is at the coordinate 0. Ink
+  // more than [pictureTolerance] outside it is reported, in one warning for the picture. Along the other
+  // the box is as large as the ink, with `padding` at each end, or has no size where there is no ink.
+  result(
+      width: Option[real],
+      height: Option[real],
+      report: Reporter,
+      padding: real = 0.0,
+  ) -> Box
+    val drawing = picture
+    val ink = drawing.ink()
+    ink.flatMap(bounds -> spill(bounds, width, height)).foreach(report)
+    val (w, originX) = fit(width, ink.map(b -> (b.minX, b.maxX)), padding)
+    val (h, originY) = fit(height, ink.map(b -> (b.minY, b.maxY)), padding)
+    pictureBox(drawing, w, h, originX, originY)
+
+// How far the handles of a Bézier curve reach along the sides of the quarter of an ellipse it draws, for
+// sides of 1.
+private val quarterHandle = 0.5522847498307936
+
+private hasLength(way: (real, real)) -> bool = math.hypot(way.0, way.1) > 0.000000001
+
+// The size of a picture along one axis, and where its coordinate 0 is from its edge.
+private fit(size: Option[real], ink: Option[(real, real)], padding: real) -> (real, real)
+fit(Some(size), _, _) = (size, 0.0)
+fit(None, Some((low, high)), padding) =
+  (math.max(0.0, high - low + 2.0 * padding), padding - low)
+fit(None, None, _) = (0.0, 0.0)
+
+// What to report of ink outside the sizes given; `None` where there is none to speak of.
+private spill(ink: Bounds, width: Option[real], height: Option[real]) -> Option[string]
+  val over = [
+    width.map(_ -> ("left", -ink.minX)),
+    width.map(w -> ("right", ink.maxX - w)),
+    height.map(h -> ("top", ink.maxY - h)),
+    height.map(_ -> ("bottom", -ink.minY)),
+  ].flatMap(side -> side).filter((_, by) -> by > pictureTolerance)
+  if over.isEmpty then None
+  else
+    val sides = over.map((side, by) -> f"${by}%.2fpt past the $side").mkString(", ")
+    val sizes = [width.map(w -> f"width ${w}%.2fpt"), height.map(h -> f"height ${h}%.2fpt")]
+    val options = [width.map(_ -> "width:"), height.map(_ -> "height:")]
+    val declared = sizes.flatMap(size -> size).mkString(" and ")
+    val names = options.flatMap(name -> name).mkString(" and ")
+    Some(
+      s"a picture's drawing spills outside its declared $declared: $sides; " + s"leave out $names and the picture sizes itself to its drawing",
+    )
