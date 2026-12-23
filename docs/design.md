@@ -13,11 +13,12 @@ Each layer depends only on those above it in this table.
 | `texish.hyphenation`, `texish.text`, `texish.usfm` | hyphenation patterns; index, bibliography and number formats; Scripture markup |
 | `texish.lang` | source positions, errors, tokens, tokenizer, values, macro processor, language primitives, the `Handler` trait |
 | `texish.layout` | colours, glue, boxes, the `Font` and `Canvas` traits, pictures, modes, line breaking, page builder |
-| `texish.font` | OpenType tables, shaping, bidi, font selection |
 | `texish.math` | math classes, styles, spacing, symbols, lists and boxes |
 | `texish.code`, `texish.highlight` | excerpts, languages and colour themes of code listings; the grammar engine |
 | `texish.document` | cross-references, the multi-pass driver, page arrangements |
-| `texish.render` | the Cairo implementations of `Font` and `Canvas` |
+| `texish.engine` | the modes text is set in, their parameters, the `FontLibrary` trait |
+| `texish.font` | the catalogue of typefaces, font selection and fallback, OpenType tables, shaping, bidi; the `TypefaceSource` trait |
+| `texish.render` | the Cairo and FreeType implementations of `Font`, `Canvas` and `TypefaceSource` |
 | `main.avin` | the command line |
 
 ## Decisions
@@ -32,6 +33,11 @@ Each layer depends only on those above it in this table.
 - **The engine and the drawing backend are separate traits.** Layout asks for metrics; only shipping a
   page draws. Fixed test metrics let layout be tested with no graphics library.
 - **texish shapes its own text** and hands the backend positioned glyphs.
+- **Fonts are chosen above the part that reads them.** `texish.font` finds a font file, reads it once and
+  hands its bytes to a `TypefaceSource`, which `texish.render` implements. The open face lends the same
+  bytes back to whatever reads the tables of the font.
+- **Text set in several fonts is one run.** A glyph from a fallback font names its font; the run keeps the
+  text and the font that were asked for, so lines break and hyphenate as if there were one font.
 - **Points everywhere.** Resolution exists only in raster output.
 - **All assets come through one interface** (fonts, packages, hyphenation, grammars, images), so where
   they are found can change without touching the engine.

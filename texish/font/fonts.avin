@@ -1,0 +1,281 @@
+module texish.font
+
+import avin.collections.mutable
+import avin.collections.mutable.{Map as MutableMap}
+import texish.assets.Asset
+import texish.engine.{FontChoice, FontLibrary}
+import texish.lang.{Outcome, TexishError}
+import texish.layout.{Box, Color, Font, Reporter, textRun}
+
+// What a font was chosen as, and what it is to do with text.
+data Setting(
+  // The typeface and style it was looked for under, in lower case and without `regular`.
+  choice: FontChoice,
+  face: Face,
+  ligatures: Set[char],
+  // The baseline the family states for itself.
+  baseline: Option[real],
+  // Small capitals are asked for, and the face is not one of small capitals. Its table of
+  // substitutions may have them.
+  syntheticSmallCaps: bool,
+  // Capitals are to be small capitals too.
+  allSmallCaps: bool,
+)
+
+// A face of a family whose file has been found.
+private data FoundCut(file: Asset, style: Set[string], ligatures: Set[char])
+
+// A family and the faces of it there are: those of the catalogue that are installed, which are looked for
+// at the first question, and those a document registered.
+private class Shelf(family: Family, files: FontFiles)
+  private val found = Buffer[FoundCut]()
+  private var searched = false
+
+  baseline -> Option[real] = family.baseline
+
+  // Every name the family goes by.
+  val names = mutable.Set[string]()
+  names += family.name
+  names ++= family.aliases
+
+  cuts -> Seq[FoundCut]
+    if not searched then
+      searched = true
+      for cut in family.cuts
+        files.find(cut.file) foreach (file -> found += FoundCut(file, cut.style, cut.ligatures))
+    found
+
+  isEmpty -> bool = cuts.isEmpty
+  cut(style: Set[string]) -> Option[FoundCut] = cuts.find(_.style == style)
+  has(tag: string) -> bool = cuts.exists(_.style contains tag)
+
+  add(cut: FoundCut)
+    _ = cuts
+    found += cut
+
+  // The file whose absence is reported.
+  wanted -> Option[string] = family.cuts.headOption.map(_.file)
+
+// How large a typewriter face is set beside the text it stands in.
+data MonoScale
+  Unscaled
+  Factor(by: real)
+
+  // So that the lower-case letters of the two are of one height.
+  MatchLowerCase
+
+object MonoScale
+  // The scale that a parameter's text asks for. Text that is no scale asks for none.
+  read(text: string) -> MonoScale = text.strip.toLower match
+    "matchlowercase" -> MatchLowerCase
+    number -> number.toRealOption() match
+      Some(by) if by > 0.0 -> Factor(by)
+      _ -> Unscaled
+
+private val heavy: Set[string] = {"bold", "semibold", "demibold", "extrabold", "black"}
+
+// The axes a style gives up, one after another, until the family has a face for it: the least essential
+// first. The member of the family it never gives up.
+private val yielding: Vector[StyleAxis] = [Caps, Slope, Series]
+
+// The fonts of a document: those of `families`, and those it registers, each opened when text is first
+// set in it. `warn` is told of what a font lacks, once for each character and font.
+//
+// A document read in several passes takes one of these for each, all over the same `files`.
+class DocumentFonts(
+    files: FontFiles,
+    warn: Reporter = message -> eprintln(s"Warning: $message"),
+    families: Vector[Family] = catalogue,
+    fallbacks: Vector[string] = fallbackFamilies,
+): FontLibrary
+  private val shelves = MutableMap[string, Shelf]()
+  for family in families
+    val shelf = Shelf(family, files)
+    for name in shelf.names do shelves(name) = shelf
+
+  // The fonts made so far, by the choice as it was settled, and what each is.
+  private val made = MutableMap[FontChoice, Font]()
+  private val settings = MutableMap[Font, Setting]()
+
+  // What has been warned of.
+  private val warned = mutable.Set[string]()
+
+  // The families whose typewriter and whose sans-serif stand in for those of a family without one.
+  var typewriterFamily: string = "lmroman"
+  var sansFamily: string = "lmroman"
+
+  // Whether there is a typeface of this name with a font file to set it.
+  hasTypeface(name: string) -> bool = shelves.get(name).exists(not _.isEmpty)
+
+  // The nearest there is to `choice`: the face of its very style, or that of the style without small
+  // capitals, then without its slope too, then without its weight. A heavy weight the face lacks is drawn.
+  // A typewriter or sans-serif member the family lacks is that of `typewriterFamily` or `sansFamily`.
+  override font(choice: FontChoice) -> Result[Font, TexishError]
+    val style = choice.style.map(_.toLower).excl("regular")
+    val settled = choice with {style = style}
+    made.get(settled) match
+      Some(font) -> Ok(font)
+      None -> choose(settled)
+
+  private choose(choice: FontChoice) -> Result[Font, TexishError]
+    val shelf = shelfOf(choice.typeface)?
+    val wanted =
+      if choice.style.contains("allsmallcaps") then
+        choice.style.excl("allsmallcaps").incl("smallcaps")
+      else choice.style
+    val nearest = yielding.scanLeft(wanted, offAxis).flatMap(shelf.cut).headOption
+    nearest match
+      Some(cut) -> make(choice, wanted, shelf, cut)
+      None -> elsewhere(choice)
+
+  private make(
+      choice: FontChoice,
+      wanted: Set[string],
+      shelf: Shelf,
+      cut: FoundCut,
+  ) -> Result[Font, TexishError]
+    val face = files.face(cut.file)?
+    val emboldened =
+      wanted.exists(heavy.contains) and not cut.style.exists(tag -> axisOf(tag) == Series)
+    val font = face.at(choice.typeface, choice.size, emboldened)
+    made(choice) = font
+    settings(font) = Setting(
+      choice,
+      face,
+      cut.ligatures,
+      shelf.baseline,
+      wanted.contains("smallcaps") and cut.style != wanted,
+      choice.style contains "allsmallcaps",
+    )
+    Ok(font)
+
+  // The font for a member of its family that `choice` asks for and the family is without.
+  private elsewhere(choice: FontChoice) -> Result[Font, TexishError] =
+    choice.style.find(tag -> axisOf(tag) == Role) match
+      Some(role) ->
+        val stand = if role == "mono" then typewriterFamily else sansFamily
+        if stand == choice.typeface or not hasTypeface(stand) then Err(notLoaded(choice))
+        else font(inMember(choice, stand, role))
+      None -> Err(notLoaded(choice))
+
+  // `choice` in the family `name`: in its member `role`, or where it has none, as a family that is all
+  // typewriter has none, in its plain face.
+  private inMember(choice: FontChoice, name: string, role: string) -> FontChoice
+    val roman = choice.roman with {typeface = name}
+    if shelves(name) has role then roman.styled(role) else roman
+
+  private shelfOf(typeface: string) -> Result[Shelf, TexishError] = shelves.get(typeface) match
+    Some(shelf) if not shelf.isEmpty -> Ok(shelf)
+    Some(shelf) -> Err(notInstalled(typeface, shelf))
+    None -> Err(TexishError(s"font for typeface '$typeface' not found"))
+
+  // `choice` with its typewriter member that of the family `monofont`, whatever its own family has. A
+  // name that is empty or no typeface there is changes nothing, nor does any where `choice` is not of a
+  // typewriter.
+  withMonoFont(choice: FontChoice, monofont: string) -> FontChoice
+    val name = monofont.strip
+    if choice.style.exists(_.equalsIgnoreCase("mono")) and hasTypeface(name) then
+      inMember(choice, name, "mono")
+    else choice
+
+  // The typewriter face to go on in from `choice`, in the family `monofont` where that names one, and
+  // sized by `scale` against the text. One who is in the typewriter face already stays at its size.
+  mono(
+      choice: FontChoice,
+      monofont: string = "",
+      scale: MonoScale = Unscaled,
+  ) -> Result[FontChoice, TexishError]
+    val name = monofont.strip
+    val already = choice.style.exists(_.equalsIgnoreCase("mono"))
+      or choice.typeface == name and hasTypeface(name)
+    val code = withMonoFont(choice.typewriter, name)
+    val factor = scale match
+      _ if already -> 1.0
+      Unscaled -> 1.0
+      Factor(by) -> by
+      MatchLowerCase ->
+        val (text, typed) = (font(choice)?.xHeight, font(code)?.xHeight)
+        if text > 0.0 and typed > 0.0 then text / typed else 1.0
+    Ok(if factor == 1.0 then code else code scaled factor)
+
+  // Makes the font file `file`, named by a document in the directory `from`, the face of `typeface` for
+  // `style`. The file is found now, and opened when it is first used. An `Err` is a file that is not
+  // there, or a style the typeface has a face for.
+  register(
+      typeface: string,
+      file: string,
+      from: string = ".",
+      style: Set[string] = Set.empty(),
+      ligatures: Set[char] = Set.empty(),
+  ) -> Outcome
+    val found = files.find(file, from).mapErr(_ -> TexishError(s"font file '$file' not found"))?
+    add(typeface, FoundCut(found, style.map(_.toLower).excl("regular"), ligatures))
+
+  // Makes the font files `base-Regular`, `base-Bold`, `base-BoldItalic` and so on, those there are, the
+  // faces of `typeface`, each for the style its name says: `base` is a directory and what the names of the
+  // files in it begin with. An `Err` is none of them being there, or a style the typeface has a face for.
+  registerFamily(
+      typeface: string,
+      base: string,
+      from: string = ".",
+      ligatures: Set[char] = Set.empty(),
+  ) -> Outcome
+    val named = ["ttf", "otf"].flatMap(kind -> cuts(base, nineWeights, ligatures, extension = kind))
+    val found = named.flatMap(cut ->
+      files.find(cut.file, from).ok.map(file -> FoundCut(file, cut.style, cut.ligatures)))
+    if found.isEmpty then return Err(TexishError(s"font file '${named.head.file}' not found"))
+    for cut in found do add(typeface, cut)?
+    Ok(())
+
+  // Gives the typeface `target` another name.
+  alias(name: string, target: string) -> Outcome =
+    if not hasTypeface(target) then Err(TexishError(s"typeface '$target' not found"))
+    else if hasTypeface(name) then Err(TexishError(s"typeface '$name' has already been loaded"))
+    else
+      shelves(name) = shelves(target)
+      shelves(target).names += name
+      Ok(())
+
+  private add(typeface: string, cut: FoundCut) -> Outcome
+    val shelf = shelves.getOrElseUpdate(typeface, Shelf(Family(typeface, []), files))
+    if shelf.cut(cut.style).isDefined then
+      return Err(
+        TexishError(
+          s"font for typeface '$typeface' with style '${listed(cut.style)}' has already been loaded"
+        ),
+      )
+    shelf.add(cut)
+
+    // What was settled for want of this face is settled again.
+    made.filterInPlace((choice, _) -> not shelf.names.contains(choice.typeface))
+    Ok(())
+
+  // What `font` was chosen as; `None` for one that is not from here.
+  settingOf(font: Font) -> Option[Setting] = settings.get(font)
+
+  // `text` as it is typed, set in `font`, with the ligatures of its family formed.
+  override setText(font: Font, text: string, color: Color) -> Box = settingOf(font) match
+    Some(setting) -> compose(font, setting, Ligatures.form(text, setting.ligatures), color)
+    None -> textRun(font, text, color)
+
+  // Text that has been set in `font`, or a part of it, set again: nothing more is formed in it.
+  override resetText(font: Font, text: string, color: Color) -> Box = settingOf(font) match
+    Some(setting) -> compose(font, setting, text, color)
+    None -> textRun(font, text, color)
+
+  // Gives a warning, unless it has been given.
+  private warnOnce(message: string)
+    if not warned.contains(message) then
+      warned += message
+      val tell = warn
+      tell(message)
+
+private listed(style: Set[string]) -> string = style.toVector.sorted.mkString(", ")
+
+private notLoaded(choice: FontChoice) -> TexishError = TexishError(
+  s"font for typeface '${choice.typeface}' with style '${listed(choice.style)}' has not been loaded"
+)
+
+private notInstalled(typeface: string, shelf: Shelf) -> TexishError = TexishError(
+  s"typeface '$typeface' is one texish bundles, but its font files were not found — " + s"no font source has '${shelf.wanted.getOrElse("")}'"
+)
