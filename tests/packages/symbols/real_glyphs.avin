@@ -1,0 +1,130 @@
+module tests.packages.symbols
+
+// The glyphs that signs are drawn with, in the real font files, where a full tree of fonts is at hand: those of the
+// music fonts, and those of the mathematics font that have no character of their own and are at private code points.
+import avin.fs
+import avin.regex
+import texish.assets.DirectoryAssets
+import texish.engine.FontChoice
+import texish.font.{DocumentFonts, FontFiles}
+import texish.layout.Font
+import texish.render.FontLibrary
+
+private val library = FontLibrary.make().ok.get
+private val fontTree = "../../texish-old"
+private val mathFont = "fonts/LatinModernMath/LatinModernMath"
+
+// Runs `body` with a way to a font of the catalogue, and to the font in a file, if there is a tree of fonts.
+private withTree(body: (string -> Font, string -> Font) -> unit)
+  if fs.isDir(s"$fontTree/fonts")
+    val files = FontFiles(DirectoryAssets(fontTree), library)
+    defer files.close()
+    val fonts = DocumentFonts(files)
+    named(typeface: string) -> Font = fonts.font(FontChoice(typeface, 10.0)).ok.get
+    fromFile(file: string) -> Font =
+      fonts.register(file, s"$fontTree/$file", ".", Set.empty(), Set.empty()).ok.get
+      named(file)
+    body(named, fromFile)
+
+// The glyphs of the mathematics font that are at private code points: the code point, the index of the glyph, and the
+// code point of the character it is a larger form or a piece of.
+private data PrivateGlyph(code: int, glyph: int, base: int, variant: bool)
+
+private privateGlyphs() -> Vector[PrivateGlyph]
+  val table = fs.readText(s"$fontTree/$mathFont-SMaFL.json").ok.get
+  val entry =
+    "\"pua\": \"U\\+(\\w+)\", \"glyph\": (\\d+), \"base\": (\\d+), \"axis\": \"(.)\", \"kind\": \"(\\w+)\"".r()
+  entry
+    .findAllMatchIn(table)
+    .map(m ->
+      number(i: int) -> int = m.group(i).get.toInt
+      PrivateGlyph(
+        m.group(1).get.parseInt(16).get,
+        number(2),
+        number(3),
+        m.group(5) == Some("variant"),
+      )
+    )
+    .toVector
+
+// Every code point that is a character.
+private characters() -> Iterator[int] = (0..0xd7ff).iterator() ++ (0xe000..0x10ffff).iterator()
+
+@test("both music fonts have every glyph the music package draws")
+musicGlyphs()
+  val names =
+    "GClef FClef CClef NoteWhole NoteHalf NoteBlack EighthFlagUp EighthFlagDown " +
+      "SixteenthFlagUp SixteenthFlagDown AugDot RestWhole RestHalf RestQuarter " +
+      "EighthRest AccFlat AccNatural AccSharp CsymFlat CsymSharp AccentAbove " +
+      "AccentBelow StaccatoAbove StaccatoBelow TenutoAbove TenutoBelow MarcatoAbove " +
+      "MarcatoBelow FermataAbove FermataBelow DynP DynM DynF DynR DynS DynZ DynN"
+  val done = using("music", "")
+  code(name: string) -> int = int(done.value(s"cp$name").toString().toReal)
+  val codes = names.words.map(code) ++ (0..9).map(code("TimeDigitBase") + _)
+  withTree((named, _) ->
+    for typeface in ["bravura", "petaluma"]
+      val font = named(typeface)
+      assertEq(codes.filter(c -> font.glyphIndex(char(c)) == 0), [], typeface)
+      assertEq(
+        codes.filter(c -> not font.glyphExtents(font.glyphIndex(char(c))).hasInk),
+        [],
+        typeface,
+      )
+  )
+
+@test(
+  "the larger forms and the pieces of the signs of the mathematics font each have a private code point"
+)
+privateCodePoints()
+  withTree((named, fromFile) ->
+    val font = named("lmmath")
+    val original = fromFile(mathFont + "-Regular.otf")
+    val signs = privateGlyphs()
+    assertEq(signs.length, 716)
+    assertEq(signs.map(_.code).distinct.length, 716)
+    assertEq(signs.map(_.glyph).distinct.length, 716)
+    assert(signs.forall(sign -> 0xe000 <= sign.code <= 0xf8ff))
+    assertEq(signs.filter(sign -> font.glyphIndex(char(sign.code)) != sign.glyph), [])
+    val reached = characters().map(c -> original.glyphIndex(char(c))).toSet
+    assertEq(signs.filter(sign -> reached contains sign.glyph), [])
+  )
+
+@test("the private code points take none away from the characters of the mathematics font")
+keptCharacters()
+  withTree((named, fromFile) ->
+    val font = named("lmmath")
+    val original = fromFile(mathFont + "-Regular.otf")
+    for c in "xa2=√±∑".chars do assert(font.glyphIndex(c) > 0)
+    val added = privateGlyphs().map(_.code).toSet
+    assertEq(
+      characters().filter(
+        c -> font.glyphIndex(char(c)) != original.glyphIndex(char(c))
+      ).filter(c -> not (added contains c)).toVector,
+      [],
+    )
+  )
+
+@test("a private code point changes nothing in the outline of a glyph")
+keptMeasures()
+  withTree((named, fromFile) ->
+    val font = named("lmmath")
+    val original = fromFile(mathFont + "-Regular.otf")
+    val glyphs = privateGlyphs().map(_.glyph) ++ "xa2=√±∑".chars.map(original.glyphIndex)
+    assertEq(
+      glyphs.filter(glyph -> font.glyphExtents(glyph) != original.glyphExtents(glyph)),
+      [],
+    )
+  )
+
+@test("the larger forms of the root have code points, each higher than the one before")
+rootForms()
+  withTree((named, _) ->
+    val font = named("lmmath")
+    val root = int('√')
+    val codes = root +: privateGlyphs().filter(s -> s.base == root and s.variant).map(_.code)
+    assert(codes.length > 1)
+    val heights = codes.map(
+      c -> font.glyphExtents(font.glyphIndex(char(c)))
+    ).map(e -> e.ascent + e.descent)
+    assertEq(heights, heights.distinct.sorted)
+  )
