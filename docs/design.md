@@ -10,10 +10,11 @@ Each layer depends only on those above it in this table.
 | Module | Holds |
 |---|---|
 | `texish.lang` | source positions, errors, tokens, tokenizer, values, macro processor, language primitives, the `Handler` trait |
-| `texish.layout` | boxes, glue, modes, line breaking, hyphenation, page builder, arrangements |
+| `texish.hyphenation`, `texish.text`, `texish.usfm` | hyphenation patterns; index, bibliography and number formats; Scripture markup |
+| `texish.layout` | colours, glue, boxes, the `Font` and `Canvas` traits, modes, line breaking, page builder, arrangements |
 | `texish.font` | OpenType tables, shaping, bidi, font selection |
 | `texish.math`, `texish.picture` | math lists and boxes; vector graphics |
-| `texish.render` | the drawing trait and its Cairo implementation |
+| `texish.render` | the Cairo implementations of `Font` and `Canvas` |
 | `main.avin` | the command line |
 
 ## Decisions
