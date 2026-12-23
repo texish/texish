@@ -1,0 +1,129 @@
+module texish.render
+
+import avin.c.ByteView
+import avin.fs
+import avin.math
+import dev.avinlang.cairo
+import texish.layout.{Box, Color}
+
+// What a PDF says of itself. An empty text is left out of it.
+data DocumentInfo(title: string = "", author: string = "")
+
+// `pages` as a PDF document, each on paper of its own box's size coloured with `background`.
+pdf(
+    pages: Vector[Box],
+    info: DocumentInfo = DocumentInfo(),
+    background: Color = Color.white,
+) -> Result[Array[byte], RenderError]
+  val first = pages.headOption.okOr(Undrawable("there are no pages"))?
+  val out = Buffer[byte]()
+
+  keep(chunk: ByteView) -> cairo.Status
+    out.appendAll(chunk.copy())
+    cairo.Status.Success
+
+  val surface =
+    cairo.pdfSurfaceTo(keep, first.width, first.height).mapErr(e -> Undrawable(e.message))?
+  defer surface.close()
+  setInfo(surface, cairo.PdfMetadata.Title, info.title)
+  setInfo(surface, cairo.PdfMetadata.Author, info.author)
+  val canvas = CairoCanvas.on(surface)?
+  defer canvas.close()
+  for page in pages
+    surface.setSize(page.width, page.height)
+    canvas.save()
+    drawPage(canvas, page, background)
+    canvas.restore()
+    canvas.status()?
+    surface.showPage()
+  surface.finish().mapErr(e -> Undrawable(e.message))?
+  Ok(out.toArray())
+
+// Write `pages` to a PDF at `file` as [pdf] makes it, in place of any file there. Nothing is written
+// unless every page could be drawn.
+writePdf(
+    file: string,
+    pages: Vector[Box],
+    info: DocumentInfo = DocumentInfo(),
+    background: Color = Color.white,
+) -> Result[unit, RenderError] = writeFile(file, pdf(pages, info, background)?)
+
+private writeFile(file: string, bytes: Array[byte]) -> Result[unit, RenderError] =
+  fs.writeBytes(file, bytes).mapErr(e -> UnwritableFile(file, e.kind.description))
+
+private setInfo(surface: cairo.Surface, entry: cairo.PdfMetadata, text: string)
+  val kept = text.replace("\u0000", "")
+  if not kept.isEmpty then surface.setMetadata(entry, kept)
+
+private drawPage(canvas: CairoCanvas, page: Box, background: Color)
+  if background.alpha > 0.0 then canvas fill background
+  page.drawFromTop(canvas, 0.0, 0.0)
+
+// A page drawn as an image. It holds its pixels until it is closed.
+class PageImage private (private val surface: cairo.Surface)
+  // The size, in pixels.
+  val width: int = surface.width()
+  val height: int = surface.height()
+
+  // The colour of the pixel `x` across and `y` down from the top left corner, not multiplied by its
+  // opacity. A clear pixel is [Color.transparent].
+  pixel(x: int, y: int) -> Color
+    require 0 <= x < width and 0 <= y < height, s"no pixel ($x, $y) in an image $width by $height"
+    val at = y * surface.stride() + x * 4
+    val bytes = surface.pixels().getOrElse(fail("the page is not an image"))
+
+    // Cairo keeps a pixel as one 32-bit number, low byte first, its colours multiplied by its opacity.
+    val alpha = real(int(bytes(at + 3)))
+    if alpha == 0.0 then Color.transparent
+    else
+      channel(i: int) -> real = real(int(bytes(at + i))) / alpha
+      Color(channel(2), channel(1), channel(0), alpha / 255.0)
+
+  // The image as a PNG, its colours not multiplied by its opacity, as the format has them.
+  toPng() -> Result[Array[byte], RenderError] = surface.toPng().mapErr(e -> Undrawable(e.message))
+
+  // Write the image to a PNG at `file`, in place of any file there.
+  writePng(file: string) -> Result[unit, RenderError] = writeFile(file, toPng()?)
+
+  // Give back the pixels. Closing it again does nothing.
+  close() = surface.close()
+
+// The resolution at which a point is a pixel.
+val pointsPerInch = 72.0
+
+// `page` drawn on an image coloured with `background`, at `dpi` pixels to the inch. The image is as
+// many pixels wide and high as the page's size comes nearest to, and at least one.
+drawImage(
+    page: Box,
+    dpi: real = pointsPerInch,
+    background: Color = Color.white,
+) -> Result[PageImage, RenderError]
+  if not (dpi > 0.0 and dpi.isFinite) then return Err(Undrawable(s"a resolution of $dpi"))
+  val scale = dpi / pointsPerInch
+  val width = pixels(page.width * scale)?
+  val height = pixels(page.height * scale)?
+  val surface =
+    cairo.imageSurface(cairo.Format.Argb32, width, height).mapErr(e -> Undrawable(e.message))?
+  drawOn(surface, page, scale, background) match
+    Ok(_) -> Ok(PageImage(surface))
+    Err(e) ->
+      surface.close()
+      Err(e)
+
+private drawOn(
+    surface: cairo.Surface,
+    page: Box,
+    scale: real,
+    background: Color,
+) -> Result[unit, RenderError]
+  val canvas = CairoCanvas.on(surface, scale)?
+  defer canvas.close()
+  drawPage(canvas, page, background)
+  canvas.status()
+
+// The most pixels a side of an image has.
+private val maxPixels = 32767.0
+
+private pixels(size: real) -> Result[int, RenderError] =
+  if size <= maxPixels then Ok(int(math.round(math.max(1.0, size))))
+  else Err(Undrawable(s"an image $size pixels long, where the most is ${int(maxPixels)}"))
