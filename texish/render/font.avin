@@ -1,0 +1,127 @@
+module texish.render
+
+import avin.collections.mutable.{Map as MutableMap}
+import dev.avinlang.cairo
+import dev.avinlang.freetype
+import dev.avinlang.freetype.Failed
+import texish.layout.{Font, GlyphExtents}
+
+// The typefaces open for reading. Closing it closes no face opened from it.
+class FontLibrary private (private val library: freetype.Library)
+  // The typeface in the font file at `file`, which a document calls `typeface`.
+  open(file: string, typeface: string) -> Result[Typeface, RenderError]
+    val name = forC(file).okOr(UnreadableFont(file, "a file name cannot hold U+0000"))?
+    val face = library.openFace(name).mapErr(e -> UnreadableFont(file, reasonOf(e)))?
+    typefaceOf(face, typeface).mapErr(e -> UnreadableFont(file, e.message)) match
+      Ok(made) -> Ok(made)
+      Err(e) ->
+        face.close()
+        Err(e)
+
+  close() = library.close()
+
+// Why FreeType could not open a font, said here for the common failures, since a FreeType built without
+// its error texts has only a number for each.
+private reasonOf(e: freetype.FreeTypeError) -> string = e match
+  Failed(_, code) if code == freetype.cannotOpenResource -> "the file cannot be opened"
+  Failed(_, code) if code == freetype.unknownFileFormat -> "the file is not a font"
+  _ -> freetype.describe(e)
+
+object FontLibrary
+  make() -> Result[FontLibrary, RenderError] =
+    freetype.library().map(FontLibrary(_)).mapErr(e -> Undrawable(freetype.describe(e)))
+
+// A typeface at no size yet. Its glyphs are measured once, at one point to the font's unit, and those
+// measures scaled to each size: they are the font's own, never fitted to pixels, so text measures the
+// same whatever it is drawn on and at whatever resolution.
+//
+// The fonts made from a typeface measure and draw through it, and are of no use once it is closed.
+class Typeface private (
+    val name: string,
+    private val face: freetype.Face,
+    private val outline: cairo.FontFace,
+    private val measuring: cairo.ScaledFont,
+    private val unitsPerEm: real,
+)
+  private val measured = MutableMap.empty[int, GlyphExtents]()
+
+  // Whether the font says that all its characters have one width.
+  val monospace: bool = face.isFixedWidth()
+
+  // This typeface at `size` points. With `syntheticBold` its glyphs are drawn heavier than they are,
+  // for a typeface with no bold cut; they measure the same.
+  at(size: real, syntheticBold: bool = false) -> CairoFont = CairoFont(self, size, syntheticBold)
+
+  // Give back what the typeface holds. Closing it again does nothing.
+  close()
+    measuring.close()
+    outline.close()
+    face.close()
+
+  // What a canvas draws the glyphs with.
+  private cairoFace -> cairo.FontFace = outline
+
+  private glyphIndex(c: char) -> int = face charIndex c
+
+  // The measures of a glyph where the font's em is one point; all zero for an index the font has no
+  // glyph at.
+  private unitExtents(glyph: int) -> GlyphExtents = measured.getOrElseUpdate(glyph, measure(glyph))
+
+  private measure(glyph: int) -> GlyphExtents =
+    if not (
+      0 <= glyph and long(glyph) < face.glyphCount()
+    ) then GlyphExtents(0.0, 0.0, 0.0, 0.0, 0.0)
+    else
+      val e = measuring.glyphExtents([cairo.Glyph(long(glyph), 0.0, 0.0)])
+      GlyphExtents(
+        e.xAdvance / unitsPerEm,
+        e.xBearing / unitsPerEm,
+        (e.xBearing + e.width) / unitsPerEm,
+        -e.yBearing / unitsPerEm,
+        (e.height + e.yBearing) / unitsPerEm,
+      )
+
+// The em a font that names none, one of bitmaps alone, is measured at.
+private val defaultUnitsPerEm = 1000
+
+private typefaceOf(face: freetype.Face, name: string) -> Result[Typeface, cairo.CairoError]
+  val units = real(if face.unitsPerEm() > 0 then face.unitsPerEm() else defaultUnitsPerEm)
+  val options = cairo.fontOptions()?
+  defer options.close()
+  options.setHintMetrics(cairo.HintMetrics.Off)
+  options.setHintStyle(cairo.HintStyle.None)
+  val outline = cairo.fontFace(face)?
+  cairo.scaledFont(
+    outline,
+    cairo.scalingMatrix(units, units),
+    cairo.identityMatrix(),
+    options,
+  ) match
+    Ok(measuring) -> Ok(Typeface(name, face, outline, measuring, units))
+    Err(e) ->
+      outline.close()
+      Err(e)
+
+// A typeface at a size, which a [CairoCanvas] can draw.
+class CairoFont private (val face: Typeface, val size: real, val syntheticBold: bool): Font
+  override typeface -> string = face.name
+  override space -> real = glyphExtents(glyphIndex(' ')).advance
+
+  override xHeight -> real
+    val x = glyphExtents(glyphIndex('x'))
+    x.ascent + x.descent
+
+  // Three and a half hundredths of the size, which brings a regular cut close to a bold one.
+  override emboldenWidth -> real = if syntheticBold then size * 0.035 else 0.0
+  override monospace -> bool = face.monospace
+  override glyphIndex(c: char) -> int = face glyphIndex c
+
+  override glyphExtents(glyph: int) -> GlyphExtents
+    val e = face unitExtents glyph
+    GlyphExtents(
+      e.advance * size,
+      e.inkLeft * size,
+      e.inkRight * size,
+      e.ascent * size,
+      e.descent * size,
+    )
