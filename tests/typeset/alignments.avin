@@ -1,0 +1,285 @@
+module tests.typeset
+
+// `\halign`: templates, cells that are groups of their own, material between rows, and what is out of place.
+import tests.engine.{assertNear, inside, texts}
+import texish.assets.MemoryAssets
+import texish.engine.Param
+import texish.lang.Value
+import texish.layout.{Box, Color, Content}
+
+private val red = Color(1.0, 0.0, 0.0)
+
+// A document in which `\red` sets the colour of the text, which is undone with its group.
+private runRed(source: string) -> Run
+  val run = start()
+  val engine = run.typesetting.engine
+  run.typesetting.processor.register("red", (_, _) ->
+    engine.setColor(red)
+    Ok(()))
+  run.read(source)
+  run.sound
+
+private isRule(box: Box) -> bool = box.content is Content.Rule
+
+private runsIn(box: Box) -> Vector[(string, bool)] = box.content match
+  Content.Glyphs(run) -> [(run.text, run.color == red)]
+  _ -> inside(box) flatMap runsIn
+
+// The texts set in red among the lines of a document.
+private redIn(source: string) -> Vector[string] =
+  runRed(source).items.flatMap(runsIn).filter((_, isRed) -> isRed).map((s, _) -> s)
+
+// What each row sets, as one text.
+private rowTexts(done: Run) -> Vector[string] = done.lines.map(row -> texts(row).mkString(""))
+private rowsOf(source: string) -> Vector[string] = rowTexts(run(source))
+private widthsIn(row: Box) -> Vector[real] = inside(row).map(_.width)
+
+// The vertical rules in a box.
+private bars(box: Box) -> Vector[Box] = box.content match
+  Content.VRule -> [box]
+  _ -> inside(box) flatMap bars
+
+private assertSpans(bar: Box, row: Box) = assertEq(
+  (bar.ascent, bar.descent),
+  (row.ascent, row.descent),
+)
+
+// The height and depth of `body` in a `\vbox`.
+private total(body: string) -> real = run(s"\\vbox{$body}").items.last.height
+
+@test("a table has a line for each row, whose columns are as wide as their widest cell")
+halignColumns()
+  val rows = run(raw"\halign{#\hfil&#\hfil\cr A&BB\cr CCC&D\cr}").lines
+  assertEq(rows.map(widthsIn), [[18.0, 12.0], [18.0, 12.0]])
+  assertEq(rows.map(_.width), [30.0, 30.0])
+  val one = run(raw"\halign{#\hfil\cr AAAA\cr B\cr}").lines
+  assertEq(one.map(widthsIn), [[24.0], [24.0]])
+  val bare = run(raw"\halign{#&#\cr AAAA&B\cr C&DDDD\cr}").lines
+  assertEq(bare.map(widthsIn), [[24.0, 24.0], [24.0, 24.0]])
+
+@test("the last row may end with \\cr or without")
+lastRow()
+  assertEq(rowsOf(raw"\halign{#\hfil\cr A\cr B\cr}"), ["A", "B"])
+  assertEq(rowsOf(raw"\halign{#\hfil\cr A\cr B}"), ["A", "B"])
+  assertEq(rowsOf("\\halign{#\\cr\n  A\\cr\n  B\\cr\n}\n"), ["A", "B"])
+
+@test("a table with no rows sets nothing")
+noRows()
+  for source in [raw"\halign{#}", raw"\halign{#\cr}", raw"\halign{#&#\cr }"] do
+    assertEq(run(source).items, [])
+
+@test("a paragraph begun before a table ends there")
+endsParagraph()
+  val done = run("\\noindent before \\halign{#\\cr CELL\\cr}\n")
+  assertEq(rowTexts(done), ["before", "CELL"])
+
+@test("text between rows is a paragraph of its own")
+textBetweenRows()
+  val done = run(raw"\halign{#\hfil\cr A\cr\noalign{X}B\cr}")
+  assertEq(rowTexts(done), ["A", "X", "B"])
+  assertEq(done.lines(1).width, done.typesetting.engine.params.number(Param.hsize))
+
+@test("\\omit leaves out what the template of its column sets")
+omits()
+  assertEq(rowsOf(raw"\halign{Z#\cr A\cr\omit B\cr}"), ["ZA", "B"])
+  assertEq(rowsOf(raw"\halign{Z#Y&W#\cr\omit A& \omit B\cr}"), ["AB"])
+
+@test("blanks at the start of a cell set nothing")
+blanksAtStart()
+  assertEq(rowsOf(raw"\halign{#\cr X\cr Y\cr}"), ["X", "Y"])
+  assertEq(run(raw"\halign{#&#\cr   X&   Y\cr}").lines.map(widthsIn), [[6.0, 6.0]])
+  assertEq(run(raw"\halign{  #&  #\cr X&Y\cr}").lines.map(widthsIn), [[6.0, 6.0]])
+
+@test("a typed space before the first thing in an entry sets nothing, and one asked for does")
+spaceBeforeEntry()
+  assertEq(run(raw"\halign{(#)\cr \relax A\cr}").lines.map(widthsIn), [[18.0]])
+  assertEq(run(raw"\halign{#\cr \omit A\cr}").lines.map(widthsIn), [[6.0]])
+  assertEq(run(raw"\halign{#\cr \space A\cr}").lines.map(widthsIn), [[12.0]])
+  assertEq(run(raw"\halign{A # B\cr \cr}").lines.map(widthsIn), [[24.0]])
+
+@test("a space at the end of a cell is part of it, as in TeX")
+blankAtEnd() = assertEq(run(raw"\halign{#&#\cr X &Y\cr}").lines.map(widthsIn), [[12.0, 6.0]])
+
+@test(
+  "a line break in a cell is a space where more follows it",
+  // TODO: un-ignore when avin no longer takes the `add` of any trait for the one a collection is built with
+  ignore: "avin refuses the code that sets the space: a constant is needed by its own initializer",
+)
+lineBreakInCell()
+  assertEq(run("\\halign{#&#\\cr X\nY&\nZ\n\\cr}").lines.map(widthsIn), [[18.0, 6.0]])
+
+@test("tabskip goes around the columns, and without it they touch")
+tabskips()
+  val spaced = run(raw"\set tabskip {7}\halign{#\hfil&#\hfil\cr A&B\cr}").lines(0)
+  assertEq(widthsIn(spaced), [7.0, 6.0, 7.0, 6.0, 7.0])
+  assertEq(widthsIn(run(raw"\halign{#\hfil&#\hfil\cr A&B\cr}").lines(0)), [6.0, 6.0])
+
+@test("a table can be set to a width, or spread by one")
+statedWidths()
+  val to = run(raw"\set tabskip {0pt plus 1fil}\halign to:60{#\hfil&#\hfil\cr A&BB\cr}").lines(0)
+  assertEq(widthsIn(to), [14.0, 6.0, 14.0, 12.0, 14.0])
+  val by = run(raw"\set tabskip {1pt plus 1pt}\halign spread:4 {#\cr A\cr}").lines(0)
+  assertEq(widthsIn(by), [3.0, 6.0, 3.0])
+  assertEq(
+    errorOf(raw"\halign to:60 spread:4 {#\cr A\cr}").0,
+    "a box takes either to: or spread:, not both",
+  )
+
+@test("a table too wide for its width is reported once, with where it is")
+tooWide()
+  val done = run("\\halign to:20{#\\cr\nAAAA\\cr\nB\\cr}")
+  assertEq(done.warnings.length, 1)
+  assert(done.warnings(0).startsWith(raw"overfull \hbox (4.00pt too wide)"))
+
+@test("a rule between rows is as wide as the table, and one of a stated width keeps it")
+rulesBetween()
+  val done = run(raw"\halign{#\hfil&#\hfil\cr A&BB\cr\noalign{\hrule}CCC&D\cr}")
+  assertEq(done.items.filter(isRule).map(_.width), [done.lines(0).width])
+  val stated = run(raw"\halign{#\hfil\cr A\cr\noalign{\hrule width:5}B\cr}")
+  assertEq(stated.items.filter(isRule).map(_.width), [5.0])
+
+@test("a vertical rule in a cell runs the height and depth of its row, unless it states its own")
+barsInCells()
+  val one = run(raw"\halign{\vrule#\cr A\cr\vbox{\hbox{B}\hbox{C}}\cr}").lines
+  assertEq((bars(one(0))(0).ascent, bars(one(0))(0).descent), (8.0, 2.0))
+  assertSpans(bars(one(1))(0), one(1))
+  val tall = raw"\vbox{\hbox{B}\hbox{C}\hbox{D}}"
+  val row = run(raw"\halign{\vrule#&\vrule\hfil#\hfil\vrule\cr A&" + tall + raw"\cr}").lines(0)
+  assert(row.height > 10.0)
+  assertEq(bars(row).length, 3)
+  for bar in bars(row) do assertSpans(bar, row)
+  for cell in inside(row) do assertSpans(cell, row)
+  val stated =
+    run(raw"\halign{\vrule height:3 depth:1 #&#\cr A&" + tall + raw"\cr}").lines(0)
+  assertEq((bars(stated)(0).ascent, bars(stated)(0).descent), (3.0, 1.0))
+  val byRule = run(raw"\halign{\vrule#&#\cr A&\vrule height:20 depth:5\cr}").lines(0)
+  assertEq((byRule.ascent, byRule.descent), (20.0, 5.0))
+  assertSpans(bars(byRule)(0), byRule)
+
+@test("a table in an included file reads its # and & as the document does")
+includedTable()
+  val files = MemoryAssets(
+    {
+      "table.texish": raw"\halign{[#]\hfil&(#)\cr left&right\cr}",
+      "macro.texish": raw"\def cells a b {\halign{<#>&#\cr \a&\b\cr}}",
+    },
+  )
+  for (source, row) in [
+    (raw"\include{table.texish}", "[left](right)"),
+    (raw"\include{macro.texish}\cells{x}{y}", "<x>y"),
+  ]
+    val run = start(files)
+    run.read(source)
+    assertEq(rowTexts(run.sound), [row])
+
+@test("a declaration in a cell ends with the cell")
+declarationInCell()
+  assertEq(redIn(raw"\halign{#&#\cr \red A&B\cr C&D\cr}"), ["A"])
+  assertEq(redIn(raw"\halign{#&#\cr A&\red B\cr C&D\cr}"), ["B"])
+  assertEq(redIn(raw"\halign{#&#\cr \omit\red A&B\cr C&D\cr}"), ["A"])
+  assertEq(redIn(raw"\halign{#\cr A\cr\noalign{\red X}B\cr}"), ["X"])
+
+@test("a declaration or a group in the template holds for the entry")
+declarationInTemplate()
+  assertEq(redIn(raw"\halign{\red#&#\cr A&B\cr}"), ["A"])
+  assertEq(redIn(raw"\halign{{\red#}&#\cr A&B\cr C&D\cr}"), ["A", "C"])
+  assertEq(redIn(raw"\halign{P{\red X#Y}Q&#\cr A&B\cr}"), ["XAY"])
+  val omitted = raw"\halign{{\red Z#}&#\cr A&B\cr\omit C&D\cr}"
+  assertEq(redIn(omitted), ["ZA"])
+  assertEq(runRed(omitted).lines.map(row -> texts(row).mkString("")), ["ZAB", "CD"])
+
+@test("a variable set in a cell is set in it alone, and with \\global for good")
+settingInCell()
+  val own = run(raw"\set v {old}\halign{#&#\cr \set v {new}A&[\v]\cr}")
+  assertEq(rowTexts(own), ["A[old]"])
+  assertEq(own.value("v"), Value.Text("old"))
+  val everywhere = run(raw"\set v {old}\halign{#&#\cr \global\set v {new}A&[\v]\cr}")
+  assertEq(rowTexts(everywhere), ["A[new]"])
+  assertEq(everywhere.value("v"), Value.Text("new"))
+
+@test("a macro may stand for \\omit or \\noalign, or for whole cells and rows")
+macrosInTables()
+  val done = run(
+    raw"\def o {\omit}\def hl {\noalign{\hrule}}\halign{Z#\cr\hl A\cr\hl \o B\cr\hl}",
+  )
+  assertEq(rowTexts(done), ["ZA", "B"])
+  assertEq(done.items.count(isRule), 3)
+  assertEq(
+    rowsOf(raw"\def two a b {\a&\b\cr}\halign{(#)&#\cr \two{A}{B}\two{C}{D}}"),
+    ["(A)B", "(C)D"],
+  )
+
+@test("a table may stand in the cell of another")
+nestedTables()
+  val inner = raw"\vbox{\halign{#&#\cr A&B\cr C&D\cr}}"
+  assertEq(rowsOf(raw"\halign{#&#\cr " + inner + raw"&E\cr}"), ["ABCDE"])
+
+@test("& and # are themselves outside a table, and in a box in one")
+plainCharacters()
+  assertEq(texts(run(raw"\hbox{AT&T}").items.last), ["AT&T"])
+  assertEq(texts(run(raw"\hbox{C#}").items.last), ["C#"])
+  assertEq(texts(run(raw"\hbox{A\&B\#C}").items.last), ["A&B#C"])
+  assertEq(rowsOf(raw"\halign{#\hfil\cr A\&B\cr}"), ["A&B"])
+  assertEq(rowsOf(raw"\halign{#&#\cr \hbox{A&B#}&C\cr}"), ["A&B#C"])
+
+@test("the rows of a table are spaced as lines are, but by a rule or with \\nointerlineskip")
+rowSpacing()
+  assertNear(total(raw"\halign{#\cr A\cr B\cr}"), 22.0)
+  assertNear(total(raw"\halign{#\cr A\cr\noalign{\hrule height:0.6}B\cr}"), 20.6)
+  assertNear(
+    total(
+      raw"\halign{#\cr\noalign{\hrule}H\cr\noalign{\hrule}A\cr B\cr\noalign{\hrule}}",
+    ),
+    0.4 + 10.0 + 0.4 + 10.0 + 2.0 + 10.0 + 0.4,
+  )
+  assertNear(total(raw"\halign{#\cr A\cr\noalign{\nointerlineskip}B\cr}"), 20.0)
+  assertNear(total(raw"\halign{#\cr A\cr\noalign{\nointerlineskip}B\cr C\cr}"), 32.0)
+  assertNear(total(raw"\halign{#\cr A\cr\noalign{\nointerlineskip}}\hbox{B}"), 20.0)
+  assertNear(total(raw"\hbox{A}\halign{#\cr\noalign{\nointerlineskip}B\cr}"), 20.0)
+  assertNear(total(raw"\offinterlineskip\halign{#\cr A\cr B\cr}"), 20.0)
+
+@test("space between rows adds to theirs")
+spaceBetweenRows()
+  assertNear(total(raw"\halign{#\cr A\cr\noalign{\vskip 3pt}B\cr}"), 25.0)
+  assertNear(total(raw"\halign{#\cr A\cr\noalign{\kern 3pt}B\cr}"), 25.0)
+  assertNear(total(raw"\halign{#\cr A\cr\noalign{\hbox{X}\hbox{Y}}B\cr}"), 46.0)
+
+@test("a page breaks between the rows of a table")
+pagesBetweenRows()
+  val rows = (1..60).map(i -> s"R$i\\cr ").mkString("")
+  val pages = typeset(s"\\halign{#\\cr $rows}").pageWords
+  assert(pages.length > 1)
+  assertEq(pages.flatten, (1..60).toVector.map(i -> s"R$i"))
+
+@test("a mistake in a table is an error with where it is")
+tableMistakes()
+  assertEq(errorOf(raw"\halign{a\cr A\cr}").0, "missing # in column format")
+  assertEq(errorOf(raw"\halign{}").0, "missing # in column format")
+  assertEq(errorOf(raw"\halign{##\cr A\cr}").0, "only one # in column format")
+  assertEq(errorOf("\\halign{#\\cr\nA&B\\cr}"), ("too many columns", "2:2"))
+  assertEq(errorOf("\\halign{#&#\\cr\nA\\cr}"), ("too few columns", "2:2"))
+  assertEq(
+    errorOf(raw"\halign{#&#\cr A}").0,
+    raw"too few columns in the last row (missing \cr?)",
+  )
+  assertEq(errorOf(raw"\halign{#\cr A#\cr}").0, "no # in content cell")
+  assertEq(
+    errorOf(raw"\halign{#&#\cr {A&B}\cr}").0,
+    raw"a cell of an \halign ends inside a group its template or entry opened",
+  )
+  val late = "must come at the start of a row"
+  for command in ["noalign{}", "hline", "cline{1-1}", "toprule"] do
+    assert(errorOf(s"\\halign{#\\cr A\\$command\\cr}").0.endsWith(late))
+  for command in ["omit", "multispan", "multicolumn"] do
+    assertEq(
+      errorOf(s"\\halign{#\\cr A\\$command\\cr}").0,
+      s"\\$command must come first in a cell",
+    )
+  assertEq(errorOf(raw"A\cr").0, raw"\cr belongs in a table")
+  assertEq(errorOf(raw"A\span").0, raw"\span belongs in a table")
+  assertEq(
+    errorOf(raw"\halign{#\cr\noalign{\cr}A\cr}").0,
+    raw"misplaced \cr in 'noalign'",
+  )
+  assertEq(errorOf(raw"\halign{#\cr\noalign{&}A\cr}").0, "can't add a new column in 'noalign'")
+  assertEq(errorOf(raw"\halign{#\cr\noalign{#}A\cr}").0, "no # in 'noalign'")

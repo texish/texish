@@ -1,0 +1,160 @@
+module texish.typeset
+
+import texish.lang.{Outcome, Position, Primitive, TexishError, Token, failure}
+import texish.lang.{Active, BeginGroup, ControlSeq, EndGroup, Newline, Space}
+import texish.layout.{AlignmentBuilder, Box, Target, Natural, raise}
+
+// Tables: `\halign`, which is TeX's own, and `\tabular`, whose columns are described by letters.
+private registerTables(t: Typesetting)
+  val p = t.processor
+  p.register("halign", (_, place) -> alignment(t, place))
+  p.register("tabular", (_, place) ->
+    val head = tabularHead(t, place)?
+    setTabular(t, head, p.readBareArgument(place)?, place))
+  t.handler.registerEnvironment("tabular", (_, place) ->
+    val head = tabularHead(t, place)?
+    setTabular(t, head, p.collectEnvBody("tabular", place)?, place)?
+    Ok(true))
+
+  // `\cr` ends a row, and `\span` has an entry go on into the next column, in place of the `&` that would end it.
+  p.register("cr", (_, place) -> openTable(t, "cr", place)?.endRow())
+  p.register("span", (_, place) -> openTable(t, "span", place)?.spanOn())
+
+  // The row end of a `\tabular` is `\\`. In a group inside an entry, and anywhere else, that is a backslash.
+  val backslash = "\\"
+  p.registerPrimitive(
+    backslash,
+    Primitive(
+      (_, _) -> t.engine.mode match
+        cell: CellMode if cell.table.endsAtBackslash -> cell.table.endRow()
+        _ -> t.handler.text(if t.handler.sink.isDefined then p.literalText(backslash) else backslash),
+      fixedText = Some(backslash),
+    ),
+  )
+
+  // A table takes these where they belong, so one that is run is out of place.
+  for name in ["omit", "multispan", "multicolumn"] do
+    p.register(name, (_, place) -> failure(s"\\$name must come first in a cell", place))
+  for name in ["noalign", "cline"] ++ tableRules do
+    p.register(name, (_, place) -> failure(s"\\$name must come at the start of a row", place))
+
+// The table being read, for the command `name`, which belongs in one.
+private openTable(
+    t: Typesetting,
+    name: string,
+    place: Option[Position],
+) -> Result[TableMode, TexishError] = t.engine.mode match
+  part: TablePart -> Ok(part.table)
+  _ -> failure(s"\\$name belongs in a table", place)
+
+// `\halign{template\cr rows}`: a table whose columns are each described by a template with a `#` where the entry
+// goes, with `&` between two of them. The rows go to the list around the table, so that pages break between
+// them. It is set `to:` a width, or `spread:` by one, by the glue `tabskip` that goes around the columns.
+private alignment(t: Typesetting, place: Option[Position]) -> Outcome
+  val target = t.boxTarget(place)?
+  val body = t.processor.readBareArgument(place)?
+  val (preamble, rows) = splitPreamble(body)
+  val templates = Buffer[Template]()
+  for column in columnsOf(preamble) do templates += readTemplate(t, column, place)?
+  t.engine.endParagraph()?
+  val builder = AlignmentBuilder.of(templates.length)?
+  setTable(t, TableMode(t, templates.toVector, builder, target), rows)
+
+// Sets the rows `rows` in `table`, in a group of its own.
+private setTable(t: Typesetting, table: TableMode, rows: Vector[Token]) -> Outcome =
+  t.handler.setApart(() ->
+    t.engine.enterGroup()
+    defer t.engine.exitGroup()
+    t.engine.push(table)
+    t.processor.processTokenListFrom(rows, floor -> table.start(floor))?
+    table.close())
+
+// The template line of a table, up to the first `\cr` outside every brace, and what follows that.
+private splitPreamble(body: Vector[Token]) -> (Vector[Token], Vector[Token])
+  var depth = 0
+  for (token, i) in body.zipWithIndex
+    token match
+      BeginGroup(_) -> depth += 1
+      EndGroup(_) -> depth -= 1
+      ControlSeq("cr", _) if depth == 0 -> return (body.take(i), body.drop(i + 1))
+      _ -> ()
+  (body, [])
+
+// The templates of a template line: what is between each `&` outside every brace and the next.
+private columnsOf(preamble: Vector[Token]) -> Vector[Vector[Token]]
+  val columns = Buffer[Vector[Token]]()
+  var depth = 0
+  var from = 0
+  for (token, i) in preamble.zipWithIndex
+    token match
+      BeginGroup(_) -> depth += 1
+      EndGroup(_) -> depth -= 1
+      Active('&', _) if depth == 0 ->
+        columns += preamble.slice(from, i)
+        from = i + 1
+      _ -> ()
+  columns += preamble.drop(from)
+  columns.toVector
+
+// The template `column`, which has one `#`. Blanks at its start are dropped.
+private readTemplate(
+    t: Typesetting,
+    column: Vector[Token],
+    place: Option[Position],
+) -> Result[Template, TexishError]
+  isPlaceholder(token: Token) -> bool = token is Active('#', _)
+  column.count(isPlaceholder) match
+    0 -> failure("missing # in column format", place)
+    1 ->
+      val at = column.indexWhere(isPlaceholder)
+      val before = column.take(at).dropWhile(isBlank)
+      val after = column.drop(at + 1)
+      Ok(
+        Template(
+          () -> t.processor.processTokenList(before),
+          () -> t.processor.processTokenList(after),
+        )
+      )
+    _ -> failure("only one # in column format", place)
+
+private isBlank(token: Token) -> bool = token is Space(_, _) or token is Newline(_)
+
+// How a `\tabular` stands on the line it is in, and its columns.
+private data TabularHead(where: string, templates: Vector[Template])
+
+// Reads `pos:t`, or `[t]`, and the column specification. The table hangs from its first row with `t` and stands on
+// its last with `b`; with `c`, as where there is none, its middle is as high as that of a formula.
+private tabularHead(
+    t: Typesetting,
+    place: Option[Position],
+) -> Result[TabularHead, TexishError]
+  val given = t.processor.readOptionalParams(place)?.get("pos").map(_.toString().trim)
+  val where = given.orElse(t.optionalWord()).getOrElse("c")
+  if not (["t", "c", "b"] contains where)
+    return failure(s"\\tabular pos: is t, c or b, not '$where'", place)
+  val spec = sourceText(t.processor.readBareArgument(place)?)
+  val templates = columnTemplates(t, spec, "tabular", place)?
+  if templates.isEmpty then return failure(raw"\tabular needs at least one column", place)
+  Ok(TabularHead(where, templates))
+
+// `\tabular{columns}{rows}`: a table in a line, whose rows end with `\\`. Every row has the height and depth of a
+// strut at least, and rows touch, so that they are evenly spaced and vertical rules run on from row to row.
+private setTabular(
+    t: Typesetting,
+    head: TabularHead,
+    body: Vector[Token],
+    place: Option[Position],
+) -> Outcome
+  val engine = t.engine
+  engine.leaveVertical()
+  t.handler.flushSpace()?
+  val strut = engine.strut
+  // a quarter of the em, as high as the axis of a formula is in most faces
+  val axis = engine.font.size * 0.25
+  setAll() -> Outcome
+    val builder = AlignmentBuilder.of(head.templates.length, strut.ascent, strut.descent)?
+    setTable(t, TableMode(t, head.templates, builder, Natural, tabular = true), body)
+  val box = if head.where == "t" then engine.vtop(body = setAll)? else engine.vbox(body = setAll)?
+  engine.add(
+    if head.where == "c" then raise(box, axis - (box.ascent - box.descent) / 2.0) else box,
+  )
