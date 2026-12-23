@@ -1,0 +1,239 @@
+module tests.render
+
+// Fill rules, clips and coordinates of pictures, as they come out on an image and in a PDF. Places are in the
+// picture's own coordinates, a point to the pixel, with the y axis up.
+import texish.layout.{Box, Color, EvenOdd, NonZero, PictureBuilder}
+import texish.render.pdf
+
+private val redPixel = (255, 0, 0, 255)
+
+// A picture 100 by 100 of what `draw` draws, with no line round its shapes.
+private pictureOf(draw: (PictureBuilder) -> unit) -> Box
+  val builder = PictureBuilder()
+  builder.noStroke()
+  draw(builder)
+  builder.result(Some(100.0), Some(100.0), _ -> ())
+
+// The pixel at each place of such a picture.
+private painted(draw: (PictureBuilder) -> unit) -> (int, int) -> (int, int, int, int)
+  val image = drawn(c -> pictureOf(draw).draw(c, 0.0, 100.0))
+  (x, y) -> image.at(x, 99 - y)
+
+// How often the pages of a PDF of such a picture use the operator `name`. The table of a PDF's objects has an
+// `f` of its own.
+private operators(name: string, draw: (PictureBuilder) -> unit) -> int =
+  bodyOf(made(pdf([pictureOf(draw)], background = Color.transparent)))
+    .split("\n")
+    .filter(line -> not line.startsWith("0000000000"))
+    .map(line -> line.words.count(_ == name))
+    .sum
+
+private val square: Vector[(real, real)] = [(10.0, 10.0), (90.0, 10.0), (90.0, 90.0), (10.0, 90.0)]
+private val hole: Vector[(real, real)] = [(30.0, 30.0), (70.0, 30.0), (70.0, 70.0), (30.0, 70.0)]
+
+private val star: Vector[(real, real)] = [
+  (50.0, 95.0),
+  (80.0, 5.0),
+  (5.0, 65.0),
+  (95.0, 65.0),
+  (20.0, 5.0),
+]
+
+// One path, closed round each of `rings`.
+private rings(b: PictureBuilder, closed: Vector[Vector[(real, real)]])
+  b.newPath()
+  for ring in closed
+    val (startX, startY) = ring.head
+    b.moveTo(startX, startY)
+    for (x, y) in ring.drop(1) do b.lineTo(x, y)
+    b.close()
+  b.paint()
+
+@test(
+  "a hole in a picture is cut by the even-odd rule, and by the other only if it goes the other way"
+)
+pictureHoles()
+  for (rule, inner, middle) in [
+    (NonZero, hole, blackPixel),
+    (EvenOdd, hole, whitePixel),
+    (NonZero, hole.reverse, whitePixel),
+    (EvenOdd, hole.reverse, whitePixel),
+  ]
+    val at = painted(b ->
+      b.setFill(Color.black)
+      b.setFillRule(rule)
+      rings(b, [square, inner])
+    )
+    assertEq(at(50, 50), middle, s"$rule")
+    assertEq(at(20, 50), blackPixel, s"$rule")
+
+@test(
+  "the middle of a star drawn in five strokes is filled by one rule and left empty by the other"
+)
+pictureStar()
+  for (rule, middle) in [(NonZero, blackPixel), (EvenOdd, whitePixel)]
+    val at = painted(b ->
+      b.setFill(Color.black)
+      b.setFillRule(rule)
+      rings(b, [star])
+    )
+    assertEq(at(50, 50), middle)
+    assertEq(at(50, 80), blackPixel)
+
+@test("the even-odd rule leaves a plain rectangle whole")
+evenOddRectangle()
+  val at = painted(b ->
+    b.setFill(Color.black)
+    b.setFillRule(EvenOdd)
+    b.rect(10.0, 10.0, 80.0, 80.0)
+  )
+  assertEq(at(50, 50), blackPixel)
+
+@test("a fill rule holds in the groups after it, and one set in a group ends with it")
+fillRuleInGroups()
+  val inside = painted(b ->
+    b.setFill(Color.black)
+    b.setFillRule(EvenOdd)
+    b.group(rings(b, [square, hole]))
+  )
+  assertEq(inside(50, 50), whitePixel)
+  val after = painted(b ->
+    b.setFill(Color.black)
+    b.group
+      b.setFillRule(EvenOdd)
+      rings(b, [square, hole])
+    rings(b, [square, hole])
+  )
+  assertEq(after(50, 50), blackPixel)
+
+@test("a rectangle in a clip is not painted, and a circle after it shows only where it was")
+clipToStrip()
+  val at = painted(b ->
+    b.setFill(red)
+    b.clip(b.rect(0.0, 40.0, 100.0, 20.0))
+    b.circle(50.0, 50.0, 30.0)
+  )
+  assertEq(at(50, 50), redPixel)
+  assertEq(at(50, 75), whitePixel)
+  assertEq(at(5, 50), whitePixel)
+  val alone = drawn(c ->
+    pictureOf(b ->
+      b.setFill(red)
+      b.clip(b.rect(0.0, 40.0, 100.0, 20.0))
+    ).draw(c, 0.0, 100.0)
+  )
+  assertEq(alone.ink(), None)
+
+// Whether a page of red clipped to what `shape` draws is red at `inside` and bare at `outside`.
+private assertClipped(
+    shape: (PictureBuilder) -> unit,
+    inside: (int, int),
+    outside: (int, int),
+)
+  val at = painted(b ->
+    b.setFill(red)
+    b.clip(shape(b))
+    b.rect(0.0, 0.0, 100.0, 100.0)
+  )
+  assertEq(at(inside.0, inside.1), redPixel)
+  assertEq(at(outside.0, outside.1), whitePixel)
+
+@test("each kind of shape clips to its own outline")
+clipToShapes()
+  val triangle = [(10.0, 10.0), (90.0, 10.0), (50.0, 90.0)]
+  assertClipped(b -> b.circle(50.0, 50.0, 20.0), (50, 50), (10, 10))
+  assertClipped(b -> b.ellipse(50.0, 50.0, 40.0, 10.0), (80, 50), (50, 80))
+  assertClipped(b -> b.polygon(triangle), (50, 30), (90, 90))
+  assertClipped(b -> rings(b, [triangle]), (50, 30), (90, 90))
+  assertClipped(b -> b.rect(20.0, 20.0, 60.0, 60.0), (50, 50), (10, 10))
+
+@test("two shapes in one clip leave what is in either")
+clipToEither()
+  val at = painted(b ->
+    b.setFill(red)
+    b.clip
+      b.rect(0.0, 0.0, 30.0, 30.0)
+      b.circle(80.0, 80.0, 15.0)
+    b.rect(0.0, 0.0, 100.0, 100.0)
+  )
+  for (x, y) in [(15, 15), (80, 80)] do assertEq(at(x, y), redPixel)
+  for (x, y) in [(50, 50), (80, 15)] do assertEq(at(x, y), whitePixel)
+
+@test("a clip in a group ends with it, and the one outside it holds on")
+clipInGroups()
+  val after = painted(b ->
+    b.setFill(red)
+    b.group(b.clip(b.rect(0.0, 0.0, 20.0, 20.0)))
+    b.rect(50.0, 50.0, 20.0, 20.0)
+  )
+  assertEq(after(60, 60), redPixel)
+  val nested = painted(b ->
+    b.setFill(red)
+    b.clip(b.rect(0.0, 0.0, 50.0, 100.0))
+    b.group(b.clip(b.rect(0.0, 0.0, 100.0, 50.0)))
+    b.rect(0.0, 0.0, 100.0, 100.0)
+  )
+  assertEq(nested(25, 75), redPixel)
+  assertEq(nested(75, 75), whitePixel)
+
+@test("a clip follows the fill rule, whether its rings are one path or two shapes")
+clipToRing()
+  val drawings: Vector[(PictureBuilder) -> unit] = [
+    b -> rings(b, [square, hole]),
+    b ->
+      b.rect(10.0, 10.0, 80.0, 80.0)
+      b.rect(30.0, 30.0, 40.0, 40.0),
+  ]
+  for (rule, middle) in [(EvenOdd, whitePixel), (NonZero, redPixel)], draw in drawings
+    val at = painted(b ->
+      b.setFill(red)
+      b.setFillRule(rule)
+      b.clip(draw(b))
+      b.rect(0.0, 0.0, 100.0, 100.0)
+    )
+    assertEq(at(20, 50), redPixel)
+    assertEq(at(50, 50), middle)
+
+@test("a path stays where it was built when the coordinates change before it is painted")
+pathKeepsPlace()
+  val at = painted(b ->
+    b.setFill(Color.black)
+    b.newPath()
+    b.moveTo(20.0, 20.0)
+    b.lineTo(40.0, 20.0)
+    b.lineTo(40.0, 40.0)
+    b.lineTo(20.0, 40.0)
+    b.close()
+    b.scale(2.0, 2.0)
+    b.paint()
+  )
+  assertEq(at(30, 30), blackPixel)
+  assertEq(at(60, 60), whitePixel)
+
+@test("a PDF fills by the even-odd rule only what is drawn under it, in its group")
+fillRulesInPdf()
+  plain(b: PictureBuilder)
+    b.setFill(Color.black)
+    rings(b, [square, hole])
+  assertEq((operators("f*", plain), operators("f", plain)), (0, 1))
+  grouped(b: PictureBuilder)
+    b.setFill(Color.black)
+    b.group
+      b.setFillRule(EvenOdd)
+      rings(b, [square, hole])
+    rings(b, [square, hole])
+  assertEq((operators("f*", grouped), operators("f", grouped)), (1, 1))
+
+@test("a PDF clips by the rule in force, and does not paint the shape it clips to")
+clipsInPdf()
+  clipped(b: PictureBuilder)
+    b.setFill(red)
+    b.clip(rings(b, [star]))
+    b.circle(50.0, 50.0, 40.0)
+  odd(b: PictureBuilder)
+    b.setFillRule(EvenOdd)
+    clipped(b)
+  assertEq(operators("W*", clipped), 0)
+  assert(operators("W", clipped) >= 1)
+  assert(operators("W*", odd) >= 1)
+  assertEq(operators("f", clipped) + operators("f*", clipped), 1)
