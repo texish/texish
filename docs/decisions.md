@@ -85,3 +85,7 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | A warning about a font names the line of the source | it named no line | message |
 | 2026-12-23 | The spaces in `\textsup` and `\textsub` are of the script's size | of the size of the text around it | yes |
 | 2026-12-23 | A parameter that nothing has set reads as undefined | reading it stopped the document | no |
+| 2026-12-23 | A point worked out by `\padd`, `\point` and the like leaves the current point alone | it moved the point, against its own description | yes |
+| 2026-12-23 | `\arrow heads:` with a value it does not know is an error | the arrow had no head, and nothing said so | message |
+| 2026-12-23 | `\glyph` and `\fontglyph` refuse a number that is no character | nothing was drawn | message |
+| 2026-12-23 | After a line break in a table cell, only material brings the space back, not glue or a kern | the space came at the start of the new line | yes, slightly |
