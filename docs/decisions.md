@@ -93,3 +93,4 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | `\arrow heads:` with a value it does not know is an error | the arrow had no head, and nothing said so | message |
 | 2026-12-23 | `\glyph` and `\fontglyph` refuse a number that is no character | nothing was drawn | message |
 | 2026-12-23 | After a line break in a table cell, only material brings the space back, not glue or a kern | the space came at the start of the new line | yes, slightly |
+| 2026-12-23 | `\centerline` gives a warning for what is wider than the measure, by `\hbox within:` | asked for by a book: a word stood out over both edges of the paper, and nothing said so | message |
