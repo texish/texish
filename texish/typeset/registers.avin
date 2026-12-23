@@ -1,0 +1,114 @@
+module texish.typeset
+
+import avin.math
+import texish.engine.{Mode, PageMode, VBoxMode}
+import texish.lang.{Outcome, Position, TexishError, Value, failure, giveData}
+import texish.layout.{Box, Content, Natural, vbox}
+import texish.pages.splitList
+
+// The room there is where no page ends: the largest length.
+private val endlessRoom = 16383.99998
+
+// Boxes kept in variables, to be measured, set later, or cut in two.
+private registerRegisters(t: Typesetting)
+  val engine = t.engine
+  val p = t.processor
+
+  // `\setbox name \hbox{…}` builds a box now and keeps it.
+  p.register("setbox", (_, place) ->
+    val name = p.readIdentifier(place)?
+    val box = t.boxArgument(raw"\setbox expects a box (\hbox, \vbox, or \vtop)", place)?
+    t.assign(name, Value.Native(box)))
+
+  // `\box name` sets the box, which is then used up, and `\copy` sets it and keeps it.
+  p.register("box", (_, place) ->
+    val name = p.readIdentifier(place)?
+    engine.add(t.register(name, "box", place)?)?
+    t.handler.set(name, Value.Undefined))
+  p.register("copy", (_, place) ->
+    val name = p.readIdentifier(place)?
+    engine.add(t.register(name, "copy", place)?))
+
+  // `\unhbox name` and `\unvbox name` set what is in the box, item by item, and use it up. The first belongs
+  // to a line and the second to a vertical list.
+  p.register("unhbox", (_, place) ->
+    val name = p.readIdentifier(place)?
+    t.register(name, "unhbox", place)?.content match
+      Content.HBox(boxes) ->
+        engine.leaveVertical()
+        for box in boxes do engine.add(box)?
+        t.handler.set(name, Value.Undefined)
+      _ -> failure(s"\\unhbox: '$name' is not an \\hbox", place))
+  p.register("unvbox", (_, place) ->
+    val name = p.readIdentifier(place)?
+    t.register(name, "unvbox", place)?.content match
+      Content.VBox(boxes) ->
+        engine.endParagraph()?
+        for box in boxes do engine.add(box)?
+        t.handler.set(name, Value.Undefined)
+      _ -> failure(s"\\unvbox: '$name' is not a \\vbox or \\vtop", place))
+
+  p.register("vsplit", (_, place) -> engine.add(t.splitRegister(place)?))
+
+  // `\wd name`, `\ht name` and `\dp name`: the width of a box, its height above the baseline and its depth below.
+  registerMeasure(t, "wd", box -> box.width)
+  registerMeasure(t, "ht", box -> box.ascent)
+  registerMeasure(t, "dp", box -> box.descent)
+
+  // `\isvoid name`: whether the variable holds no box.
+  p.registerValue("isvoid", (_, place) ->
+    val name = p.readIdentifier(place)?
+    p.setResult(Value.Bool(t.handler.get(name) is not Value.Native(_: Box)))
+    Ok(()))
+
+  // `\pageroom`: how high a box may be and still go on this page. In a box there is no page to fill.
+  p.registerValue("pageroom", (_, _) ->
+    giveData(p, Value.Dimen(if engine.mode is PageMode then engine.page.room else endlessRoom)))
+
+  // `\beginvbox name` and `\endvbox`: a `\setbox` of a `\vbox` whose content is read as the document is, so that
+  // an environment can be one.
+  val open = Buffer[(string, Mode)]()
+  p.register("beginvbox", (_, place) ->
+    val name = p.readIdentifier(place)?
+    t.handler.flushSpace()?
+    val mode = VBoxMode(engine.params, Natural, false, engine.reporter(engine.position))
+    open += (name, mode)
+    engine.push(mode)
+    Ok(()))
+  p.register("endvbox", (_, place) ->
+    if open.isEmpty then return failure(raw"\endvbox without a matching \beginvbox", place)
+    val (name, mode) = open.remove(open.length - 1)
+    t.assign(name, Value.Native(t.closeBox(mode, "endvbox", place)?)))
+
+private registerMeasure(t: Typesetting, name: string, measure: Box -> real) =
+  t.processor.registerValue(name, (p, place) ->
+    val box = t.register(p.readIdentifier(place)?, name, place)?
+    giveData(p, Value.Dimen(measure(box))))
+
+impl Typesetting
+  // The box kept in a variable, for `command`, to which it is an error that there is none.
+  private register(
+      name: string,
+      command: string,
+      place: Option[Position],
+  ) -> Result[Box, TexishError] = handler.get(name) match
+    Value.Native(box: Box) -> Ok(box)
+    Value.Undefined -> failure(s"\\$command: box register '$name' is empty", place)
+    _ -> failure(s"\\$command: '$name' is not a box", place)
+
+  // Reads `name to:height minlines:n`, whose `\vsplit` has been read, and cuts the box kept there as a page is
+  // broken: the answer is the upper part, no higher than that if it can be, and the rest stays in the variable.
+  // No fewer than `n` lines are left on either side. Where no cut can be made the whole box is the upper part.
+  private splitRegister(place: Option[Position]) -> Result[Box, TexishError]
+    val name = processor.readIdentifier(place)?
+    val given = processor.readOptionalParams(place)?
+    val lines = given.get("minlines").flatMap(_.asPoints).fold(1, n -> int(math.round(n)))
+    val height = given.get("to").flatMap(_.asPoints).okOr(
+      TexishError(raw"\vsplit expects a target height, as in \vsplit name to:144pt", place)
+    )?
+    register(name, "vsplit", place)?.content match
+      Content.VBox(boxes) ->
+        val (top, rest) = splitList(boxes, height, lines)
+        handler.set(name, if rest.isEmpty then Value.Undefined else Value.Native(vbox(rest)))?
+        Ok(vbox(top))
+      _ -> failure(s"\\vsplit: '$name' is not a \\vbox or \\vtop", place)

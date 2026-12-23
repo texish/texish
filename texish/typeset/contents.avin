@@ -1,0 +1,69 @@
+module texish.typeset
+
+import texish.document.TocEntry
+import texish.engine.Param
+import texish.lang.{Outcome, Position, TexishError, Value}
+import texish.text.{Encap, Ref, indexLines}
+
+// Lists of what is in a document and where: the contents, the figures and tables, an index. A line is filed where
+// what it names is, learns its page when that ships, and is in the list the next time the document is set.
+private registerContents(t: Typesetting)
+  val p = t.processor
+
+  // `\addcontentsline{list}{level}{number}{title}` and `\tocentry{level}{number}{title}`, for the list `toc`.
+  p.register("addcontentsline", (_, place) -> fileLine(t, t.textArgument(place)?, place))
+  p.register("tocentry", (_, place) -> fileLine(t, "toc", place))
+
+  // Each line of a list is set by a macro, `\format{level}{number}{title}{page}`.
+  p.register("tableofcontents", (_, _) -> setList(t, "toc", "tocformat"))
+  p.register("listoffigures", (_, _) -> setList(t, "lof", "lofformat"))
+  p.register("listoftables", (_, _) -> setList(t, "lot", "lotformat"))
+  p.register("contentslist", (_, place) ->
+    setList(t, t.textArgument(place)?, t.textArgument(place)?))
+
+  p.register("indexlist", (_, place) -> setIndex(t, place))
+
+private fileLine(t: Typesetting, list: string, place: Option[Position]) -> Outcome
+  val level = wholeArgument(t, place)?
+  val number = t.textArgument(place)?
+  val title = t.processor.evalTitleArgument(place)?.toString()
+  val outlined = list == "toc" and inOutline(t, level)
+  t.engine.add(t.navigation.mark(ContentsPoint(list, level, number, title, outlined)))
+
+// Reads a number, 0 where the argument is none.
+private wholeArgument(t: Typesetting, place: Option[Position]) -> Result[int, TexishError] =
+  Ok(t.processor.evalArgumentExpr(place)?.number.fold(0, _.toInt))
+
+// Whether what is at `level` is in the outline, which goes as deep as the variable `outlinedepth`, or to the
+// sections.
+private inOutline(t: Typesetting, level: int) -> bool =
+  level <= t.handler.get("outlinedepth").number.fold(1, _.toInt)
+
+// The page of line `index` of a list, a link to what the line names.
+private pageLink(t: Typesetting, list: string, index: int, folio: string) -> string =
+  s"\\hyperlink{${t.references.entryDest(list, index)}}{$folio}"
+
+private setList(t: Typesetting, list: string, format: string) -> Outcome
+  val lines = t.references.list(list).zipWithIndex.map((line, i) ->
+    s"\\$format{${line.level}}{${line.number}}{${line.title}}{${pageLink(t, list, i, line.folio)}}"
+  )
+  if lines.isEmpty then Ok(()) else t.processor.processContent(lines.mkString(""))
+
+// `\indexlist group:macro {list}{format}`: the lines of a list gathered as an index, each term once with its pages,
+// as `\format{level}{number}{term}{pages}`. `\macro{heading}` comes before the terms of each letter.
+private setIndex(t: Typesetting, place: Option[Position]) -> Outcome
+  val given = t.processor.readOptionalParams(place)?
+  val group = given.get("group").map(_.toString()).filter(_.nonEmpty)
+  val list = t.textArgument(place)?
+  val format = t.textArgument(place)?
+  val entries = t.references.list(list).zipWithIndex.map((entry, i) ->
+    (entry.title, Ref(Encap.PageRef(""), entry.folio, entry.number, i)))
+  if entries.isEmpty then return Ok(())
+  val source = StringWriter()
+  var last: Option[string] = None
+  for line in indexLines(entries, Some(i -> t.references.entryDest(list, i)))
+    if group is Some(heading) and line.group is Some(letter) and last != line.group
+      source.write(s"\\$heading{$letter}")
+      last = line.group
+    source.write(s"\\$format{${line.level}}{${line.number}}{${line.display}}{${line.pages}}")
+  t.processor.processContent(source.text)

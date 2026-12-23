@@ -1,0 +1,130 @@
+module tests.typeset
+
+// Boxes kept in variables.
+import tests.engine.{inside, isLine, texts}
+import texish.lang.Value
+import texish.layout.{Box, Content}
+
+private val saved = raw"\setbox a \hbox{AB}"
+
+private holdsBox(done: Run, name: string) -> bool = done.value(name) is Value.Native(_: Box)
+
+private linesKept(done: Run, name: string) -> int = done.value(name) match
+  Value.Native(box: Box) -> inside(box) count isLine
+  _ -> 0
+
+@test("a box that is kept can be measured")
+measures()
+  for (box, name) in [(raw"\hbox{AB}", "a"), (raw"\vbox{\hbox{AB}}", "v")]
+    val done =
+      run(s"\\setbox $name $box \\set w {\\wd $name} \\set h {\\ht $name} \\set d {\\dp $name}")
+    assert(holdsBox(done, name))
+    assertEq(done.value("w"), Value.Dimen(12.0))
+    assertEq(done.value("h"), Value.Dimen(8.0))
+    assertEq(done.value("d"), Value.Dimen(2.0))
+
+@test("a box is set once, and a copy as often as it is asked for")
+placing()
+  val used = run(saved + raw"\box a")
+  assertEq(used.lines.map(texts), [["AB"]])
+  assertEq(used.value("a"), Value.Undefined)
+  val copied = run(saved + raw"\copy a\copy a")
+  assertEq(copied.lines.map(texts), [["AB"], ["AB"]])
+  assert(holdsBox(copied, "a"))
+
+@test("what is in a box can be set without it")
+unboxing()
+  val row = run(saved + raw"\noindent\unhbox a")
+  assert(not inside(row.lines(0)).exists(isLine))
+  assertEq(texts(row.lines(0)), ["AB"])
+  assertEq(row.value("a"), Value.Undefined)
+  for kind in ["vbox", "vtop"]
+    val list = run(s"\\setbox v \\$kind{\\hbox{AB}} \\unvbox v")
+    assertEq(list.lines.map(texts), [["AB"]])
+    assert(not list.items.exists(_.content is Content.VBox))
+    assertEq(list.value("v"), Value.Undefined)
+  assertEq(
+    errorOf(raw"\setbox v \vbox{\hbox{AB}}\unhbox v").0,
+    raw"\unhbox: 'v' is not an \hbox",
+  )
+  assertEq(errorOf(saved + raw"\unvbox a").0, raw"\unvbox: 'a' is not a \vbox or \vtop")
+
+@test("a measure is a length wherever one is taken")
+measuresUsed()
+  val four = raw"\setbox a \hbox{ABCD} "
+  assertEq(run(four + raw"\kern\wd a").items.last.height, 24.0)
+  assertEq(run(four + raw"\hbox to:{\wd a}{C\hfil}").lines.last.width, 24.0)
+  assertEq(
+    run(four + raw"\set w {\wd a} \set s {\calc{w + 6}}").value("s").asPoints,
+    Some(30.0),
+  )
+  assertEq(run(saved + raw"\set w {\the\wd a}").value("w"), Value.Dimen(12.0))
+  assertEq(errorOf(saved + raw"\error{w=\the\wd a h=\ht a d=\dp a}").0, "w=12pt h=8pt d=2pt")
+
+@test("a variable without a box is an error, except to ask whether it has one")
+emptyRegisters()
+  assertEq(errorOf(raw"\wd nosuchbox").0, raw"\wd: box register 'nosuchbox' is empty")
+  assertEq(errorOf(raw"\the\wd nobox").0, raw"\wd: box register 'nobox' is empty")
+  assertEq(errorOf(raw"\set a {5}\wd a").0, raw"\wd: 'a' is not a box")
+  assertEq(errorOf(raw"\box nobox").0, raw"\box: box register 'nobox' is empty")
+  assertEq(
+    errorOf(raw"\setbox a {plain text}").0,
+    raw"\setbox expects a box (\hbox, \vbox, or \vtop)",
+  )
+  for (source, void) in [
+    (raw"\set r {\isvoid nosuchbox}", true),
+    (saved + raw"\set r {\isvoid a}", false),
+    (saved + raw"\box a\set r {\isvoid a}", true),
+    (raw"\set a {5}\set r {\isvoid a}", true),
+  ] do assertEq(run(source).value("r"), Value.Bool(void), source)
+
+@test("a box built where text is being collected has its content")
+capturedBox()
+  val fixed = run(raw"\def measure {\setbox a \hbox{AB}\wd a}\set w {\measure}")
+  assertEq(fixed.value("w"), Value.Dimen(12.0))
+  val given = run(raw"\def measure t {\setbox a \hbox{\t}\wd a}\set w {\measure{ABCD}}")
+  assertEq(given.value("w"), Value.Dimen(24.0))
+
+@test("a box is kept in its group, or in all of them")
+registerScope()
+  assert(not holdsBox(run(raw"{\setbox a \hbox{AB}}"), "a"))
+  assert(holdsBox(run(raw"{\global\setbox a \hbox{AB}}"), "a"))
+
+@test("a box can be the copy of another, or a macro that stands for one")
+boxSources()
+  assert(holdsBox(run(saved + raw"\setbox b \copy a"), "a"))
+  val moved = run(saved + raw"\setbox b \box a")
+  assertEq((holdsBox(moved, "a"), holdsBox(moved, "b")), (false, true))
+  assert(holdsBox(run(raw"\def x {\hbox{AB}}\setbox b \x"), "b"))
+
+@test("a box is cut as a page is broken, the rest staying where it was")
+vsplit()
+  val stack = raw"\setbox col \vbox{\hbox{a}\hbox{b}\hbox{c}\hbox{d}}"
+  cut(options: string) -> (int, int)
+    val done = run(stack + s"\\setbox top \\vsplit col $options")
+    (linesKept(done, "top"), linesKept(done, "col"))
+  assertEq(cut("to:36"), (3, 1))
+  assertEq(cut("to:24"), (2, 2))
+  assertEq(cut("to:36 minlines:2"), (2, 2))
+  assertEq(cut("to:100"), (4, 0))
+  assertEq(run(stack + raw"\setbox top \vsplit col to:100").value("col"), Value.Undefined)
+  assertEq(
+    errorOf(stack + raw"\vsplit col").0,
+    raw"\vsplit expects a target height, as in \vsplit name to:144pt",
+  )
+  assertEq(errorOf(saved + raw"\vsplit a to:5").0, raw"\vsplit: 'a' is not a \vbox or \vtop")
+
+@test("a box can be kept of what is read as the document is")
+beginvbox()
+  val done = run("\\beginvbox v\none\n\ntwo\n\\endvbox")
+  assertEq(linesKept(done, "v"), 2)
+  assertEq(done.lines.length, 0)
+  assertEq(errorOf(raw"\endvbox").0, raw"\endvbox without a matching \beginvbox")
+
+@test("the room on a page goes down as it fills, and has no end in a box")
+pageroom()
+  val setup = raw"\set vsize {60pt}"
+  assertEq(run(setup + raw"\set r {\pageroom}").value("r"), Value.Dimen(60.0))
+  assert(30.0 < run(setup + raw"\hbox{A}\set r {\pageroom}").value("r").asPoints.get < 60.0)
+  val boxed = run(setup + raw"\vbox{\global\set r {\pageroom}}")
+  assertEq(boxed.value("r"), Value.Dimen(16383.99998))

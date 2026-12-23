@@ -1,0 +1,172 @@
+module texish.typeset
+
+import texish.engine.{HorizontalMode, Param, glueIn}
+
+import texish.lang.{
+  Outcome, Position, Processor, TexishError, Token, Value, failure, parseDimension
+}
+
+import texish.layout.{Box, Content, Glue, Natural, Spread, Target, To}
+
+// Reading what the commands of typesetting take: lengths, glue, content and boxes.
+impl Typesetting
+  // Binds a command that reads nothing.
+  bind(name: string, action: () -> Outcome) = processor.register(name, (_, _) -> action())
+
+  // Where the next argument is, or the command where nothing follows: an error about an argument points at
+  // it.
+  argumentPlace(command: Option[Position]) -> Option[Position]
+    processor.skipSpaces()
+    processor.peekToken().position orElse command
+
+  // Reads the length that `name` takes, in points. Here and below an `=` may come before it with `equals`.
+  length(
+      name: string,
+      place: Option[Position],
+      equals: bool = false,
+  ) -> Result[real, TexishError]
+    val at = argumentPlace(place)
+    processor
+      .evalSignedArgumentExpr(place, equals = equals)?
+      .asPoints
+      .okOrElse(() -> TexishError(s"\\$name expects a dimension", at))
+
+  // Reads the whole number that `name` takes. A length after it is not multiplied by it.
+  wholeNumber(
+      name: string,
+      place: Option[Position],
+      equals: bool = false,
+  ) -> Result[int, TexishError]
+    val at = argumentPlace(place)
+    processor.evalSignedArgumentExpr(place, factor = false, equals = equals)? match
+      Value.Num(n) -> Ok(n.toInt)
+      _ -> failure(s"\\$name expects a number", at)
+
+  // Reads glue: one in braces, a variable that is one, or a length that `plus` and `minus` may follow. An
+  // argument that is none is the error `expected`.
+  glue(
+      expected: string,
+      place: Option[Position],
+      equals: bool = false,
+  ) -> Result[Glue, TexishError]
+    val at = argumentPlace(place)
+    processor.evalSignedArgumentExpr(place, equals = equals)? match
+      value @ Value.Glue(_, _, _, _, _) -> Ok(glueIn(value).get)
+      value -> value.asPoints match
+        Some(natural) ->
+          Ok(glueIn(processor.readGlueContinuation(natural, place)?).getOrElse(Glue(natural)))
+        None -> failure(expected, at)
+
+  // Reads an argument that is a text.
+  textArgument(place: Option[Position]) -> Result[string, TexishError] =
+    Ok(processor.evalArgumentExpr(place)?.toString())
+
+  // Reads an optional `[…]` that is a word, as an alignment is; `None` too where it is empty.
+  optionalWord() -> Option[string] =
+    processor.readOptionalArg().map(tokens -> sourceText(tokens).trim).filter(_.nonEmpty)
+
+  // The length `s` says: `0.5\linewidth`, where `\textwidth` is the same and both are the width of the lines
+  // now, or a length with its unit. `command` is named in an error.
+  lengthOf(s: string, command: string, place: Option[Position]) -> Result[real, TexishError]
+    val written = s.trim
+    for suffix in ["\\linewidth", "\\textwidth"]
+      if written.endsWith(suffix)
+        val factor = written.stripSuffix(suffix).trim
+        val times =
+          if factor.isEmpty then 1.0
+          else factor.toRealOption().okOr(
+            TexishError(s"$command: '$factor' is not a number", place)
+          )?
+        return Ok(times * engine.params.number(Param.hsize))
+    parseDimension(written, handler.fontUnit).flatMap(_.asPoints).okOr(
+      TexishError(s"$command: '$written' is not a length", place)
+    )
+
+  // Runs `tokens` as the content of a box or of something else set apart.
+  private setTokens(tokens: Vector[Token]) -> Outcome =
+    handler.setApart(() -> processor.processTokenList(tokens))
+
+  // Reads content and answers the horizontal box of it, for a command that is a part of a line and so begins
+  // a paragraph in a vertical list. A line break before the command keeps its space.
+  lineBox(place: Option[Position], target: Target = Natural) -> Result[Box, TexishError]
+    val body = processor.readBareArgument(place)?
+    engine.leaveVertical()
+    handler.flushSpace()?
+    engine.hbox(target, () -> setTokens(body))
+
+  // The boxes of content that is read and set as horizontal material, one by one.
+  lineBoxes(place: Option[Position]) -> Result[Vector[Box], TexishError]
+    val body = processor.readBareArgument(place)?
+    Ok(boxesIn(engine.hbox(body = () -> setTokens(body))?))
+
+  // Reads the size something is set to: `to:` one, or `spread:` by an amount beyond its own.
+  private boxTarget(place: Option[Position]) -> Result[Target, TexishError]
+    val given = processor.readOptionalParams(place)?
+    (
+      given.get("to").flatMap(_.asPoints),
+      given.get("spread").flatMap(_.asPoints),
+    ) match
+      (Some(_), Some(_)) -> failure("a box takes either to: or spread:, not both", place)
+      (Some(size), None) -> Ok(To(size))
+      (None, Some(amount)) -> Ok(Spread(amount))
+      _ -> Ok(Natural)
+
+  // Reads the rest of an `\hbox`, `\vbox` or `\vtop`, whose name has been read, and builds the box. It may be
+  // set `to:` a size, or `spread:` by an amount beyond its own.
+  buildBox(kind: string, place: Option[Position]) -> Result[Box, TexishError]
+    val target = boxTarget(place)?
+    val body = processor.readBareArgument(place)?
+    // on a vertical list the box is an item, and there is no line for a space to be in
+    if engine.mode is HorizontalMode then handler.flushSpace()?
+    kind match
+      "hbox" -> engine.hbox(target, () -> setTokens(body))
+      "vtop" -> engine.vtop(target, () -> setTokens(body))
+      _ -> engine.vbox(target, () -> setTokens(body))
+
+  // Reads a box, one written here or a register's, for a command that does something with it. Macros are
+  // expanded on the way, so one that stands for a box is a box here. `None`, with the token left, where what
+  // comes is no box.
+  readBox(place: Option[Position]) -> Result[Option[Box], TexishError]
+    processor.skipSpaces()
+    while processor.expandNextMacro()? do processor.skipSpaces()
+    processor.peekToken() match
+      Token.ControlSeq(kind @ ("hbox" | "vbox" | "vtop"), _) ->
+        processor.nextToken()
+        buildBox(kind, place).map(Some)
+      Token.ControlSeq("vsplit", _) ->
+        processor.nextToken()
+        splitRegister(place).map(Some)
+      Token.ControlSeq(command @ ("box" | "copy"), _) ->
+        processor.nextToken()
+        val name = processor.readIdentifier(place)?
+        val box = register(name, command, place)?
+        if command == "box" then handler.set(name, Value.Undefined)?
+        Ok(Some(box))
+      _ -> Ok(None)
+
+  // As [readBox], where it is the error `expected` that no box comes.
+  boxArgument(expected: string, place: Option[Position]) -> Result[Box, TexishError] =
+    readBox(place)? match
+      Some(box) -> Ok(box)
+      None -> failure(expected, argumentPlace(place))
+
+  // Sets a variable, in every group after a `\global`.
+  assign(name: string, value: Value) -> Outcome
+    val everywhere = handler.globalAssign
+    handler.globalAssign = false
+    if everywhere then handler.setGlobal(name, value) else handler.set(name, value)
+
+// The boxes a horizontal or vertical box is made of; any other box is one of itself.
+private boxesIn(box: Box) -> Vector[Box] = box.content match
+  Content.HBox(boxes) -> boxes
+  Content.VBox(boxes) -> boxes
+  _ -> [box]
+
+// `tokens` as they were written, for an argument that is read as a text, as a length that names `\linewidth`
+// is. Braces are left out.
+sourceText(tokens: Vector[Token]) -> string = tokens.map(match
+  Token.Text(s, _) -> s
+  Token.ControlSeq(name, _) -> s"\\$name"
+  Token.Space(_, _) | Token.Newline(_) -> " "
+  _ -> ""
+).mkString("")

@@ -13,11 +13,13 @@ Each layer depends only on those above it in this table.
 | `texish.hyphenation`, `texish.text`, `texish.usfm` | hyphenation patterns; index, bibliography and number formats; Scripture markup |
 | `texish.lang` | source positions, errors, tokens, tokenizer, values, macro processor, language primitives, the `Handler` trait |
 | `texish.layout` | colours, glue, boxes, the `Font` and `Canvas` traits, pictures, modes, line breaking, page builder |
-| `texish.font` | OpenType tables, shaping, bidi, font selection |
 | `texish.math` | math classes, styles, spacing, symbols, lists and boxes |
 | `texish.code`, `texish.highlight` | excerpts, languages and colour themes of code listings; the grammar engine |
 | `texish.document` | cross-references, the multi-pass driver, page arrangements |
-| `texish.render` | the Cairo implementations of `Font` and `Canvas` |
+| `texish.engine` | the modes text is set in, their parameters, the `FontLibrary` trait |
+| `texish.font` | the catalogue of typefaces, font selection and fallback, OpenType tables, shaping, bidi; the `TypefaceSource` trait |
+| `texish.typeset` | the handler that sets a document on the engine, the commands of typesetting by family, and `Typesetting`, which puts it all together |
+| `texish.render` | the Cairo and FreeType implementations of `Font`, `Canvas` and `TypefaceSource` |
 | `main.avin` | the command line |
 
 ## Decisions
@@ -32,9 +34,35 @@ Each layer depends only on those above it in this table.
 - **The engine and the drawing backend are separate traits.** Layout asks for metrics; only shipping a
   page draws. Fixed test metrics let layout be tested with no graphics library.
 - **texish shapes its own text** and hands the backend positioned glyphs.
+- **Fonts are chosen above the part that reads them.** `texish.font` finds a font file, reads it once and
+  hands its bytes to a `TypefaceSource`, which `texish.render` implements. The open face lends the same
+  bytes back to whatever reads the tables of the font.
+- **Text set in several fonts is one run.** A glyph from a fallback font names its font; the run keeps the
+  text and the font that were asked for, so lines break and hyphenate as if there were one font.
 - **Points everywhere.** Resolution exists only in raster output.
 - **All assets come through one interface** (fonts, packages, hyphenation, grammars, images), so where
   they are found can change without touching the engine.
+
+## Adding commands
+
+**A family** is `registerX(t: Typesetting)` in a file of its own in `texish/typeset`, and one line in the list in
+`families.avin`. It binds each command with `t.processor.register(name, (p, place) -> …)`, or with
+`registerValue` where the command gives a value. Arguments that several families read are in `arguments.avin`:
+`t.length`, `t.glue`, `t.wholeNumber`, `t.lengthOf`, `t.lineBox`, `t.readBox`, and `t.assign` for a setting that
+`\global` applies to. Content is read with `p.readBareArgument` and run with `t.setTokens` inside `engine.hbox` or
+`engine.vbox`, never with braces of its own: the last paragraph is then broken with the settings made in it. A
+command that belongs to a line calls `engine.leaveVertical()` first.
+
+**A mode** that reads a document its own way extends `ReadingMode`, and is pushed with `engine.push`. It says
+what text, ties, line breaks, groups, the characters `$ ^ _ # &` and commands that nothing defines do in it. A
+character that begins a mode in a line of text, as `$` does, is bound again with `registerActive`, and passes
+on to `t.handler.active` what it does not take.
+
+**A built environment** is `t.handler.registerEnvironment(name, build)`, where `build` reads from the processor up to
+`\end` and answers whether it took the environment. One whose body is verbatim is `registerRawEnvironment`.
+
+**A test** says `run(source)` for the vertical list, `typeset(source)` for the pages, or `errorOf(source)`; see
+`tests/typeset/harness.avin`.
 
 ## Status
 

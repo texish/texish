@@ -1,0 +1,293 @@
+module texish.typeset
+
+import texish.engine.{Engine, GrowingList, HorizontalList, HorizontalMode, VerticalMode, glueIn}
+
+import texish.lang.{Outcome, Position, Processor, TexishError, Token, failure}
+import texish.lang.{BeginGroup, ControlSeq, EndGroup, EndOfInput, Newline, Space}
+import texish.layout.{Alignment, AlignmentBuilder, Box, Glue, Leading, Target, flex, rule, zeroGlue}
+
+// The rules that go across a whole table, between its rows.
+private val tableRules = ["hline", "toprule", "midrule", "bottomrule"]
+
+// What is being built while a table is read: the table itself, between its rows, or in it a cell, or material
+// between two rows. `&` and `#` are the table's own characters in each.
+private trait TablePart: ReadingMode
+  table -> TableMode
+
+  override active(
+      processor: Processor,
+      c: char,
+      place: Option[Position],
+  ) -> Result[bool, TexishError] = c match
+    '&' ->
+      table.nextCell()?
+      Ok(true)
+    '#' -> Err(table.misplacedPlaceholder)
+    _ -> Ok(false)
+
+// A table being read, whose columns have `templates`. Its lines go to the list around it when it ends. It is set
+// to `target` by the glue `tabskip`.
+//
+// A cell is what its column has before an entry, the entry, and what the column has after it, all in one group:
+// what is set in a cell ends with it. Where a cell or a row begins, blanks are passed over and macros expanded,
+// to see whether `\omit`, `\multicolumn`, `\noalign` or a rule comes, which a macro may stand for.
+//
+// The rows of a `tabular` one end with `\\` too and touch one another, and its rules are what their names say
+// though the document has defined macros of these names.
+private class TableMode(
+    t: Typesetting,
+    templates: Vector[Template],
+    builder: AlignmentBuilder,
+    target: Target,
+    tabular: bool = false,
+): TablePart
+  private val engine = t.engine
+  private val processor = t.processor
+  private val report = engine.reporter(engine.position)
+
+  // How many sources lie under the table's own text, which looking ahead does not read past.
+  private var floor = 0
+
+  // The template of the open cell, or of the column it has reached.
+  private var template = bareTemplate
+
+  // How many groups are open in the open cell's own, and where its entry begins.
+  private var cellDepth = 0
+  private var entryDepth = 0
+
+  override table -> TableMode = self
+
+  misplacedPlaceholder -> TexishError = builder.misplacedPlaceholder
+
+  // Whether a `\\` met now ends the row.
+  endsAtBackslash -> bool = tabular and engine.params.depth == entryDepth
+
+  // Begins to read the rows, which lie above the lowest `floor` sources.
+  start(floor: int) -> Outcome
+    self.floor = floor
+    startRow()
+
+  // Ends the table where its text has ended.
+  close() -> Outcome
+    if builder.openColumn.isDefined then endCell()?
+    engine.end()
+
+  // `&`: ends the cell and begins the next.
+  nextCell() -> Outcome
+    builder.separatorColumn?
+    endCell()?
+    startCell()
+
+  // `\cr`: ends the row, and begins the next where there is one.
+  endRow() -> Outcome
+    builder.rowEndColumn?
+    endCell()?
+    builder.endRow()?
+    startRow()
+
+  // `\span`: the cell goes on into the next column, whose template is set around what comes next.
+  spanOn() -> Outcome
+    builder.separatorColumn?
+    endEntry()?
+    builder.spanOn()?
+    val next = lookAhead()?
+    startEntry(if takes(next, "omit") then bareTemplate else templates(builder.column))
+
+  // Passes over blanks, expanding the macros met on the way, and answers the first token that is neither, which
+  // is left where it is.
+  private lookAhead() -> Result[Token, TexishError]
+    loop
+      processor.peekTokenAbove(floor) match
+        Space(_, _) | Newline(_) -> processor.nextToken()
+        token @ ControlSeq(name, _) if tabular and tableRules contains name -> return Ok(token)
+        token -> if not processor.expandNextMacro(floor)? then return Ok(token)
+
+  // Whether `next`, which comes next, is the command `name`; it is taken then.
+  private takes(next: Token, name: string) -> bool
+    val found = next is ControlSeq(command, _) and command == name
+    if found then processor.nextToken()
+    found
+
+  // Begins the next row, after the material and the rules that come before it, unless the table has ended.
+  private startRow() -> Outcome
+    loop
+      lookAhead()? match
+        EndOfInput(_) -> return Ok(())
+        ControlSeq("noalign", place) ->
+          processor.nextToken()
+          interpose(processor.readBareArgument(place)?)?
+        ControlSeq("cline", place) ->
+          processor.nextToken()
+          ruleUnder(sourceText(processor.readBareArgument(place)?), place)?
+        ControlSeq(name, _) if tableRules contains name ->
+          processor.nextToken()
+          ruleAcross(name)?
+        _ ->
+          builder.startRow()
+          return startCell()
+
+  private startCell() -> Outcome
+    builder.startCell()?
+    lookAhead()? match
+      ControlSeq("omit", _) ->
+        processor.nextToken()
+        openCell(bareTemplate)
+      ControlSeq("multispan", place) ->
+        processor.nextToken()
+        spanColumns("multispan", place)?
+        openCell(bareTemplate)
+      ControlSeq("multicolumn", place) ->
+        processor.nextToken()
+        spanColumns("multicolumn", place)?
+        val spec = sourceText(processor.readBareArgument(place)?)
+        val entry = processor.readBareArgument(place)?
+        columnTemplates(t, spec, "multicolumn", place)? match
+          [only] ->
+            openCell(only)?
+            processor.pushBack([BeginGroup(place)] ++ entry ++ [EndGroup(place)])
+            Ok(())
+          _ -> failure(s"\\multicolumn takes one column, not '${spec.trim}'", place)
+      _ -> openCell(templates(builder.column))
+
+  // Reads how many columns the cell that has begun spans.
+  private spanColumns(command: string, place: Option[Position]) -> Outcome
+    val count = t.wholeNumber(command, place)?
+    if count < 1 then return failure(s"\\$command spans one column at least, not $count", place)
+    for _ in 1..<count do builder.spanOn()?
+    Ok(())
+
+  private openCell(template: Template) -> Outcome
+    t.handler.enterScope()?
+    cellDepth = engine.params.depth
+    engine.push(CellMode(self, builder, engine.newLine()))
+    startEntry(template)
+
+  private startEntry(template: Template) -> Outcome
+    self.template = template
+    val setBefore = template.before
+    setBefore()?
+    if engine.mode is cell: CellMode then cell.beginEntry()
+    entryDepth = engine.params.depth
+    Ok(())
+
+  // Sets what the template has after the entry. The groups opened since the cell began must have ended.
+  private endEntry() -> Outcome
+    if engine.mode is cell: CellMode then cell.endEntry()
+    val setAfter = template.after
+    setAfter()?
+    if engine.params.depth == cellDepth and engine.mode is CellMode then Ok(())
+    else Err(
+      TexishError(
+        raw"a cell of an \halign ends inside a group its template or entry opened",
+      )
+    )
+
+  private endCell() -> Outcome
+    endEntry()?
+    engine.end()?
+    t.handler.exitScope()?
+    builder.endCell()
+    Ok(())
+
+  // `\noalign{…}`: sets `body` as a vertical list between two rows. Its items are spaced with the rows, by the
+  // list around the table.
+  private interpose(body: Vector[Token]) -> Outcome
+    builder.startNoalign()?
+    val list = InterposedList()
+    engine.run(InterposedMode(self, list, t), () -> t.setTokens(body))?
+    for (item, i) in list.items.zipWithIndex
+      if list.unspaced contains i then builder.suppressLeading()
+      builder.add(item)?
+    if list.unspaced contains list.items.length then builder.suppressLeading()
+    builder.endNoalign()
+    Ok(())
+
+  // A rule across the table. `\hline` touches the rows. The others are heavier or lighter, by the size of the
+  // text, with 0.4ex of space above and 0.65ex below, but for the edges of the table; an ex is 0.43 of the size.
+  private ruleAcross(name: string) -> Outcome
+    val size = engine.font.size
+    val above = flex(Glue(size * 0.4 * 0.43))
+    val below = flex(Glue(size * 0.65 * 0.43))
+    across(thickness: real) -> Box = rule(0.0, thickness, 0.0, engine.color, running = true)
+    val material = name match
+      "toprule" -> [across(size * 0.08), below]
+      "midrule" -> [above, across(size * 0.05), below]
+      "bottomrule" -> [above, across(size * 0.08)]
+      _ -> [across(ruleThickness)]
+    builder.startNoalign()?
+    for item in material do builder.add(item)?
+    builder.endNoalign()
+    Ok(())
+
+  // `\cline{2-3}`: a rule under the columns that `written` names, which are counted from one.
+  private ruleUnder(written: string, place: Option[Position]) -> Outcome
+    val range = written.splitOnce("-").flatMap((from, to) ->
+      from.trim.toIntOption().zip(to.trim.toIntOption()))
+    range match
+      Some((from, to)) if 1 <= from <= to <= builder.columns ->
+        builder.ruleUnder(from - 1, to - 1, ruleThickness, engine.color)
+      _ -> failure(
+        s"\\cline takes the first and last of columns 1 to ${builder.columns}, as 1-${builder.columns}, not '${written.trim}'",
+        place,
+      )
+
+  override add(box: Box) -> Outcome = builder.add(box)
+
+  override box() -> Result[Option[Box], TexishError] = Ok(Some(made()?.box))
+
+  // The lines go to the list one by one, so that it spaces them, and breaks pages between them, as any others.
+  override finish(engine: Engine) -> Outcome
+    val alignment = made()?
+    for (line, i) in alignment.lines.zipWithIndex
+      if tabular or alignment.unleaded contains i then engine.mode.noInterlineSkip()?
+      engine.add(line)?
+    if alignment.unleaded contains alignment.lines.length then engine.mode.noInterlineSkip()
+    else Ok(())
+
+  private made() -> Result[Alignment, TexishError]
+    val tabskip = glueIn(t.handler.get("tabskip")).getOrElse(zeroGlue)
+    builder.finish(tabskip, report, target)
+
+// A cell being read. Its boxes go to `builder` when it ends.
+private class CellMode(
+    owner: TableMode,
+    builder: AlignmentBuilder,
+    list: HorizontalList,
+): HorizontalMode(list), TablePart
+  override table -> TableMode = owner
+
+  // Where among the boxes the entry begins, while it is read.
+  private var entry: Option[int] = None
+
+  beginEntry() = entry = Some(items.length)
+  endEntry() = entry = None
+
+  // A typed space sets nothing before the first thing in the entry: it stands after a command, or is layout.
+  override space(tied: bool, asked: bool) -> Outcome
+    val leading = entry.exists(from -> items.drop(from).forall(box -> not box.isMaterial))
+    if leading and not asked then Ok(()) else super.space(tied, asked)
+
+  override box() -> Result[Option[Box], TexishError]
+    for item in items do builder.add(item)?
+    Ok(None)
+
+// Material between two rows of a table, being read: a vertical list, in which text begins a paragraph.
+private class InterposedMode(
+    owner: TableMode,
+    list: InterposedList,
+    t: Typesetting,
+): VerticalMode(list, t.engine.params), TablePart
+  override table -> TableMode = owner
+
+  override box() -> Result[Option[Box], TexishError] = Ok(None)
+
+// The items of such a list, with no space between them of its own.
+private class InterposedList: GrowingList(() -> Leading())
+  private val places = Buffer[int]()
+
+  // The places of the items that are to have no space above them.
+  unspaced -> Seq[int] = places
+
+  override add(item: Box) -> Outcome = append(item)
+
+  override suppressLeading() -> unit = places += items.length

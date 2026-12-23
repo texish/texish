@@ -1,0 +1,342 @@
+module texish.typeset
+
+import avin.collections.mutable
+import texish.engine.{Engine, HorizontalMode, Mode, VerticalMode}
+import texish.lang.{FontUnit, Handler, Outcome, Position, Processor, Source, TexishError, Value}
+import texish.document.{Formula, Words, titlePieces, titleValue}
+import texish.lang.tieText
+import texish.layout.{Box, Reporter}
+
+// Sets the body of an environment that is read verbatim. It is given the body, and the directory where a
+// file the body needs is looked for first.
+type RawEnvironment = (string, string) -> Outcome
+
+// Sets an environment that is read and built by the program: it is given the processor and where the
+// environment begins, and reads the body up to its `\end`. False, with nothing read, where the environment is
+// not to be built here, as a matrix is not outside a formula.
+type BuiltEnvironment = (Processor, Option[Position]) -> Result[bool, TexishError]
+
+// What the last line break means for what comes after it.
+private data Pause
+  // Nothing: something has been set since, or there was none.
+  Over
+
+  // A space, to be set when something follows in the same list, the one in `mode`.
+  Due(mode: Mode)
+
+  // The end of a paragraph, which has been ended.
+  Ended(mode: Mode)
+
+// The watch for a blank line after a block, a list or a listing, that is part of the paragraph around it.
+//
+// `begun` is how many paragraphs there were when the block ended. Once its own line has ended too, a blank one
+// makes what follows a new paragraph.
+private data BlockWatch(begun: int, lineEnded: bool = false)
+
+// The variables that hold a title: that of the last heading, and the marks of a page.
+private val titleVariables = Set(
+  "currentlabelname", "topmark", "firstmark", "botmark", "headmark", "topsubmark", "firstsubmark",
+  "botsubmark", "headsubmark",
+)
+
+// Sets on `engine` what a processor reads. The document's variables are the engine's own.
+//
+// `tell` is given what a document says with `\message`, and `warn` its warnings.
+class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handler
+  private var pause: Pause = Over
+  private var watch: Option[BlockWatch] = None
+
+  // Whether anything but white space has been read since the last line break. A line of only commands that
+  // set nothing is no blank line, and does not end a paragraph.
+  private var lineHasContent = false
+
+  // Whether a typed space is one no line breaks at.
+  private var tying = false
+
+  // For each group open, the mode it is built in where it has one of its own.
+  private val groups = Buffer[Option[Mode]]()
+
+  // The source last read from, which the places of warnings name.
+  private var source = Source("")
+
+  private val rawEnvironments = mutable.Map[string, RawEnvironment]()
+  private val builtEnvironments = mutable.Map[string, BuiltEnvironment]()
+
+  // Makes `name` an environment whose body is read verbatim and set by `body`.
+  registerRawEnvironment(name: string, body: RawEnvironment) = rawEnvironments(name) = body
+
+  // Makes `name` an environment that `build` reads and sets.
+  registerEnvironment(name: string, build: BuiltEnvironment) = builtEnvironments(name) = build
+
+  override text(s: string) -> Outcome
+    if diverted(s) then return Ok(())
+    s.splitOnce(tieText) match
+      Some((before, after)) ->
+        if before.nonEmpty then text(before)?
+        tie()?
+        if after.nonEmpty then text(after) else Ok(())
+      None -> engine.mode match
+        reading: ReadingMode -> reading.text(engine, s)
+        _ ->
+          flushSpace()?
+          engine.text(s)
+
+  // A value is set word by word, as if it had been typed, so that lines break between its words.
+  override valueText(s: string) -> Outcome
+    if diverted(s) then return Ok(())
+    if inFormula or not s.exists(c -> c == ' ' or c == '\n') then return text(s)
+    for (word, n) in s.replace("\n", " ").split(' ').zipWithIndex
+      if n > 0 then space()?
+      if word.nonEmpty then text(word)?
+    Ok(())
+
+  override space() -> Outcome
+    if diverted(" ") then return Ok(())
+    if engine.mode is ReadingMode or pause is Over then engine.space(tying) else Ok(())
+
+  override tie() -> Outcome
+    if diverted(tieText) then return Ok(())
+    engine.mode match
+      reading: ReadingMode -> reading.tie(engine)
+      _ ->
+        flushSpace()?
+        engine.tie()
+
+  override explicitSpace() -> Outcome
+    if diverted(" ") then return Ok(())
+    if engine.mode is not ReadingMode then flushSpace()?
+    engine.explicitSpace(tying)
+
+  override controlSpace() -> Outcome
+    if diverted(" ") then return Ok(())
+    engine.mode match
+      reading: ReadingMode -> reading.controlSpace(engine)
+      _ ->
+        flushSpace()?
+        engine.controlSpace()
+
+  // One line break is a space, set when something follows it, and one that ends a blank line ends the
+  // paragraph.
+  override newline() -> Outcome
+    if diverted("\n") then return Ok(())
+    val blank = not lineHasContent
+    lineHasContent = false
+    engine.mode match
+      reading: ReadingMode -> reading.newline()
+      _: VerticalMode ->
+        watchBlock(blank)
+        Ok(())
+      line: HorizontalMode -> pause match
+        Due(seen) if seen == line ->
+          if blank
+            pause = Ended(line)
+            engine.endParagraph()
+          else Ok(())
+        Ended(seen) if seen == line -> Ok(())
+        _ ->
+          watch = None
+          pause = Due(line)
+          Ok(())
+      _ -> Ok(())
+
+  // Looks, at the end of a line in a vertical list, for the blank line that makes what follows a block a new
+  // paragraph. One begun since the block ends the watch, though it has ended too.
+  private watchBlock(blank: bool)
+    if watch is Some(block)
+      if engine.paragraphsBegun != block.begun then watch = None
+      elif not block.lineEnded then watch = Some(block with {lineEnded = true})
+      elif blank
+        engine.indentNext = true
+        watch = None
+
+  // Sets the space a line break stands for, if it is due in what is being built now. A line break straight
+  // after the brace that opens a box is only layout. What builds a box calls this before it begins one, so
+  // that the space is set in front of the box.
+  flushSpace() -> Outcome
+    val due = pause match
+      Due(line: HorizontalMode) -> line == engine.mode and line.items.nonEmpty
+      _ -> false
+    pause = Over
+    if due then engine.space(tying) else Ok(())
+
+  // Adds `box` to what is being built, unless output is being dropped.
+  addBox(box: Box) -> Outcome
+    if outputSuppressed then return Ok(())
+    flushSpace()?
+    engine.add(box)
+
+  // Begins a paragraph, for what stands in a line, if a vertical list is being built and something is to be
+  // set.
+  leaveVertical()
+    if not outputSuppressed and not capturing then engine.leaveVertical()
+
+  // Runs `body`, in which no line breaks at a typed space where `tied`. One in progress is not undone.
+  tyingSpaces[A](tied: bool, body: () -> A) -> A
+    val outer = tying
+    tying = outer or tied
+    defer tying = outer
+    body()
+
+  // Runs `body`, which sets the content of a box or of something else set apart. No capture in progress
+  // collects it, and a line break it ends with means nothing for what comes after.
+  setApart[A](body: () -> A) -> A
+    defer
+      pause = Over
+      lineHasContent = true
+    uncaptured(body)
+
+  // Runs `body`, which sets something apart from the text, as a running head is: nothing of the state of the
+  // text reaches it, and it leaves that as it was.
+  isolated[A](body: () -> A) -> A
+    val outer = (pause, watch, lineHasContent, tying)
+    pause = Over
+    watch = None
+    lineHasContent = false
+    tying = false
+    defer
+      pause = outer.0
+      watch = outer.1
+      lineHasContent = outer.2
+      tying = outer.3
+    suppressing(false, () -> uncaptured(body))
+
+  // Ends a block that is part of the paragraph around it, a list or a listing. Text straight after it goes
+  // on with that paragraph and is not indented; after a blank line it is a new one, and is.
+  endBlock() -> Outcome
+    engine.endParagraph()?
+    pause = Over
+    engine.indentNext = false
+    watch = Some(BlockWatch(engine.paragraphsBegun))
+    Ok(())
+
+  override closeBlockWatch()
+    if watch.exists(_.begun == engine.paragraphsBegun) then engine.indentNext = true
+    watch = None
+
+  override lineContent() = lineHasContent = true
+
+  override endParagraph() -> Outcome = engine.endParagraph()
+
+  override inFormula -> bool = engine.mode match
+    reading: ReadingMode -> reading.isFormula
+    _ -> false
+
+  // Sets a title that was recorded as its heading set it: the text, and each formula in it as a formula. Read into
+  // another title it stays the source it is.
+  titleText(processor: Processor, title: string) -> Outcome
+    if outputSuppressed then return Ok(())
+    if capturing and processor.readingTitle then return text(title)
+    for piece in titlePieces(title)
+      piece match
+        Formula(source) -> processor.processContent(source)?
+        Words(words) -> valueText(words)?
+    Ok(())
+
+  // Sets `word` and `rest` with a space between them where no line breaks, as in "Chapter 4". The word is never
+  // hyphenated. Collected as text, and in a formula, they have a plain space between them.
+  tiedText(word: string, rest: string) -> Outcome
+    if outputSuppressed or capturing or inFormula then return text(s"$word $rest")
+    engine.leaveVertical()
+    flushSpace()?
+    val kept = engine.hbox(body = () -> setApart(() -> text(word)))?
+    engine.add(kept)?
+    tie()?
+    text(rest)
+
+  // The variables that hold a heading's title as it was recorded are set as titles. The value of one is its text.
+  override showVariable(
+      processor: Processor,
+      name: string,
+      value: Value,
+      asked: bool,
+  ) -> Outcome
+    val isTitle =
+      if asked then titleVariables contains name
+      else name == "currentlabelname" and not capturing
+    if not isTitle then return processor.outputValue(value)
+    val title = value.toString()
+    titleText(processor, title)?
+    processor.setResult(if processor.readingTitle then value else Value.Text(titleValue(title)))
+    Ok(())
+
+  // Takes one of the characters that mean something in a formula or a table. Where text is collected or
+  // dropped, and in a mode it means nothing to, it is itself.
+  active(processor: Processor, c: char, place: Option[Position]) -> Outcome
+    val taken = engine.mode match
+      reading: ReadingMode if not outputSuppressed and not capturing ->
+        reading.active(processor, c, place)?
+      _ -> false
+    if taken then Ok(()) else text(c.toString())
+
+  // Sets a symbol that is a command: the one of the name in a formula, or else `s`.
+  symbol(name: string, s: string) -> Outcome
+    val known = engine.mode match
+      reading: ReadingMode if not outputSuppressed and not capturing -> reading.command(name, None)?
+      _ -> None
+    if known.isDefined then Ok(()) else text(s)
+
+  override get(name: string) -> Value = engine.params.get(name)
+
+  override set(name: string, value: Value) -> Outcome = engine.params.set(name, value)
+
+  override setGlobal(name: string, value: Value) -> Outcome = engine.params.setGlobal(name, value)
+
+  override enterScope() -> Outcome
+    engine.enterGroup()
+    val own = engine.mode match
+      reading: ReadingMode -> reading.group()
+      _ -> None
+    own.foreach(engine.push)
+    groups += own
+    Ok(())
+
+  // A group with a mode of its own gives what it built while its settings still hold.
+  override exitScope() -> Outcome
+    val ended = groups.remove(groups.length - 1) match
+      Some(own) ->
+        if engine.mode == own then engine.end()
+        else Err(TexishError("a group ended in a different mode than it began in"))
+      None -> Ok(())
+    engine.exitGroup()
+    ended
+
+  override rawEnvironment(name: string) -> bool = rawEnvironments contains name
+
+  override rawEnvironmentBody(name: string, body: string, from: string) -> Outcome =
+    rawEnvironments.get(name) match
+      Some(setBody) if not outputSuppressed -> setBody(body, from)
+      _ -> Ok(())
+
+  override builtEnvironment(
+      processor: Processor,
+      name: string,
+      place: Option[Position],
+  ) -> Result[bool, TexishError] = builtEnvironments.get(name) match
+    Some(build) -> build(processor, place)
+    None -> Ok(false)
+
+  override command(name: string, place: Option[Position]) -> Result[Value, TexishError]
+    val known = engine.mode match
+      reading: ReadingMode -> reading.command(name, place)?
+      _ -> None
+    known.okOrElse(() -> TexishError(s"Unknown command: \\$name", place))
+
+  override fontUnit(u: FontUnit) -> Option[real] = u match
+    FontUnit.Em -> Some(engine.font.size)
+    FontUnit.Ex -> Some(engine.font.xHeight)
+
+  override sourceAt(file: Option[string], line: int)
+    if source.name != file then source = Source("", file)
+    engine.position = Some(Position(source, line, 1, 0))
+
+  override message(text: string)
+    val say = tell
+    say(text)
+
+  override warnHere(message: string, place: Option[Position])
+    val report = engine.reporter(engine.position)
+    report(message)
+
+  override warning(message: string, place: Option[Position])
+    val report = warn
+    report(place.fold(message, p -> p.describe(message)))
