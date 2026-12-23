@@ -1,0 +1,143 @@
+module tests.engine
+
+// Material no page breaks inside, which is spaced as it would be by itself.
+import avin.math
+import texish.engine.{Engine, Param}
+import texish.lang.{Outcome, TexishError}
+import texish.layout.{Glue, float, insert, mark, rule, zeroGlue}
+
+private type Part = Book -> Outcome
+
+private nothing(_: Book) -> Outcome = Ok(())
+
+private paragraphs(texts: string*) -> Part = b ->
+  for text in texts do b.paragraph(text)?
+  Ok(())
+
+private boxes(texts: string*) -> Part = b ->
+  for text in texts do b.engine.add(b.engine.hbox(body = () -> b say text)?)?
+  Ok(())
+
+private skip(size: real) -> Part = b -> b.engine.vskip(Glue(size))
+
+private hrule(b: Book) -> Outcome = b.engine.add(rule(20.0, 0.4, 0.0, b.engine.color))
+
+private kept(parts: Part*) -> Part = b -> b.engine.keepTogether(() -> all(b, parts))
+
+private all(b: Book, parts: Seq[Part]) -> Outcome
+  for part in parts do part(b)?
+  b.engine.endParagraph()
+
+// Where everything is on the pages of `parts`, with paragraphs 5 apart.
+private set(vsize: real, parts: Vector[Part]) -> Book
+  val b = Book(vsize)
+  b.params.set(Param.parSkip, Glue(5.0))
+  done(all(b, parts))
+  done(b.engine.finish())
+  b
+
+// Whether `body` stands the same between `before` and `after` kept together as it does loose, on a page
+// and in a box.
+private assertSpacedAlike(
+    body: Vector[Part],
+    before: Part = paragraphs("Above"),
+    after: Part = paragraphs("Below"),
+)
+  boxed(inner: Vector[Part]) -> Part = b ->
+    val parts = before +: (inner :+ after)
+    b.engine.add(b.engine.vbox(body = () -> all(b, parts))?)
+  val group: Part = b -> b.engine.keepTogether(() -> all(b, body))
+  val loose = set(300.0, before +: (body :+ after))
+  assertEq(places(set(300.0, [before, group, after])), places(loose))
+  assertEq(places(set(300.0, [boxed([group])])), places(set(300.0, [boxed(body)])))
+
+// The baselines of a book to a millionth of a point, past which the order of adding up shows.
+private places(b: Book) -> Vector[Vector[(string, long)]] =
+  b.baselines.map(_.map((s, y) -> (s, math.round(y * 1000000.0))))
+
+@test("a kept group's lines are as far from the text around them as they would be without it")
+spacing()
+  assertSpacedAlike([paragraphs("One")])
+  assertSpacedAlike([paragraphs("One", "Two", "Three")])
+  assertSpacedAlike([boxes("K1", "K2")])
+  assertSpacedAlike([boxes("K1"), paragraphs("One")])
+  assertSpacedAlike([skip(7.0), paragraphs("One", "Two")])
+  assertSpacedAlike([paragraphs("One", "gyp"), skip(7.0)])
+  assertSpacedAlike([hrule, paragraphs("One", "Two")])
+  assertSpacedAlike([paragraphs("One", "Two"), hrule])
+  assertSpacedAlike([skip(7.0)])
+  assertSpacedAlike([])
+  assertSpacedAlike([kept(paragraphs("One", "Two")), paragraphs("Three")])
+
+@test("so they are next to another group, at the head of a page and at its end")
+spacingAtEdges()
+  val two = [paragraphs("One", "Two")]
+  assertSpacedAlike(two, before = kept(paragraphs("K1", "K2")))
+  assertSpacedAlike(two, before = nothing)
+  assertSpacedAlike(two, after = nothing)
+  assertSpacedAlike(two, before = hrule)
+
+@test("the distances themselves: a baseline's, and the space between paragraphs")
+distances()
+  val b = set(300.0, [paragraphs("a"), kept(paragraphs("b", "c")), paragraphs("d")])
+  assertEq(b.baselines, [[("a", 10.0), ("b", 27.0), ("c", 44.0), ("d", 61.0)]])
+
+@test("what does not fit moves whole, and begins the next page where any text does")
+moves()
+  val b = Book(60.0)
+  b.params.set(Param.raggedBottom, 1.0)
+  b.params.set(Param.parSkip, Glue(5.0))
+  done(all(b, [boxes("A1", "A2", "A3", "A4"), kept(paragraphs("One", "Two"))]))
+  done(b.engine.finish())
+  assertEq(
+    b.baselines,
+    [[("A1", 10.0), ("A2", 22.0), ("A3", 34.0), ("A4", 46.0)], [("One", 10.0), ("Two", 27.0)]],
+  )
+  assertEq(b.warnings.length, 0)
+
+@test("a group just as tall as the room left stays")
+exactFit()
+  assertEq(set(58.0, [boxes("A1", "A2"), kept(boxes("K1", "K2", "K3"))]).words.length, 2)
+  assertEq(set(60.0, [boxes("A1", "A2"), kept(boxes("K1", "K2", "K3"))]).words.length, 1)
+
+@test("a body taller than a page is set loose, but a group within it stays whole")
+tall()
+  val inner = kept(boxes("K1", "K2"))
+  val b = set(60.0, [kept(boxes("a", "b", "c", "d"), inner, boxes("e", "f"))])
+  assertEq(b.words, [["a", "b", "c", "d"], ["K1", "K2", "e", "f"]])
+
+@test("a footnote in a group takes the group with it, and a float and a mark go to the page")
+pageItems()
+  item(box: Engine -> Result[texish.layout.Box, TexishError]) -> Part = b ->
+    b.engine.add(box(b.engine)?)
+  val note = item(e -> Ok(insert(e.textBox("Note"), 12.0)))
+  val b = set(60.0, [boxes("A1", "A2"), kept(boxes("K1", "K2"), note)])
+  assertEq(b.words, [["A1", "A2"], ["K1", "K2", "Note"]])
+  val top = item(e -> Ok(float(e.textBox("Top"))))
+  val named = item(_ -> Ok(mark("Inner")))
+  val c = set(200.0, [paragraphs("Above"), kept(named, boxes("Kept"), top, boxes("More"))])
+  assertEq(c.words, [["Top", "Above", "Kept", "More"]])
+  assertEq(c.pages(0).marks.bottom, "Inner")
+
+@test("it ends the paragraph it is in, and what is set in its body is undone after it")
+scoped()
+  val b = Book(200.0)
+  done(b say "Above")
+  done(b.engine.keepTogether(() ->
+    b.params.set(Param.baselineSkip, Glue(20.0))
+    b.paragraph("One")?
+    b.say("Two")
+  ))
+  done(b paragraph "Below")
+  done(b.engine.finish())
+  assertEq(b.baselines, [[("Above", 10.0), ("One", 22.0), ("Two", 42.0), ("Below", 54.0)]])
+
+@test("a body that fails adds nothing")
+failing()
+  val b = Book(200.0)
+  val result = b.engine.keepTogether(() ->
+    b.say("One")?
+    Err(TexishError("no"))
+  )
+  assertEq(result.err.map(_.message), Some("no"))
+  assertEq((b.sink.items.length, b.params.depth), (0, 0))
