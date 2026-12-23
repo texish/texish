@@ -1,0 +1,140 @@
+module texish.pages
+
+import texish.layout.{Box, closeCut, cutPadding, inhibitBreak, openCut}
+import texish.layout.{Finite, Flex, Float, Insert, Penalty, VSpace}
+
+// The room a run of items takes on a page, and how far it can stretch and shrink. The footnotes and
+// floats among them are counted, though they stand elsewhere on the page than where they are attached.
+data Extent(
+  height: real = 0.0,
+  notesHeight: real = 0.0,
+  lastNote: Option[Box] = None,
+  topFloats: int = 0,
+  topHeight: real = 0.0,
+  footFloats: int = 0,
+  footHeight: real = 0.0,
+
+  // The finite stretch and shrink of the glue, and whether there is any without limit.
+  stretch: real = 0.0,
+  shrink: real = 0.0,
+  fills: bool = false,
+  collapses: bool = false,
+)
+
+impl Extent
+  // The extent of the run with `item` after it.
+  add(item: Box) -> Extent = item.content match
+    Insert(note, leading) ->
+      val gap = lastNote.map(above -> noteGap(above, note, leading)).getOrElse(0.0)
+      self with {notesHeight = notesHeight + gap + note.height, lastNote = Some(note)}
+    Float(box, placement) if goesToTop(placement) ->
+      self with {topFloats = topFloats + 1, topHeight = topHeight + box.height}
+    Float(box, _) ->
+      self with {footFloats = footFloats + 1, footHeight = footHeight + box.height}
+    Flex(glue) ->
+      self with {
+        height = height + item.height,
+        stretch = if glue.stretchOrder == Finite then stretch + glue.stretch else stretch,
+        shrink = if glue.shrinkOrder == Finite then shrink + glue.shrink else shrink,
+        fills = fills or glue.stretchOrder != Finite,
+        collapses = collapses or glue.shrinkOrder != Finite,
+      }
+    _ -> self with {height = height + item.height}
+
+  addAll(items: Iterable[Box]) -> Extent = items.foldLeft(self, (extent, item) -> extent add item)
+
+  // The height the run takes on a page, with what is set between the parts.
+  size(style: PageStyle) -> real
+    val notes = if lastNote.isDefined then notesHeight + style.separatorHeight else 0.0
+    val top = style.floatsHeight(topFloats, topHeight)
+    height + notes + top + style.floatsHeight(footFloats, footHeight)
+
+  // How bad a page of the style's height is with `size` on it, from 0 to 10000: how hard its glue is
+  // worked. None is a page that is too full however far the glue shrinks.
+  private badness(size: real, style: PageStyle) -> Option[real]
+    val short = style.height - size
+    if short >= 0.0 then
+      if fills or short <= 0.000001 then Some(0.0) else Some(worked(short, stretch))
+    else if collapses then Some(0.0)
+    else if shrink > 0.000001 and -short <= shrink + 0.000001 then Some(worked(-short, shrink))
+    else None
+
+// The badness of glue that has `available` to give and gives `change`.
+private worked(change: real, available: real) -> real
+  if available <= 0.000001 then 10000.0
+  else
+    val ratio = change / available
+    val badness = 100.0 * ratio * ratio * ratio
+    if badness < 10000.0 then badness else 10000.0
+
+// Whether the item at `i` follows something other than space. Marks and landmarks are looked through,
+// so a label below a heading does not make the space after it a place to break.
+followsMaterial(items: Seq[Box], i: int) -> bool
+  var j = i - 1
+  while j >= 0 and items(j).isBookkeeping do j -= 1
+  j >= 0 and not items(j).isSpace
+
+// Whether a page may end at item `i`: at a penalty that does not forbid it, or at glue that follows
+// something other than space.
+isPageBreak(items: Seq[Box], i: int) -> bool = items(i).content match
+  Penalty(value) -> value < inhibitBreak
+  Flex(glue) -> not glue.noBreak and followsMaterial(items, i)
+  _ -> false
+
+// Whether a finished vertical list may be cut at item `i`: where a page may end, and also at fixed
+// space that follows something, since the glue of a finished list has been set.
+isListBreak(items: Seq[Box], i: int) -> bool = items(i).content match
+  VSpace -> followsMaterial(items, i)
+  _ -> isPageBreak(items, i)
+
+// The item at which a page too full with `items` is best ended, or None where it may end nowhere.
+//
+// The cost of a break is the badness of the page it makes and the penalty there. The least cost is
+// taken, and among equals the latest, so where the glue is rigid and there are no penalties, a page
+// holds as much as fits. Where every page is too full it is the latest break of all.
+pageBreak(items: Vector[Box], style: PageStyle) -> Option[int]
+  val extents = items.scanLeft(Extent(), (extent, item) -> extent add item)
+  var best: Option[int] = None
+  var least: Option[real] = None
+
+  for i in (1..<items.length).reverse do
+    if isPageBreak(items, i)
+      if best.isEmpty then best = Some(i)
+      val size = extents(i).size(style) + cutPadding(items, i)
+      extents(i).badness(size, style).foreach(badness ->
+        val cost = badness + penaltyOf(items(i))
+        if least.forall(l -> cost < l)
+          least = Some(cost)
+          best = Some(i)
+      )
+  best
+
+private penaltyOf(box: Box) -> real = box.content match
+  Penalty(value) -> real(value)
+  _ -> 0.0
+
+// The two pieces of `items` broken at item `at`. The item and the space after it are dropped, so the
+// second never begins with space; the cut ends of a listing are padded.
+cutAt(items: Vector[Box], at: int) -> (Vector[Box], Vector[Box]) =
+  (closeCut(items.take(at)), openCut(items.drop(at).dropWhile(_.isSpace)))
+
+// `items` cut in two at the latest break that leaves the first piece no taller than `target`, or at the
+// latest there is where none does. A list that fits, or that may be cut nowhere, is all in the first.
+//
+// No cut leaves fewer than `minLines` lines on either side, a line being any item with a height that is
+// not space.
+splitList(items: Vector[Box], target: real, minLines: int = 1) -> (Vector[Box], Vector[Box])
+  val heights = items.scanLeft(0.0, (sum, box) -> sum + box.height)
+  val lines = items.scanLeft(0, (n, box) -> if isLine(box) then n + 1 else n)
+
+  allowed(i: int) -> bool =
+    (minLines <= 1 or minLines <= lines(i) <= lines.last - minLines) and isListBreak(items, i)
+
+  if heights.last <= target then (items, [])
+  else
+    val breaks = (1..<items.length).reverse.filter(allowed)
+    breaks.find(i -> heights(i) + cutPadding(items, i) <= target).orElse(breaks.headOption) match
+      Some(i) -> cutAt(items, i)
+      None -> (items, [])
+
+private isLine(box: Box) -> bool = not box.isSpace and box.height > 0.0

@@ -1,0 +1,161 @@
+module tests.lang
+
+// Mistakes in a document: what is said of them and where, and that the processor is as it was after one.
+import texish.lang.{nestingLimit, Processor, StringHandler, TexishError, Value}
+
+@test("an error without a position gets the token's")
+errorPosition()
+  val done = runWith("first line\n\\boom", p ->
+    p.register("boom", (_, _) -> Err(TexishError("engine failure"))))
+  assertEq(errorIn(done), ("engine failure", "2:1"))
+  // through a macro, the place is where the token was written
+  val nested = runWith("\\def m {\\boom}\n\\m", p ->
+    p.register("boom", (_, _) -> Err(TexishError("engine failure"))))
+  assertEq(errorIn(nested), ("engine failure", "1:9"))
+
+@test("a group left open is an error where it was opened")
+openGroups()
+  val message = "a group opened here with '{' is never closed: the input ends inside it"
+  assertEq(errorOf("first\nsecond {third\nfourth\nfifth"), (message, "2:8"))
+  assertEq(errorOf("a {b\n{c} {d\ne"), (message, "1:3"))
+  assertEq(written(raw"\def g x {{\x}}a {b {c}} \g{d} e"), "a b c d e")
+
+@test("an environment left open is named")
+openEnvironment()
+  val done = runWith("one\n\\open two", p ->
+    p.register("open", (q, _) ->
+      q.openEnvironments.addOne("framed")
+      q.processContent("{")))
+  assertEq(
+    errorIn(done).0,
+    raw"\begin{framed} is never ended: the input ends with its environment still open",
+  )
+  assert(done.processor.openEnvironments.isEmpty)
+  assert(done.processor.process("closed {x}").isOk)
+
+@test("a stray brace is an error where it stands")
+strayBrace()
+  assertEq(errorOf("abc}"), ("Unmatched '}'", "1:4"))
+
+@test("an argument that is missing or never closed is an error")
+missingArguments()
+  assertEq(
+    errorOf(raw"\def f x {\x}\f"),
+    ("Unexpected end of input while reading argument", "1:14"),
+  )
+  assertEq(errorOf(raw"\set x"), ("Unexpected end of input while reading argument", "1:1"))
+  assertEq(errorOf(raw"\set x {a{b}"), ("Unexpected end of input in group", "1:8"))
+  assertEq(
+    errorOf(raw"\codesyntax").0,
+    raw"\codesyntax can only be used in a package (a \use'd module)",
+  )
+
+@test("after an error the processor starts clean")
+cleanAfterError()
+  val handler = StringHandler()
+  val processor = Processor(handler)
+  for source in [
+    "{ open",
+    raw"\set x {\+{1}{a}}",
+    raw"{\set a {1}{\+{1}{a}}}",
+    raw"\for\i{abc}{{\+{1}{a}}}",
+    raw"\while{1}{\+{1}{a}}",
+    raw"\def f x {\+{1}{a}\x}\set x {<\f{q}>}",
+    raw"\global\set",
+    raw"\calc{\f{1}}",
+  ]
+    assert(processor.process(source).isErr, source)
+    assert(not handler.outputSuppressed, source)
+    assert(handler.sink.isEmpty, source)
+    assert(not handler.globalAssign, source)
+    assertEq(processor.sourceDepth, 0, source)
+  assertEq(handler.get("a"), Value.Undefined)
+  assertEq(handler.get("i"), Value.Undefined)
+  assert(processor.process("after {x}").isOk)
+  assert(handler.result.endsWith("after x"))
+
+@test("a package that fails to load leaves the processor as it was")
+failedModule()
+  val handler = StringHandler()
+  val processor = Processor(handler)
+  processor.setBaseDir("doc")
+  assert(processor.loadModule(raw"\codesyntax text\+{1}{a}", "pkg").isErr)
+  assertEq(processor.currentDir, "doc")
+  assert(not processor.inModuleLoad and not processor.codeSyntax and not handler.outputSuppressed)
+  assertEq(handler.result, "")
+
+@test("captures nest, and end on an error")
+captures()
+  val handler = StringHandler()
+  val text = handler.capture(() ->
+    handler.text("a")?
+    val inner = handler.capture(() -> handler.text("b"))?
+    assert(handler.capture(() -> Err(TexishError("no"))).isErr)
+    _ = handler.uncaptured(() -> handler.text("out"))
+    _ = handler.suppressing(true, () -> handler.text("dropped"))
+    handler.text(s"[$inner]"))
+  assertEq(text, Ok("a[b]"))
+  assertEq(handler.result, "out")
+
+@test("a macro may call itself last for ever longer than the stack is deep")
+tailRecursion()
+  val count = raw"\def count {\if{\>{\n}{0}}\set n {\calc{n - 1}}\let next \count\else\def next {done}\fi\next}"
+  assertEq(written(raw"\set n {1200000}" + count + raw"\count"), "done")
+
+@test("a recursion that is not in last place survives far past any document's")
+deepRecursion()
+  val source = raw"\set n {200000}\def f {\if{\>{\n}{0}}\set n {\calc{n - 1}}\f.\fi}\f"
+  assertEq(written(source), ".".repeat(200_000))
+
+@test("a macro that only calls itself is stopped")
+runawayTail()
+  assertEq(
+    errorOf(raw"a\def a {\a}\a"),
+    (raw"\a: stopped after 5000000 expansions — the macro never comes to an end", "1:10"),
+  )
+  for source in [
+    raw"\def a {\b}\def b {\a}\a",
+    raw"\def a {\a x}\a",
+    raw"\def a {x\a}\a",
+    raw"\def a {\if{1}\a x\fi}\a",
+    raw"\def a [o] {x\a}\a",
+    raw"\def a {\set b {1}\a}\a",
+    raw"\def a {\a}\set v {\a}",
+  ]
+    val outcome = Processor(StringHandler(), expansionLimit = 1_000).process(source)
+    assert(outcome.err.exists(_.message.contains("stopped after 1000 expansions")), source)
+
+@test("macros called one after another are no recursion")
+callsInSequence()
+  val calls = raw"\a\a".repeat(1_000)
+  for source in [
+    calls,
+    s"\\set v {$calls}",
+    s"\\if{1}$calls\\fi",
+    s"\\def all {\\b}\\def b {}$calls",
+  ]
+    val processor = Processor(StringHandler(), expansionLimit = 1_000)
+    assert(processor.process(raw"\def a {\c}\def c {}" + source).isOk, source.take(20))
+
+@test("a stack of macros that never ends is stopped")
+runawayStack()
+  assertEq(
+    errorOf(raw"\def a {\a x}\a").0,
+    raw"\a: macros are nested more than 1000000 deep — one calls itself without end",
+  )
+
+@test("values computed in one another without end are stopped")
+runawayNesting()
+  val message = s"values are computed more than $nestingLimit deep inside one another"
+  assertEq(errorOf(raw"\def a {\calc{\a{}}}\a").0, message)
+  assertEq(errorOf(raw"\def a {\set x {\a}}\a").0, message)
+  assertEq(errorOf(raw"\def a {\if{\a}\fi}\a").0, message)
+  assertEq(errorOf(raw"\def a {\for\i{x}{\a}}\a").0, message)
+  assertEq(errorOf(raw"\+".repeat(100_000)).0, message)
+
+@test("a while that never ends is stopped")
+runawayWhile()
+  assertEq(
+    errorOf(raw"\while{1}{}").0,
+    raw"\while: stopped after 1000000 iterations — the condition never became false",
+  )

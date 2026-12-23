@@ -1,0 +1,516 @@
+module texish.lang
+
+// Reading the arguments of commands and macros, as tokens and as text.
+impl Processor
+  // Reads one argument that is a value, a number, a name or a style: a braced group, or the next token. The
+  // white space after an argument without braces is taken with it, so that `\set x 42 text` sets no space
+  // before the text. The group keeps its braces, which make a scope of it when it is processed.
+  readArgument(place: Option[Position]) -> Result[Vector[Token], TexishError] =
+    bracedOr(place, readToken)
+
+  // As `readArgument`, without the braces.
+  readBareArgument(place: Option[Position]) -> Result[Vector[Token], TexishError] =
+    bareOr(place, readToken)
+
+  // Reads one argument that is content, a macro's parameter or the text of `\bold`: a braced group, a
+  // command, or one word. The white space after it stays. The word ends before the punctuation after it
+  // and before a closing bracket it did not open, so `\mono triangles, then` sets no comma in mono.
+  readContentArgument(place: Option[Position]) -> Result[Vector[Token], TexishError] =
+    bracedOr(place, readWord)
+
+  // As `readContentArgument`, without the braces.
+  readBareContentArgument(place: Option[Position]) -> Result[Vector[Token], TexishError] =
+    bareOr(place, readWord)
+
+  private bracedOr(
+      place: Option[Position],
+      unbraced: () -> Vector[Token],
+  ) -> Result[Vector[Token], TexishError]
+    skipArgumentSpaces()
+    peekToken() match
+      BeginGroup(_) -> readWholeGroup()
+      _ -> bareOr(place, unbraced)
+
+  private bareOr(
+      place: Option[Position],
+      unbraced: () -> Vector[Token],
+  ) -> Result[Vector[Token], TexishError]
+    skipArgumentSpaces()
+    peekToken() match
+      BeginGroup(_) -> readGroup()
+      EndOfInput(_) -> failure("Unexpected end of input while reading argument", place)
+      _ -> Ok(unbraced())
+
+  private readToken() -> Vector[Token]
+    val token = nextToken()
+    skipSpaces()
+    [token]
+
+  private readWord() -> Vector[Token] = nextToken() match
+    Text(s, at) ->
+      val end = wordEnd(s)
+      if end < s.byteLength then pushBack([Text(s.sliceFrom(end), at)])
+      [Text(s.sliceUntil(end), at)]
+    token -> [token]
+
+  // Takes the group that comes next, and answers the tokens between its braces.
+  private readGroup() -> Result[Vector[Token], TexishError]
+    val group = readWholeGroup()?
+    Ok(group.slice(1, group.length - 1))
+
+  // Reads the script of a `^` or `_`: a group, a command, or one character. The rest of a run of text is
+  // left, so `x^2y` has the script 2 and then a y.
+  readScriptField(place: Option[Position]) -> Result[Vector[Token], TexishError] =
+    readMathField(place, "Expected a superscript or subscript")
+
+  // Reads an argument of a command that sets it as a part of a formula, as a script is read: `\frac12` is
+  // a half, and `\sqrt2x` the root of 2 and then x.
+  readMathArgument(place: Option[Position]) -> Result[Vector[Token], TexishError] =
+    readMathField(place, "Unexpected end of input while reading argument")
+
+  private readMathField(
+      place: Option[Position],
+      missing: string,
+  ) -> Result[Vector[Token], TexishError]
+    skipSpaces()
+    peekToken() match
+      EndOfInput(_) -> failure(missing, place)
+      BeginGroup(_) -> readArgument(place)
+      Text(s, at) ->
+        nextToken()
+        val rest = s.tail
+        if rest.nonEmpty then pushBack([Text(rest, at)])
+        Ok([Text(s.head.toString(), at)])
+      _ -> Ok([nextToken()])
+
+  // Reads the arguments of a macro or an environment, in the order its parameters are declared.
+  //
+  // Where the first optional parameter falls, any of them may be given by name, in the bare `name:value`
+  // form commands take, in any order: `\entry term:{a word} plural:x {key}`. The value is the rest of the
+  // token after the colon, or the next argument where the colon ends it. Only a declared name directly
+  // before a colon is taken, so a text that has a colon in it is left alone. An optional parameter not
+  // given so takes a `[…]` that follows, or its default; one left out takes nothing from the input.
+  //
+  // A braced argument comes without its braces, which say where it ends and make no group of it: a setting
+  // made in an argument holds in the body of the macro after it. A macro that wants a group writes one.
+  readMacroArgs(
+      params: Vector[MacroParam],
+      place: Option[Position],
+  ) -> Result[Vector[Argument], TexishError]
+    if params.isEmpty then return Ok([])
+    val arguments = Vector.newBuilder[Argument]()
+    var named: Option[Vector[Argument]] = None
+    for param in params
+      val tokens = param.kind match
+        Mandatory -> readBareContentArgument(place)?
+        Optional(default) ->
+          if named.isEmpty then named = Some(readNamedArguments(params, place)?)
+          argumentFor(named.getOrElse([]), param.name) match
+            Some(given) -> given
+            None -> readOptionalArg().getOrElse(default)
+        Star -> readStarFlag(place)
+        Raw -> [Token.Text(readRawArgument(place)?, place)]
+      arguments.addOne(Argument(param.name, tokens))
+    Ok(arguments.result())
+
+  private readNamedArguments(
+      params: Vector[MacroParam],
+      place: Option[Position],
+  ) -> Result[Vector[Argument], TexishError]
+    val given = Vector.newBuilder[Argument]()
+    loop
+      val skipped = skipArgumentSpaces(token -> namedOption(params, token).isDefined)
+      namedOption(params, peekToken()) match
+        Some((name, rest)) ->
+          val at = nextToken().position
+          val tokens = if rest.nonEmpty then [Token.Text(rest, at)] else readBareArgument(place)?
+          given.addOne(Argument(name, tokens))
+        None ->
+          pushBack(skipped.toVector)
+          return Ok(given.result())
+
+  // Reads a `[…]` argument if one comes next, and answers what is between the brackets. They are ordinary
+  // text, so either may be part of a longer run; what follows the `]` is put back. A `]` inside a group
+  // does not end the argument.
+  readOptionalArg() -> Option[Vector[Token]]
+    val skipped = skipArgumentSpaces(startsWith("["))
+    peekToken() match
+      Text(s, at) if s.startsWith("[") ->
+        nextToken()
+        pushBack(textTokens(s.sliceFrom(1), at))
+        Some(readToBracket())
+      _ ->
+        pushBack(skipped.toVector)
+        None
+
+  private readToBracket() -> Vector[Token]
+    val tokens = Vector.newBuilder[Token]()
+    var depth = 0
+    while hasMoreTokens()
+      val token = take()
+      token match
+        Text(s, at) if depth <= 0 and s.contains("]") ->
+          val end = s.indexOf(']')
+          tokens.addAll(textTokens(s.sliceUntil(end), at))
+          pushBack(textTokens(s.sliceFrom(end + 1), at))
+          return tokens.result()
+        BeginGroup(_) -> depth += 1
+        EndGroup(_) -> depth -= 1
+        _ -> ()
+      tokens.addOne(token)
+    tokens.result()
+
+  // Reads the `*` of a form like `\section*`: the answer is `1` where one comes next, and `0`, with
+  // nothing taken, where none does.
+  readStarFlag(place: Option[Position]) -> Vector[Token]
+    val skipped = skipArgumentSpaces(startsWith("*"))
+    peekToken() match
+      Text(s, at) if s.startsWith("*") ->
+        nextToken()
+        pushBack(textTokens(s.sliceFrom(1), at))
+        [Text("1", at)]
+      _ ->
+        pushBack(skipped.toVector)
+        [Text("0", place)]
+
+  // Reads a braced argument verbatim: its characters as written, with no comment, escape, active character
+  // or macro in them, as a URL needs. One that has been read already, being in the argument or the body of
+  // a macro, is taken from the source it was written in; where that cannot be done faithfully this is an
+  // error, never a damaged text.
+  readRawArgument(place: Option[Position]) -> Result[string, TexishError]
+    skipSpaces()
+    if not hasMoreTokens()
+      return failure("Unexpected end of input while reading a verbatim argument", place)
+    top.readRawGroup() match
+      Some(text) -> Ok(text)
+      None -> recoverRawGroup()? match
+        Some(text) -> Ok(text)
+        None -> failure(
+          "expected a verbatim {…} argument, written out in the source (it cannot be built by a macro, or follow a // comment on its line)",
+          place,
+        )
+
+  // The verbatim text of a group whose tokens have been read, from the place in its source where each says
+  // it stood. The braces are counted there as a live verbatim read counts them, and the text is taken only
+  // if they close where the group's own last token was, and the text reads again as the same tokens. A
+  // group made by a macro, or cut short by a comment or an escaped brace, has no such text, and its tokens
+  // are put back.
+  private recoverRawGroup() -> Result[Option[string], TexishError]
+    if peekToken() is not BeginGroup(Some(start)) then return Ok(None)
+    val group = readWholeGroup()?
+    val chars = start.source.chars
+    var end = start.offset
+    var depth = 0
+    while end < chars.length
+      if chars(end) == '{' then depth += 1
+      elif chars(end) == '}' then depth -= 1
+      if depth == 0 then break
+      end += 1
+    val closes = group.last.position.exists(p -> p.source === start.source and p.offset == end)
+    if end > start.offset and closes
+      val again = Tokenizer(Source(start.source.slice(start.offset, end + 1)), active)
+      if sameTokens(group, again) then return Ok(Some(start.source.slice(start.offset + 1, end)))
+    pushBack(group)
+    Ok(None)
+
+  // Takes the group that comes next, and answers its tokens with the braces as they were read.
+  private readWholeGroup() -> Result[Vector[Token], TexishError]
+    if top.takeGroup() is Some(group) then return Ok(group)
+    val opened = peekToken().position
+    val tokens = Vector.newBuilder[Token]()
+    var depth = 0
+    while hasMoreTokens()
+      val token = take()
+      tokens.addOne(token)
+      token match
+        BeginGroup(_) -> depth += 1
+        EndGroup(_) ->
+          depth -= 1
+          if depth == 0 then return Ok(tokens.result())
+        _ -> ()
+    failure("Unexpected end of input in group", opened)
+
+  // Reads an argument in the style of `\verb`: a delimiter, and the text up to its next occurrence. Like
+  // every verbatim read but `readRawArgument`, it works only on the input itself.
+  readVerb(place: Option[Position]) -> Result[string, TexishError] =
+    top.readVerb().okOrElse(() ->
+      TexishError(
+        "\\verb needs a delimiter and verbatim text on the input directly (not through a macro)",
+        place,
+      ))
+
+  // Reads the body of a verbatim environment, up to its `\end{name}`, which is taken.
+  readRawUntilEnd(name: string, place: Option[Position]) -> Result[string, TexishError] =
+    top.readRawUntilEnd(name).okOrElse(() ->
+      TexishError(
+        s"\\begin{$name} without a matching \\end{$name} (a verbatim environment cannot come from a macro)",
+        place,
+      ))
+
+  // Reads an optional verbatim `[…]`, like the language of `\code[scala]{…}`; None where none comes next.
+  readOptionalRawBracket() -> Option[string] =
+    top.readOptionalRawBracket()
+
+  // Takes the body of a `\left … \right`, whose `\left` has been read, and the `\right` that matches it.
+  // Pairs inside are part of the body.
+  collectDelimitedBody(place: Option[Position]) -> Result[Vector[Token], TexishError]
+    val body = Vector.newBuilder[Token]()
+    var depth = 1
+    while hasMoreTokens()
+      val token = take()
+      token match
+        ControlSeq("left", _) -> depth += 1
+        ControlSeq("right", _) ->
+          depth -= 1
+          if depth == 0 then return Ok(body.result())
+        _ -> ()
+      body.addOne(token)
+    failure("\\left without matching \\right", place)
+
+  // Takes a formula whose opening `$`, or `$$` where it is a display, has been read, and its closing one. A
+  // `$` inside a group is the group's own, as in `\text{… $x$ …}`.
+  collectMathBody(
+      display: bool,
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    val body = Vector.newBuilder[Token]()
+    var depth = 0
+    while hasMoreTokens()
+      val token = take()
+      token match
+        BeginGroup(_) -> depth += 1
+        EndGroup(_) -> depth -= 1
+        Active('$', at) if depth == 0 ->
+          if display
+            if peekToken() is not Active('$', _)
+              return failure("display math should end with $$", at)
+            nextToken()
+          return Ok(body.result())
+        _ -> ()
+      body.addOne(token)
+    failure(if display then "$$ without a matching close" else "$ without a matching close", place)
+
+  // Takes the body of an environment whose `\begin{name}` has been read, and its `\end{name}`. It works on
+  // tokens, so the environment may be inside a macro or an argument. Environments inside it are part of
+  // the body, their names written again as groups, to be handled when the body is processed.
+  collectEnvBody(
+      name: string,
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    val body = Vector.newBuilder[Token]()
+    var depth = 1
+    while hasMoreTokens()
+      val token = take()
+      token match
+        ControlSeq("begin" | "end", at) ->
+          val inner = readEnvName(at)?
+          if inner == name then depth += (if token is ControlSeq("begin", _) then 1 else -1)
+          if depth == 0 then return Ok(body.result())
+          body.addAll([token, BeginGroup(at), Text(inner, at), EndGroup(at)])
+        _ -> body.addOne(token)
+    failure(s"\\begin{$name} without a matching \\end{$name}", place)
+
+  // Reads the name of an environment, `{quote}` or a bare word.
+  readEnvName(place: Option[Position]) -> Result[string, TexishError]
+    val tokens = readBareArgument(place)?
+    Ok(tokens.map(match
+      Text(s, _) -> s
+      ControlSeq(name, _) -> name
+      _ -> "").mkString("").trim)
+
+  // Reads the parameters a macro or an environment is defined with, up to the brace of its body. A word is
+  // a mandatory one, `[name:default]` an optional one, `*` a star, and `<name>` one read verbatim.
+  readMacroParams() -> Vector[MacroParam]
+    val params = Vector.newBuilder[MacroParam]()
+    loop
+      skipSpaces()
+      peekToken() match
+        Text(s, at) if s.startsWith("[") ->
+          val spec = readSpec(']')
+          val (name, default) = spec.splitOnce(":").getOrElse((spec, ""))
+          params.addOne(MacroParam(name.trim, Optional(textTokens(default, at))))
+        Text(s, at) if s.startsWith("*") ->
+          nextToken()
+          pushBack(textTokens(s.sliceFrom(1), at))
+          params.addOne(MacroParam("star", Star))
+        Text(s, _) if s.startsWith("<") -> params.addOne(MacroParam(readSpec('>').trim, Raw))
+        Text(s, _) if s.headOption.exists(_.isLetter) ->
+          nextToken()
+          params.addOne(MacroParam(s, Mandatory))
+        _ -> return params.result()
+
+  // Takes a bracketed parameter that comes next, and answers its text between the brackets. What follows
+  // it in the same token is put back.
+  private readSpec(close: char) -> string
+    val spec = StringWriter()
+    var opened = false
+    while hasMoreTokens()
+      if take() is Text(s, at)
+        val text = if opened then s else s.sliceFrom(1)
+        opened = true
+        val end = text.indexOf(close)
+        if end >= 0
+          spec.write(text.sliceUntil(end))
+          pushBack(textTokens(text.sliceFrom(end + 1), at))
+          return spec.text
+        spec.write(text)
+    spec.text
+
+  // Reads the name of a control sequence.
+  readControlSeqName(place: Option[Position]) -> Result[string, TexishError]
+    skipSpaces()
+    nextToken() match
+      ControlSeq(name, _) -> Ok(name)
+      other -> failure(s"Expected control sequence, got $other", place)
+
+  // Reads a name, written as a bare word or as a control sequence, so `\def\TeX{…}` works as `\def TeX{…}`
+  // does.
+  readIdentifier(place: Option[Position]) -> Result[string, TexishError]
+    skipSpaces()
+    nextToken() match
+      Text(s, _) if isName(s) -> Ok(s)
+      ControlSeq(name, _) -> Ok(name)
+      other -> failure(s"Expected identifier, got $other", place)
+
+  // Reads the name `command` is about to give a meaning. A control sequence is letters only, so a name with
+  // a digit in it could never be read back, `\count2` being `\count` and a 2, and is an error. A name that
+  // is only ever spelled out, a counter's or a map key, is read with `readIdentifier`.
+  readBindingName(command: string, place: Option[Position]) -> Result[string, TexishError]
+    val name = readIdentifier(place)?
+    if name.exists(_.isDigit)
+      return failure(
+        s"\\$command: '$name' cannot be a name — a control sequence is letters only, so \\$name would read as \\${name.takeWhile(c -> not c.isDigit)} followed by text",
+        place,
+      )
+    Ok(name)
+
+  // Skips the spaces that come next.
+  skipSpaces()
+    while hasMoreTokens() and top.peek() is Space(_, _) do take()
+
+  // Skips what comes before an argument: spaces, and one line break with the indentation after it where
+  // what follows `opens` an argument, as a brace does. A bare word on the next line is the document's text
+  // and no argument, and a blank line ends the paragraph, so neither is reached. The line break skipped is
+  // answered, for a caller that finds no argument after all to put back.
+  skipArgumentSpaces(opens: (Token) -> bool = opensGroup) -> Option[Token]
+    skipSpaces()
+    val token = peekToken()
+    if token is not Newline(_) then return None
+    nextToken()
+    skipSpaces()
+    if opens(peekToken()) then return Some(token)
+    pushBack([token])
+    None
+
+  // Expands the next token if it is a macro, and answers whether it was. A primitive and a variable are
+  // left where they are, and so is a macro at or below `lowest`.
+  expandNextMacro(lowest: int = 0) -> Result[bool, TexishError]
+    val (name, place) = (if lowest == 0 then peekToken() else peekTokenAbove(lowest)) match
+      ControlSeq(name, place) -> (name, place)
+      Active(c, place) if not actives.contains(c) -> (activeName(c), place)
+      _ -> return Ok(false)
+    if handler.get(name) is not Macro(params, body, _) then return Ok(false)
+    nextToken()
+    expandMacro(name, params, body, place)?
+    Ok(true)
+
+  // Skips the spaces that follow, expanding the macros met on the way, as TeX's `\ignorespaces` does, up to
+  // the first token that is neither. One line break is a space; a blank line is the end of a paragraph, and
+  // stays.
+  ignoreSpaces() -> Outcome
+    while hasMoreTokens()
+      peekToken() match
+        Space(_, _) -> nextToken()
+        Newline(_) ->
+          val newline = nextToken()
+          skipSpaces()
+          if peekToken() is Newline(_)
+            pushBack([newline])
+            return Ok(())
+        _ -> if not expandNextMacro()? then return Ok(())
+    Ok(())
+
+// The tokens of a text: one, or none for an empty text.
+private textTokens(s: string, place: Option[Position]) -> Vector[Token] =
+  if s.isEmpty then [] else [Token.Text(s, place)]
+
+private opensGroup(token: Token) -> bool = token is BeginGroup(_)
+
+private startsWith(prefix: string) -> (Token) -> bool = token -> token match
+  Text(s, _) -> s.startsWith(prefix)
+  _ -> false
+
+// The name and the rest of a token that gives one of the optional `params` by name.
+private namedOption(params: Vector[MacroParam], token: Token) -> Option[(string, string)]
+  if token is not Text(s, _) then return None
+  val (name, rest) = s.splitOnce(":")?
+  Option.when(params.exists(p -> p.name == name and p.kind is Optional(_)), (name, rest))
+
+// The byte offset at which the word a run of text begins with ends: before the punctuation after it, and
+// before a closing bracket that the word did not open. A run that is all of these is one word.
+wordEnd(s: string) -> int
+  var end = s.byteLength
+  var openRound = s.count("(") - s.count(")")
+  var openSquare = s.count("[") - s.count("]")
+  while end > 0
+    // every character looked for is one byte, which no part of a longer character equals
+    char(int(s.byteAt(end - 1))) match
+      ',' | '.' | ';' | ':' | '!' | '?' -> ()
+      ')' if openRound < 0 -> openRound += 1
+      ']' if openSquare < 0 -> openSquare += 1
+      _ -> return end
+    end -= 1
+  s.byteLength
+
+// Whether `fresh` reads the same tokens as `tokens`, white space counting only as a separator.
+private sameTokens(tokens: Vector[Token], fresh: Tokenizer) -> bool
+  val again = Vector.newBuilder[Token]()
+  while not fresh.atEnd() do again.addOne(fresh.next())
+  shapeOf(tokens) == shapeOf(again.result())
+
+// The tokens without their places, each run of white space as one space, those at the ends left out.
+private shapeOf(tokens: Vector[Token]) -> Vector[Token]
+  val shape = Vector.newBuilder[Token]()
+  var written = false
+  var spaced = false
+  for token in tokens
+    if token is Space(_, _) or token is Newline(_) then spaced = true
+    else
+      if spaced and written then shape.addOne(Space(" ", None))
+      spaced = false
+      written = true
+      shape.addOne(withoutPlace(token))
+  shape.result()
+
+private withoutPlace(token: Token) -> Token = token match
+  Text(s, _) -> Text(s, None)
+  ControlSeq(name, _) -> ControlSeq(name, None)
+  BeginGroup(_) -> BeginGroup(None)
+  EndGroup(_) -> EndGroup(None)
+  Active(c, _) -> Active(c, None)
+  Space(s, _) -> Space(s, None)
+  Newline(_) -> Newline(None)
+  EndOfInput(_) -> EndOfInput(None)
+
+// `tokens` without the braces around them, where the first token is an opening one and the last a closing
+// one.
+stripOuterBraces(tokens: Vector[Token]) -> Vector[Token] =
+  if tokens.length >= 2 and tokens.head is BeginGroup(_) and tokens.last is EndGroup(_)
+    tokens.slice(1, tokens.length - 1)
+  else tokens
+
+// Whether `tokens` are one group and nothing else. `{a}{b}` is not: its first brace closes early.
+isWrappingGroup(tokens: Vector[Token]) -> bool
+  if tokens.length < 2 or tokens.head is not BeginGroup(_) or tokens.last is not EndGroup(_)
+    return false
+  var depth = 0
+  var left = tokens.length
+  for token in tokens
+    left -= 1
+    token match
+      BeginGroup(_) -> depth += 1
+      EndGroup(_) ->
+        depth -= 1
+        if depth == 0 then return left == 0
+      _ -> ()
+  false

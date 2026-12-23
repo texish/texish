@@ -1,0 +1,164 @@
+module texish.lang
+
+import avin.math
+
+// Arithmetic and comparison.
+private registerArithmetic(processor: Processor)
+  processor.registerValue("+", binary("add", match
+    (Num(x), Num(y)) -> Some(Num(x + y))
+    (Text(x), Text(y)) -> Some(Text(x + y))
+    (Sequence(x), Sequence(y)) -> Some(Sequence(x ++ y))
+    _ -> None))
+  processor.registerValue("-", binary("subtract", match
+    (Num(x), Num(y)) -> Some(Num(x - y))
+    _ -> None))
+  processor.registerValue("*", binary("multiply", match
+    (Num(x), Num(y)) -> Some(Num(x * y))
+    _ -> None))
+  processor.registerValue("/", divideCommand)
+  processor.registerValue("calc", calcCommand)
+  processor.registerValue("round", roundCommand)
+  processor.registerValue("=", equality(true))
+  processor.registerValue("!=", equality(false))
+  processor.registerValue("<", ordering(_ < 0))
+  processor.registerValue(">", ordering(_ > 0))
+  processor.registerValue("<=", ordering(_ <= 0))
+  processor.registerValue(">=", ordering(_ >= 0))
+
+// Shows a truth value and makes it the result.
+private answer(processor: Processor, holds: bool) -> Outcome = processor.outputResult(Bool(holds))
+
+// A command of two values, whose result `apply` gives; where it gives none the values are of kinds that
+// cannot be put together so. `verb` names what cannot be done.
+private binary(verb: string, apply: ((Value, Value)) -> Option[Value]) -> Command =
+  (processor, place) ->
+    val x = processor.evalArgumentExpr(place)?
+    val y = processor.evalArgumentExpr(place)?
+    apply((x, y)) match
+      Some(value) -> processor.outputResult(value)
+      None -> failure(s"Cannot $verb $x and $y", place)
+
+private divideCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val x = processor.evalArgumentExpr(place)?
+  val y = processor.evalArgumentExpr(place)?
+  (x, y) match
+    (Num(_), Num(divisor)) if divisor == 0.0 -> failure("Division by zero", place)
+    (Num(dividend), Num(divisor)) -> processor.outputResult(Num(dividend / divisor))
+    _ -> failure(s"Cannot divide $x and $y", place)
+
+private equality(wanted: bool) -> Command = (processor, place) ->
+  val x = processor.evalArgumentExpr(place)?
+  val y = processor.evalArgumentExpr(place)?
+  answer(processor, x sameAs y == wanted)
+
+// A comparison, which holds where `accepts` does of how the values stand: below 0 for less, 0 for equal,
+// above for greater. Two texts compare by their characters, and other values as numbers.
+private ordering(accepts: (int) -> bool) -> Command = (processor, place) ->
+  val x = processor.evalArgumentExpr(place)?
+  val y = processor.evalArgumentExpr(place)?
+  (x, y) match
+    (Text(s), Text(t)) -> answer(processor, accepts(if s < t then -1 elif s == t then 0 else 1))
+    _ -> (x.number, y.number) match
+      // what is not a number stands in no order to anything
+      (Some(m), Some(n)) if m.isNaN or n.isNaN -> answer(processor, false)
+      (Some(m), Some(n)) -> answer(processor, accepts(if m < n then -1 elif m == n then 0 else 1))
+      _ -> failure(s"Cannot compare $x and $y", place)
+
+// `\round{value}{places}`: rounds to so many decimal places, a half going up. The result is shown as any
+// number is, with no zeros at its end.
+private roundCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val value = roundOperand(processor, place)?
+  val places = roundOperand(processor, place)?.toIntOption.getOrElse(0)
+  val factor = math.pow(10.0, places.toReal)
+  val scaled = value * factor
+  val rounded = if factor.isFinite and scaled.isFinite then roundHalfUp(scaled) / factor else value
+  processor.outputResult(Num(rounded))
+
+private roundOperand(
+    processor: Processor,
+    place: Option[Position],
+) -> Result[real, TexishError]
+  val value = processor.evalArgumentExpr(place)?
+  value.number.okOrElse(() -> TexishError(s"\\round expects a number, got $value", place))
+
+// `\calc{expression}`: evaluates arithmetic, as `evalMath` has it. A name in it is a variable, with its
+// backslash or without.
+private calcCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val expression = Expression(processor, place)
+  expression.read(processor.readBareArgument(place)?)?
+  val result = evalMath(
+    expression.text,
+    name -> expression.valueOf(name),
+    processor.handler.fontUnit,
+  )
+  result match
+    Ok(value) -> processor.outputResult(Num(value))
+    Err(message) -> failure(message, place)
+
+// The text of a `\calc` expression, made from its tokens. A command with braced arguments, `\nth{\p}{1}`,
+// and a field of a map, `\forloop.index`, are no names of the expression language: each is evaluated here,
+// and stands in the text as a name made for it. Those names have a digit in them, which no variable set in
+// a document can.
+private class Expression(processor: Processor, place: Option[Position])
+  private val out = StringWriter()
+  private val computed = Buffer[real]()
+
+  text -> string = out.text
+
+  // The number a name stands for: one made here, or a variable.
+  valueOf(name: string) -> Option[real] = name.after(computedPrefix) match
+    Some(index) if name.startsWith(computedPrefix) -> index.toIntOption().flatMap(
+      i -> computed.lift(i)
+    )
+    _ -> processor.handler.get(name).number
+
+  read(tokens: Vector[Token]) -> Outcome
+    var i = 0
+    while i < tokens.length
+      val token = tokens(i)
+      i += 1
+      token match
+        ControlSeq(name, _) ->
+          val end = pastGroups(tokens, i)
+          if end > i
+            compute(s"\\$name", tokens.slice(i - 1, end))?
+            i = end
+          elif tokens.lift(i) is Some(Text(s, at)) and s.startsWith(".")
+            val (field, rest) = splitField(s)
+            compute(s"\\$name.$field", [token, Text(s".$field", at)])?
+            out.write(rest)
+            i += 1
+          else out.write(name)
+        Text(s, _) -> out.write(s)
+        Space(s, _) -> out.write(s)
+        Newline(_) -> out.write(" ")
+        Active(c, _) -> out.writeChar(c)
+        _ -> ()
+    Ok(())
+
+  // Evaluates `call`, and writes the name of its number.
+  private compute(shown: string, call: Vector[Token]) -> Outcome
+    val value = processor.evalTokensExpr(call, place)?
+    value.number match
+      Some(number) ->
+        out.write(s"$computedPrefix${computed.length}")
+        computed.addOne(number)
+        Ok(())
+      None -> failure(s"\\calc: $shown gave $value, which is not a number", place)
+
+private val computedPrefix: string = "call0arg"
+
+// The index past the groups that stand one after another from `from` on; `from` where there is none.
+private pastGroups(tokens: Vector[Token], from: int) -> int
+  var end = from
+  var depth = 0
+  var i = from
+  while i < tokens.length
+    tokens(i) match
+      BeginGroup(_) -> depth += 1
+      EndGroup(_) if depth > 0 -> depth -= 1
+      _ if depth > 0 -> ()
+      _ -> return end
+    i += 1
+    if depth == 0 then end = i
+  end

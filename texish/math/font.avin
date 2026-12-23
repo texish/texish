@@ -1,0 +1,142 @@
+module texish.math
+
+import avin.math
+import texish.layout.{Box, Color, Font, GlyphRun, PlacedGlyph, glyph, glyphRun, hbox, textRun}
+
+// The character of a root sign.
+private val rootSign = '\u{221A}'
+
+// The most times the extenders of a built glyph are repeated, which bounds the glyph where the overlap
+// leaves a repeat adding nothing.
+private val maxRepeats = 256
+
+// A font at a size, with the metrics for math it has at that size.
+data MathFont(font: Font, metrics: MathMetrics)
+
+object MathFont
+  // A font with no metrics of its own for math, as [PlainMathMetrics] gives them.
+  plain(font: Font) -> MathFont = MathFont(font, PlainMathMetrics(font))
+
+impl MathFont
+  size -> real = font.size
+
+  // The glyph of a character.
+  glyphBox(c: char, color: Color) -> Box = glyph(font, font.glyphIndex(c), color)
+
+  // Letters set upright in a row, as the name of an operator is.
+  wordBox(text: string, color: Color) -> Box = hbox([textRun(font, text, color)])
+
+  italicCorrection(c: char) -> real = metrics.italicCorrection(font.glyphIndex(c))
+
+  // The glyph of `c` grown at least `height` high: the smallest form that reaches it, or past the largest
+  // one the glyph built from its pieces, or else the largest form there is.
+  verticalVariant(c: char, height: real, color: Color) -> Box
+    val base = font glyphIndex c
+    val growth = metrics verticalGrowth base
+    growth.variants.find(_.advance >= height) match
+      Some(variant) -> glyph(font, variant.glyph, color)
+      None -> pastLargest(base, growth, height, color)
+
+  // The root sign for something `height` high. The forms of the sign are few and far between, so this is
+  // the one nearest that height and not the first to reach it, whose point could hang far below; of two as
+  // near, the smaller. Past the largest it is built from its pieces.
+  radicalSign(height: real, color: Color) -> Box
+    val base = font glyphIndex rootSign
+    val growth = metrics verticalGrowth base
+    val (under, over) = growth.variants.partition(_.advance < height)
+    (under.lastOption, over.headOption) match
+      (Some(short), Some(tall)) ->
+        val nearer = if height - short.advance <= tall.advance - height then short else tall
+        glyph(font, nearer.glyph, color)
+      (None, Some(tall)) -> glyph(font, tall.glyph, color)
+      (_, None) -> pastLargest(base, growth, height, color)
+
+  // The glyph of `c` as the font has it with `step` 0, and at each step up the next larger form, as far
+  // as the largest.
+  variantAt(c: char, step: int, color: Color) -> Box
+    val base = font glyphIndex c
+    val variants = metrics.verticalGrowth(base).variants
+    val index =
+      if step <= 0 or variants.isEmpty then base
+      else variants(math.min(step, variants.length - 1)).glyph
+    glyph(font, index, color)
+
+  // The glyph of `c` grown at least `width` wide: the smallest form that reaches it, or else the widest.
+  horizontalVariant(c: char, width: real, color: Color) -> Box
+    val base = font glyphIndex c
+    val variants = metrics.horizontalGrowth(base).variants
+    val chosen = variants.find(_.advance >= width).orElse(variants.lastOption)
+    glyph(font, chosen.map(_.glyph).getOrElse(base), color)
+
+  // A fence at least `height` high, centred on the axis.
+  delimiter(c: char, height: real, color: Color) -> Box =
+    axisCentered(verticalVariant(c, height, color), metrics.axisHeight)
+
+  // A large operator: the glyph as the font has it, or with `grown` the form for a display, centred on
+  // the axis.
+  largeOperator(c: char, grown: bool, color: Color) -> Box =
+    if grown then delimiter(c, metrics.displayOperatorMinHeight, color) else glyphBox(c, color)
+
+  private pastLargest(base: int, growth: GlyphGrowth, height: real, color: Color) -> Box =
+    growth.assembly match
+      Some(assembly) -> assembled(font, assembly, height, metrics.minConnectorOverlap, color)
+      None -> glyph(font, growth.variants.lastOption.map(_.glyph).getOrElse(base), color)
+
+// A math font at the three sizes a formula uses.
+data MathFamily(text: MathFont, script: MathFont, scriptScript: MathFont)
+
+object MathFamily
+  // The family of `text`, the font at its full size. `resize` gives the font at a factor of that size,
+  // and is asked for the two script sizes the metrics of `text` name.
+  of(text: MathFont, resize: (real) -> MathFont) -> MathFamily = MathFamily(
+    text,
+    resize(text.metrics.scriptScale),
+    resize(text.metrics.scriptScriptScale),
+  )
+
+impl MathFamily
+  // The font for a style.
+  at(style: MathStyle) -> MathFont = style.size match
+    Display | Text -> text
+    Script -> script
+    ScriptScript -> scriptScript
+
+// A glyph built up from pieces, on its baseline with nothing below it. Each piece lies `overlap` over the
+// one under it, and the extenders are each repeated, all as often, until the whole is at least `height`
+// high. With no extender the glyph has the one size its pieces give it.
+assembled(
+    font: Font,
+    assembly: GlyphAssembly,
+    height: real,
+    overlap: real,
+    color: Color,
+) -> Box
+  val parts = assembly.parts
+  sequence(repeats: int) -> Vector[GlyphPart] =
+    parts.flatMap(part -> Vector.fill(if part.extender then repeats else 1, part))
+
+  // Each repeat of the extenders adds the same height, so the height of any number follows from one.
+  val once = stackHeight(font, parts, overlap)
+  val more = parts.filter(_.extender).map(part -> glyphHeight(font, part) - overlap).sum
+  val repeats =
+    if not parts.exists(_.extender) then 1
+    else (1..maxRepeats).find(n -> once + real(n - 1) * more >= height).getOrElse(maxRepeats)
+
+  val pieces = sequence(repeats)
+  val width = pieces.map(part -> font.glyphExtents(part.glyph).advance).maxOption.getOrElse(0.0)
+  val glyphs = Vector.newBuilder[PlacedGlyph]()
+  var bottom = 0.0
+  for part in pieces
+    val extents = font glyphExtents part.glyph
+    glyphs.addOne(
+      PlacedGlyph(part.glyph, (width - extents.advance) / 2.0, bottom - extents.descent),
+    )
+    bottom -= extents.ascent + extents.descent - overlap
+  glyphRun(GlyphRun(font, glyphs.result(), color, ""), width)
+
+private glyphHeight(font: Font, part: GlyphPart) -> real
+  val extents = font glyphExtents part.glyph
+  extents.ascent + extents.descent
+
+private stackHeight(font: Font, parts: Vector[GlyphPart], overlap: real) -> real =
+  parts.map(part -> glyphHeight(font, part)).sum - real(math.max(0, parts.length - 1)) * overlap

@@ -1,0 +1,148 @@
+module texish.math
+
+import avin.math
+import texish.layout.{Box, Color, Metrics, Part, hbox, placed, rule}
+
+// Where the cells of a column stand in its width.
+data ColumnAlign
+  FlushLeft
+  Centered
+  FlushRight
+
+// How the columns of an array are lined up where no column says for itself.
+data ArrayPattern
+  // Every column centred, as in a matrix.
+  AllCentered
+
+  // Every column flush left.
+  AllLeft
+
+  // Columns flush right and flush left in turn, each two of them an equation parted at its relation, with
+  // a wide gap between one equation and the next.
+  Alternating
+
+// The measures of an array. `columnSeps` holds the gap after each column but the last, and `pad` the room
+// on both sides of every column. `vrules` counts the rules at each edge of a column, from the left of the
+// first to the right of the last, and `hrules` those at each edge of a row, from the top; an edge they do
+// not reach has none. Every row is at least `minAscent` high and `minDescent` deep. A column `columns` does
+// not reach is centred.
+data ArrayLayout(
+    axisHeight: real,
+    rowSep: real,
+    columns: Vector[ColumnAlign],
+    columnSeps: Vector[real],
+    pad: real = 0.0,
+    vrules: Vector[int] = [],
+    hrules: Vector[int] = [],
+    minAscent: real = 0.0,
+    minDescent: real = 0.0,
+    ruleWidth: real = 0.4,
+    ruleSep: real = 2.0,
+)
+
+impl ArrayLayout
+  // The room `count` rules side by side take.
+  private ruleRun(count: int) -> real =
+    if count <= 0 then 0.0 else real(count) * ruleWidth + real(count - 1) * ruleSep
+
+  // Where each of `count` rules begins, the first being at `start`.
+  private ruleStarts(count: int, start: real) -> Vector[real] =
+    (0..<count).map(k -> start + real(k) * (ruleWidth + ruleSep)).toVector
+
+// The columns of an array as a document writes them, `text` being what it wrote.
+data ColumnSpec(text: string, columns: Vector[ColumnAlign], vrules: Vector[int])
+
+object ColumnSpec
+  // Reads a letter for each column, `l`, `c` or `r`, with a `|` for each rule between them or at either
+  // end. White space means nothing.
+  parse(text: string) -> Result[ColumnSpec, string]
+    val columns = Vector.newBuilder[ColumnAlign]()
+    val vrules = Vector.newBuilder[int]()
+    var pending = 0
+    for c in text.chars
+      columnAlign(c) match
+        Some(align) ->
+          vrules.addOne(pending)
+          pending = 0
+          columns.addOne(align)
+        None if c == '|' -> pending += 1
+        None if c.isWhitespace -> ()
+        None -> return Err(
+          s"Unknown column specifier '$c' in an array (l, c, r and | are allowed)",
+        )
+    vrules.addOne(pending)
+    val aligns = columns.result()
+    if aligns.isEmpty then
+      return Err("an array needs at least one column (l, c or r) in its column spec")
+    Ok(ColumnSpec(text, aligns, vrules.result()))
+
+private columnAlign(c: char) -> Option[ColumnAlign] = c match
+  'l' -> Some(FlushLeft)
+  'c' -> Some(Centered)
+  'r' -> Some(FlushRight)
+  _ -> None
+
+// The cells of `rows` in columns and rows, with the middle of the whole on the axis. A column is as wide as
+// its widest cell, a row as high and deep as its highest and deepest. A row shorter than the longest ends in
+// empty cells.
+matrix(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> Box
+  val columnCount = rows.map(_.length).maxOption.getOrElse(0)
+  val widths = (0..<columnCount)
+    .map(j -> rows.map(row -> row.lift(j).map(_.width).getOrElse(0.0)).max)
+    .toVector
+  val ascents = rows.map(row -> greatest(row.map(_.ascent), layout.minAscent))
+  val descents = rows.map(row ->
+    greatest(row.map(_.descent), layout.minDescent)
+  )
+  val cells = Vector.newBuilder[Part]()
+  val rules = Vector.newBuilder[Part]()
+
+  // across: the rules at the left of each column, then the column between its pads
+  val columnStarts = Vector.newBuilder[real]()
+  val verticals = Vector.newBuilder[real]()
+  var x = 0.0
+  for j in 0..columnCount
+    val count = layout.vrules.lift(j).getOrElse(0)
+    verticals.addAll(layout.ruleStarts(count, x))
+    x += layout.ruleRun(count)
+    if j < columnCount then
+      columnStarts.addOne(x + layout.pad)
+      x += widths(j) + 2.0 * layout.pad
+      if j < columnCount - 1 then x += layout.columnSeps.lift(j).getOrElse(0.0)
+  val width = x
+
+  val ruleHeights = (0..rows.length).map(
+    i -> layout.ruleRun(layout.hrules.lift(i).getOrElse(0))
+  ).sum
+  val gaps = real(math.max(0, rows.length - 1)) * layout.rowSep
+  val half = (ascents.sum + descents.sum + gaps + ruleHeights) / 2.0
+  val metrics = Metrics(width, half + layout.axisHeight, half - layout.axisHeight)
+
+  for start in verticals.result()
+    rules.addOne(Part(rule(layout.ruleWidth, metrics.ascent, metrics.descent, color), dx = start))
+
+  // down: the rules above each row, then the row
+  val lefts = columnStarts.result()
+  var y = -metrics.ascent
+  for i in 0..rows.length
+    if 0 < i < rows.length then y += layout.rowSep
+    val count = layout.hrules.lift(i).getOrElse(0)
+    for start in layout.ruleStarts(count, y)
+      rules.addOne(Part(rule(math.max(0.0, width), 0.0, layout.ruleWidth, color), dy = start))
+    y += layout.ruleRun(count)
+    if i < rows.length then
+      for (cell, j) in rows(i).zipWithIndex
+        val room = widths(j) - cell.width
+        val align = layout.columns.lift(j).getOrElse(ColumnAlign.Centered)
+        cells.addOne(Part(cell, lefts(j) + indent(align, room), y + ascents(i)))
+      y += ascents(i) + descents(i)
+  placed(rules.result() ++ cells.result(), metrics)
+
+// How far a cell stands from the left of its column, with `room` left over.
+private indent(align: ColumnAlign, room: real) -> real = align match
+  FlushLeft -> 0.0
+  Centered -> room / 2.0
+  FlushRight -> room
+
+private greatest(values: Vector[real], least: real) -> real =
+  values.foldLeft(least, (a, b) -> math.max(a, b))

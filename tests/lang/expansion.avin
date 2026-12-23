@@ -1,0 +1,168 @@
+module tests.lang
+
+// Expansion to source text, the bodies a package defines, the state of loading one, and the bodies that
+// are collected whole.
+import texish.lang.{
+  Outcome, Processor, sourceText, StringHandler, TexishError, Token, Tokenizer, Source, Value
+}
+
+// What `source` expands to, in a document that `before` was run in.
+private expanded(before: string, source: string, formula: bool = false) -> string
+  val done = run(before)
+  assertEq(done.error.map(_.message), None)
+  val text = done.processor.expandToSource(remaining(tokenizerOf(source)), None, formula)
+  assertEq(done.handler.result, "")
+  assertEq(done.processor.sourceDepth, 0)
+  text.getOrElse("failed")
+
+@test("tokens expand to source text")
+expandsToSource()
+  assertEq(expanded(raw"\def b x {<\x>}", raw"a\b{c d}"), "a<c d>")
+  assertEq(expanded(raw"\set n {5}", raw"\n+\calc{n*2}"), "5+10")
+  assertEq(expanded("", raw"\bold{x} \ttfamily y\ttfamily"), raw"\bold{x} \ttfamily y\ttfamily")
+  assertEq(expanded(raw"\def x {y}", raw"\ttfamily\x"), raw"\ttfamily y")
+  assertEq(expanded("", raw"\if{1}a\else b\fi~"), "a~")
+  assertEq(expanded("", "\\$5\\S\\{"), "\\$5§\\{")
+  assertEq(expanded("", "\\$5\\S\\{", formula = true), "\\$5\\S\\{")
+  assertEq(expanded("", raw"\set{x}"), raw"\set{x}")
+  assertEq(expanded(raw"\for\i{a}{\global\set m {\forloop}}", raw"\m.index;\m.none."), "1;.")
+  val failed = run("").processor.expandToSource(remaining(tokenizerOf(raw"\+{1}{a}")), None)
+  assertEq(failed.err.map(_.message), Some("Cannot add 1 and a"))
+
+@test("tokens are written as they read")
+tokensAsSource()
+  for s in [raw"\a b", raw"\a{b}~\;x", raw"\a\b c {} d"]
+    assertEq(sourceText(remaining(tokenizerOf(s))), if s == raw"\a b" then raw"\a b" else s)
+  assertEq(sourceText([Token.ControlSeq("a", None), Token.Text("b", None)]), raw"\a b")
+  assertEq(sourceText([Token.ControlSeq(";", None), Token.Text("b", None)]), raw"\;b")
+
+// What `\m` writes when a package that defines it has been loaded.
+private fromPackage(content: string, use: string = raw"[\m]") -> string
+  val handler = StringHandler()
+  val processor = Processor(handler)
+  assertEq(processor.loadModule(content, "pkg").err.map(_.message), None)
+  assertEq(handler.result, "")
+  assert(processor.process(use).isOk)
+  handler.result
+
+@test("the layout of a package's bodies sets nothing")
+packageBodies()
+  assertEq(fromPackage("prose\n\n\\def m {\n  a\n  b\n}"), "[ab]")
+  assertEq(fromPackage("\\def m {a b\n\n  c}"), "[a b\n\nc]")
+  assertEq(fromPackage("\\def m { a }"), "[ a ]")
+  assertEq(fromPackage("\\def m {\n\n\n\na}"), "[\n\na]")
+  // it separates all the same
+  assertEq(fromPackage("\\def m {\\+ 1\n  2}"), "[3]")
+
+@test("under codesyntax all white space is layout")
+codeSyntaxBodies()
+  assertEq(fromPackage("\\codesyntax\\def m { a b\n\n c }"), "[abc]")
+  assertEq(fromPackage("\\codesyntax\\def m {a\\space b}"), "[a b]")
+  assertEq(fromPackage("\\def n {a b}\\codesyntax\\def m {\\n}"), "[a b]")
+
+@test("a package knows its directory while it loads")
+moduleState()
+  val handler = StringHandler()
+  val processor = Processor(handler)
+  val seen = Buffer[string]()
+  processor.register("where", (p, _) ->
+    seen.addOne(s"${p.currentDir} ${p.sourceDir} ${p.inModuleLoad} ${p.codeSyntax}")
+    Ok(()))
+  processor.register("nest", (p, _) -> p.loadModule(raw"\where", "inner"))
+  assert(processor.process(raw"\where").isOk)
+  processor.setBaseDir("doc")
+  assert(processor.loadModule(raw"\codesyntax\where\nest\where", "outer").isOk)
+  assert(processor.process(raw"\where").isOk)
+  assert(processor.processContent(raw"\where", Some("chapter")).isOk)
+  assertEq(
+    seen.toVector,
+    [
+      ". . false false", "outer outer true true", "inner inner true false", "outer outer true true",
+      "doc doc false false", "doc chapter false false",
+    ],
+  )
+  assert(processor.claimModule("/a"))
+  assert(not processor.claimModule("/a"))
+  assert(processor.claimModule("/b"))
+
+// What a command `\take` that reads with `read` writes, then the rest of the document.
+private taken(
+    source: string,
+    read: (Processor) -> Result[Vector[Token], TexishError],
+) -> string
+  val done = runWith(source, p ->
+    p.registerActive('$', (q, _, _) -> q.handler.text("$"))
+    p.register("take", (q, _) -> q.handler.text(s"<${sourceText(read(q)?)}>")))
+  done.error.fold(done.handler.result, _.message)
+
+@test("bodies are collected up to their own end")
+collectedBodies()
+  val inline = (p: Processor) -> p.collectMathBody(false, None)
+  assertEq(taken("\\take x {$y$} $z", inline), "< x {$y$} >z")
+  assertEq(taken("\\take x", inline), "$ without a matching close")
+  val display = (p: Processor) -> p.collectMathBody(true, None)
+  assertEq(taken("\\take x$$z", display), "< x>z")
+  assertEq(taken("\\take x$ $z", display), "display math should end with $$")
+  val delimited = (p: Processor) -> p.collectDelimitedBody(None)
+  assertEq(taken(raw"\take a\left(b\right)c\right.", delimited), raw"< a\left(b\right)c>.")
+  assertEq(taken(raw"\take a\left(b\right)", delimited), raw"\left without matching \right")
+  val environment = (p: Processor) -> p.collectEnvBody("m", None)
+  assertEq(
+    taken(raw"\take a\begin{m}b\end{m}\begin{n}\end {n}\end{m}z", environment),
+    raw"< a\begin{m}b\end{m}\begin{n}\end{n}>z",
+  )
+  assertEq(taken(raw"\take a\end{n}", environment), raw"\begin{m} without a matching \end{m}")
+
+@test("a math field is a group, a command or one character")
+mathFields()
+  val field = (p: Processor) -> p.readScriptField(None)
+  assertEq(taken(raw"\take 𝜋x", field), "<𝜋>x")
+  assertEq(taken(raw"\take{ab}c", field), "<{ab}>c")
+  assertEq(taken(raw"\take\S c", field), raw"<\S> c")
+  assertEq(taken(raw"\take", field), "Expected a superscript or subscript")
+  assertEq(
+    taken(raw"\take", p -> p.readMathArgument(None)),
+    "Unexpected end of input while reading argument",
+  )
+
+@test("verbatim reads work on the input itself")
+verbatimReads()
+  val read = (p: Processor) ->
+    p.register("verb", (q, place) -> q.handler.text(s"<${q.readVerb(place)?}>"))
+    p.register("raw", (q, place) -> q.handler.text(s"<${q.readRawUntilEnd("v", place)?}>"))
+    p.register("opt", (q, _) -> q.handler.text(s"<${q.readOptionalRawBracket()}>"))
+  assertEq(runWith(raw"\verb|a//b\c|d", read).handler.result, raw"<a//b\c>d")
+  assertEq(
+    runWith(raw"\raw a//{\end{v}d", read).handler.result,
+    " a//{".replace(" a", "< a") + ">d",
+  )
+  assertEq(runWith(raw"\opt[a b]c\opt d", read).handler.result, "<Some(a b)>c<None> d")
+  assertEq(
+    errorIn(runWith(raw"\def m {\verb|a|}\m", read)).0,
+    raw"\verb needs a delimiter and verbatim text on the input directly (not through a macro)",
+  )
+  assertEq(
+    errorIn(runWith(raw"\raw x", read)).0,
+    raw"\begin{v} without a matching \end{v} (a verbatim environment cannot come from a macro)",
+  )
+
+@test("a look ahead does not read past its own tokens")
+lookingAhead()
+  val done = runWith(raw"\def m {z}\test{\m b}c", p ->
+    p.register("test", (q, place) ->
+      val body = q.readBareArgument(place)?
+      q.processTokenListFrom(body, floor ->
+        assert(q.expandNextMacro(floor)?)
+        assertEq(q.peekTokenAbove(floor).toString(), "text \"z\"")
+        Ok(()))?
+      q.processTokenListFrom([], floor ->
+        assert(q.peekTokenAbove(floor).isEndOfInput)
+        assert(not q.expandNextMacro(floor)?)
+        Ok(()))))
+  assertEq(done.error.map(_.message), None)
+  assertEq(done.handler.result, "z bc")
+
+@test("a title is recorded as source")
+titles()
+  val title = raw"\set currentlabelname {Costs \$5~a}\currentlabelname"
+  assertEq(written(title), "Costs \\$5\u{A0}a")
