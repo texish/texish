@@ -11,9 +11,11 @@ Each layer depends only on those above it in this table.
 |---|---|
 | `texish.lang` | source positions, errors, tokens, tokenizer, values, macro processor, language primitives, the `Handler` trait |
 | `texish.hyphenation`, `texish.text`, `texish.usfm` | hyphenation patterns; index, bibliography and number formats; Scripture markup |
-| `texish.layout` | colours, glue, boxes, the `Font` and `Canvas` traits, modes, line breaking, page builder, arrangements |
+| `texish.layout` | colours, glue, boxes, the `Font` and `Canvas` traits, pictures, modes, line breaking, page builder |
 | `texish.font` | OpenType tables, shaping, bidi, font selection |
-| `texish.math`, `texish.picture` | math lists and boxes; vector graphics |
+| `texish.math` | math classes, styles, spacing, symbols, lists and boxes |
+| `texish.code`, `texish.highlight` | excerpts, languages and colour themes of code listings; the grammar engine |
+| `texish.document` | cross-references, the multi-pass driver, page arrangements |
 | `texish.render` | the Cairo implementations of `Font` and `Canvas` |
 | `main.avin` | the command line |
 

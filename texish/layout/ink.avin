@@ -1,0 +1,286 @@
+module texish.layout
+
+import avin.math
+
+// An upright rectangle, in coordinates whose y axis points up.
+data Bounds(minX: real, minY: real, maxX: real, maxY: real)
+
+impl Bounds
+  width -> real = maxX - minX
+  height -> real = maxY - minY
+
+  // This rectangle with its origin moved, so that each point is `dx` and `dy` greater.
+  movedBy(dx: real, dy: real) -> Bounds = Bounds(minX + dx, minY + dy, maxX + dx, maxY + dy)
+
+  private isNothing -> bool = minX > maxX or minY > maxY
+
+  private join(other: Bounds) -> Bounds =
+    Bounds(
+      math.min(minX, other.minX),
+      math.min(minY, other.minY),
+      math.max(maxX, other.maxX),
+      math.max(maxY, other.maxY),
+    )
+
+  private meet(other: Bounds) -> Bounds =
+    Bounds(
+      math.max(minX, other.minX),
+      math.max(minY, other.minY),
+      math.min(maxX, other.maxX),
+      math.min(maxY, other.maxY),
+    )
+
+private val inf = real.PositiveInfinity
+private val everywhere = Bounds(-inf, -inf, inf, inf)
+private val nothing = Bounds(inf, inf, -inf, -inf)
+
+private data Point(x: real, y: real)
+
+impl Point
+  private minus(other: Point) -> Point = Point(x - other.x, y - other.y)
+
+  // The point `by` along the direction `d` from here.
+  private along(d: Point, by: real) -> Point = Point(x + by * d.x, y + by * d.y)
+
+  // This direction turned a quarter turn from the x axis toward the y axis.
+  private normal -> Point = Point(-y, x)
+
+  // The direction of this vector, 1 long; `None` for one too short to have any.
+  private unit -> Option[Point]
+    val length = math.hypot(x, y)
+    if length <= 0.000000001 then None else Some(Point(x / length, y / length))
+
+  private mappedBy(matrix: Matrix) -> Point
+    val (px, py) = matrix.map(x, y)
+    Point(px, py)
+
+// A line or curve of a path: a cubic Bézier curve, whose control points are its ends when it is
+// straight.
+private data Piece(from: Point, c1: Point, c2: Point, to: Point, straight: bool)
+
+impl Piece
+  // The direction it leaves its start in. A control point on the start gives none, and the next is
+  // taken; a piece of no length has none at all.
+  private leaving -> Option[Point] =
+    (c1 minus from).unit orElse (c2 minus from).unit orElse (to minus from).unit
+
+  // The direction it comes to its end in.
+  private arriving -> Option[Point] =
+    (to minus c2).unit orElse (to minus c1).unit orElse (to minus from).unit
+
+  private mappedBy(matrix: Matrix) -> Piece =
+    Piece(
+      from mappedBy matrix,
+      c1 mappedBy matrix,
+      c2 mappedBy matrix,
+      to mappedBy matrix,
+      straight,
+    )
+
+  private at(t: real) -> Point
+    val u = 1.0 - t
+    val (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+    Point(
+      w0 * from.x + w1 * c1.x + w2 * c2.x + w3 * to.x,
+      w0 * from.y + w1 * c1.y + w2 * c2.y + w3 * to.y,
+    )
+
+  // The points between its ends where it turns back across the page, and those where it turns back up
+  // or down it.
+  private turnsX -> Vector[Point] =
+    if straight then [] else turningPoints(from.x, c1.x, c2.x, to.x).map(at)
+
+  private turnsY -> Vector[Point] =
+    if straight then [] else turningPoints(from.y, c1.y, c2.y, to.y).map(at)
+
+// The parameters between 0 and 1 where the derivative of a cubic Bézier curve is zero in one coordinate.
+private turningPoints(p0: real, p1: real, p2: real, p3: real) -> Vector[real]
+  val a = -p0 + 3.0 * p1 - 3.0 * p2 + p3
+  val b = 2.0 * (p0 - 2.0 * p1 + p2)
+  val c = p1 - p0
+  val tiny = 0.000000000001
+  val square = b * b - 4.0 * a * c
+  val roots: Vector[real] =
+    if math.abs(a) < tiny then if math.abs(b) < tiny then [] else [-c / b]
+    else if square < 0.0 then []
+    else
+      val root = math.sqrt(square)
+      [(-b + root) / (2.0 * a), (-b - root) / (2.0 * a)]
+  roots.filter(t -> 0.0 < t < 1.0)
+
+private data Subpath(start: Point, pieces: Vector[Piece], closed: bool)
+
+private straight(from: Point, to: Point) -> Piece = Piece(from, from, to, to, true)
+
+// The subpaths of `path` that have a line or a curve in them or are closed.
+private subpaths(path: Vector[Segment]) -> Vector[Subpath]
+  val found = Vector.newBuilder[Subpath]()
+  val pieces = Buffer[Piece]()
+  var start = Point(0.0, 0.0)
+  var pen = start
+  finish(closed: bool)
+    if closed or pieces.nonEmpty then found.addOne(Subpath(start, pieces.toVector, closed))
+    pieces.clear()
+  for segment in path
+    segment match
+      MoveTo(x, y) ->
+        finish(false)
+        start = Point(x, y)
+        pen = start
+      LineTo(x, y) ->
+        val to = Point(x, y)
+        pieces += straight(pen, to)
+        pen = to
+      CurveTo(x1, y1, x2, y2, x, y) ->
+        val to = Point(x, y)
+        pieces += Piece(pen, Point(x1, y1), Point(x2, y2), to, false)
+        pen = to
+      Close ->
+        if pen != start then pieces += straight(pen, start)
+        finish(true)
+        pen = start
+  finish(false)
+  found.result()
+
+// The rectangle around the points it is given.
+private class Reach
+  private var bounds = nothing
+
+  result -> Bounds = bounds
+
+  add(p: Point)
+    bounds = bounds join Bounds(p.x, p.y, p.x, p.y)
+
+// The extent of the outline of `path`, which is what a fill covers.
+private outlineReach(path: Vector[Segment], matrix: Matrix) -> Bounds
+  val reach = Reach()
+  for local in subpaths(path).flatMap(_.pieces)
+    val piece = local mappedBy matrix
+    reach add piece.from
+    reach add piece.to
+    piece.turnsX foreach reach.add
+    piece.turnsY foreach reach.add
+  reach.result
+
+// The extent of a line drawn along `path` with `pen`, both in coordinates that `matrix` maps to those of
+// the result.
+//
+// The edges of the line are half its width from the path, so they reach furthest where the path does and
+// at the ends of its pieces, and past those only at caps and joins. The disc the pen covers at a point is
+// an ellipse once it is mapped.
+private strokeReach(path: Vector[Segment], pen: Pen, matrix: Matrix) -> Bounds
+  val reach = Reach()
+  val w = pen.width / 2.0
+  val discX = w * math.hypot(matrix.xx, matrix.xy)
+  val discY = w * math.hypot(matrix.yx, matrix.yy)
+
+  // Both edges of the line at `p`, where it runs in the direction `d`.
+  edges(p: Point, d: Point)
+    reach add p.along(d.normal, w).mappedBy(matrix)
+    reach add p.along(d.normal, -w).mappedBy(matrix)
+
+  beside(p: Point)
+    reach add Point(p.x - discX, p.y)
+    reach add Point(p.x + discX, p.y)
+
+  aboveAndBelow(p: Point)
+    reach add Point(p.x, p.y - discY)
+    reach add Point(p.x, p.y + discY)
+
+  disc(p: Point)
+    val center = p mappedBy matrix
+    beside(center)
+    aboveAndBelow(center)
+
+  // The corner at `p` between a piece arriving in the direction `a` and one leaving in `b`.
+  corner(p: Point, a: Point, b: Point) = pen.join match
+    Round -> disc(p)
+    Bevel -> ()
+    Miter ->
+      val cross = a.x * b.y - a.y * b.x
+      val dot = a.x * b.x + a.y * b.y
+      val turns = math.abs(cross) > 0.000000001 and dot > -1.0 + 0.000000000001
+      if turns and math.sqrt(2.0 / (1.0 + dot)) <= miterLimit then
+        // The tip is on the outside of the turn, where the two outer edges meet.
+        val out = (if cross > 0.0 then -w else w) / (1.0 + dot)
+        reach add p.along(a.normal, out).along(b.normal, out).mappedBy(matrix)
+
+  // The end of an open line at `p`, `d` being the direction out of it.
+  cap(p: Point, d: Point) = pen.cap match
+    Butt -> ()
+    Round -> disc(p)
+    Square -> edges(p.along(d, w), d)
+
+  // A line of no length at `p`, which only a round or a square cap marks the page with.
+  dot(p: Point) = pen.cap match
+    Butt -> ()
+    Round -> disc(p)
+    Square ->
+      edges(p.along(Point(1.0, 0.0), w), Point(1.0, 0.0))
+      edges(p.along(Point(1.0, 0.0), -w), Point(1.0, 0.0))
+
+  trace(subpath: Subpath)
+    // Each piece that has a direction, with those it leaves and arrives in.
+    val pieces = subpath.pieces.flatMap(piece ->
+      for a in piece.leaving, b in piece.arriving yield (piece, a, b))
+    if pieces.isEmpty then dot(subpath.start)
+    for (piece, a, b) in pieces
+      edges(piece.from, a)
+      edges(piece.to, b)
+      val mapped = piece mappedBy matrix
+      mapped.turnsX foreach beside
+      mapped.turnsY foreach aboveAndBelow
+    for ((piece, _, b), (_, a, _)) in pieces zip pieces.drop(1) do corner(piece.to, b, a)
+    if pieces.nonEmpty then
+      val (first, a, _) = pieces.head
+      val (last, _, b) = pieces.last
+      if subpath.closed then corner(last.to, b, a)
+      else
+        cap(first.from, Point(-a.x, -a.y))
+        cap(last.to, b)
+
+  if w > 0.0 then subpaths(path) foreach trace
+  reach.result
+
+// Measures what is drawn on it.
+private class InkStage: Stage
+  private var matrix = Matrix.identity
+  private var clipped = everywhere
+  private val saved = Buffer[(Matrix, Bounds)]()
+  private var ink = nothing
+
+  // What has been marked, if anything has.
+  result -> Option[Bounds] = if ink.isNothing then None else Some(ink)
+
+  private mark(bounds: Bounds)
+    val seen = bounds meet clipped
+    if not seen.isNothing then ink = ink join seen
+
+  override save() -> unit = saved += (matrix, clipped)
+
+  override restore()
+    val (outer, clip) = saved.remove(saved.length - 1)
+    matrix = outer
+    clipped = clip
+
+  override transform(first: Matrix)
+    matrix = matrix times first
+
+  override fill(path: Vector[Segment], rule: FillRule, paint: Paint) =
+    mark(outlineReach(path, matrix))
+
+  override stroke(path: Vector[Segment], pen: Pen, color: Color) =
+    mark(strokeReach(path, pen, matrix))
+
+  override clip(path: Vector[Segment], rule: FillRule)
+    val inside = outlineReach(path, matrix) meet clipped
+    clipped = if inside.isNothing then nothing else inside
+
+  override place(box: Box, x: real, y: real)
+    val (left, right) = box.ink
+    if right > left or box.height > 0.0 then
+      val reach = Reach()
+      for px in [x + left, x + right]
+        reach add Point(px, y - box.ascent).mappedBy(matrix)
+        reach add Point(px, y + box.descent).mappedBy(matrix)
+      mark(reach.result)

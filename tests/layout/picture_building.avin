@@ -1,0 +1,441 @@
+module tests.layout
+
+// What building a picture puts in it.
+import avin.math
+import avin.math.Pi
+import texish.layout.{Anchor, Color, FillRule, LineCap, LineJoin, Matrix, Paint, PathEnd}
+import texish.layout.{PictureBuilder, PictureOp, Stop, glyph}
+
+private named(color: string, alpha: real = 1.0) -> Color = Color.parse(color, alpha).ok.get
+
+// The steps of the picture `draw` builds.
+private steps(draw: (PictureBuilder) -> unit) -> Vector[PictureOp]
+  val builder = PictureBuilder()
+  draw(builder)
+  builder.picture.ops
+
+private paints(ops: Vector[PictureOp]) -> Vector[PictureOp] = ops.filter(isPaint)
+
+private isPaint(op: PictureOp) -> bool = op match
+  PictureOp.PaintPath -> true
+  _ -> false
+
+private solid(color: string, alpha: real = 1.0) -> Option[Paint] =
+  Some(Paint.Solid(named(color, alpha)))
+
+private painted(fill: Option[Paint], stroke: Option[Color]) -> PictureOp =
+  PictureOp.PaintPath(fill, stroke)
+
+@test("a rectangle lowers to a fresh path, four sides, a close, and one paint")
+buildsRectangle()
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.setStroke(named("blue"))
+    b.rect(0.0, 0.0, 10.0, 20.0)
+  assertEq(
+    ops,
+    [
+      PictureOp.NewPath,
+      PictureOp.MoveTo(0.0, 0.0),
+      PictureOp.LineTo(10.0, 0.0),
+      PictureOp.LineTo(10.0, 20.0),
+      PictureOp.LineTo(0.0, 20.0),
+      PictureOp.Close,
+      painted(solid("red"), Some(named("blue"))),
+    ],
+  )
+
+@test("the active fill and stroke colours are baked into each paint as it is issued")
+bakesColors()
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.rect(0.0, 0.0, 1.0, 1.0)
+    b.setStroke(named("green"))
+    b.noFill()
+    b.rect(0.0, 0.0, 1.0, 1.0)
+  assertEq(paints(ops), [painted(solid("red"), None), painted(None, Some(named("green")))])
+
+@test("the current point tracks the last segment and drives relative resolution")
+currentPoints()
+  val b = PictureBuilder()
+  assertEq(b.currentPoint, (0.0, 0.0))
+  b.moveTo(5.0, 5.0)
+  assertEq(b.currentPoint, (5.0, 5.0))
+  assertEq(b.resolve(2.0, 3.0, relative = true), (7.0, 8.0))
+  assertEq(b.resolve(2.0, 3.0, relative = false), (2.0, 3.0))
+  b.lineTo(20.0, 30.0)
+  assertEq(b.currentPoint, (20.0, 30.0))
+  b.curveTo(0.0, 0.0, 1.0, 1.0, 4.0, 5.0)
+  assertEq(b.currentPoint, (4.0, 5.0))
+  b.arc(10.0, 10.0, 5.0, Pi, 0.0)
+  assertEq(b.currentPoint, (15.0, 10.0))
+  b.setCurrentPoint(1.0, 2.0)
+  assertEq(b.resolve(1.0, 1.0, relative = true), (2.0, 3.0))
+
+@test("a group brackets its body with a save and a restore and restores the colour state")
+groupRestoresColors()
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.group
+      b.setFill(named("green"))
+      b.rect(0.0, 0.0, 1.0, 1.0)
+    b.rect(0.0, 0.0, 1.0, 1.0)
+  assertEq(ops.head, PictureOp.SaveState)
+  assertEq(ops.count(_ == PictureOp.RestoreState), 1)
+  assertEq(paints(ops), [painted(solid("green"), None), painted(solid("red"), None)])
+
+@test("a group restores all the builder keeps, and answers what its body does")
+groupRestoresState()
+  val b = PictureBuilder()
+  b.setLineWidth(3.0)
+  b.moveTo(1.0, 2.0)
+  val answer = b.group
+    b.setLineWidth(9.0)
+    b.setFillRule(FillRule.EvenOdd)
+    b.setStroke(named("red"))
+    b.setFill(named("blue"))
+    b.moveTo(50.0, 60.0)
+    "done"
+  assertEq(answer, "done")
+  assertEq(b.lineWidth, 3.0)
+  assertEq(b.fillRule, FillRule.NonZero)
+  assertEq(b.stroke, None)
+  assertEq(b.fill, None)
+  assertEq(b.currentPoint, (1.0, 2.0))
+
+@test("circle lowers to an arc path")
+buildsCircle()
+  val ops = steps b ->
+    b.setStroke(Color.black)
+    b.circle(10.0, 10.0, 5.0)
+  assertEq(
+    ops,
+    [
+      PictureOp.NewPath,
+      PictureOp.Arc(10.0, 10.0, 5.0, 0.0, 2.0 * Pi, false),
+      PictureOp.Close,
+      painted(None, Some(Color.black)),
+    ],
+  )
+
+@test("a polygon or polyline of no points draws nothing, and of one draws a point")
+fewPoints()
+  assertEq(steps(b -> b.polygon([])), [])
+  assertEq(steps(b -> b.polyline([])), [])
+  val ops = steps(b -> b.polyline([(1.0, 2.0)]))
+  assertEq(ops.take(2), [PictureOp.NewPath, PictureOp.MoveTo(1.0, 2.0)])
+  assertEq(ops.length, 3)
+
+@test("an ellipse is four curves that meet")
+buildsEllipse()
+  val ops = steps(b -> b.ellipse(10.0, 20.0, 4.0, 2.0))
+  val ends = ops.flatMap(op -> op match
+    PictureOp.CurveTo(_, _, _, _, x, y) -> Some((x, y))
+    _ -> None
+  )
+  assertEq(ops(1), PictureOp.MoveTo(14.0, 20.0))
+  assertEq(ends, [(10.0, 22.0), (6.0, 20.0), (10.0, 18.0), (14.0, 20.0)])
+
+@test("opacity scales the fill and stroke alpha baked into a paint")
+opacities()
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.setStroke(named("blue"))
+    b.setFillOpacity(0.25)
+    b.setStrokeOpacity(0.75)
+    b.rect(0.0, 0.0, 72.0, 72.0)
+  assertEq(paints(ops), [painted(solid("red", 0.25), Some(named("blue", 0.75)))])
+
+@test("opacity multiplies a colour's own, is held to 0 to 1, and is replaced and not compounded")
+opacityRange()
+  val b = PictureBuilder()
+  b.setFill(named("red", 0.5))
+  b.setFillOpacity(0.5)
+  assertEq(b.fill, solid("red", 0.25))
+  b.setFillOpacity(0.5)
+  assertEq(b.fill, solid("red", 0.25))
+  b.setFillOpacity(7.0)
+  assertEq(b.fill, solid("red", 0.5))
+  b.setFillOpacity(-1.0)
+  assertEq(b.fill, solid("red", 0.0))
+
+@test("a group restores the opacity it changed")
+groupOpacity()
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.group
+      b.setFillOpacity(0.3)
+      b.rect(0.0, 0.0, 10.0, 10.0)
+    b.rect(0.0, 0.0, 20.0, 20.0)
+  assertEq(paints(ops), [painted(solid("red", 0.3), None), painted(solid("red"), None)])
+
+@test("opacity fades every colour of a gradient")
+gradientOpacity()
+  val b = PictureBuilder()
+  val stops = [Stop(0.0, named("red")), Stop(1.0, named("blue", 0.5))]
+  val faded = [Stop(0.0, named("red", 0.5)), Stop(1.0, named("blue", 0.25))]
+  b.setFillOpacity(0.5)
+  b.setFill(Paint.Linear(0.0, 0.0, 10.0, 0.0, stops))
+  assertEq(b.fill, Some(Paint.Linear(0.0, 0.0, 10.0, 0.0, faded)))
+  b.setFill(Paint.Radial(0.0, 0.0, 1.0, 5.0, 5.0, 9.0, stops))
+  assertEq(b.fill, Some(Paint.Radial(0.0, 0.0, 1.0, 5.0, 5.0, 9.0, faded)))
+  assertEq(b.fillInk, named("red", 0.5))
+
+@test("a gradient with no stops stands for no colour")
+emptyGradient() =
+  assertEq(Paint.Linear(0.0, 0.0, 1.0, 0.0, []).plainColor, Color.transparent)
+
+@test("a rotation is counter-clockwise, and each transform is one map")
+transforms()
+  val ops = steps b ->
+    b.translate(3.0, 4.0)
+    b.scale(2.0, 5.0)
+    b.transform(Matrix(1.0, 0.5, 0.0, 1.0))
+    b.rotate(math.toRadians(90.0))
+  assertEq(
+    ops.take(3),
+    [
+      PictureOp.Concat(Matrix(1.0, 0.0, 0.0, 1.0, 3.0, 4.0)),
+      PictureOp.Concat(Matrix(2.0, 0.0, 0.0, 5.0)),
+      PictureOp.Concat(Matrix(1.0, 0.5, 0.0, 1.0)),
+    ],
+  )
+  ops.last match
+    PictureOp.Concat(matrix) ->
+      val (x, y) = matrix.map(1.0, 0.0)
+      assertNear(x, 0.0)
+      assertNear(y, 1.0)
+    _ -> fail("a rotation is a map")
+
+@test("the pen's settings are steps of their own")
+penSteps()
+  val ops = steps b ->
+    b.setLineWidth(2.0)
+    b.setDash([4.0, 2.0], 1.0)
+    b.setLineCap(LineCap.Round)
+    b.setLineJoin(LineJoin.Bevel)
+  assertEq(
+    ops,
+    [
+      PictureOp.SetLineWidth(2.0),
+      PictureOp.SetDash([4.0, 2.0], 1.0),
+      PictureOp.SetLineCap(LineCap.Round),
+      PictureOp.SetLineJoin(LineJoin.Bevel),
+    ],
+  )
+
+@test("a glyph is placed on its baseline or by another anchor")
+placesGlyph()
+  val g = glyph(fixed, 0xe050, Color.black)
+  assertEq(
+    steps(b -> b.place(g, Anchor.Center, 36.0, 36.0)),
+    [PictureOp.Place(g, Anchor.Center, 36.0, 36.0)],
+  )
+  val added = steps b ->
+    b.moveTo(3.0, 4.0)
+    b.add(g)
+  assertEq(added.last, PictureOp.Place(g, Anchor.Baseline, 3.0, 4.0))
+
+@test("a tracked curve ends in its true tangent, not along its chord")
+tangentOfCurve()
+  val b = PictureBuilder()
+  b.track
+    b.moveTo(0.0, 40.0)
+    b.curveTo(0.0, 0.0, 36.0, 0.0, 72.0, 0.0)
+  assertEq(b.pathEnd, Some(PathEnd(72.0, 0.0, 36.0, 0.0)))
+  assertEq(b.pathStart, Some(PathEnd(0.0, 40.0, 0.0, -40.0)))
+
+@test("a tracked line has both its ends")
+tangentsOfLine()
+  val b = PictureBuilder()
+  b.track
+    b.moveTo(0.0, 0.0)
+    b.lineTo(50.0, 0.0)
+  assertEq(b.pathStart, Some(PathEnd(0.0, 0.0, 50.0, 0.0)))
+  assertEq(b.pathEnd, Some(PathEnd(50.0, 0.0, 50.0, 0.0)))
+
+@test("a control point on an end of a curve gives no direction, and the next one is taken")
+tangentPastControl()
+  val b = PictureBuilder()
+  b.track
+    b.moveTo(0.0, 0.0)
+    b.curveTo(0.0, 0.0, 10.0, 0.0, 10.0, 0.0)
+  assertEq(b.pathStart, Some(PathEnd(0.0, 0.0, 10.0, 0.0)))
+  assertEq(b.pathEnd, Some(PathEnd(10.0, 0.0, 10.0, 0.0)))
+
+@test("a tracked arc has the directions of the circle at its ends")
+tangentsOfArc()
+  val b = PictureBuilder()
+  b.track(b.arc(0.0, 0.0, 10.0, 0.0, Pi / 2.0))
+  assertEq(b.pathStart, Some(PathEnd(10.0, 0.0, 0.0, 1.0)))
+  val end = b.pathEnd.get
+  assertNear(end.dx, -1.0)
+  assertNear(end.dy, 0.0)
+  b.track(b.arc(0.0, 0.0, 10.0, 0.0, -Pi / 2.0, negative = true))
+  val back = b.pathEnd.get
+  assertNear(back.dx, -1.0)
+  assertNear(back.dy, 0.0)
+
+@test("a tracked path that goes nowhere has no ends, and one not tracked is not noted")
+untracked()
+  val b = PictureBuilder()
+  assertEq(b.track(7), 7)
+  assertEq(b.pathEnd, None)
+  b.track
+    b.moveTo(5.0, 5.0)
+    b.lineTo(5.0, 5.0)
+  assertEq(b.pathStart, None)
+  assertEq(b.pathEnd, None)
+  b.line(0.0, 0.0, 9.0, 9.0)
+  assertEq(b.pathEnd, None)
+
+@test("an ordinary shape is stroked in the ink around the picture when it names no colour")
+defaultStroke()
+  val b = PictureBuilder(named("teal"))
+  b.circle(10.0, 10.0, 5.0)
+  assertEq(b.picture.ops.last, painted(None, Some(named("teal"))))
+  b.ink = named("navy")
+  b.setStrokeOpacity(0.5)
+  b.circle(10.0, 10.0, 5.0)
+  assertEq(b.picture.ops.last, painted(None, Some(named("navy", 0.5))))
+  b.noStroke()
+  b.circle(10.0, 10.0, 5.0)
+  assertEq(b.picture.ops.last, painted(None, None))
+
+@test("a mark takes the stroke or the fill the picture names, or else the ink around it")
+markInks()
+  val b = PictureBuilder(named("teal"))
+  assertEq((b.strokeInk, b.fillInk), (named("teal"), named("teal")))
+  b.setFill(named("navy"))
+  assertEq((b.strokeInk, b.fillInk), (named("navy"), named("navy")))
+  b.setStroke(named("crimson"))
+  assertEq((b.strokeInk, b.fillInk), (named("crimson"), named("navy")))
+  b.noFill()
+  assertEq((b.strokeInk, b.fillInk), (named("crimson"), named("crimson")))
+  assertEq(PictureBuilder().strokeInk, Color.black)
+
+@test("a mark's own colours are used and not those in force")
+ownColors()
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.newPath()
+    b.moveTo(0.0, 0.0)
+    b.paintWith(solid("blue"), None)
+  assertEq(paints(ops), [painted(solid("blue"), None)])
+
+// The steps in a clip, from its new path to its end.
+private clipBody(ops: Vector[PictureOp]) -> Vector[PictureOp] =
+  ops.slice(ops indexOf PictureOp.NewPath, ops indexOf PictureOp.ClipPath)
+
+@test("a clip of segment commands builds the clip path")
+clipOfSegments()
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.clip
+      b.moveTo(0.0, 0.0)
+      b.lineTo(10.0, 0.0)
+      b.lineTo(10.0, 10.0)
+      b.close()
+  assert(not ops.exists(isPaint))
+  assertEq(ops.count(_ == PictureOp.ClipPath), 1)
+
+// Whether the shape `draw` draws, in a clip, gives an outline and paints nothing, and a shape after the
+// clip is painted.
+private assertClips(draw: (PictureBuilder) -> unit)
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.clip(draw(b))
+    b.circle(50.0, 50.0, 5.0)
+  val clip = ops indexOf PictureOp.ClipPath
+  assert(clip > 1)
+  assert(not ops.take(clip).exists(isPaint))
+  assertEq(paints(ops.drop(clip)), [painted(solid("red"), None)])
+
+@test("each shape inside a clip adds outline, paints nothing, and a later shape still paints")
+clipOfShapes()
+  assertClips(b -> b.rect(0.0, 40.0, 100.0, 20.0))
+  assertClips(b -> b.circle(50.0, 50.0, 20.0))
+  assertClips(b -> b.ellipse(50.0, 50.0, 30.0, 10.0))
+  assertClips(b -> b.polygon([(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]))
+  assertClips(b -> b.arcShape(50.0, 50.0, 20.0, 0.0, Pi / 2.0))
+  assertClips(b -> b.line(0.0, 0.0, 10.0, 10.0))
+
+@test("several shapes in one clip body make one path")
+clipOfSeveral()
+  val ops = steps b ->
+    b.clip
+      b.rect(0.0, 0.0, 10.0, 10.0)
+      b.circle(50.0, 50.0, 5.0)
+      b.polygon([(80.0, 80.0), (90.0, 80.0), (90.0, 90.0)])
+  val body = clipBody(ops)
+  assertEq(body.count(_ == PictureOp.NewPath), 1)
+  assertEq(body.count(_ == PictureOp.Close), 3)
+  assertEq(ops.count(_ == PictureOp.ClipPath), 1)
+
+@test("a circle after another shape in a clip starts with its own move, so no bridge joins them")
+clipDetaches()
+  val body = clipBody(
+    steps(b ->
+      b.clip
+        b.rect(0.0, 0.0, 10.0, 10.0)
+        b.circle(50.0, 50.0, 5.0)
+    )
+    )
+  val arc = body indexOf PictureOp.Arc(50.0, 50.0, 5.0, 0.0, 2.0 * Pi, false)
+  assertEq(body(arc - 1), PictureOp.MoveTo(55.0, 50.0))
+
+@test("a clip inside a group is closed with the group, and the shapes after it paint")
+clipInGroup()
+  val ops = steps b ->
+    b.setFill(named("red"))
+    b.group
+      b.clip(b.rect(0.0, 0.0, 10.0, 10.0))
+      b.rect(1.0, 1.0, 2.0, 2.0)
+    b.circle(50.0, 50.0, 5.0)
+  val save = ops indexOf PictureOp.SaveState
+  val clip = ops indexOf PictureOp.ClipPath
+  val restore = ops indexOf PictureOp.RestoreState
+  assert(save < clip < restore)
+  assertEq(paints(ops.slice(clip, restore)).length, 1)
+  assertEq(paints(ops.drop(restore)).length, 1)
+
+@test("the clip flag does not outlive the body, and the clip answers what its body does")
+clipEnds()
+  val b = PictureBuilder()
+  assert(not b.inClip)
+  assert(b.clip(b.inClip))
+  assert(not b.inClip)
+  b.rect(1.0, 1.0, 2.0, 2.0)
+  assertEq(paints(b.picture.ops).length, 1)
+
+@test("a fill rule is a step before what it governs, and there is none by default")
+fillRules()
+  assertEq(
+    steps(b -> b.rect(0.0, 0.0, 1.0, 1.0)).count(_ == PictureOp.SetFillRule(FillRule.NonZero)),
+    0,
+  )
+  val ops = steps b ->
+    b.setFillRule(FillRule.EvenOdd)
+    b.clip(b.rect(0.0, 0.0, 1.0, 1.0))
+    b.rect(0.0, 0.0, 1.0, 1.0)
+  assertEq(ops.head, PictureOp.SetFillRule(FillRule.EvenOdd))
+
+@test("the names of fill rules, caps, joins and anchors are read in any case")
+readsNames()
+  assertEq(FillRule.parse("EvenOdd"), Some(FillRule.EvenOdd))
+  assertEq(FillRule.parse("even-odd"), Some(FillRule.EvenOdd))
+  assertEq(FillRule.parse("NonZero"), Some(FillRule.NonZero))
+  assertEq(FillRule.parse("winding"), None)
+  assertEq(
+    ["Butt", "round", "SQUARE", ""].map(LineCap.parse),
+    [Some(LineCap.Butt), Some(LineCap.Round), Some(LineCap.Square), None],
+  )
+  assertEq(
+    ["Miter", "round", "BEVEL", "mitre"].map(LineJoin.parse),
+    [Some(LineJoin.Miter), Some(LineJoin.Round), Some(LineJoin.Bevel), None],
+  )
+  assertEq(Anchor.parse("Centre"), Some(Anchor.Center))
+  assertEq(Anchor.parse("south-east"), Some(Anchor.SouthEast))
+  assertEq(Anchor.parse("southeast"), Some(Anchor.SouthEast))
+  assertEq(Anchor.parse("baseline"), Some(Anchor.Baseline))
+  assertEq(Anchor.parse("top"), None)
