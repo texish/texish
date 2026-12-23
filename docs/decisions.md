@@ -17,3 +17,6 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | A USFM `\fig` inside a span, heading, note or cell is set after what holds it | a block image cannot stand inside those arguments | yes |
 | 2026-12-22 | A BibTeX name made only of commas is left out | it crashed | yes |
 | 2026-12-22 | A cross-reference table that never settles reports `settled = false` | a caller can then warn; nothing was said before | not yet |
+| 2026-12-22 | Tables can be set to a stated width, the space between columns taking up the difference | only natural widths existed | new |
+| 2026-12-22 | A table cell whose glue cannot stretch still takes its column's full width | it stayed narrow and pushed later columns out of line | yes |
+| 2026-12-22 | A column of negative width stays negative in a table with a `\noalign` | the `\noalign` alone changed it to 0 | yes |
