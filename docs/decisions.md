@@ -33,3 +33,6 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | Marks and floats inside columns go to the page | marks stayed in the column and floats were lost | yes |
 | 2026-12-22 | Output files are written only after every page has drawn | a failure leaves an existing file untouched | yes |
 | 2026-12-22 | A PDF of no pages is an error | there is nothing to write | to check |
+| 2026-12-22 | The mapping from grammar scopes to colour categories is texish's own | the `highlighter` package's mapping has no operator colour for escapes and placeholders | no |
+| 2026-12-22 | A C escape such as `\0` or `\x7f` is coloured whole | the grammar says so; the earlier engine misread `{,2}` in its pattern | yes, in C listings |
+| 2026-12-22 | Every grammar error names its file | the message was bare for a bundled grammar | message |
