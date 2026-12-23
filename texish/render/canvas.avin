@@ -1,15 +1,19 @@
 module texish.render
 
 import dev.avinlang.cairo
-import texish.layout.{Canvas, Color, FillRule, GlyphRun, LineCap, LineJoin, Matrix, Paint, Pen}
-import texish.layout.{Segment, Stop, miterLimit}
+import texish.layout.{Canvas, Color, FillRule, GlyphRun, Image, LineCap, LineJoin, LinkTarget}
+import texish.layout.{Matrix, Paint, Pen, Segment, Stop, miterLimit}
 import texish.layout.{Close, CurveTo, LineTo, Linear, MoveTo, NonZero, Radial, Solid}
 
 // A canvas drawing on a Cairo surface: an image, a page of a PDF, a window. It draws only runs set in
-// a [CairoFont].
+// a [CairoFont], and only images that are each a [CairoImage]. `marks` has the links and the outline of a PDF; on
+// any other surface there are none.
 //
 // Once Cairo has failed at something it draws nothing more, and [CairoCanvas.status] says why.
-class CairoCanvas private (private val context: cairo.Context): Canvas
+class CairoCanvas private (
+    private val context: cairo.Context,
+    marks: Option[PdfMarks],
+): Canvas
   private var failure: Option[cairo.CairoError] = None
 
   // `Ok` while everything asked for has been drawn, and what went wrong first otherwise.
@@ -91,6 +95,28 @@ class CairoCanvas private (private val context: cairo.Context): Canvas
     trace(path, rule)
     context.clip()
 
+  override drawImage(image: Image, x: real, y: real, width: real, height: real) -> unit =
+    image match
+      drawable: CairoImage ->
+        context.save()
+        context.translate(x, y)
+        context.scale(width / real(image.pixelWidth), height / real(image.pixelHeight))
+        context.setSourceSurface(drawable.surface, 0.0, 0.0)
+        context.paint()
+        context.restore()
+      _ -> fail("a Cairo canvas cannot draw an image that is not a Cairo image")
+
+  override link(
+      target: LinkTarget,
+      x: real,
+      y: real,
+      width: real,
+      height: real,
+  ) -> unit = marks.foreach(_.link(context, target, x, y, width, height))
+
+  override landmark(name: string, x: real, y: real) -> unit =
+    marks.foreach(_.landmark(context, name, x, y))
+
   private setColor(color: Color) = context.setSourceRgba(
     color.red,
     color.green,
@@ -154,7 +180,18 @@ class CairoCanvas private (private val context: cairo.Context): Canvas
 object CairoCanvas
   // A canvas on `surface` with its origin at the top left corner, a point being `scale` of the
   // surface's units.
-  on(surface: cairo.Surface, scale: real = 1.0) -> Result[CairoCanvas, RenderError]
+  on(surface: cairo.Surface, scale: real = 1.0) -> Result[CairoCanvas, RenderError] =
+    make(surface, scale, None)
+
+  // A canvas on the pages of a PDF, whose links and outline go to `marks`.
+  private onPdf(surface: cairo.Surface, marks: PdfMarks) -> Result[CairoCanvas, RenderError] =
+    make(surface, 1.0, Some(marks))
+
+  private make(
+      surface: cairo.Surface,
+      scale: real,
+      marks: Option[PdfMarks],
+  ) -> Result[CairoCanvas, RenderError]
     val options = cairo.fontOptions().mapErr(e -> Undrawable(e.message))?
     defer options.close()
 
@@ -163,7 +200,7 @@ object CairoCanvas
     val context = surface.context().mapErr(e -> Undrawable(e.message))?
     context.setFontOptions(options)
     context.scale(scale, scale)
-    Ok(CairoCanvas(context))
+    Ok(CairoCanvas(context, marks))
 
 // Which bytes of `text` each of `count` glyphs draws.
 private clusters(text: string, count: int) -> Array[cairo.TextCluster] =

@@ -1,0 +1,96 @@
+module texish.typeset
+
+import avin.collections.mutable
+import avin.io.IoError
+import texish.assets.Document
+import texish.hyphenation.{Hyphenator, PatternSource, defaultLanguage, noLanguage, read}
+import texish.lang.{Outcome, Position, TexishError, Value, failure}
+
+// The language of the text, which decides where its words may be parted.
+private registerLanguages(t: Typesetting)
+  val engine = t.engine
+  val p = t.processor
+
+  // `\usehyphenation{tag}` has words parted as in the language of the tag, `en-us` or `de-1996`. A pattern file beside the
+  // document goes before an installed one, and `none` ends hyphenation.
+  p.register("usehyphenation", (_, place) ->
+    val expected = raw"\usehyphenation expects a language tag, e.g. \usehyphenation{en-us}"
+    val tag = languageArgument(t, expected, place)?
+    if tag != noLanguage
+      val source = PatternSource(p.assets, p.currentDir)
+      val found = source.find(s"hyph-$tag.tex").mapErr(
+        e -> unreadable("usehyphenation", tag, e, place)
+      )?
+      found match
+        Some(asset) ->
+          t.languages.take(tag, asset.identity, () -> read(source, asset)).mapErr(e ->
+            unreadable("usehyphenation", tag, e, place))?
+        None -> if not t.languages.knows(tag) then return failure(
+          s"\\usehyphenation: texish bundles no patterns for '$tag'; use \\loadhyphenation{$tag}{path} for a pattern file of your own",
+          place,
+        )
+    Ok(engine.language = if tag == noLanguage then None else Some(tag)))
+
+  // `\language{tag}`: as `\usehyphenation`, for a language whose patterns are loaded.
+  p.register("language", (_, place) ->
+    val tag = languageArgument(t, raw"\language expects a language name", place)?
+    if tag != noLanguage and tag != defaultLanguage and not t.languages.knows(tag)
+      return failure(s"\\language: no hyphenation patterns loaded for '$tag'", place)
+    Ok(engine.language = if tag == noLanguage then None else Some(tag)))
+
+  // `\loadhyphenation{name}{file}`: the patterns of a file, for a language that is called `name` from now on, and is
+  // that of the text.
+  p.register("loadhyphenation", (_, place) ->
+    val expected = raw"\loadhyphenation expects {language}{path}"
+    val tag = languageArgument(t, expected, place)?
+    val file = languageArgument(t, expected, place)?
+    val asset = p.assets.find(Document, file, p.currentDir).mapErr(e ->
+      unreadable("loadhyphenation", file, e, place))?
+    val source = PatternSource(p.assets, asset.directory)
+    t.languages.take(tag, asset.identity, () -> read(source, asset)).mapErr(e ->
+      unreadable("loadhyphenation", file, e, place))?
+    Ok(engine.language = Some(tag)))
+
+private languageArgument(
+    t: Typesetting,
+    expected: string,
+    place: Option[Position],
+) -> Result[string, TexishError] = t.processor.evalArgumentExpr(place)? match
+  Value.Text(text) -> Ok(text)
+  _ -> failure(expected, place)
+
+private unreadable(
+    command: string,
+    what: string,
+    error: IoError,
+    place: Option[Position],
+) -> TexishError =
+  TexishError(s"\\$command: cannot read the patterns of '$what': ${error.kind.description}", place)
+
+// The languages of a document: those it has loaded, and those `patterns` knows by their tags.
+class Languages(patterns: string -> Option[Hyphenator])
+  private val taken = mutable.Map[string, Hyphenator]()
+
+  // What has been read, by the file it is in.
+  private val files = mutable.Map[string, Hyphenator]()
+
+  hyphenator(tag: string) -> Option[Hyphenator] = taken.get(tag) match
+    Some(own) -> Some(own)
+    None ->
+      val find = patterns
+      find(tag)
+
+  knows(tag: string) -> bool = hyphenator(tag).isDefined
+
+  // Makes the patterns of the file `identity` those of `tag`. They are read with `open` if they have not been.
+  take(
+      tag: string,
+      identity: string,
+      open: () -> Result[Hyphenator, IoError],
+  ) -> Result[unit, IoError]
+    val patterns = files.get(identity) match
+      Some(known) -> known
+      None -> open()?
+    files(identity) = patterns
+    taken(tag) = patterns
+    Ok(())
