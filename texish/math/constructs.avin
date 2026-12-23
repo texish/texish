@@ -1,0 +1,194 @@
+module texish.math
+
+import avin.math
+import texish.layout.{Box, Color, Glyphs, Metrics, Part, placed, rule}
+
+// The side of a formula something is put on.
+data VerticalSide
+  Over
+  Under
+
+// `box` with its middle `axisHeight` above the baseline.
+axisCentered(box: Box, axisHeight: real) -> Box
+  val half = box.height / 2.0
+  val metrics = Metrics(box.width, half + axisHeight, half - axisHeight)
+  placed([Part(box, dy = (box.ascent - box.descent) / 2.0 - axisHeight)], metrics)
+
+// How far a superscript is raised and a subscript lowered on `nucleus`, by rule 18 of appendix G of the
+// TeXbook; 0.0 for a script that is not there.
+//
+// A superscript is raised by `supShiftUp`, or `supShiftUpCramped` in a cramped style, and far enough that
+// its bottom is `supBottomMin` above the baseline. A subscript is lowered by `subShiftDown`, and far enough
+// that its top is no more than `subTopMax` above the baseline. On anything but a single glyph the scripts
+// also go no further than `supBaselineDropMax` below its top and at least `subBaselineDropMin` below its
+// bottom; on a glyph they do not, so that the scripts of tall and short letters line up. Of two scripts,
+// the subscript goes down until there is `gapMin` between them, and then both go up until the bottom of the
+// superscript is `supBottomMaxWithSub` above the baseline.
+scriptShifts(
+    nucleus: Box,
+    sup: Option[Box],
+    sub: Option[Box],
+    params: ScriptParams,
+    cramped: bool,
+) -> (real, real)
+  val single = isGlyph(nucleus)
+  raised(sup: Box) -> real
+    val standard = if cramped then params.supShiftUpCramped else params.supShiftUp
+    val drop = if single then 0.0 else nucleus.ascent - params.supBaselineDropMax
+    math.max(math.max(standard, drop), params.supBottomMin + sup.descent)
+  lowered(sub: Box) -> real
+    val drop = if single then 0.0 else nucleus.descent + params.subBaselineDropMin
+    math.max(math.max(params.subShiftDown, drop), sub.ascent - params.subTopMax)
+
+  (sup, sub) match
+    (Some(above), Some(below)) ->
+      val up = raised(above)
+      val down = lowered(below)
+      val bottom = up - above.descent
+      val widen = math.max(0.0, params.gapMin - (bottom - (below.ascent - down)))
+      val lift = math.max(0.0, params.supBottomMaxWithSub - bottom)
+      (up + lift, down + widen - lift)
+    _ -> (sup.map(raised).getOrElse(0.0), sub.map(lowered).getOrElse(0.0))
+
+// Whether a box is one glyph.
+private isGlyph(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.glyphs.length == 1
+  _ -> false
+
+// `nucleus` with its scripts beside it, placed by [scriptShifts] and `spaceAfter` the wider of them.
+// `offsets` is how far right of the nucleus's edge the superscript and the subscript begin.
+scripted(
+    nucleus: Box,
+    sup: Option[Box],
+    sub: Option[Box],
+    params: ScriptParams,
+    cramped: bool,
+    offsets: (real, real) = (0.0, 0.0),
+) -> Box
+  if sup.isEmpty and sub.isEmpty then return nucleus
+  val (up, down) = scriptShifts(nucleus, sup, sub, params, cramped)
+  val (supDx, subDx) = offsets
+  val parts = [
+    Some(Part(nucleus)),
+    sup.map(box -> Part(box, nucleus.width + supDx, -up)),
+    sub.map(box -> Part(box, nucleus.width + subDx, down)),
+  ].flatten
+  // a script begun left of the nucleus's edge does not make the whole narrower than the nucleus
+  val reach = parts.map(part -> part.dx + part.box.width).max
+  placed(parts, around(parts, reach + params.spaceAfter))
+
+// The size of `parts` together, `width` wide.
+private around(parts: Vector[Part], width: real) -> Metrics = Metrics(
+  width,
+  parts.map(part -> part.box.ascent - part.dy).max,
+  parts.map(part -> part.box.descent + part.dy).max,
+)
+
+// `op` with a limit above it, one below it, or both, all centred on the widest.
+limits(op: Box, upper: Option[Box], lower: Option[Box], params: LimitsParams) -> Box
+  val width = [Some(op), upper, lower].flatten.map(_.width).max
+  centred(box: Box, dy: real) -> Part = Part(box, (width - box.width) / 2.0, dy)
+  val above = upper.map(box ->
+    centred(box, -op.ascent - math.max(params.upperRiseMin, params.upperGapMin + box.descent))
+  )
+  val below = lower.map(box ->
+    centred(box, op.descent + math.max(params.lowerDropMin, params.lowerGapMin + box.ascent))
+  )
+  val metrics = Metrics(
+    width,
+    above.map(part -> part.box.ascent - part.dy).getOrElse(op.ascent),
+    below.map(part -> part.box.descent + part.dy).getOrElse(op.descent),
+  )
+  placed([Some(centred(op, 0.0)), above, below].flatten, metrics)
+
+// `num` over `denom`, centred on the wider, with a rule between them centred on the axis. With a rule of
+// no thickness there is none to see, as `\atop` has it.
+fractionBox(num: Box, denom: Box, params: FractionParams, color: Color) -> Box
+  val width = math.max(num.width, denom.width)
+  val axis = params.axisHeight
+  val thickness = params.ruleThickness
+  val half = thickness / 2.0
+  val up = math.max(params.numShiftUp, axis + half + params.numGapMin + num.descent)
+  val down = math.max(params.denomShiftDown, params.denomGapMin + half - axis + denom.ascent)
+  val bar =
+    if thickness > 0.0 then Some(Part(span(width, thickness, color), dy = half - axis))
+    else None
+  val parts = [
+    Some(Part(num, (width - num.width) / 2.0, -up)),
+    bar,
+    Some(Part(denom, (width - denom.width) / 2.0, down)),
+  ].flatten
+  placed(parts, Metrics(width, up + num.ascent, down + denom.descent))
+
+// `radicand` under a root: the root sign `sign`, a rule from its top over the radicand, and the `degree` of
+// the root, where it has one, over the sign's left arm.
+//
+// Where the sign is taller than it need be, half of what is over goes into the gap below the rule and half
+// hangs below the radicand, which keeps the sign even about something short.
+radicalBox(
+    sign: Box,
+    radicand: Box,
+    degree: Option[Box],
+    params: RadicalParams,
+    color: Color,
+) -> Box
+  val thickness = params.ruleThickness
+  val needed = radicand.ascent + params.verticalGap + thickness
+  val surplus = math.max(0.0, sign.height - needed - radicand.descent)
+  val barTop = needed + surplus / 2.0
+  val before = params.kernBeforeDegree
+  val signX = degree
+    .map(d -> math.max(0.0, before + d.width + params.kernAfterDegree))
+    .getOrElse(0.0)
+  val radicandX = signX + sign.width
+  val barWidth = radicand.width + params.overshoot
+  val index = degree.map(d ->
+    Part(d, before, sign.height - barTop - params.degreeRaise * sign.height - d.descent)
+  )
+  val parts = index.toVector ++ [
+    Part(sign, signX, sign.ascent - barTop),
+    Part(span(barWidth, thickness, color), radicandX, thickness - barTop),
+    Part(radicand, radicandX),
+  ]
+
+  // a degree may rise above the rule, and be wider than all that is right of it
+  val width = radicandX + barWidth
+  val ascent = barTop + params.extraAscender
+  val descent = math.max(radicand.descent, sign.height - barTop)
+  val metrics = index match
+    Some(part) -> Metrics(
+      math.max(before + part.box.width, width),
+      math.max(ascent, part.box.ascent - part.dy),
+      math.max(descent, part.box.descent + part.dy),
+    )
+    None -> Metrics(width, ascent, descent)
+  placed(parts, metrics)
+
+// `nucleus` with `accent` over it, moved `dx` right and `lift` up from where it stands on the nucleus's
+// baseline. The width is the nucleus's.
+accented(nucleus: Box, accent: Box, lift: real, dx: real) -> Box
+  val parts = [Part(nucleus), Part(accent, dx, -lift)]
+  placed(parts, around(parts, nucleus.width))
+
+// `box` with a rule across its width, `gap` from it.
+barred(box: Box, side: VerticalSide, gap: real, thickness: real, color: Color) -> Box =
+  beside(box, span(box.width, thickness, color), side, gap)
+
+// `box` with a brace centred on its width, `gap` from it. The width is the box's own.
+braced(box: Box, brace: Box, side: VerticalSide, gap: real) -> Box = beside(box, brace, side, gap)
+
+// `box` with `mark` centred on it above or below, `gap` from it, as wide as `box` alone.
+private beside(box: Box, mark: Box, side: VerticalSide, gap: real) -> Box
+  val dx = (box.width - mark.width) / 2.0
+  val room = gap + mark.height
+  side match
+    Over ->
+      val part = Part(mark, dx, -box.ascent - gap - mark.descent)
+      placed([Part(box), part], box.metrics with {ascent = box.ascent + room})
+    Under ->
+      val part = Part(mark, dx, box.descent + gap + mark.ascent)
+      placed([Part(box), part], box.metrics with {descent = box.descent + room})
+
+// A rule on its baseline, `width` wide, or of no width where a formula of negative space measures less.
+private span(width: real, thickness: real, color: Color) -> Box =
+  rule(math.max(0.0, width), thickness, 0.0, color)

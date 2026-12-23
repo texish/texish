@@ -14,6 +14,7 @@ Each layer depends only on those above it in this table.
 | `texish.layout` | colours, glue, boxes, the `Font` and `Canvas` traits, pictures, modes, line breaking, page builder |
 | `texish.font` | OpenType tables, shaping, bidi, font selection |
 | `texish.math` | math classes, styles, spacing, symbols, lists and boxes |
+| `texish.code`, `texish.highlight` | excerpts, languages and colour themes of code listings; the grammar engine |
 | `texish.document` | cross-references, the multi-pass driver, page arrangements |
 | `texish.render` | the Cairo implementations of `Font` and `Canvas` |
 | `main.avin` | the command line |
@@ -39,10 +40,10 @@ Each layer depends only on those above it in this table.
 | Stage | Contents | State |
 |---|---|---|
 | 1a | positions, errors, tokens, tokenizer, values, dimension and glue parsing | done |
-| 1b | processor: macros, arguments, scopes, expressions, `Handler` | in progress |
-| 1c | language primitives: control, data, strings, arithmetic, environments, counters, modules | |
-| 2 | boxes, modes, line breaking, hyphenation, page builder | |
+| 1b | processor: macros, arguments, scopes, expressions, `Handler` | done |
+| 1c | language primitives: control, data, strings, arithmetic, environments, counters, modules | in progress |
+| 2 | boxes, modes, line breaking, hyphenation, page builder | in progress |
 | 3 | OpenType, shaping, bidi | |
-| 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | |
-| 5 | math, pictures, references, index, Scripture, code listings, packages | |
+| 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | in progress |
+| 5 | math, pictures, references, index, Scripture, code listings, packages | in progress |
 | 6 | window, documentation, release | |

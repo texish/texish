@@ -1,0 +1,221 @@
+module texish.code
+
+import avin.regex.Regex
+
+// Choosing the text of a listing read from a file: the whole file, a line range, or a named region,
+// with every region-marker line removed. A whole file is set exactly as written. A code excerpt (a
+// region or a line range) can have the indentation common to its lines stripped.
+//
+// A region is delimited by marker lines in the source, the convention Asciidoctor uses for its tagged
+// includes:
+//
+//     // tag::loop[]
+//     while i < 10 do
+//       i += 1
+//     // end::loop[]
+//
+// A marker is a line whose first non-blank characters are a line-comment opener (`//`, `#`, `--` or
+// `;`) followed by `tag::NAME[]` or `end::NAME[]` and nothing else, so it is an ordinary comment in
+// avin, Python, shell, SQL, Haskell and Lisp alike. A name is letters, digits, `_`, `-` and `.`.
+// Regions may nest or overlap; a name may be tagged more than once, and its pieces are then joined in
+// file order. Every marker line, of the region selected and of any other, is left out.
+//
+// The caller reads the file; an `Err` is the message for the document's author.
+
+// A marker line: the opening or the closing of a named region.
+data Marker
+  RegionStart(name: string)
+  RegionEnd(name: string)
+
+private val markerPattern = Regex(raw"\s*(?://|#|--|;)\s*(tag|end)::([A-Za-z0-9_.\-]+)\[\]\s*")
+
+// The marker a line is, or None for an ordinary line.
+marker(line: string) -> Option[Marker] = line match
+  markerPattern("tag", name) -> Some(Marker.RegionStart(name))
+  markerPattern("end", name) -> Some(Marker.RegionEnd(name))
+  _ -> None
+
+// The width of a tab stop in a listing, in columns: 8, as a terminal shows tabs.
+val tabWidth = 8
+
+// One line with each tab replaced by the spaces that reach the next multiple-of-`tabWidth` column, as
+// a terminal shows it. Every listing sets its lines through this, so a tab never collapses to one
+// space. A column is a character.
+expandTabs(line: string) -> string
+  if not line.contains("\t") then return line
+  val out = StringWriter()
+  var column = 0
+  for c in line.chars
+    if c == '\t'
+      val spaces = tabWidth - column mod tabWidth
+      out.write(" " repeat spaces)
+      column += spaces
+    else
+      out.write(c.toString())
+      column += 1
+  out.toString()
+
+// A file's text as lines: CRLF tolerated, the final line ending not taken for an empty last line, and
+// tabs expanded before any dedenting, so the columns are the file's own.
+fileLines(text: string) -> Vector[string] =
+  text.stripLineEnd.split("\n").map(line -> expandTabs(line stripSuffix "\r"))
+
+// Reads a line range, `N`, `A-B`, `A-` (to the end) or `-B` (from the start), 1-based and inclusive,
+// as its first and last lines, the last None for "to the end".
+parseRange(spec: string) -> Result[(int, Option[int]), string]
+  val bad = s"bad line range '$spec' (expected N, A-B, A- or -B, counting from 1)"
+  number(text: string) -> Option[int] = text.trim.toIntOption().filter(_ >= 1)
+  spec.trim.splitOnce("-") match
+    None -> number(spec).map(n -> (n, Some(n))).okOr(bad)
+    Some((a, b)) ->
+      (a.trim, b.trim) match
+        ("", "") -> Err(bad)
+        ("", last) -> number(last).map(n -> (1, Some(n))).okOr(bad)
+        (first, "") -> number(first).map(n -> (n, None)).okOr(bad)
+        (first, last) ->
+          (number(first), number(last)) match
+            (Some(x), Some(y)) -> Ok((x, Some(y)))
+            _ -> Err(bad)
+
+// The lines a listing takes from a file, and the file they stand in. `source` is the file's lines
+// without its marker lines, `taken` the indices in it of the lines chosen, in order and at least one,
+// and `dedented` whether the leading white space common to them is stripped. Keeping the file is what
+// lets an excerpt that starts inside something, a block comment or a multi-line string, be coloured as
+// it is there.
+data Excerpt(source: Vector[string], taken: Vector[int], dedented: bool)
+
+impl Excerpt
+  // The chosen lines as text.
+  lines -> Vector[string]
+    val chosen = taken.map(i -> source(i))
+    if dedented then dedent(chosen) else chosen
+
+  // The file as far as the last line chosen: all that can bear on how the chosen lines are coloured.
+  context -> Vector[string] = source.take(taken.last + 1)
+
+  // The chosen lines out of `styled`, the runs of `context` line by line, with the same white space
+  // stripped as `lines` strips: the texts of a line's runs join to that line of `lines`.
+  runs(styled: Vector[Vector[CodeRun]]) -> Vector[Vector[CodeRun]]
+    val indent = if dedented then commonIndent(taken.map(i -> source(i))) else 0
+    taken.map(i ->
+        if dedented and isBlankLine(source(i)) then Vector[CodeRun]() else dropChars(styled(i), indent),
+    )
+
+// A line's runs without their first `count` characters.
+private dropChars(runs: Vector[CodeRun], count: int) -> Vector[CodeRun]
+  var left = count
+  var rest = runs
+  while left > 0 and not rest.isEmpty
+    val run = rest.head
+    val length = run.text.charCount
+    if length <= left
+      rest = rest.tail
+      left -= length
+    else
+      rest = rest.updated(0, run with {text = run.text.drop(left)})
+      left = 0
+  rest
+
+// Selects from a file's text, as `excerpt` does, and answers the lines alone.
+select(
+    text: string,
+    range: Option[string] = None,
+    region: Option[string] = None,
+    dedent: bool = false,
+) -> Result[Vector[string], string] = excerpt(text, range, region, dedent).map(e -> e.lines)
+
+// Selects from a file's text. `range` (a `parseRange` spec) and `region` (a tag name) are both
+// optional and may not be given together; with neither the whole file is taken. Line numbers count
+// every line of the file, markers included, so they match what an editor shows. Marker lines are
+// removed and leading and trailing blank lines trimmed; every other character is kept, leading spaces
+// included. Only with `dedent` is the common leading white space of the non-blank lines stripped.
+excerpt(
+    text: string,
+    range: Option[string] = None,
+    region: Option[string] = None,
+    dedent: bool = false,
+) -> Result[Excerpt, string]
+  val all = fileLines(text)
+  val shown = (0..<all.length).toVector.filter(i -> marker(all(i)).isEmpty)
+  val picked = (range, region) match
+    (Some(_), Some(_)) -> return Err("give lines: or region:, not both")
+    (Some(spec), None) -> rangeLines(spec, shown, all.length)?
+    (None, Some(name)) -> regionLines(all, name)?
+    (None, None) -> shown
+
+  blank(i: int) -> bool = isBlankLine(all(i))
+  val trimmed = picked.dropWhile(blank).reverse.dropWhile(blank).reverse
+
+  if trimmed.isEmpty
+    val why = (region, range) match
+      (Some(name), _) -> s"region '$name' is empty"
+      (_, Some(spec)) -> s"line range '$spec' selects only blank lines"
+      _ -> "the file is empty"
+    return Err(why)
+
+  // a line's place in the file once its marker lines are gone
+  val at = shown.zipWithIndex.toMap
+  Ok(Excerpt(shown.map(i -> all(i)), trimmed.map(i -> at(i)), dedent))
+
+// The indices of the lines in `shown` that a range covers, in a file of `count` lines.
+private rangeLines(spec: string, shown: Vector[int], count: int) -> Result[Vector[int], string]
+  val (first, last) = parseRange(spec)?
+  if last.exists(_ < first) then return Err(s"empty line range '$spec': it ends before it starts")
+  if first > count
+    val plural = if count == 1 then "" else "s"
+    return Err(s"empty line range '$spec': the file has only $count line$plural")
+  val end = last.getOrElse(count) min count
+  Ok(shown.filter(i -> i >= first - 1 and i < end))
+
+// The indices of the non-marker lines inside every `tag::name[]` … `end::name[]` pair, in file order.
+private regionLines(all: Vector[string], name: string) -> Result[Vector[int], string]
+  val inside = Buffer[int]()
+  var openAt = 0 // the 1-based line of the open tag, 0 when outside the region
+  var found = false
+
+  for (line, i) in all.zipWithIndex
+    marker(line) match
+      Some(Marker.RegionStart(n)) if n == name ->
+        if openAt > 0
+          return Err(s"region '$name' is opened again at line ${i + 1} before it is closed")
+        openAt = i + 1
+        found = true
+      Some(Marker.RegionEnd(n)) if n == name ->
+        if openAt == 0 then return Err(
+          s"region '$name' is closed at line ${i + 1} but was never opened"
+        )
+        openAt = 0
+      Some(_) -> () // another region's marker: never shown
+      None -> if openAt > 0 then inside += i
+
+  if not found
+    val names = all.flatMap(line ->
+        marker(line) match
+          Some(Marker.RegionStart(n)) -> Some(n)
+          _ -> None,
+    ).distinct
+    var has = " (the file marks no regions)"
+    if not names.isEmpty then has = s" (it has: ${names.mkString(", ")})"
+    return Err(s"no region '$name'$has")
+
+  if openAt > 0 then return Err(s"region '$name' opened at line $openAt is never closed")
+  Ok(inside.toVector)
+
+// Strips the leading white space common to the non-blank lines; a blank line becomes empty. Lines that
+// are all blank are answered as they are.
+dedent(lines: Vector[string]) -> Vector[string]
+  if lines.forall(isBlankLine) then return lines
+  val indent = commonIndent(lines)
+  lines.map(line -> if isBlankLine(line) then "" else line.drop(indent))
+
+// Whether a line has nothing but spaces and ASCII controls.
+private isBlankLine(line: string) -> bool = line.forall(c -> c <= ' ')
+
+// The length of the leading spaces and tabs common to the non-blank lines.
+private commonIndent(lines: Vector[string]) -> int
+  val leads = lines.filterNot(isBlankLine).map(line -> line.takeWhile(c -> c == ' ' or c == '\t'))
+  if leads.isEmpty then return 0
+  leads.reduce(commonPrefix).charCount
+
+private commonPrefix(a: string, b: string) -> string =
+  a.chars.zip(b.chars).takeWhile((x, y) -> x == y).map((x, _) -> x.toString()).mkString("")
