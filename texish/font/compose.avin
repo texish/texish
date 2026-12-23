@@ -1,0 +1,157 @@
+module texish.font
+
+import avin.math
+import texish.layout.{Box, Color, Font, GlyphRun, PlacedGlyph, glyphRun}
+
+// The characters of a stretch of text that are set in one font.
+private data Stretch(chars: Vector[char], font: Font)
+
+// Glyphs in their places, from an origin of their own. `width` is how far they move the pen. In a
+// `marked` piece a mark has been put over its letter.
+private data Piece(glyphs: Vector[PlacedGlyph], width: real, marked: bool = false)
+
+impl DocumentFonts
+  // The box of `text` in `font`, which is a font of `setting`. The characters `font` lacks are set in
+  // others, and all of it is one run.
+  //
+  // Each glyph stands after the one before it by its advance. In a typewriter face what comes from another
+  // font, and what is wide, takes whole cells, so that columns of text stay in line.
+  private compose(font: Font, setting: Setting, text: string, color: Color) -> Box
+    // The lower-case letters of a face of small capitals are small capitals.
+    val lowered = setting.allSmallCaps and not setting.syntheticSmallCaps
+    val cs = (if lowered then text.toLower else text).chars
+    val cellular = font.monospace and font.space > 0.0
+    val pieces = stretches(cs, font, setting).flatMap(stretch ->
+      if cellular and (stretch.font != font or stretch.chars.exists(isWide)) then
+        clusters(stretch.chars).map(cluster ->
+          inCells(cluster, stretch.font, font, real(cells(cluster)) * font.space))
+      else [laid(stretch.chars, stretch.font)]
+    )
+    val glyphs = Vector.newBuilder[PlacedGlyph]()
+    var pen = 0.0
+    for piece in pieces
+      for g in piece.glyphs
+        glyphs.addOne(
+          g with {x = pen + g.x, font = if g.font == Some(font) then None else g.font}
+        )
+      pen += piece.width
+    glyphRun(GlyphRun(font, glyphs.result(), color, text), pen)
+
+  // `cs` in stretches of one font: `primary` over what it has, and the first of the fallback families that
+  // has the character over the rest. What no font has is left to `primary`, and warned of.
+  //
+  // What belongs to the character before it stays in its font where that has it, so that a mark is not
+  // parted from its letter. A selector or a joiner that neither has is left out, since it draws nothing.
+  // The family of emoji is asked first for a picture, so that all of them are of one design.
+  private stretches(cs: Vector[char], primary: Font, setting: Setting) -> Vector[Stretch] =
+    if cs.forall(primary.hasGlyph) then [Stretch(cs, primary)]
+    else
+      val found = Buffer[Stretch]()
+      val chars = Buffer[char]()
+      var current = primary
+      for (c, i) in cs.zipWithIndex
+        val chosen =
+          if joinsPrevious(c) and current.hasGlyph(c) then Some(current)
+          else if primary hasGlyph c then Some(primary)
+          else if isSelector(c) then None
+          else Some(fallback(c, cs.drop(i + 1).headOption, primary, setting))
+        chosen foreach (next ->
+          if next != current and chars.nonEmpty then
+            found += Stretch(chars.toVector, current)
+            chars.clear()
+          current = next
+          chars += c
+        )
+      if chars.nonEmpty then found += Stretch(chars.toVector, current)
+      found.toVector
+
+  private fallback(c: char, next: Option[char], primary: Font, setting: Setting) -> Font
+    val names =
+      if isPicture(c, next) and fallbacks.contains(emojiFamily) then emojiFamily +: fallbacks
+      else fallbacks
+    names.iterator().flatMap(name -> fallbackFont(name, setting)).find(_ hasGlyph c) match
+      Some(font) -> font
+      None ->
+        if isDrawn(c) then
+          warnOnce(
+            f"Missing character: There is no ${c} (U+${int(c)}%04X) in font ${labelOf(setting)}"
+          )
+        primary
+
+  // The fallback family `name` at the size, weight and slope of the text it goes in, where it is there. It
+  // stands in for the characters of a font and not for its family, so it is not asked for a typewriter.
+  private fallbackFont(name: string, setting: Setting) -> Option[Font] =
+    if not hasTypeface(name) then None
+    else font(setting.choice.roman with {typeface = name}) match
+      Ok(font) -> Some(font)
+      Err(e) ->
+        warnOnce(e.message)
+        None
+
+  // `cluster` in the middle of a room `width` wide, for text in the typewriter face `primary`.
+  //
+  // What comes from another font and is wider than the room is set smaller, so as not to print over its
+  // neighbours; and ink that leans out of the room, as that of some fonts does far beyond the advance, is
+  // moved into it. What must meet its neighbours is left as it is.
+  private inCells(cluster: Vector[char], font: Font, primary: Font, width: real) -> Piece
+    val piece = laid(cluster, font)
+    val rigid = font == primary or joinsNeighbours(cluster.head)
+    val span = piece.span
+    val fitted =
+      if rigid or width <= 0.0 or span <= width then piece
+      else laid(cluster, smaller(font, width / span))
+    val centred = (width - fitted.width) / 2.0
+    val shift = fitted.ink match
+      Some((left, right)) if not rigid and not fitted.marked and right - left <= width + 0.001 ->
+        math.max(math.min(centred, width - right), -left)
+      _ -> centred
+    Piece(fitted.glyphs.map(g -> g with {x = g.x + shift}), width)
+
+  private smaller(font: Font, factor: real) -> Font =
+    settingOf(font).flatMap(setting -> self.font(setting.choice scaled factor).ok).getOrElse(font)
+
+impl Font
+  private hasGlyph(c: char) -> bool = glyphIndex(c) != 0
+
+impl Piece
+  // Where the ink begins and ends.
+  private ink -> Option[(real, real)]
+    val inked = glyphs.flatMap(g -> g.font.map(font -> (g.x, font glyphExtents g.glyph)))
+      .filter((_, e) -> e.hasInk)
+    for
+      left in inked.map((x, e) -> x + e.inkLeft).minOption
+      right in inked.map((x, e) -> x + e.inkRight).maxOption
+    yield (left, right)
+
+  // The room it needs: that of its advance, or of its ink where that is wider. A mark put over its letter
+  // needs none.
+  private span -> real =
+    if marked then width
+    else math.max(width, ink.map((left, right) -> right - left).getOrElse(0.0))
+
+// `cs` one after another in `font`.
+//
+// A mark is over the letter before it by its own design where it is drawn to the left of the pen. One that
+// is not, being made to be placed by the font's tables, is put over the middle of the letter.
+private laid(cs: Vector[char], font: Font) -> Piece
+  val glyphs = Vector.newBuilder[PlacedGlyph]()
+  var pen = 0.0
+  var middle: Option[real] = None
+  var marked = false
+  for c in cs
+    val index = font glyphIndex c
+    val e = font glyphExtents index
+    val over = middle match
+      Some(at) if isMark(c) and e.advance == 0.0 and e.inkLeft >= 0.0 and e.hasInk ->
+        Some(at - (e.inkLeft + e.inkRight) / 2.0)
+      _ -> None
+    if over.isDefined then marked = true
+    glyphs.addOne(PlacedGlyph(index, over.getOrElse(pen), font = Some(font)))
+    if not joinsPrevious(c) then middle = Some(pen + e.advance / 2.0)
+    pen += e.advance
+  Piece(glyphs.result(), pen, marked)
+
+// A font as a warning names it: `lmroman (bold, mono)`.
+private labelOf(setting: Setting) -> string
+  val choice = setting.choice
+  if choice.style.isEmpty then choice.typeface else s"${choice.typeface} (${listed(choice.style)})"
