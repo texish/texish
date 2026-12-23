@@ -1,0 +1,150 @@
+module tests.engine
+
+import avin.collections.mutable
+import texish.engine.{Engine, FontChoice, FontLibrary, Outcome, PageSink, Parameters, VerticalMode}
+import texish.hyphenation.Hyphenator
+import texish.lang.{Position, Source, TexishError}
+import texish.layout.{Box, Color, Font, GlyphExtents, GlyphRun, Glyphs, Glue, HBox, HSpace, VBox}
+import texish.layout.{Flex, Placed, Penalty}
+
+// A font of fixed metrics: every glyph is 6 wide, 8 above the baseline and 2 below it, and its index is
+// its character's code point.
+class FixedFont(
+    val typeface: string,
+    val size: real,
+    fixed: bool,
+): Font
+  override space -> real = 6.0
+  override monospace -> bool = fixed
+  override xHeight -> real = 10.0
+  override glyphIndex(c: char) -> int = int(c)
+  override glyphExtents(glyph: int) -> GlyphExtents = GlyphExtents(6.0, 0.0, 6.0, 8.0, 2.0)
+
+// Fixed fonts, one for each choice, of any typeface but `missing`.
+class FixedFonts: FontLibrary
+  private val made = mutable.Map[FontChoice, Font]()
+
+  override font(choice: FontChoice) -> Result[Font, TexishError] =
+    if choice.typeface == "missing" then
+      Err(TexishError("font for typeface 'missing' not found"))
+    else
+      val mono = choice.style contains "mono"
+      Ok(made.getOrElseUpdate(choice, FixedFont(choice.typeface, choice.size, mono)))
+
+// A page with no end: all that is put on it stays, until it is ejected.
+class Scroll: PageSink
+  private val kept = Buffer[Box]()
+  var ejected = 0
+  var finished = false
+
+  override items -> Seq[Box] = kept
+
+  override append(item: Box) -> Outcome
+    kept += item
+    Ok(())
+
+  override insert(at: int, item: Box) -> unit = kept.insert(at, item)
+  override room -> real = 1000000.0
+
+  override eject() -> Outcome
+    ejected += 1
+    kept.clear()
+    Ok(())
+
+  override finish() -> Outcome
+    finished = true
+    Ok(())
+
+private engineOver(
+    page: PageSink,
+    warnings: Buffer[string],
+    size: real,
+    patterns: string -> Option[Hyphenator],
+) -> Engine = Engine
+  .start(
+    FixedFonts(),
+    page,
+    font = FontChoice("lmroman", size),
+    warn = message -> warnings += message,
+    patterns = patterns,
+  )
+  .ok
+  .get
+
+// An engine over a page with no end, its warnings kept.
+class Fixture(size: real = 10.0, patterns: string -> Option[Hyphenator] = _ -> None)
+  val warnings = Buffer[string]()
+  val page = Scroll()
+  val engine = engineOver(page, warnings, size, patterns)
+
+  // Sets `text`, its words parted by spaces.
+  say(text: string) -> Outcome
+    for (word, n) in text.split(' ').zipWithIndex
+      if n > 0 then engine.space()?
+      if word.nonEmpty then engine.text(word)?
+    Ok(())
+
+  // Sets `text` as a paragraph.
+  paragraph(text: string) -> Outcome
+    say(text)?
+    engine.endParagraph()
+
+  items -> Vector[Box] = page.items.toVector
+  lines -> Vector[Box] = items.filter(isLine)
+
+// Whether an operation went well; a failure says why.
+done(outcome: Outcome) = outcome match
+  Ok(_) -> ()
+  Err(error) -> fail(error.message)
+
+// The value of something that went well.
+made[A](result: Result[A, TexishError]) -> A = result match
+  Ok(value) -> value
+  Err(error) -> fail(error.message)
+
+isLine(box: Box) -> bool = box.content match
+  HBox -> true
+  _ -> false
+
+// The boxes a box is made of.
+inside(box: Box) -> Vector[Box] = box.content match
+  HBox(boxes) -> boxes
+  VBox(boxes) -> boxes
+  Placed(parts) -> parts.map(_.box)
+  _ -> []
+
+// The text of the runs in a box, in order.
+texts(box: Box) -> Vector[string] = box.content match
+  Glyphs(run) -> [run.text]
+  _ -> inside(box) flatMap texts
+
+// How far in the first text of a line begins.
+leading(line: Box) -> real =
+  inside(line).takeWhile(box -> texts(box).isEmpty).map(_.width).sum
+
+hasIndent(line: Box) -> bool = inside(line).exists(box -> box.content match
+  HSpace(indent) -> indent
+  _ -> false
+)
+
+isText(box: Box) -> bool = box.content match
+  Glyphs -> true
+  _ -> false
+
+penaltyOf(box: Box) -> Option[int] = box.content match
+  Penalty(value) -> Some(value)
+  _ -> None
+
+glueOf(box: Box) -> Option[Glue] = box.content match
+  Flex(glue) -> Some(glue)
+  _ -> None
+
+// The place of a line in a source.
+line(source: Source, n: int) -> Position = Position(source, n, 1, 0)
+
+// Whether two measures agree to within `tolerance`.
+assertNear(actual: real, expected: real, tolerance: real = 0.000000001)
+  if not (actual - tolerance <= expected <= actual + tolerance) then
+    fail(s"$actual is not within $tolerance of $expected")
+
+val eightWords = "AAAAA BBBBB CCCCC DDDDD EEEEE FFFFF GGGGG HHHHH"

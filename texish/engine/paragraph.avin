@@ -1,0 +1,114 @@
+module texish.engine
+
+import avin.math
+import texish.lang.{Position, TexishError}
+import texish.layout.{Band, Box, LineBreaker, ParagraphStyle, TextLine, bandInsets, bandsOf}
+import texish.layout.{frenchSpaced, isFrench, penalty}
+
+// A paragraph. When it ends it is broken into lines, which go on the vertical list it was begun in with
+// what migrates out of them, and with penalties against breaking a page where one would be bad.
+//
+// The parameters and the language that shape it are those in force where it ends. `origin` is where in
+// the source it began, for warnings.
+class ParagraphMode(
+    list: HorizontalList,
+    params: Parameters,
+    origin: Option[Position],
+): HorizontalMode(list)
+  // Whether anything is set yet but the indent. Until then spaces are left out.
+  hasContent -> bool = list.hasContent
+
+  override space(tied: bool, asked: bool) -> Outcome =
+    if hasContent then super.space(tied, asked) else Ok(())
+
+  // A paragraph makes no box: only a mode ended out of order asks for one.
+  override box() -> Result[Option[Box], TexishError] = Err(
+    TexishError("a paragraph was closed as if it were a box (a mode was ended out of order)"),
+  )
+
+  // Sets the paragraph. An empty one leaves everything as it was, so that a heading's `\noindent` holds
+  // for the paragraph after the blank line that follows. After any other the next is indented, and has no
+  // hanging indent.
+  override finish(engine: Engine) -> Outcome
+    if items.isEmpty then return Ok(())
+    engine.mode match
+      galley: VerticalMode -> setLines(engine, galley)?
+      _ -> return Err(TexishError("a paragraph ended in what is not a vertical list"))
+    engine.indentNext = true
+    params.set(Param.hangIndent, 0.0)
+    params.set(Param.hangAfter, 1.0)
+    Ok(())
+
+  private setLines(engine: Engine, galley: VerticalMode) -> Outcome
+    val place = placeIn(galley)
+    val fromRight = params.number(Param.parDir) == 1.0
+    val typed = items.toVector
+    val content =
+      if isFrench(engine.language) then frenchSpaced(typed, engine.textSetter) else typed
+    val breaker = LineBreaker(
+      params.number(Param.hsize),
+      styleOf(params),
+      engine.hyphenatorFor(content),
+      engine.textSetter,
+      bandInsets(place.bands, place.start, place.leading),
+    )
+    val report = engine.reporter(origin)
+    val lines = breaker.lines(content, report)
+    val last = lines.length - 1
+    for (line, n) in lines.zipWithIndex
+      val (migrating, own) = line.boxes.partition(_.migrates)
+      val ordered = TextLine(visualOrder(own, fromRight), line.reported)
+      galley.add(breaker.set(ordered, n, n == last, report))?
+      if n == 0 then galley.spaceParagraph()
+      // these come before the penalty, which has to stand right before the glue it is about
+      for box in migrating do galley.add(box)?
+      if n < last
+        val cost = math.max(lineBreakCost(n == 0, n == last - 1), place.wrapCost(n, params))
+        if cost != 0 then galley.add(penalty(cost))?
+    Ok(())
+
+  // Where the paragraph stands on `galley`. It is found once, before any line is added: a line may ship a
+  // page and move the figures, and all the lines are to keep the place beside them they were broken for.
+  private placeIn(galley: VerticalMode) -> Place
+    val start = naturalHeight(galley.items)
+    val bands = bandsOf(galley.items).filter(_.bottom > start + hairsbreadth)
+    Place(start, params.glue(Param.baselineSkip).natural, bands)
+
+  // What a page break costs between two lines.
+  private lineBreakCost(afterFirst: bool, beforeLast: bool) -> int
+    cost(param: NumberParam) -> int = params.number(param).toInt
+    val club = if afterFirst then cost(Param.clubPenalty) else 0
+    val widow = if beforeLast then cost(Param.widowPenalty) else 0
+    cost(Param.interlinePenalty) + club + widow
+
+// Where the lines of a paragraph stand on a vertical list: how far down the first begins, how far they
+// are apart, and the regions beside them that the text flows around.
+private data Place(start: real, leading: real, bands: Vector[Band])
+
+impl Place
+  // What a page break costs after line `n` for coming beside a figure, which would leave the figure on one
+  // page and take its text to the next. Beside one higher than a page it costs nothing, for otherwise
+  // there would be nowhere to break.
+  private wrapCost(n: int, params: Parameters) -> int
+    val y = start + real(n + 1) * leading
+    val vsize = params.number(Param.vsize)
+    val beside = bands.exists(band ->
+      band.top + hairsbreadth < y < band.bottom - hairsbreadth and band.bottom - band.top <= vsize
+    )
+    if beside then params.number(Param.wrapPenalty).toInt else 0
+
+// How the parameters say a paragraph is to be broken and set.
+private styleOf(params: Parameters) -> ParagraphStyle = ParagraphStyle(
+  tolerance = params.number(Param.tolerance),
+  hyphenPenalty = params.number(Param.hyphenPenalty),
+  linePenalty = params.number(Param.linePenalty),
+  adjDemerits = params.number(Param.adjDemerits),
+  emergencyStretch = params.number(Param.emergencyStretch),
+  leftSkip = params.glue(Param.leftSkip),
+  rightSkip = params.glue(Param.rightSkip),
+  hangIndent = params.number(Param.hangIndent),
+  hangAfter = params.number(Param.hangAfter).toInt,
+  parFillSkip = params.glue(Param.parFillSkip),
+  hyphenateCapitals = params.isOn(Param.ucHyph),
+  rightToLeft = params.number(Param.parDir) == 1.0,
+)

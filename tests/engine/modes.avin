@@ -1,0 +1,128 @@
+module tests.engine
+
+// The stack of modes, and modes of other modules on it.
+import texish.engine.{Engine, HorizontalList, Mode, Outcome, Param, Parameters}
+import texish.lang.TexishError
+import texish.layout.{Box, Glue, Natural, Reporter, hbox, hpack}
+
+// A mode that makes one box of the widths of what it is given, as a formula does of its atoms.
+private class Collector: Mode
+  val taken = Buffer[Box]()
+
+  override add(box: Box) -> Outcome
+    taken += box
+    Ok(())
+
+  override box() -> Result[Option[Box], TexishError] = Ok(Some(hbox(taken.toVector)))
+
+// A mode that gives a row for each line it is given, as a table does.
+private class Rows(engine: Engine): Mode
+  private val rows = Buffer[HorizontalList](engine.newLine())
+
+  override add(box: Box) -> Outcome
+    rows.last.add(box)
+    Ok(())
+
+  override space(tied: bool, asked: bool) -> Outcome
+    rows.last.space(tied, asked)
+    Ok(())
+
+  nextRow()
+    rows += engine.newLine()
+
+  override box() -> Result[Option[Box], TexishError] = Ok(None)
+
+  override finish(engine: Engine) -> Outcome
+    for row in rows do engine.add(hbox(row.items.toVector))?
+    Ok(())
+
+@test("a mode that makes a box gives it to the paragraph it is in")
+formulaLike()
+  val f = Fixture()
+  done(f say "a ")
+  f.engine.push(Collector())
+  done(f say "x y")
+  done(f.engine.end())
+  done(f paragraph " b")
+  assertEq(f.lines.length, 1)
+  assertEq(texts(f.lines(0)), ["a", "x", "y", "b"])
+
+@test("a mode may give its material to the list it is in piece by piece")
+tableLike()
+  val f = Fixture()
+  val rows = Rows(f.engine)
+  f.engine.push(rows)
+  done(f say "a b")
+  rows.nextRow()
+  done(f say "c")
+  done(f.engine.end())
+  assertEq(f.lines map texts, [["a", "b"], ["c"]])
+  // the glue between the rows is that between lines
+  assertNear(f.items.map(_.height).sum, 22.0)
+
+@test("a mode's box can be taken instead of added")
+taking()
+  val f = Fixture()
+  f.engine.push(Collector())
+  done(f say "x")
+  assertEq(texts(made(f.engine.take()).get), ["x"])
+  assertEq(f.items, [])
+
+private message[A](result: Result[A, TexishError]) -> Option[string] = result.err.map(_.message)
+
+@test("modes ended out of order are an error, not a trap")
+outOfOrder()
+  val f = Fixture()
+  assertEq(message(f.engine.end()), Some("a mode was ended out of order"))
+  done(f say "a")
+  assertEq(
+    message(f.engine.take()),
+    Some("a paragraph was closed as if it were a box (a mode was ended out of order)"),
+  )
+  val left = f.engine.hbox(body = () ->
+    f.engine.push(Collector())
+    Ok(())
+  )
+  assertEq(message(left), Some("a mode was ended out of order"))
+  assertEq(
+    message(f.engine.mode.box()),
+    Some("the document was closed as if it were a box (a mode was ended out of order)"),
+  )
+
+@test("a box whose body fails leaves nothing begun behind it")
+failedBox()
+  val f = Fixture()
+  val failed = f.engine.vbox(body = () ->
+    f.engine.enterGroup()
+    f.engine.params.set(Param.hsize, 10.0)
+    f.say("a")?
+    Err(TexishError("no"))
+  )
+  assertEq(message(failed), Some("no"))
+  assertEq((f.engine.params.depth, f.engine.params.number(Param.hsize)), (0, 468.0))
+  done(f paragraph "b")
+  assertEq(f.lines map texts, [["b"]])
+
+@test("a new page ends the paragraph first, and in a box there is none")
+newPages()
+  val f = Fixture()
+  done(f say "a")
+  done(f.engine.newPage())
+  assertEq((f.page.ejected, f.items.length), (1, 0))
+  val box = made(f.engine.vbox(body = () ->
+    f.say("a")?
+    f.engine.newPage()?
+    f.say("b")
+  ))
+  assertEq((f.page.ejected, inside(box).count(isLine)), (1, 2))
+
+@test("the end of the document ends all that is being built, and then the last page")
+ending()
+  val f = Fixture()
+  f.engine.push(Collector())
+  done(f say "x")
+  done(f.engine.finish())
+  assertEq((f.lines.length, f.page.finished), (1, true))
+  val empty = Fixture()
+  done(empty.engine.finish())
+  assertEq((empty.items.length, empty.page.finished), (0, true))

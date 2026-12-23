@@ -1,0 +1,164 @@
+module tests.engine
+
+// Paragraphs broken into the lines of the list they are in.
+import texish.engine.Param
+import texish.hyphenation.Hyphenator
+import texish.lang.Source
+import texish.layout.{Box, Glue, To, filGlue, flex, hspace, marginal}
+
+@test("a kern is no place to break: what it joins goes to the next line together")
+kernJoined()
+  val f = Fixture()
+  f.engine.params.set(Param.hsize, 60.0)
+  f.engine.params.set(Param.tolerance, 0.0)
+  f.engine.leaveVertical()
+  val space = flex(f.engine.params.glue(Param.spaceSkip))
+  val word: string -> Box = s -> f.engine.textBox(s)
+  for box in [word("wwwwwwww"), space, word("A"), hspace(-3.0), word("B"), space, word("cccc")]
+    done(f.engine.add(box))
+  done(f.engine.endParagraph())
+  val lineOfA = f.lines.indexWhere(line -> texts(line) contains "A")
+  assert(lineOfA >= 0)
+  assertEq(f.lines.indexWhere(line -> texts(line) contains "B"), lineOfA)
+
+@test("every space at a break is dropped, not the first only")
+spacesAtBreak()
+  val f = Fixture()
+  f.engine.params.set(Param.hsize, 62.0)
+  f.engine.params.set(Param.tolerance, 0.0)
+  done(f say "wwwwwwwwww")
+  done(f.engine.explicitSpace())
+  done(f.engine.explicitSpace())
+  done(f paragraph "dddd")
+  assertEq(f.lines map texts, [["wwwwwwwwww"], ["dddd"]])
+  assertNear(leading(f.lines(1)), 0.0)
+
+@test("text read from the right keeps every character whole")
+fromTheRight()
+  val f = Fixture()
+  f.engine.params.set(Param.hsize, 300.0)
+  f.engine.params.set(Param.parDir, 1.0)
+  done(f paragraph "שלום 😀 עולם")
+  assertEq(texts(f.lines(0)).toSet, {"שלום", "😀", "עולם"})
+  // the glue that fills the last line is at the left
+  assert(leading(f.lines(0)) > 100.0)
+
+@test("a mark goes after its line, before the penalty that guards the glue below it")
+marksMigrate()
+  for tolerance in [200.0, 0.0]
+    val f = Fixture()
+    f.engine.params.set(Param.hsize, 50.0)
+    f.engine.params.set(Param.tolerance, tolerance)
+    done(f say "aaaa")
+    done(f.engine.add(marginal(f.engine.textBox("note"), 0.0, 0.0)))
+    done(f paragraph " bbbb")
+    val kinds = f.items.map(box ->
+      if isLine(box) then "line"
+      else if box.migrates then "mark"
+      else if penaltyOf(box).isDefined then "penalty"
+      else "glue"
+    )
+    assertEq(kinds, ["line", "mark", "penalty", "glue", "line"])
+    assert(not inside(f.lines(0)).exists(_.migrates))
+
+@test("a space before a mark at the end of a line is dropped with the break")
+spaceBeforeMark()
+  val f = Fixture()
+  f.engine.params.set(Param.hsize, 50.0)
+  f.engine.params.set(Param.tolerance, 0.0)
+  done(f say "aaaa bbb ")
+  done(f.engine.add(marginal(f.engine.textBox("note"), 0.0, 0.0)))
+  done(f paragraph "cccccccc")
+  assertEq(f.lines map texts, [["aaaa", "bbb"], ["cccccccc"]])
+  assertEq(f.items.count(_.migrates), 1)
+
+@test(
+  "words are hyphenated by the patterns of the language, looked for only when a word could use them"
+)
+hyphenation()
+  val asked = Buffer[string]()
+  val find: string -> Option[Hyphenator] = tag ->
+    asked += tag
+    Some(Hyphenator.fromPatterns("a1b"))
+  linesOf(language: Option[string], text: string, capitals: real = 1.0) -> Vector[Vector[string]]
+    val f = Fixture(patterns = find)
+    f.engine.params.set(Param.hsize, 30.0)
+    f.engine.params.set(Param.ucHyph, capitals)
+    f.engine.language = language
+    done(f paragraph text)
+    f.lines map texts
+  assertEq(linesOf(Some("en-us"), "ccaabbcc"), [["ccaa-"], ["bbcc"]])
+  assertEq(linesOf(None, "ccaabbcc"), [["ccaabbcc"]])
+  assertEq(linesOf(Some("en-us"), "Ccaabbcc", 0.0), [["Ccaabbcc"]])
+  assertEq(asked.toVector, ["en-us", "en-us"])
+  // Hebrew has no letters the default patterns could match, so they are not looked for
+  val _ = linesOf(Some("en-us"), "שלום")
+  assertEq(asked.length, 2)
+  val _ = linesOf(Some("he"), "שלום")
+  assertEq(asked.last, "he")
+
+@test("the text is French where the language is, and only there")
+frenchText()
+  spaced(language: string) -> int
+    val f = Fixture()
+    f.engine.language = Some(language)
+    done(f paragraph "Quoi?")
+    texts(f.lines(0)).length
+  assertEq(spaced("fr"), 2)
+  assertEq(spaced("fr-CA"), 2)
+  assertEq(spaced("en-us"), 1)
+
+@test("a line too wide is warned of, with the lines of the source the paragraph came from")
+overfullWarning()
+  val f = Fixture()
+  val source = Source("a\nb\nc", Some("book.texish"))
+  f.engine.params.set(Param.hsize, 20.0)
+  f.engine.position = Some(line(source, 31))
+  done(f say "aaaaaa")
+  f.engine.position = Some(line(source, 48))
+  done(f.engine.endParagraph())
+  assertEq(
+    f.warnings.toVector,
+    [
+      "overfull line: the text \"aaaaaa\" 36.00pt wide does not fit the 20.00pt measure in paragraph at lines 31--48 of book.texish",
+    ],
+  )
+
+@test("a box that does not fit is warned of where it is")
+boxWarnings()
+  build(name: Option[string], from: int, to: int) -> string
+    val f = Fixture()
+    val source = Source("", name)
+    f.engine.position = Some(line(source, from))
+    val _ = made(f.engine.hbox(To(10.0), () ->
+      f.engine.position = Some(line(source, to))
+      f.engine.text("aaaa")
+    ))
+    f.warnings(0)
+  assertEq(build(None, 3, 3), "overfull \\hbox (14.00pt too wide) at line 3")
+  assertEq(build(Some("a"), 3, 5), "overfull \\hbox (14.00pt too wide) at lines 3--5 of a")
+  val nowhere = Fixture()
+  val _ = made(nowhere.engine.hbox(To(10.0), () -> nowhere.engine.text("aaaa")))
+  assertEq(nowhere.warnings.toVector, ["overfull \\hbox (14.00pt too wide)"])
+
+@test("a box between paragraphs stands where a line of its width would")
+alignedBoxes()
+  shiftOf(left: Glue, right: Glue, width: real) -> real
+    val f = Fixture()
+    f.engine.params.set(Param.hsize, 100.0)
+    f.engine.params.set(Param.leftSkip, left)
+    f.engine.params.set(Param.rightSkip, right)
+    done(f.engine.add(made(f.engine.hbox(To(width), () -> Ok(())))))
+    f.items(0).width - width
+  assertNear(shiftOf(filGlue, filGlue, 40.0), 30.0)
+  assertNear(shiftOf(filGlue, Glue(0.0), 40.0), 60.0)
+  assertNear(shiftOf(Glue(10.0), filGlue, 40.0), 0.0)
+  assertNear(shiftOf(filGlue, filGlue, 100.0), 0.0)
+  assertNear(shiftOf(filGlue, filGlue, 0.0), 0.0)
+
+@test("a box within a box stays at its left, whatever the margins")
+unalignedInBox()
+  val f = Fixture()
+  f.engine.params.set(Param.leftSkip, filGlue)
+  val box = made(f.engine.vbox(body = () -> f.engine.add(f.engine.hbox(body = () -> f say "A")?)))
+  assertNear(box.width, 6.0)
