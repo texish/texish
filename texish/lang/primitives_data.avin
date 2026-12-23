@@ -1,0 +1,333 @@
+module texish.lang
+
+import avin.math
+
+// Handling data: indexing, slicing, building, searching, ordering and folding over sequences and texts.
+//
+// A text is the sequence of its characters, and a number or a truth value of those it shows as, as
+// `Value.elements` has it. Positions count from 1.
+
+// The longest text `\repeat` makes, in bytes.
+val repeatLimit: long = 10_000_000
+
+private registerData(processor: Processor)
+  processor.registerValue("nth", nthCommand)
+  processor.registerValue("slice", sliceCommand)
+  processor.registerValue("reverse", reverseCommand)
+  processor.registerValue("append", appendCommand)
+  processor.registerValue("prepend", prependCommand)
+  processor.registerValue("put", putCommand)
+  processor.registerValue("concat", concatCommand)
+  processor.registerValue("join", joinCommand)
+  processor.registerValue("chunk", chunkCommand)
+  processor.registerValue("contains", containsCommand)
+  processor.registerValue("indexof", indexOfCommand)
+  processor.registerValue("total", totalCommand)
+  processor.registerValue("minimum", extreme(order -> order <= 0))
+  processor.registerValue("maximum", extreme(order -> order >= 0))
+  processor.registerValue("filter", filterCommand)
+  processor.registerValue("transform", transformCommand)
+  processor.registerValue("sortby", sortByCommand)
+  processor.registerValue("sort", sortCommand)
+  processor.registerValue("split", splitCommand)
+  processor.registerValue("replace", replaceCommand)
+  processor.registerValue("repeat", repeatCommand)
+  processor.registerValue("startswith", affix((text, part) -> text.startsWith(part)))
+  processor.registerValue("endswith", affix((text, part) -> text.endsWith(part)))
+  processor.registerValue("fixed", fixedCommand)
+  processor.registerValue("ord", ordCommand)
+  processor.registerValue("chr", chrCommand)
+
+// The text of a value that is read as a sequence of characters, None for any other.
+private characters(value: Value) -> Option[string] = value match
+  Text(s) -> Some(s)
+  Num(_) | Bool(_) -> Some(value.toString())
+  _ -> None
+
+// How many items a value has, without making them.
+private countOfItems(value: Value) -> int = value match
+  Sequence(items) -> items.length
+  Mapping(entries) -> entries.size
+  Nil | Undefined -> 0
+  _ -> characters(value).fold(1, s -> s.charCount)
+
+// The item at `i`, counting from 0, None past either end.
+private itemAt(value: Value, i: int) -> Option[Value]
+  if i < 0 then return None
+  characters(value) match
+    Some(s) ->
+      var at = 0
+      for c in s.chars
+        if at == i then return Some(Text(c.toString()))
+        at += 1
+      None
+    None ->
+      val items = value.elements
+      Option.when(i < items.length, items(i))
+
+// Items in the kind of the value they came from: a text for a text, else a sequence.
+private shapedAs(original: Value, items: Vector[Value]) -> Value = original match
+  Text(_) -> Text(items.map(_.toString()).mkString(""))
+  _ -> Sequence(items)
+
+// The next argument as a whole number, `missing` where it is none.
+private wholeArgument(
+    processor: Processor,
+    place: Option[Position],
+    missing: int,
+) -> Result[int, TexishError]
+  val value = processor.evalArgumentExpr(place)?
+  Ok(value.number.fold(missing, wholePart))
+
+// The next argument as the text it shows as, its characters as written.
+private textArgument(
+    processor: Processor,
+    place: Option[Position],
+) -> Result[string, TexishError]
+  val value = processor.evalStringArgument(place)?
+  Ok(value.toString())
+
+// `\nth{items}{n}`: the nth item or character, `Undefined` past either end, so that the test of it is false.
+private nthCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val subject = processor.evalStringArgument(place)?
+  val n = wholeArgument(processor, place, 0)?
+  giveData(processor, itemAt(subject, n - 1).getOrElse(Undefined))
+
+// `\slice{items}{from}{count}`: so many items from a position, what runs off either end left out.
+private sliceCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val subject = processor.evalStringArgument(place)?
+  val from = wholeArgument(processor, place, 1)?
+  val count = wholeArgument(processor, place, 0)?
+  val items = subject.elements.drop(math.max(0, from - 1)).take(count)
+  giveData(processor, shapedAs(subject, items))
+
+private reverseCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val subject = processor.evalStringArgument(place)?
+  giveData(processor, shapedAs(subject, subject.elements.reverse))
+
+// `\append{items}{item}` and `\prepend{items}{item}`: a new sequence with one more item. The old one is
+// shared with it, so a sequence grown a step at a time takes time in proportion to its length.
+private appendCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val sequence = processor.evalArgumentExpr(place)?
+  val item = processor.evalStringArgument(place)?
+  giveData(processor, Sequence(sequence.elements :+ item))
+
+private prependCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val sequence = processor.evalArgumentExpr(place)?
+  val item = processor.evalStringArgument(place)?
+  giveData(processor, Sequence(item +: sequence.elements))
+
+// `\put{items}{n}{value}`: the items with the nth replaced; a text stays a text.
+private putCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val subject = processor.evalStringArgument(place)?
+  val n = wholeArgument(processor, place, 0)?
+  val item = processor.evalStringArgument(place)?
+  val count = countOfItems(subject)
+  if n < 1 or n > count
+    return failure(s"\\put: position $n is outside a sequence of $count", place)
+  val result = characters(subject) match
+    Some(s) ->
+      val (before, after) = s.splitAt(n - 1)
+      Value.Text(s"$before$item${after.drop(1)}")
+    None -> shapedAs(subject, subject.elements.updated(n - 1, item))
+  giveData(processor, result)
+
+// `\concat{a}{b}`: the items of one and then those of the other.
+private concatCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val first = processor.evalArgumentExpr(place)?
+  val second = processor.evalArgumentExpr(place)?
+  giveData(processor, Sequence(first.elements ++ second.elements))
+
+// `\join{items}{separator}`: one text of the items.
+private joinCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val sequence = processor.evalArgumentExpr(place)?
+  val separator = textArgument(processor, place)?
+  giveData(processor, Text(sequence.elements.map(_.toString()).mkString(separator)))
+
+// `\chunk{items}{n}`: the items in sequences of n, the last one short where they do not divide.
+private chunkCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val sequence = processor.evalArgumentExpr(place)?
+  val n = wholeArgument(processor, place, 1)?
+  if n < 1 then return failure(s"\\chunk: the group size must be at least 1, got $n", place)
+  val groups = sequence.elements.grouped(n).map(group -> Value.Sequence(group)).toVector
+  giveData(processor, Sequence(groups))
+
+// Items are the same where they show the same, so the number 3 and the text `3` are.
+private indexOfItem(items: Vector[Value], wanted: string) -> int =
+  items.indexWhere(item -> item.toString() == wanted)
+
+// `\contains{items}{item}`: whether a sequence has the item, or a text the text.
+private containsCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val subject = processor.evalStringArgument(place)?
+  val wanted = textArgument(processor, place)?
+  val found = subject match
+    Text(s) -> s.contains(wanted)
+    _ -> indexOfItem(subject.elements, wanted) >= 0
+  giveData(processor, Bool(found))
+
+// `\indexof{items}{item}`: where it first occurs, 0 where it does not.
+private indexOfCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val subject = processor.evalStringArgument(place)?
+  val wanted = textArgument(processor, place)?
+  val index = subject match
+    Text(s) ->
+      val at = s.indexOf(wanted)
+      if at < 0 then 0 else s.sliceUntil(at).charCount + 1
+    _ -> indexOfItem(subject.elements, wanted) + 1
+  giveData(processor, Num(real(index)))
+
+// `\total{items}`: the sum of numbers.
+private totalCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val sequence = processor.evalArgumentExpr(place)?
+  var total = 0.0
+  for item in sequence.elements
+    item.number match
+      Some(n) -> total += n
+      None -> return failure(s"\\total: '$item' is not a number", place)
+  giveData(processor, Num(total))
+
+// What ordering goes by: the number a value reads as, and the text it shows as.
+private data SortKey(number: Option[real], shown: string)
+
+private sortKey(value: Value) -> SortKey = SortKey(value.number, value.toString())
+
+// Below 0, 0 or above as `a` orders before, with or after `b`: as numbers where both are numbers, and by
+// their characters otherwise.
+private compareKeys(a: SortKey, b: SortKey) -> int = (a.number, b.number) match
+  (Some(x), Some(y)) -> compareNumbers(x, y)
+  _ -> a.shown.compare(b.shown)
+
+// Numbers in a total order: -0 before 0, and what is not a number after every number.
+private compareNumbers(x: real, y: real) -> int
+compareNumbers(x, y)
+  | x < y = -1
+  | x > y = 1
+  | x.isNaN = if y.isNaN then 0 else 1
+  | y.isNaN = -1
+  | x == 0.0 = (1.0 / x).compare(1.0 / y)
+  | _ = 0
+
+// `\minimum` and `\maximum`: the item that `keeps` prefers, the first of equals, `Undefined` of none.
+private extreme(keeps: (int) -> bool) -> Command = (processor, place) ->
+  val items = processor.evalArgumentExpr(place)?.elements
+  var best: Value = Undefined
+  for (item, i) in items.zipWithIndex
+    if i == 0 or not keeps(compareKeys(sortKey(best), sortKey(item))) then best = item
+  giveData(processor, best)
+
+// Reads `\var {items} {expression}`, and answers each item with the value of the expression where `\var`
+// is that item, in a group of its own.
+private evaluateEach(
+    processor: Processor,
+    place: Option[Position],
+) -> Result[Vector[(Value, Value)], TexishError]
+  val name = processor.readControlSeqName(place)?
+  processor.skipSpaces()
+  val items = processor.evalArgumentExpr(place)?.elements
+  val body = processor.readBareArgument(place)?
+  val results = Vector.newBuilder[(Value, Value)]()
+  for item in items
+    processor.handler.enterScope()?
+    val outcome = processor.handler.set(name, item).flatMap(
+      _ -> processor.evalBodyExpr(body, place)
+    )
+    val closed = processor.handler.exitScope()
+    results.addOne((item, outcome?))
+    closed?
+  Ok(results.result())
+
+// `\filter\var{items}{condition}`: the items for which the condition holds.
+private filterCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val pairs = evaluateEach(processor, place)?
+  val kept = pairs.filter((_, holds) -> holds.truthy).map((item, _) -> item)
+  giveData(processor, Sequence(kept))
+
+// `\transform\var{items}{expression}`: the value of the expression for each item.
+private transformCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val pairs = evaluateEach(processor, place)?
+  giveData(processor, Sequence(pairs.map((_, value) -> value)))
+
+// `\sortby\var{items}{key}`: the items ordered by the key of each, equals in the order they had.
+private sortByCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val pairs = evaluateEach(processor, place)?
+  val keyed = pairs.map((item, key) -> (sortKey(key), item))
+  giveData(processor, Sequence(ordered(keyed)))
+
+// `\sort{items}`: numbers as numbers, words by their characters, equals in the order they had.
+private sortCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val items = processor.evalArgumentExpr(place)?.elements
+  giveData(processor, Sequence(ordered(items.map(item -> (sortKey(item), item)))))
+
+private ordered(keyed: Vector[(SortKey, Value)]) -> Vector[Value] =
+  keyed.sortWith(((x, _), (y, _)) -> compareKeys(x, y)).map((_, item) -> item)
+
+// `\split{text}{separator}`: the pieces between the separators, taken literally; an empty separator gives
+// the characters.
+private splitCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val text = textArgument(processor, place)?
+  val separator = textArgument(processor, place)?
+  giveData(processor, Sequence(text.split(separator).map(part -> Value.Text(part))))
+
+// `\replace{text}{from}{to}`: every occurrence, taken literally; an empty `from` occurs nowhere.
+private replaceCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val text = textArgument(processor, place)?
+  val from = textArgument(processor, place)?
+  val to = textArgument(processor, place)?
+  giveData(processor, Text(text.replace(from, to)))
+
+// `\repeat{text}{n}`: the text n times over, empty for n of zero or less.
+private repeatCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val text = textArgument(processor, place)?
+  val n = math.max(0, wholeArgument(processor, place, 0)?)
+  if long(text.byteLength) * long(n) > repeatLimit
+    return failure(s"\\repeat: the text would be more than $repeatLimit bytes", place)
+  giveData(processor, Text(text.repeat(n)))
+
+// `\startswith{text}{prefix}` and `\endswith{text}{suffix}`.
+private affix(holds: (string, string) -> bool) -> Command = (processor, place) ->
+  val text = textArgument(processor, place)?
+  val part = textArgument(processor, place)?
+  giveData(processor, Bool(holds(text, part)))
+
+// `\fixed{number}{places}`: the number with exactly so many decimal places.
+private fixedCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val value = processor.evalArgumentExpr(place)?
+  value.number match
+    Some(x) ->
+      val places = wholeArgument(processor, place, 0)?
+      if places < 0 or places > 15
+        return failure(s"\\fixed: places must be between 0 and 15, got $places", place)
+      giveData(processor, Text(fixedDecimal(x, places)))
+    None -> failure(s"\\fixed: '$value' is not a number", place)
+
+private fixedDecimal(x: real, places: int) -> string
+  if places == 0 then return nearestLong(x).toString()
+  val scale = nearestLong(math.pow(10.0, real(places)))
+  val total = nearestLong(math.abs(x) * real(scale))
+  val fraction = (total rem scale).toString()
+  val zeros = "0".repeat(places - fraction.byteLength)
+  val sign = if x < 0.0 and total != 0 then "-" else ""
+  s"$sign${total div scale}.$zeros$fraction"
+
+// The nearest whole number, a half going up; one out of range is the nearest there is, and what is not a
+// number 0.
+private nearestLong(x: real) -> long
+nearestLong(x)
+  | x.isNaN = 0
+  | x >= real(long.MaxValue) = long.MaxValue
+  | x <= real(long.MinValue) = long.MinValue
+  | _ = long(roundHalfUp(x))
+
+// `\ord{text}`: the code point of the first character.
+private ordCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val text = textArgument(processor, place)?
+  text.headOption match
+    Some(c) -> giveData(processor, Num(real(int(c))))
+    None -> failure("\\ord: no character to take the code point of", place)
+
+// `\chr{n}`: the character with that code point.
+private chrCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val n = wholeArgument(processor, place, -1)?
+  if n < 0 or n > 0x10FFFF or 0xD800 <= n <= 0xDFFF
+    return failure(s"\\chr: $n is not a Unicode code point", place)
+  giveData(processor, Text(char(n).toString()))

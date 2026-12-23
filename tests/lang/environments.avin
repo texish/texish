@@ -1,0 +1,189 @@
+module tests.lang
+
+// Environments, those whose body is read verbatim, and reading a text as input.
+import texish.lang.{
+  environmentLimit, Num, Outcome, Position, Processor, StringHandler, TexishError, Text, Undefined
+}
+
+@test("an environment runs its code around the body")
+environmentRuns() =
+  assertEq(written(raw"\newenvironment quote {[}{]}\begin{quote}x\end{quote}"), "[x]")
+
+@test("a setting made inside an environment does not leave it")
+environmentScopes() = assertEq(
+  written(raw"\set v {out}\newenvironment e {\set v {in}}{}\begin{e}\v\end{e}-\v"),
+  "in-out",
+)
+
+@test("a global setting leaves an environment")
+environmentGlobal() =
+  assertEq(written(raw"\newenvironment e {}{}\begin{e}\global\set w {esc}\end{e}\w"), "esc")
+
+@test("the code that ends an environment sees what the code that begins it set")
+environmentLocal() =
+  assertEq(written(raw"\newenvironment e {\set t {T}}{\t}\begin{e}\end{e}"), "T")
+
+@test("environments nest, one in itself too")
+environmentsNest()
+  val both = raw"\newenvironment a {(}{)}\newenvironment b {[}{]}"
+  assertEq(written(both + raw"\begin{a}\begin{b}x\end{b}\end{a}"), "([x])")
+  assertEq(written(both + raw"\begin{a}\begin{a}x\end{a}\end{a}"), "((x))")
+
+@test("an unknown environment is an error, begun or ended")
+environmentUnknown()
+  assertEq(errorOf(raw"\begin{nope}x\end{nope}"), ("Unknown environment 'nope'", "1:1"))
+  assertEq(errorOf(raw"\end{nope}"), ("Unknown environment 'nope'", "1:1"))
+
+@test("an environment takes arguments, bound in the code that begins it")
+environmentArguments()
+  assertEq(
+    written(raw"\newenvironment named title {\title: }{}\begin{named}{Lemma}x\end{named}"),
+    "Lemma: x",
+  )
+  assertEq(
+    written(raw"\newenvironment pair a b {\a-\b }{}\begin{pair}{one}{two}body\end{pair}"),
+    "one-two body",
+  )
+
+@test("an environment takes an optional argument, by position or by name")
+environmentOptional()
+  val src = raw"\newenvironment{w}[n:5]{n=\n;}{;z}"
+  assertEq(written(src + raw"\begin{w}body\end{w}"), "n=5;body;z")
+  assertEq(written(src + raw"\begin{w}[9]body\end{w}"), "n=9;body;z")
+  assertEq(written(src + raw"\begin{w}n:7 body\end{w}"), "n=7;body;z")
+
+@test("an environment ends the innermost one open")
+environmentMismatch()
+  val both = raw"\newenvironment a {(}{)}\newenvironment b {[}{]}"
+  assertEq(
+    errorOf(both + raw"\begin{a}\begin{b}x\end{a}\end{b}").0,
+    raw"\end{a} does not match \begin{b}",
+  )
+  assertEq(
+    errorOf(raw"\newenvironment e {}{}\end{e}").0,
+    raw"\end{e} with no open environment",
+  )
+
+@test("an environment left open is named at the end of the document")
+environmentLeftOpen() = assertEq(
+  errorOf(raw"\newenvironment e {}{}\begin{e}x"),
+  (raw"\begin{e} is never ended: the input ends with its environment still open", "1:23"),
+)
+
+@test("an environment defined in a group is defined for good, and may be defined again")
+environmentDefinedForGood()
+  assertEq(written(raw"{\newenvironment e {<}{>}}\begin{e}x\end{e}"), "<x>")
+  assertEq(
+    written(raw"\newenvironment e {<}{>}\newenvironment e {(}{)}\begin{e}x\end{e}"),
+    "(x)",
+  )
+  val done = run(raw"\global\newenvironment e {}{}{\set v 1}")
+  assertEq((done.error.map(_.message), done.handler.get("v")), (None, Undefined))
+
+@test("an environment that begins itself is stopped")
+environmentEndless()
+  val (message, _) = errorOf(raw"\newenvironment e {\begin{e}}{}\begin{e}")
+  assertEq(
+    message,
+    raw"\begin{e}: " + s"environments are nested more than $environmentLimit deep — one begins itself without end",
+  )
+
+// Notes when a paragraph is ended, builds the environment `grid` itself and reads `plain` verbatim.
+private class EnvironmentHandler: StringHandler
+  override endParagraph() -> Outcome = text("¶")
+
+  override closeBlockWatch() = _ = text("|")
+
+  override rawEnvironment(name: string) -> bool = name == "plain"
+
+  override rawEnvironmentBody(name: string, body: string, from: string) -> Outcome =
+    text(s"<$name:$body:$from>")
+
+  override builtEnvironment(
+      processor: Processor,
+      name: string,
+      place: Option[Position],
+  ) -> Result[bool, TexishError]
+    if name != "grid" then return Ok(false)
+    val body = processor.collectEnvBody(name, place)?
+    text(s"#${body.length}#")?
+    Ok(true)
+
+private handled(source: string) -> string
+  val handler = EnvironmentHandler()
+  val processor = Processor(handler)
+  processor.setBaseDir("doc")
+  assertEq(processor.process(source).err.map(_.message), None)
+  handler.result
+
+@test("an environment ends the last paragraph of its body before its own code, or after it")
+environmentParagraph()
+  assertEq(handled(raw"\newenvironment e {<}{>}\begin{e}x\end{e}y"), "<x¶|>y")
+  assertEq(handled(raw"\newenvironment e endinpar:1 {<}{>}\begin{e}x\end{e}y"), "<x>¶|y")
+  assertEq(handled(raw"\newenvironment e endinpar:0 {<}{>}\begin{e}x\end{e}y"), "<x¶|>y")
+  assertEq(
+    handled(raw"\newenvironment e endinpar:1 a {<\a}{>}\begin{e}{k}x\end{e}y"),
+    "<kx>¶|y",
+  )
+
+@test("the handler reads verbatim environments and builds its own")
+handlerEnvironments()
+  assertEq(handled(raw"a\begin{plain} \x{ // ~\end{plain}b"), raw"a<plain: \x{ // ~:doc>b")
+  assertEq(handled(raw"a\begin{grid}x\y{z}\end{grid}b"), "a#5#b")
+
+@test("a raw environment hands its body over as written, and it can be read again as input")
+rawEnvironmentKeeps()
+  val define = raw"\newrawenvironment keep {\global\set kept {\rawbody}}"
+  val body = "\\begin{keep}\\verbatim{a{b}\\c} // not a comment\n\\end{keep}"
+  val done = runWith(define + body + raw"<\scantokens{\kept}>", p -> p.register("verbatim", (q, at) ->
+    q.handler.text(q.readRawArgument(at)?)))
+  assertEq(done.error.map(_.message), None)
+  assertEq(done.handler.get("kept"), Text("\\verbatim{a{b}\\c} // not a comment\n"))
+  assertEq(done.handler.result, raw"<a{b}\c >")
+
+@test("the code of a raw environment runs in a group, after the body")
+rawEnvironmentGroup()
+  assertEq(
+    written(raw"\newrawenvironment r {\set v {1}[\rawbody]}\begin{r}\x{\end{r}\if{\v}y\else n\fi"),
+    raw"[\x{]n",
+  )
+  assertEq(written(raw"\newrawenvironment r {[\rawbody]}\begin{r}\end{r}"), "[]")
+
+@test("a raw environment cannot come from a macro, and must end")
+rawEnvironmentErrors()
+  val expected = raw"\begin{r} without a matching \end{r} (a verbatim environment cannot come from a macro)"
+  assertEq(errorOf(raw"\newrawenvironment r {}\begin{r}x").0, expected)
+  assertEq(errorOf(raw"\newrawenvironment r {}\def m {\begin{r}x\end{r}}\m").0, expected)
+
+@test("a text is read again as input, its comments and commands live")
+scansTokens()
+  assertEq(written(raw"\def m {M}\set t {\rawtext}\scantokens{a\m}b"), "aMb")
+  assertEq(written(raw"\scantokens{}x"), "x")
+  assertEq(written(raw"\set n {5}\scantokens{\n}"), "5")
+  assertEq(
+    errorOf(raw"\newrawenvironment r {\scantokens{\rawbody}}\begin{r}\end{e}\end{r}").0,
+    "Unknown environment 'e'",
+  )
+
+@test("a text is read again as from another directory")
+scansTokensFrom()
+  val where = (p: Processor) -> p.register("where", (q, _) -> q.handler.text(q.sourceDir))
+  val seen = (source: string) ->
+    val handler = StringHandler()
+    val processor = Processor(handler)
+    where(processor)
+    processor.setBaseDir("doc")
+    assertEq(processor.process(source).err.map(_.message), None)
+    handler.result
+  // the command has to be run by the text that is read, not by the argument
+  val keep = raw"\newrawenvironment k {\global\set t {\rawbody}}\begin{k}\where\end{k}\set d {sub/x}"
+  assertEq(seen(keep + raw"\scantokens{\t}"), "doc")
+  assertEq(seen(keep + raw"\scantokens dir:{\d} {\t},\where"), "sub/x,doc")
+  assertEq(seen(keep + raw"\scantokens dir:other {\t}"), "other")
+  assertEq(seen(keep + raw"\scantokens dir:{.} {\t}"), ".")
+  assertEq(seen(keep + raw"\scantokens dir:{} {\t}"), "doc")
+
+@test("a text that reads itself again is stopped")
+scansEndlessly()
+  val source = raw"\newrawenvironment k {\global\set t {\rawbody}}\begin{k}\scantokens{\t}\end{k}\scantokens{\t}"
+  assertEq(errorOf(source).0, "values are computed more than 500 deep inside one another")
