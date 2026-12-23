@@ -1,0 +1,215 @@
+module tests.render
+
+// Finished pages written as PDF and PNG.
+import avin.fs
+import texish.layout.{Box, Color, GlyphRun, Matrix, Metrics, Part, PlacedGlyph}
+import texish.layout.{glyph, glyphRun, placed, rule, textRun, transform}
+import texish.render.{DocumentInfo, PageImage, drawImage, pdf, writePdf}
+
+// A page `width` by `height` with `text` on it, its baseline 40 points down.
+private page(text: string, width: real = 200.0, height: real = 100.0) -> Box =
+  placed([Part(textRun(roman.at(20.0), text, Color.black), 10.0, 40.0)], Metrics(width, 0.0, height))
+
+// How many times `part` occurs in `text`.
+private count(text: string, part: string) -> int = text.split(part).length - 1
+
+private inkCount(image: PageImage, background: Color) -> int =
+  (for y in 0..<image.height, x in 0..<image.width if image.pixel(x, y) != background yield 1).length
+
+@test("an image is the page's size in points times the resolution over 72")
+imageSizes()
+  for (dpi, width, height) in [(72.0, 612, 792), (100.0, 850, 1100), (200.0, 1700, 2200)]
+    val image = made(drawImage(blank(612.0, 792.0), dpi))
+    assertEq((image.width, image.height), (width, height))
+    image.close()
+  val image = made(drawImage(blank(612.0, 792.0)))
+  assertEq((image.width, image.height), (612, 792))
+
+@test("a page smaller than a pixel is one, and a size between two is the nearer")
+smallImages()
+  size(width: real, height: real) -> (int, int)
+    val image = made(drawImage(blank(width, height)))
+    (image.width, image.height)
+  assertEq(size(0.0, 0.1), (1, 1))
+  assertEq(size(10.4, 10.6), (10, 11))
+
+@test("a page is opaque white unless told otherwise, with its text drawn on it")
+whitePage()
+  val image = made(drawImage(page("Hello")))
+  assertEq(image.pixel(0, 0), Color.white)
+  assert(inkCount(image, Color.white) > 50)
+
+@test("the background fills the page")
+blackPage()
+  val image = made(drawImage(page("Hello"), background = Color.black))
+  assertEq(image.pixel(0, 0), Color.black)
+  assertEq(image.pixel(199, 99), Color.black)
+
+@test("a clear page is clear but for what is drawn")
+clearPage()
+  val image = made(drawImage(page("Hello"), background = Color.transparent))
+  assertEq(image.pixel(0, 0), Color.transparent)
+  assert(inkCount(image, Color.transparent) > 50)
+
+@test("a translucent page has its colour at its opacity, and a pixel says the colour undimmed")
+translucentPage()
+  val image = made(drawImage(blank(10.0, 10.0), background = red faded 0.5))
+  assertEq(image.pixel(0, 0), Color(1.0, 0.0, 0.0, 128.0 / 255.0))
+
+@test("a PNG has its colours straight, not multiplied by their opacity")
+straightAlpha()
+  val background = Color.fromBytes(200, 100, 50, 128)
+  val png = made(made(drawImage(blank(4.0, 3.0), background = background)).toPng())
+  assertEq(string.fromUtf8Lossy(png.slice(1, 4)), "PNG")
+  assertEq((word32(png, 16), word32(png, 20)), (4, 3))
+  assertEq((int(png(24)), int(png(25))), (8, 6), "eight bits a channel, red, green, blue and alpha")
+  val rows = pngRows(png)
+  assertEq(rows.length, 3 * (1 + 4 * 4))
+
+  // The first pixel of the first row is written as it is by every filter.
+  assertPixel((int(rows(1)), int(rows(2)), int(rows(3)), int(rows(4))), (200, 100, 50, 128))
+
+@test("a clear pixel of a PNG is nothing but zeros")
+clearPng()
+  val rows = pngRows(made(made(drawImage(blank(2.0, 2.0), background = Color.transparent)).toPng()))
+  assertEq(rows.slice(1, 5).map(b -> int(b)).toVector, [0, 0, 0, 0])
+
+@test("a PNG file holds what the image in memory does")
+pngFile()
+  inDirectory(dir ->
+    val image = made(drawImage(page("Hello"), 144.0))
+    made(image writePng s"$dir/page.png")
+    assertEq(bytesOf(s"$dir/page.png").toVector, made(image.toPng()).toVector)
+    assertEq((word32(bytesOf(s"$dir/page.png"), 16), word32(bytesOf(s"$dir/page.png"), 20)), (400, 200))
+  )
+
+@test("a resolution that is not a positive number, or an image too large, is an error")
+impossibleImages()
+  for dpi in [0.0, -72.0, 0.0 / 0.0, 1.0 / 0.0]
+    assert(failure(drawImage(blank(10.0, 10.0), dpi)).contains("resolution"))
+  for size in [40000.0, 1e300, 1.0 / 0.0, 0.0 / 0.0]
+    assert(failure(drawImage(blank(size, 10.0))).contains("pixels"))
+
+@test("a PDF has every page, each of its own size")
+pdfPages()
+  inDirectory(dir ->
+    val file = s"$dir/pages.pdf"
+    made(writePdf(file, [page("one"), page("two", 300.0, 400.0), page("three", 72.5, 80.0)]))
+    val text = pdfText(file)
+    assert(text.startsWith("%PDF-"))
+    assert(text.contains("/Count 3"))
+    for box in ["[ 0 0 200 100 ]", "[ 0 0 300 400 ]", "[ 0 0 72.5 80 ]"]
+      assertEq(count(text, s"/MediaBox $box"), 1, box)
+  )
+
+@test("a PDF says its title and its author, in any script, and leaves out one that is empty")
+pdfInfo()
+  inDirectory(dir ->
+    val file = s"$dir/info.pdf"
+    made(writePdf(file, [blank(100.0, 100.0)], DocumentInfo("A Title", "An \u0000Author")))
+    val text = pdfText(file)
+    assert(text.contains("/Title (A Title)"))
+    assert(text.contains("/Author (An Author)"))
+    made(writePdf(file, [blank(100.0, 100.0)], DocumentInfo("Ω")))
+    val greek = pdfText(file)
+    assert(greek.contains("/Title <FEFF03A9>"), "a title beyond ASCII is UTF-16")
+    assert(not greek.contains("/Author"))
+  )
+
+@test("a PDF embeds its font and says which character each glyph is")
+pdfFont()
+  inDirectory(dir ->
+    val file = s"$dir/text.pdf"
+    made(writePdf(file, [page("Hé")]))
+    val text = pdfText(file)
+    assert(text.contains("/FontFile3"))
+    assert(text.contains("/ToUnicode"))
+    assert(text.contains("<0048>"), "H")
+    assert(text.contains("<00e9>"), "é")
+  )
+
+@test("text whose glyphs do not match its characters is kept whole in a PDF")
+pdfLigature()
+  inDirectory(dir ->
+    val file = s"$dir/ligature.pdf"
+    val font = roman at 20.0
+    val glyphs = [PlacedGlyph(font glyphIndex 'o', 0.0)]
+    val ligature = glyphRun(GlyphRun(font, glyphs, Color.black, "ffi"), 20.0)
+    val box = placed([Part(ligature, 10.0, 40.0)], Metrics(100.0, 0.0, 100.0))
+    made(writePdf(file, [box]))
+    assert(pdfText(file).contains("/ActualText <feff006600660069>"))
+  )
+
+@test("the background of a PDF's pages is painted under what is on them, and a clear one is not")
+pdfBackground()
+  inDirectory(dir ->
+    val file = s"$dir/page.pdf"
+    made(writePdf(file, [blank(100.0, 100.0)], background = red))
+    assert(pdfText(file).contains("1 0 0 rg"))
+    made(writePdf(file, [blank(100.0, 100.0)], background = Color.transparent))
+    assert(not pdfText(file).contains(" rg"))
+  )
+
+@test("a page set out of balance leaves the next one where it should be")
+pagesApart()
+  inDirectory(dir ->
+    val file = s"$dir/two.pdf"
+    val box = rule(10.0, 0.0, 10.0, red)
+    made(writePdf(file, [box, box]))
+    assertEq(count(pdfText(file), "/MediaBox [ 0 0 10 10 ]"), 2)
+  )
+
+@test("a PDF in memory is what its file holds, and a file already there is replaced")
+pdfInMemory()
+  inDirectory(dir ->
+    val file = s"$dir/page.pdf"
+    fs.writeText(file, "x".repeat(100000)).ok.get
+    made(writePdf(file, [page("one")]))
+    val whole = string.fromUtf8Lossy(bytesOf(file))
+    assert(whole.startsWith("%PDF-"))
+    assert(whole.endsWith("%%EOF\n"))
+    assertNear(real(made(pdf([page("one")])).length), real(bytesOf(file).length), 100.0)
+  )
+
+@test("a PDF of no pages, and a file that cannot be written, are errors saying why")
+unwritable()
+  inDirectory(dir ->
+    val one = page("one")
+    assertEq(failure(writePdf(s"$dir/none.pdf", [])), "cannot draw: there are no pages")
+    assert(not fs.exists(s"$dir/none.pdf"))
+    val missing = s"$dir/missing/page"
+    val image = made(drawImage(one))
+    for result in [writePdf(missing, [one]), image writePng missing]
+      assertEq(failure(result), s"cannot write $missing: no such file or directory")
+    for result in [writePdf(dir, [one]), image writePng dir]
+      assertEq(failure(result), s"cannot write $dir: is a directory")
+    assert(writePdf("a\u0000b", [one]).isErr)
+    assert(image.writePng("a\u0000b").isErr)
+  )
+
+@test("a drawing Cairo refuses is an error, and leaves the file that was there as it was")
+refusedDrawing()
+  // Either scale can be undone, but the two together are too small for their product to be told from 0.
+  val tiny = Matrix(1e-100, 0.0, 0.0, 1e-100)
+  val bad = placed([Part(transform(transform(page("lost"), tiny), tiny))], Metrics(50.0, 0.0, 50.0))
+  assert(failure(drawImage(bad)).startsWith("cannot draw: "))
+  inDirectory(dir ->
+    val file = s"$dir/page.pdf"
+    fs.writeText(file, "before").ok.get
+    assert(failure(writePdf(file, [bad])).startsWith("cannot draw: "))
+    assertEq(fs.readText(file).ok.get, "before")
+  )
+  assert(drawImage(page("after")).isOk, "the font still draws")
+
+@test("a glyph the font does not have marks nothing, and is no failure")
+strayGlyph()
+  for index in [60000, 1000000]
+    val box = glyph(roman.at(20.0), index, Color.black)
+    val image = made(drawImage(placed([Part(box, 0.0, 10.0)], Metrics(20.0, 0.0, 20.0))))
+    assertEq(inkCount(image, Color.white), 0)
+
+@test("an image closed twice is closed once")
+closeTwice()
+  val image = made(drawImage(page("Hello")))
+  image.close()
+  image.close()
