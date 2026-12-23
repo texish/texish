@@ -1,0 +1,312 @@
+module texish.layout
+
+import avin.math
+import avin.math.Pi
+
+// The point of a box that is put on a given place: its middle, the middle of a side, a corner, or its
+// reference point.
+data Anchor
+  Center
+  North
+  South
+  East
+  West
+  NorthEast
+  NorthWest
+  SouthEast
+  SouthWest
+  Baseline
+
+object Anchor
+  // The anchor a document calls `name`, in any case.
+  parse(name: string) -> Option[Anchor] = name.toLower match
+    "center" | "centre" -> Some(Center)
+    "north" -> Some(North)
+    "south" -> Some(South)
+    "east" -> Some(East)
+    "west" -> Some(West)
+    "northeast" | "north-east" -> Some(NorthEast)
+    "northwest" | "north-west" -> Some(NorthWest)
+    "southeast" | "south-east" -> Some(SouthEast)
+    "southwest" | "south-west" -> Some(SouthWest)
+    "baseline" -> Some(Baseline)
+    _ -> None
+
+impl Anchor
+  // Where the reference point of `box` goes, right of and below the place this anchor of it is put on.
+  offset(box: Box) -> (real, real)
+    val center = -box.width / 2.0
+    val right = -box.width
+    val top = box.ascent
+    val middle = (box.ascent - box.descent) / 2.0
+    val bottom = -box.descent
+    self match
+      Center -> (center, middle)
+      North -> (center, top)
+      South -> (center, bottom)
+      East -> (right, middle)
+      West -> (0.0, middle)
+      NorthEast -> (right, top)
+      NorthWest -> (0.0, top)
+      SouthEast -> (right, bottom)
+      SouthWest -> (0.0, bottom)
+      Baseline -> (0.0, 0.0)
+
+// A step in the drawing of a picture. The y axis points up.
+//
+// The steps are carried out in order on a graphics state: the path being built, the pen, the fill rule,
+// the clip and the coordinates. `SaveState` and `RestoreState` bracket all of it but the path. A picture
+// begins with no path, a solid pen 1pt wide with butt caps and miter joins, the `NonZero` rule and no
+// clip.
+data PictureOp
+  // Begin a new path, dropping any that is not yet painted.
+  NewPath
+
+  // Begin a subpath at `(x, y)`.
+  MoveTo(x: real, y: real)
+
+  // A straight line to `(x, y)`. With no path yet it only begins one there.
+  LineTo(x: real, y: real)
+
+  // A cubic Bézier curve to `(x, y)`, which leaves toward `(x1, y1)` and arrives from `(x2, y2)`. With
+  // no path yet it begins at `(x1, y1)`.
+  CurveTo(x1: real, y1: real, x2: real, y2: real, x: real, y: real)
+
+  // An arc of the circle of radius `r` about `(cx, cy)`, from the angle `from` to `to`, in radians:
+  // counter-clockwise, or clockwise when `negative`. A line joins the path so far to its start.
+  Arc(cx: real, cy: real, r: real, from: real, to: real, negative: bool)
+
+  // A straight line back to the start of the subpath, joined to it there.
+  Close
+
+  // Fill the path, then draw a line along it, each where there is something to do it in, and end it.
+  PaintPath(fill: Option[Paint], stroke: Option[Color])
+
+  // Keep what is drawn next to what is inside the path and any clip already in force, and end the path.
+  ClipPath
+
+  // Keep the state, for the `RestoreState` that matches.
+  SaveState
+
+  // Go back to the state the matching `SaveState` kept.
+  RestoreState
+
+  SetLineWidth(width: real)
+
+  // The lengths drawn and left out in turn, begun `offset` into them. The line is solid with none, and
+  // where they are no pattern, one being negative or all of them zero.
+  SetDash(pattern: Vector[real], offset: real)
+
+  SetFillRule(rule: FillRule)
+  SetLineCap(cap: LineCap)
+  SetLineJoin(join: LineJoin)
+
+  // Put `matrix` before the coordinates in force: what comes next is mapped by it first. Points already
+  // in the path stay where they are. Where the coordinates are flattened to a line or a point, nothing
+  // is drawn.
+  Concat(matrix: Matrix)
+
+  // Draw `box` with its `anchor` at `(x, y)`, upright in the coordinates in force.
+  Place(box: Box, anchor: Anchor, x: real, y: real)
+
+// A vector drawing, in its own coordinates with the y axis pointing up. It has no size of its own: it is
+// drawn through any map from its coordinates to the canvas's, and [Picture.ink] is what it covers.
+data Picture(ops: Vector[PictureOp])
+
+impl Picture
+  // Draw this on `canvas`, `matrix` mapping its coordinates to those in force there. The state of the
+  // canvas is as it was afterwards.
+  draw(canvas: Canvas, matrix: Matrix)
+    canvas.save()
+    val replay = Replay(CanvasStage(canvas))
+    replay concat matrix
+    replay run ops
+    canvas.restore()
+
+  // The upright rectangle around everything this marks the page with, in its own coordinates; `None`
+  // when it marks nothing.
+  //
+  // A filled path counts the extent of its outline, that of a curve being the curve's own and not its
+  // control points'. A stroked one counts the line's width, caps and joins, a dashed line as if it were
+  // solid. A placed box counts its height and depth, and across it its ink. Coordinates and clips in
+  // force apply to them all. A path that is not painted counts for nothing.
+  ink() -> Option[Bounds]
+    val stage = InkStage()
+    Replay(stage).run(ops)
+    stage.result
+
+// The box of `picture`, `width` wide and `height` above the baseline with nothing below it. The
+// picture's origin is `originX` right of the left edge and `originY` above the baseline, and what it
+// draws outside the box is drawn there. Neither size is negative.
+pictureBox(
+    picture: Picture,
+    width: real,
+    height: real,
+    originX: real = 0.0,
+    originY: real = 0.0,
+) -> Box
+  if width < 0.0 then fail("picture width is non-negative")
+  if height < 0.0 then fail("picture height is non-negative")
+  Box(Metrics(width, height, 0.0), Drawing(picture, originX, originY))
+
+// What a picture is carried out on, each operation with the state it needs. It keeps the coordinates and
+// the clip, as a [Canvas] does.
+private trait Stage
+  save() -> unit
+  restore() -> unit
+  transform(matrix: Matrix)
+  fill(path: Vector[Segment], rule: FillRule, paint: Paint)
+  stroke(path: Vector[Segment], pen: Pen, color: Color)
+  clip(path: Vector[Segment], rule: FillRule)
+
+  // Draw `box` with its reference point at `(x, y)`, where the y axis points down.
+  place(box: Box, x: real, y: real)
+
+private class CanvasStage(canvas: Canvas): Stage
+  override save() = canvas.save()
+  override restore() = canvas.restore()
+  override transform(matrix: Matrix) = canvas.transform(matrix)
+
+  override fill(path: Vector[Segment], rule: FillRule, paint: Paint) =
+    canvas.fillPath(path, rule, paint)
+
+  override stroke(path: Vector[Segment], pen: Pen, color: Color) =
+    canvas.strokePath(path, pen, color)
+
+  override clip(path: Vector[Segment], rule: FillRule) = canvas.clipPath(path, rule)
+  override place(box: Box, x: real, y: real) = box.draw(canvas, x, y)
+
+// The state a picture saves and restores. `matrix` is the coordinates in force and `staged` those the
+// stage has. They differ only where `matrix` is flat, which a stage is never given.
+private data PictureState(
+    matrix: Matrix = Matrix.identity,
+    staged: Matrix = Matrix.identity,
+    pen: Pen = Pen(),
+    rule: FillRule = NonZero,
+)
+
+impl PictureState
+  private isFlat -> bool = matrix != staged
+
+// Carries out the steps of a picture on a stage, keeping the state between them.
+private class Replay(stage: Stage)
+  private var state = PictureState()
+  private val saved = Buffer[PictureState]()
+
+  // The path so far, in the coordinates `base`, which are those its first point was given in.
+  private val path = Buffer[Segment]()
+  private var base = Matrix.identity
+
+  // Carry out `ops`, and restore every state they leave saved.
+  run(ops: Vector[PictureOp])
+    ops foreach step
+    while saved.nonEmpty do restore()
+
+  concat(matrix: Matrix)
+    val whole = state.matrix times matrix
+    if state.isFlat or whole.inverse.isEmpty then state = state with {matrix = whole}
+    else
+      stage transform matrix
+      state = state with {matrix = whole, staged = whole}
+
+  private step(op: PictureOp) -> unit = op match
+    NewPath -> path.clear()
+    MoveTo(x, y) -> moveTo(x, y)
+    LineTo(x, y) -> lineTo(x, y)
+    CurveTo(x1, y1, x2, y2, x, y) -> curveTo(x1, y1, x2, y2, x, y)
+    Arc(cx, cy, r, from, to, negative) -> arc(cx, cy, r, from, to, negative)
+    Close -> if path.nonEmpty and path.last != Close then path += Close
+    PaintPath(fill, stroke) -> paint(fill, stroke)
+    ClipPath ->
+      stage.clip(finished(), state.rule)
+      path.clear()
+    SaveState ->
+      saved += state
+      stage.save()
+    RestoreState -> if saved.nonEmpty then restore()
+    SetLineWidth(width) -> state = state with {pen.width = math.max(0.0, width)}
+    SetDash(pattern, offset) ->
+      val broken = pattern.exists(_ < 0.0) or pattern.forall(_ == 0.0)
+      val dashes: Vector[real] = if broken then [] else pattern
+      state = state with {pen.dashes = dashes, pen.dashOffset = offset}
+    SetFillRule(rule) -> state = state with {rule = rule}
+    SetLineCap(cap) -> state = state with {pen.cap = cap}
+    SetLineJoin(join) -> state = state with {pen.join = join}
+    Concat(matrix) -> concat(matrix)
+    Place(box, anchor, x, y) -> if not state.isFlat then place(box, anchor, x, y)
+
+  private restore()
+    state = saved.remove(saved.length - 1)
+    stage.restore()
+
+  private place(box: Box, anchor: Anchor, x: real, y: real)
+    val (dx, dy) = anchor offset box
+    stage.save()
+    stage transform Matrix(1.0, 0.0, 0.0, -1.0, x, y)
+    stage.place(box, dx, dy)
+    stage.restore()
+
+  private paint(fill: Option[Paint], stroke: Option[Color])
+    if path.nonEmpty and not state.isFlat then
+      val outline = finished()
+      fill.foreach(paint -> stage.fill(outline, state.rule, paint))
+      stroke.foreach(color -> stage.stroke(outline, state.pen, color))
+    path.clear()
+
+  // The path in the coordinates the stage has.
+  private finished() -> Vector[Segment] = between(base, state.staged) match
+    Some(matrix) -> path.map(_ mappedBy matrix).toVector
+    None -> path.toVector
+
+  // Add `segment`, given in the coordinates in force, to the path.
+  private extend(segment: Segment) = between(state.matrix, base) match
+    Some(matrix) -> path += segment mappedBy matrix
+    None -> path += segment
+
+  private moveTo(x: real, y: real)
+    if path.isEmpty then base = state.staged
+    extend(MoveTo(x, y))
+
+  private lineTo(x: real, y: real) =
+    if path.isEmpty then moveTo(x, y) else extend(LineTo(x, y))
+
+  private curveTo(x1: real, y1: real, x2: real, y2: real, x: real, y: real)
+    if path.isEmpty then moveTo(x1, y1)
+    extend(CurveTo(x1, y1, x2, y2, x, y))
+
+  // An arc as Bézier curves of a quarter turn at most. One with no radius is a line of no length at its
+  // centre.
+  private arc(cx: real, cy: real, r: real, from: real, to: real, negative: bool)
+    if r <= 0.0 then
+      lineTo(cx, cy)
+      lineTo(cx, cy)
+    else
+      val turn = if negative then -turning(from - to) else turning(to - from)
+      val count = math.max(1.0, math.ceil(math.abs(turn) / (Pi / 2.0) - 0.000000001))
+      val step = turn / count
+      val handle = 4.0 / 3.0 * math.tan(step / 4.0) * r
+      lineTo(cx + r * math.cos(from), cy + r * math.sin(from))
+      for i in 0..<int(count)
+        val a = from + real(i) * step
+        val b = a + step
+        curveTo(
+          cx + r * math.cos(a) - handle * math.sin(a),
+          cy + r * math.sin(a) + handle * math.cos(a),
+          cx + r * math.cos(b) + handle * math.sin(b),
+          cy + r * math.sin(b) - handle * math.cos(b),
+          cx + r * math.cos(b),
+          cy + r * math.sin(b),
+        )
+
+// What takes points from the coordinates `from` to the coordinates `to`, which are not flat; `None` where
+// they are the same.
+private between(from: Matrix, to: Matrix) -> Option[Matrix] =
+  if from == to then None else to.inverse.map(_ times from)
+
+// How far an arc turns whose ends are `angle` apart in its own direction: the same angle made positive by
+// whole turns, and past two turns, where more would only go over the same circle, less than three.
+private turning(angle: real) -> real
+  val whole = 2.0 * Pi
+  if angle < 0.0 then angle + whole * math.ceil(-angle / whole)
+  else if angle > 2.0 * whole then angle - whole * (math.floor(angle / whole) - 1.0)
+  else angle

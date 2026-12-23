@@ -1,0 +1,156 @@
+module texish.document
+
+import texish.lang.Position
+
+// A resolved cross-reference: the text a `\ref` prints (a section or figure number) and the page the
+// label landed on. `kind` is the display word `\autoref` puts first, "Section" or "Figure", and `name`
+// is the title `\nameref` prints; both are empty for a label with no heading or caption to supply them.
+//
+// The page is kept twice: `page` is its number, 0 until the page ships, and `folio` is the page as
+// printed, "iv" in roman front matter or "6-2" in a sectioned manual, which is what `\pageref` prints.
+// The folio is None until the page ships.
+data RefEntry(
+    text: string,
+    page: int,
+    kind: string = "",
+    name: string = "",
+    folio: Option[string] = None,
+)
+
+// One line of a contents list: how deep it sits, the number and title it shows, and the page it starts
+// on, as a number and as printed. A folio not given is the number in arabic.
+data TocEntry(level: int, number: string, title: string, page: int, folio: string = page.toString())
+
+// The cross-references of one document run, shared by its passes.
+//
+// A `\ref` to a later label, or a contents list of sections that follow it, cannot be filled in while
+// the document is read once, so each pass collects into one side of the table and reads what the pass
+// before it collected. [ReferenceTable.commit] turns the collection into what the next pass reads.
+class ReferenceTable
+  private var resolvedRefs: Map[string, RefEntry] = Map.empty()
+  private var resolvedLists: Map[string, Vector[TocEntry]] = Map.empty()
+  private var pendingRefs: Map[string, RefEntry] = Map.empty()
+  private var pendingLists: Map[string, Vector[TocEntry]] = Map.empty()
+
+  // Where each label was declared this pass.
+  private var pendingSites: Map[string, Vector[Position]] = Map.empty()
+
+  // Labels of parts of a larger work that this document does not contain. Every lookup tries the
+  // document's own labels first. They are not part of a pass, and stay from one to the next.
+  private var externalRefs: Map[string, RefEntry] = Map.empty()
+
+  // Declare a label that lives outside this document. An empty `folio` is an unknown page.
+  declareExternal(label: string, text: string, kind: string, title: string, folio: string)
+    val printed = Some(folio).filter(_.nonEmpty)
+    externalRefs = externalRefs.updated(label, RefEntry(text, 0, kind, title, printed))
+
+  // Whether the document's own text declares the label, on this pass or the last, so that it has a
+  // place in this document to link to.
+  isLocal(label: string) -> bool = pendingRefs.contains(label) or resolvedRefs.contains(label)
+
+  // The resolved labels of this document as `\newlabel{key}{number}{kind}{title}{page}` lines, one a
+  // label, in page order and then by key. Labels only declared as external are left out.
+  labelsFile -> string
+    val out = StringWriter()
+    for (label, e) in resolvedRefs.toVector.sortBy((label, e) -> (e.page, label)) do
+      val folio = e.folio.getOrElse("")
+      out.write(s"\\newlabel{$label}{${e.text}}{${e.kind}}{${e.name}}{$folio}\n")
+    out.text
+
+  // Whether this pass has declared the label somewhere other than `site`, the positions of its `\label`
+  // and of what names it. The same `\label` run twice is one site. An empty site is not known, and
+  // matches none.
+  declaredElsewhere(label: string, site: Vector[Position]) -> bool =
+    pendingSites.get(label).exists(prior -> prior.isEmpty or site.isEmpty or prior != site)
+
+  // The reference text this pass declared for the label.
+  declaredText(label: string) -> Option[string] = pendingRefs.get(label).map(_.text)
+
+  // Record a label, declared at `site`. Its page stays unknown until [ReferenceTable.setPage].
+  declare(
+      label: string,
+      text: string,
+      kind: string = "",
+      title: string = "",
+      site: Vector[Position] = [],
+  )
+    pendingSites = pendingSites.updated(label, site)
+    val prior = pendingRefs.get(label)
+    val page = prior.fold(0, _.page)
+    val folio = prior.flatMap(_.folio)
+    pendingRefs = pendingRefs.updated(label, RefEntry(text, page, kind, title, folio))
+
+  // Give a label the page it shipped on. A folio not given is the number in arabic.
+  setPage(label: string, page: int, folio: string = page.toString())
+    val entry = pendingRefs.get(label).getOrElse(RefEntry("", 0))
+    pendingRefs = pendingRefs.updated(label, entry with {page = page, folio = Some(folio)})
+
+  // Add a line to a named contents list, `toc`, `lof`, `lot` or any other, and answer its index there,
+  // which [ReferenceTable.entryDest] takes.
+  recordList(
+      list: string,
+      level: int,
+      number: string,
+      title: string,
+      page: int,
+      folio: string = page.toString(),
+  ) -> int
+    val entries = pendingLists.get(list).getOrElse([])
+    val entry = TocEntry(level, number, title, page, folio)
+    pendingLists = pendingLists.updated(list, entries :+ entry)
+    entries.length
+
+  // Add a line to the table of contents.
+  recordToc(level: int, number: string, title: string, page: int) -> int =
+    recordList("toc", level, number, title, page)
+
+  // The text `\ref` prints: this pass's where the label is already declared with some, else the last
+  // pass's, else an external one.
+  refText(label: string) -> Option[string] =
+    pendingRefs.get(label).map(_.text).filter(_.nonEmpty)
+      .orElse(resolvedRefs.get(label).map(_.text))
+      .orElse(externalRefs.get(label).map(_.text))
+
+  // The display word `\autoref` puts first.
+  refKind(label: string) -> Option[string] = described(label, _.kind)
+
+  // The title `\nameref` prints.
+  refName(label: string) -> Option[string] = described(label, _.name)
+
+  // The page number of the label, from the last pass where it has one, since a page of this pass may
+  // not have shipped yet.
+  refPage(label: string) -> Option[int] =
+    resolvedRefs.get(label).map(_.page).filter(_ > 0)
+      .orElse(pendingRefs.get(label).map(_.page).filter(_ > 0))
+
+  // The page as `\pageref` prints it, found as [ReferenceTable.refPage] finds the number.
+  refFolio(label: string) -> Option[string] =
+    if isLocal(label) then
+      resolvedRefs.get(label).flatMap(_.folio).orElse(pendingRefs.get(label).flatMap(_.folio))
+    else externalRefs.get(label).flatMap(_.folio)
+
+  // A named contents list as the last pass collected it, in document order. An unseen one is empty.
+  list(name: string) -> Vector[TocEntry] = resolvedLists.get(name).getOrElse([])
+
+  // The destination a contents line links to, named by its list and its index there.
+  entryDest(list: string, index: int) -> string = s"$list:$index"
+
+  // The table of contents as the last pass collected it.
+  toc -> Vector[TocEntry] = list("toc")
+
+  // End a pass: what it collected becomes what the next one reads, and collecting starts afresh.
+  // Answers whether that differs from what this pass read, so that another could change the output.
+  commit() -> bool
+    val changed = pendingRefs != resolvedRefs or pendingLists != resolvedLists
+    resolvedRefs = pendingRefs
+    resolvedLists = pendingLists
+    pendingRefs = Map.empty()
+    pendingLists = Map.empty()
+    pendingSites = Map.empty()
+    changed
+
+  private described(label: string, part: RefEntry -> string) -> Option[string]
+    if isLocal(label) then
+      pendingRefs.get(label).map(part).filter(_.nonEmpty)
+        .orElse(resolvedRefs.get(label).map(part).filter(_.nonEmpty))
+    else externalRefs.get(label).map(part).filter(_.nonEmpty)
