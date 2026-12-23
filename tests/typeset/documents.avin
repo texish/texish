@@ -1,0 +1,252 @@
+module tests.typeset
+
+import tests.engine.FixedFonts
+import tests.font.{Fixture, installed}
+import tests.layout.Recorder
+import texish.typeset.{DocumentFailure, DocumentOptions, TypesetDocument, typesetDocument}
+
+// Whole documents, set until their references settle.
+
+private settle(
+    source: string,
+    options: DocumentOptions = DocumentOptions(),
+) -> TypesetDocument = typesetDocument(source, () -> FixedFonts(), options) match
+  Ok(document) -> document
+  Err(failure) -> fail(failure.error.toString())
+
+private failing(source: string) -> DocumentFailure =
+  typesetDocument(source, () -> FixedFonts()).err.getOrElse(fail("the document has no error"))
+
+private wordsOf(document: TypesetDocument) -> Vector[Vector[string]] = document.sheets.map(sheet ->
+  val canvas = Recorder()
+  sheet.drawFromTop(canvas, 0.0, 0.0)
+  canvas.texts.map((s, _, _) -> s)
+)
+
+// The variables `names` as the last pass left them.
+private left(source: string, names: Vector[string]) -> Vector[string] =
+  settle(source + names.map(name -> s"\\message{\\the\\$name}").mkString("")).messages
+
+private val collect = raw"\set rec {}\def entry l n t p {\set rec {\cat{\rec}{(\n,\p)}}}"
+private val terms = raw"\set rec {}\def row l n t p {\set rec {\cat{\rec}{\t:\p;}}}"
+private term(name: string) -> string = raw"\addcontentsline{idx}{1}{}{" + name + "}"
+
+@test("a document with no references is set once")
+onePass()
+  val document = settle("hello world")
+  assertEq((document.passes, document.settled), (1, true))
+  assertEq(wordsOf(document), [["hello", "world"]])
+  assertEq(settle("").sheets, [])
+
+@test("a reference to what comes later is filled in by a second pass")
+forward()
+  val document = settle(
+    raw"See \ref{later} on \pageref{later}.\newpage\set currentlabel {42}\label{later}Here"
+  )
+  assertEq(document.passes, 2)
+  assertEq(wordsOf(document)(0).mkString(" "), "See 42 on 2 .")
+
+@test("contents that push the text to later pages take three passes")
+threePasses()
+  val heading = raw"\def head n {\tocentry{1}{\n}{Part \n}\label{p\n}Part \n\newpage}"
+  val format = raw"\def tocformat l n t p {\hbox{\t \p}}"
+  val contents = raw"\tableofcontents\newpage "
+  val body = (1..60).map(i -> s"\\head{$i}").mkString("")
+  val document = settle(
+    raw"\set raggedbottom {1}" + format + heading + contents + body + raw"Last: \pageref{p1}"
+  )
+  assertEq((document.passes, document.settled), (3, true))
+  val pages = wordsOf(document)
+
+  // sixty lines, 12 apart, are more than the 648 of one page
+  assertEq(pages(0).take(3), ["Part", "1", "3"])
+  assertEq(pages(1).takeRight(3), ["Part", "60", "62"])
+  assertEq(pages(2), ["Part", "1"])
+  assertEq(pages(61), ["Part", "60"])
+  assertEq(pages.last, ["Last:", "3"])
+  assertEq(document.warnings, [])
+
+@test("references that never settle stop at the limit, with a warning, and the last pass is kept")
+neverSettles()
+  // the label is on page 1 only when it was not there before
+  val source = raw"\if {\= {\pageref{x}} {1}}one\newpage\fi\label{x}here"
+  val document = settle(source)
+  assertEq((document.passes, document.settled), (4, false))
+  assertEq(document.warnings.length, 1)
+  assert(document.warnings(0).contains("had not settled after 4 passes"))
+  assertEq(document.sheets.length, 2)
+  val shorter = settle(source, DocumentOptions(maxPasses = 3))
+  assertEq((shorter.passes, shorter.sheets.length), (3, 1))
+
+@test("only the last pass's messages and warnings are given")
+lastPassOnly()
+  val document = settle(
+    raw"\message{at \ref{a}}\warning{no \ref{a}}\set currentlabel {1}\label{a}x"
+  )
+  assertEq(document.passes, 2)
+  assertEq(document.messages, ["at 1"])
+  assertEq(document.warnings.length, 1)
+  assert(document.warnings(0).contains("no 1"))
+
+@test("a mistake is given with its file and place, and what was said before it")
+mistake()
+  val failure = failing("\\message{so far}\\warning{odd}\nfine \\nonsense")
+  assertEq(failure.messages, ["so far"])
+  assertEq(failure.warnings.length, 1)
+  assertEq(failure.error.position.map(p -> (p.line, p.column)), Some((2, 6)))
+  val named = typesetDocument(
+    "\\nonsense",
+    () -> FixedFonts(),
+    DocumentOptions(name = Some("a.texish")),
+  )
+  assertEq(named.err.flatMap(_.error.position).flatMap(_.source.name), Some("a.texish"))
+
+@test("a mistake that only a later pass meets stops the document")
+laterMistake()
+  val failure = failing(raw"\if {\= {\ref{a}} {1}}\nonsense\fi\set currentlabel {1}\label{a}x")
+  assert(failure.error.message.contains("nonsense"))
+
+@test("the paper can be chosen, the margins staying as they are")
+paper()
+  val document = settle(raw"x\message{\the\hsize}", DocumentOptions(paper = Some((400.0, 500.0))))
+  assertEq(document.sheets.map(s -> (s.width, s.height)), [(400.0, 500.0)])
+  assertEq(document.messages, ["256"])
+
+@test("what a document says of itself, its outline and its labels come with it")
+extras()
+  val document = settle(
+    raw"\pdfinfo{title}{T}\set currentlabel {1}\set currentlabeltype {Chapter}\set currentlabelname {Alpha}\tocentry{0}{1}{Alpha}\label{a}x"
+  )
+  assertEq(document.information, {"title": "T"})
+  assertEq(document.outline.map(_.title), ["1 Alpha"])
+  assertEq(document.destinations.keys.toVector.sorted, ["ref:a", "toc:0"])
+  assertEq(document.labels, "\\newlabel{a}{1}{Chapter}{Alpha}{1}\n")
+  val other = settle(document.labels + raw"\autoref{a}, \nameref{a}")
+  assertEq(wordsOf(other)(0).mkString(" "), "Chapter 1, Alpha")
+
+@test("a manual numbered by section records 6-2, not 2")
+sectionFolios()
+  val source = raw"\def secno {}\def thepage {\secno-\the\pageno}" + collect
+    + raw"\contentslist{toc}{entry}\set seen {\pageref{refill}}Front.\newpage"
+    + raw"\global\def secno {6}\global\set pageno {1}First.\newpage"
+    + raw"\addcontentsline{toc}{1}{6.3}{Refilling}\label{refill}6.3 Refilling.\newpage "
+  assertEq(left(source, ["seen", "rec"]), ["6-2", "(6.3,6-2)"])
+
+@test("roman front matter records roman folios, and the body begins again in arabic")
+romanFolios()
+  val source = collect + raw"\def thepage {\roman{\the\pageno}}"
+    + raw"\contentslist{toc}{entry}\set seen {\pageref{pref}}\set body {\pageref{intro}}"
+    + raw"Title.\newpage Copyright.\newpage Blank.\newpage "
+    + raw"\addcontentsline{toc}{1}{}{Preface}\label{pref}Preface.\newpage "
+    + raw"\global\def thepage {\the\pageno}\global\set pageno {1}"
+    + raw"\addcontentsline{toc}{1}{1}{Introduction}\label{intro}Intro.\newpage "
+  assertEq(left(source, ["seen", "body", "rec"]), ["iv", "1", "(,iv)(1,1)"])
+
+@test("what thepage sets does not reach the document")
+folioApart()
+  val source = raw"\set mark {before}\def thepage {{\the\pageno}\set mark {inside}}"
+    + raw"\set seen {\pageref{x}}\label{x}Text.\newpage "
+  assertEq(left(source, ["seen", "mark"]), ["1", "before"])
+
+@test("an index has each folio as it is printed, in the order of the pages, once")
+indexFolios()
+  val list = raw"\indexlist{idx}{row}"
+  assertEq(
+    left(
+      terms + raw"\def thepage {A-\the\pageno}"
+        + list
+        + term("k")
+        + raw"One.\newpage "
+        + term("k")
+        + term("k")
+        + raw"Two.\newpage ",
+      ["rec"],
+    ),
+    ["k:A-1–A-2;"],
+  )
+  assertEq(
+    left(
+      terms + raw"\global\def thepage {6-\the\pageno}"
+        + list
+        + raw"six-one\newpage six-two"
+        + term("alpha")
+        + term("beta")
+        + raw"\newpage\global\set pageno {1}\global\def thepage {7-\the\pageno}seven-one"
+        + term("alpha")
+        + raw"\newpage seven-two"
+        + term("beta")
+        + term("alpha")
+        + raw"\newpage ",
+      ["rec"],
+    ),
+    ["alpha:6-2, 7-1–7-2;beta:6-2, 7-2;"],
+  )
+  assertEq(
+    left(
+      terms + list
+        + "x"
+        + term("t")
+        + raw"\newpage\global\set pageno {1}y"
+        + term("t")
+        + raw"\newpage ",
+      ["rec"],
+    ),
+    ["t:1;"],
+  )
+
+@test("contents are in the order of the pages, not of their numbers")
+contentsOrder()
+  val source = collect + raw"\global\def thepage {6-\the\pageno}\contentslist{toc}{entry}"
+    + raw"x\addcontentsline{toc}{1}{a}{A}\newpage\global\set pageno {1}\global\def thepage {7-\the\pageno}"
+    + raw"y\addcontentsline{toc}{1}{b}{B}\newpage "
+  assertEq(left(source, ["rec"]), ["(a,6-1)(b,7-1)"])
+
+// As the package `document` defines them.
+private val indexing = raw"\def index t {\addcontentsline{idx}{1}{}{\indexterm{\t}}}\def see t {see \t}"
+
+private val citing = raw"\newcounter{bibitemno}"
+  + raw"\def bibitem key {\par\stepcounter{bibitemno}\global\set currentlabel {\arabic{\value{bibitemno}}}\label{\key}}"
+  + raw"\def citesep {\if {\= {\calc{citefirst}} {1}}\global\set citefirst {0}\else, \fi}"
+  + raw"\def citeone k {\citesep\ref{\k}}"
+  + raw"\def cite keys {[\global\set citefirst {1}\for\citekey{\words{\keys}}{\citeone{\citekey}}]}"
+
+@test("a citation is a reference to the entry of its key")
+citations()
+  val document = settle(
+    citing + raw"As \cite{knuth lamport} say.\newpage\bibitem{lamport} L.\bibitem{knuth} K."
+  )
+  assertEq(wordsOf(document)(0).mkString(""), "As[2,1]say.")
+
+@test("terms of an index, computed or plain, are one where they are the same")
+indexTerms()
+  printed(source: string) -> string =
+    left(indexing + terms + raw"\indexlist{idx}{row}" + source, ["rec"])(0)
+  assertEq(
+    printed(raw"\def form a {\index{\nth{\seq{\a}}{1}}}\form{ADD rd, rs}\index{ADD}x"),
+    "ADD:1;",
+  )
+  assertEq(printed(raw"\for\i{\seq{beta alpha}}{\index{\i}}x"), "alpha:1;beta:1;")
+  assertEq(
+    printed(raw"\def reg n {\index{regs!\n}}\reg{b}\reg{a}\index{regs!b}x"),
+    "regs:;a:1;b:1;",
+  )
+  assertEq(
+    printed(raw"\index{ADD}x\newpage\index{ADD|see{SUB}}y").contains("SUB"),
+    true,
+  )
+
+@test(
+  "each pass has the fonts of its own: a font is loaded in every one, and only the last warns of a character"
+)
+fontsOfEachPass()
+  val g = Fixture(installed() ++ {"/work/own.ttf": "font"}, (_, c) -> c != '≤')
+  val source =
+    raw"\loadfont{own}{own.ttf}\set seen {\ref{later}}\set currentlabel {42}\label{later}\mono{≤}"
+  val document = typesetDocument(source, g.documentFonts, DocumentOptions(assets = g.assets)).ok.get
+  assertEq(document.passes, 2)
+  assertEq(
+    document.warnings.filter(_.contains("Missing character")).map(
+      _.contains("(U+2264) in font lmroman (mono)")
+    ),
+    [true],
+  )
