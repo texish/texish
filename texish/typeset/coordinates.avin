@@ -1,0 +1,238 @@
+module texish.typeset
+
+import avin.math
+import avin.math.Pi
+import texish.lang.{FontUnit, Outcome, Position, TexishError, Token, Value, evalMath, failure}
+
+// A place in a picture, right of and above its origin, in points.
+type Coordinate = (real, real)
+
+// The coordinate that `text` writes, or what is wrong with it:
+//
+// - `(x, y)`, its two parts each an expression as `\calc` reads one: `(2in, R*sind(60))`;
+// - `(angle:radius)`, an angle in degrees, counter-clockwise from the right, and a distance;
+// - `(name)`, the point that `named` answers for the name.
+//
+// `variable` answers what a name in an expression is worth, and `fontUnits` the size of `em` and `ex`.
+parseCoordinate(
+    text: string,
+    variable: string -> Option[real] = _ -> None,
+    fontUnits: FontUnit -> Option[real] = _ -> None,
+    named: string -> Option[Coordinate] = _ -> None,
+) -> Result[Coordinate, string]
+  val written = text.trim
+  if not written.startsWith("(") or not written.endsWith(")") or written.byteLength < 2
+    return Err(s"malformed coordinate '$text'")
+  val inner = written.slice(1, written.byteLength - 1)
+  part(s: string) -> Result[real, string] =
+    evalMath(s, variable, fontUnits).mapErr(e -> s"$e in coordinate '$written'")
+  separatorOf(inner) match
+    Some(at) ->
+      val first = part(inner.sliceUntil(at))?
+      val second = part(inner.sliceFrom(at + 1))?
+      Ok(if inner.charAt(at) == ':' then polar(first, second) else (first, second))
+    None -> named(inner.trim).okOr(s"unknown coordinate '${inner.trim}' in '$written'")
+
+private polar(degrees: real, radius: real) -> Coordinate
+  val angle = radians(degrees)
+  (radius * math.cos(angle), radius * math.sin(angle))
+
+private radians(degrees: real) -> real = degrees * (Pi / 180.0)
+
+// The byte offset of the first `,` or `:` that is inside no parentheses, which parts the two halves of a
+// coordinate.
+private separatorOf(inner: string) -> Option[int]
+  var depth = 0
+  var at = 0
+  for c in inner.charIterator()
+    c match
+      '(' -> depth += 1
+      ')' -> depth -= 1
+      ',' | ':' if depth == 0 -> return Some(at)
+      _ -> ()
+    at += c.toString.byteLength
+  None
+
+// The variable that `\coordinate` keeps a point in. No command can be spelled so, and a point named `in` or `to`
+// hides none.
+private coordinateKey(name: string) -> string = s"($name)"
+
+// Reading the numbers and points that commands of a picture take.
+impl Typesetting
+  // Reads a group of numbers and points, parted by spaces, as one run of numbers, a point being two. Each
+  // piece is
+  //
+  // - a coordinate in parentheses, as [parseCoordinate] reads one, which becomes the current point;
+  // - `++(…)`, one measured from the current point, which becomes that point;
+  // - `+(…)`, one measured from the current point, which stays where it was;
+  // - or any expression, whose value is a number, a length or a point. One that is none of these is 0.
+  //
+  // The current point is that of the picture being drawn. Where none is, it is the origin.
+  numbers(place: Option[Position]) -> Result[Vector[real], TexishError]
+    val read = Vector.newBuilder[real]()
+    for piece in piecesOf(processor.readBareArgument(place)?)
+      val text = pieceText(piece)
+      if text.startsWith("++")
+        val (x, y) = fromCurrentPoint(text.sliceFrom(2), place)?
+        setCurrentPoint(x, y)
+        read.addAll([x, y])
+      elif text.startsWith("+") and text.sliceFrom(1).trim.startsWith("(")
+        val (x, y) = fromCurrentPoint(text.sliceFrom(1), place)?
+        read.addAll([x, y])
+      elif text.startsWith("(")
+        val (x, y) = coordinateIn(text, place)?
+        setCurrentPoint(x, y)
+        read.addAll([x, y])
+      else
+        processor.evalTokensExpr(piece, place)? match
+          Value.Point(x, y) -> read.addAll([x, y])
+          value -> read.addOne(value.asPoints.getOrElse(0.0))
+    Ok(read.result())
+
+  // As [numbers], for the command `name`, which needs `count` of them: `what` says which. More are left out
+  // of account.
+  numbersFor(
+      name: string,
+      count: int,
+      what: string,
+      place: Option[Position],
+  ) -> Result[Vector[real], TexishError]
+    val read = numbers(place)?
+    if read.length < count
+      failure(s"\\$name expects $count numbers ($what) but got ${read.length}", place)
+    else Ok(read)
+
+  // Reads an argument that is one number, or a length in points. One that is neither is 0.
+  number(place: Option[Position]) -> Result[real, TexishError] =
+    Ok(processor.evalArgumentExpr(place)?.asPoints.getOrElse(0.0))
+
+  // Reads a point for a command that computes with points. A number that is missing is 0.
+  private point(place: Option[Position]) -> Result[Coordinate, TexishError]
+    val read = numbers(place)?
+    Ok((read.lift(0).getOrElse(0.0), read.lift(1).getOrElse(0.0)))
+
+  private currentPoint -> Coordinate = engine.mode match
+    drawing: PictureMode -> drawing.builder.currentPoint
+    _ -> (0.0, 0.0)
+
+  private setCurrentPoint(x: real, y: real) = engine.mode match
+    drawing: PictureMode -> drawing.builder.setCurrentPoint(x, y)
+    _ -> ()
+
+  // The coordinate `text`, measured from the current point.
+  private fromCurrentPoint(
+      text: string,
+      place: Option[Position],
+  ) -> Result[Coordinate, TexishError]
+    val (dx, dy) = coordinateIn(text, place)?
+    val (x, y) = currentPoint
+    Ok((x + dx, y + dy))
+
+  private coordinateIn(
+      text: string,
+      place: Option[Position],
+  ) -> Result[Coordinate, TexishError] = parseCoordinate(
+    text,
+    name -> handler.get(name).number,
+    handler.fontUnit,
+    namedPoint,
+  ).mapErr(message -> TexishError(message, place))
+
+  // The point a name in parentheses stands for: one that `\coordinate` named, or else the value of a variable
+  // that is a point or a sequence of two numbers.
+  private namedPoint(name: string) -> Option[Coordinate] =
+    pointIn(handler.get(coordinateKey(name))) orElse pointIn(handler.get(name))
+
+private pointIn(value: Value) -> Option[Coordinate] = value match
+  Value.Point(x, y) -> Some((x, y))
+  Value.Sequence([Value.Num(x), Value.Num(y)]) -> Some((x, y))
+  _ -> None
+
+// The pieces of a group of coordinates. White space parts them, but not inside braces, nor inside
+// parentheses, `(2, 3)`.
+private piecesOf(tokens: Vector[Token]) -> Vector[Vector[Token]]
+  val pieces = Vector.newBuilder[Vector[Token]]()
+  val piece = Buffer[Token]()
+  var braces = 0
+  var parentheses = 0
+  endPiece()
+    if piece.nonEmpty then pieces.addOne(piece.toVector)
+    piece.clear()
+  for token in tokens
+    token match
+      Token.BeginGroup(_) -> braces += 1
+      Token.EndGroup(_) -> braces -= 1
+      Token.Text(s, _) if braces == 0 -> parentheses += s.count("(") - s.count(")")
+      _ -> ()
+    if token.isBlank and braces == 0 and parentheses == 0 then endPiece() else piece += token
+  endPiece()
+  pieces.result()
+
+// A piece as it is written, for reading a coordinate in it: a command stands as its name, `(\R, 0)` as
+// `(R, 0)`.
+private pieceText(piece: Vector[Token]) -> string = piece.map(match
+  Token.Text(s, _) -> s
+  Token.Space(s, _) -> s
+  Token.Newline(_) -> " "
+  Token.ControlSeq(name, _) -> name
+  Token.Active(c, _) -> c.toString
+  _ -> ""
+).mkString("").trim
+
+// The commands that name points and compute with them. All but `\coordinate` work outside a picture too.
+private registerCoordinates(t: Typesetting)
+  val p = t.processor
+
+  // `\coordinate{name}{point}`: names a point, which `(name)` is from then on, to the end of the group, or
+  // everywhere after a `\global`.
+  p.register("coordinate", (_, place) ->
+    val everywhere = t.handler.globalAssign
+    t.handler.globalAssign = false
+    t.drawing("coordinate", place)?
+    val name = t.textArgument(place)?
+    val read = t.numbers(place)?
+    if read.length < 2 then failure(s"\\coordinate '$name' expects a point", place)
+    else
+      t.handler.globalAssign = everywhere
+      t.assign(coordinateKey(name), Value.Point(read(0), read(1))))
+
+  // Binds a command whose result is a value and which writes nothing.
+  computed(name: string, compute: Option[Position] -> Result[Value, TexishError]) =
+    p.register(name, (_, place) ->
+      // a point computed on the way to a coordinate is none the picture has gone to
+      val (x, y) = t.currentPoint
+      val value = compute(place)?
+      t.setCurrentPoint(x, y)
+      p.setResult(value)
+      Ok(()))
+
+  unary(name: string, f: Coordinate -> Value) =
+    computed(name, place -> Ok(f(t.point(place)?)))
+
+  binary(name: string, f: (Coordinate, Coordinate) -> Value) =
+    computed(name, place ->
+      val a = t.point(place)?
+      Ok(f(a, t.point(place)?)))
+
+  // `\point{…}`: the point itself, for a variable to keep; `\xof` and `\yof`: its two numbers.
+  unary("point", (x, y) -> Value.Point(x, y))
+  unary("xof", (x, _) -> Value.Num(x))
+  unary("yof", (_, y) -> Value.Num(y))
+
+  // `\padd{a}{b}` and `\psub{a}{b}`: a sum and a difference; `\pmid`: the point halfway; `\pdist`: how far apart
+  // two are.
+  binary("padd", (a, b) -> Value.Point(a.0 + b.0, a.1 + b.1))
+  binary("psub", (a, b) -> Value.Point(a.0 - b.0, a.1 - b.1))
+  binary("pmid", (a, b) -> Value.Point((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0))
+  binary("pdist", (a, b) -> Value.Num(math.hypot(b.0 - a.0, b.1 - a.1)))
+
+  // `\pscale{a}{n}`: a point times a number; `\pperp`: a quarter turn counter-clockwise about the origin;
+  // `\pnormalize`: the point 1 from the origin in the same direction, or the origin itself.
+  computed("pscale", place ->
+    val (x, y) = t.point(place)?
+    val factor = t.number(place)?
+    Ok(Value.Point(x * factor, y * factor)))
+  unary("pperp", (x, y) -> Value.Point(-y, x))
+  unary("pnormalize", (x, y) ->
+    val length = math.hypot(x, y)
+    if length == 0.0 then Value.Point(0.0, 0.0) else Value.Point(x / length, y / length))

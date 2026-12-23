@@ -89,3 +89,7 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | A slanted symbol in a formula is followed by its italic correction, by TeX's rules: none before a script, inside a word as in `\mathit{diff}`, or where the symbol is a whole script, radicand or part of a fraction | asked for by the course book: the P of `$P(k)$` leaned into the parenthesis | yes, in most formulas |
 | 2026-12-23 | A heading goes to the next page with a `\keeptogether` or `\columns` below it that does not fit; a group too tall for a page with its heading is set loose | the heading was left alone at the foot of the page | yes |
 | 2026-12-23 | `\ldots` draws the font's own dots | it set three full stops | yes, slightly |
+| 2026-12-23 | A point worked out by `\padd`, `\point` and the like leaves the current point alone | it moved the point, against its own description | yes |
+| 2026-12-23 | `\arrow heads:` with a value it does not know is an error | the arrow had no head, and nothing said so | message |
+| 2026-12-23 | `\glyph` and `\fontglyph` refuse a number that is no character | nothing was drawn | message |
+| 2026-12-23 | After a line break in a table cell, only material brings the space back, not glue or a kern | the space came at the start of the new line | yes, slightly |
