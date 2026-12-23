@@ -1,0 +1,188 @@
+module tests.pages
+
+// Vertical material in columns side by side: level where it all fits, and otherwise filled page by page.
+import tests.layout.assertNear
+import texish.layout.{Box, Content, float, inhibitBreak, insert, mark, penalty}
+import texish.pages.{ColumnFill, balanceColumns, columnRow, fillColumns}
+
+// The rows of columns on a page, each as its columns.
+private rowsOn(page: Vector[Box]) -> Vector[Vector[Box]] =
+  page.filter(box -> boxesOf(box).exists(b -> b.content is Content.VBox))
+    .map(row -> boxesOf(row).filter(b -> b.content is Content.VBox))
+
+private rows(g: Galley) -> Vector[Vector[Vector[string]]] =
+  g.contents.flatMap(page -> rowsOn(page).map(row -> row map words))
+
+private lengths(columns: Vector[Vector[Box]]) -> Vector[int] = columns.map(linesIn)
+
+private lined(count: int) -> Vector[Box] = stacked((1..count).map(_ -> line(8.0, 2.0)))
+
+// A galley with pages 120 tall, which ten lines fill, given `count` lines in `columns` columns.
+private flowed(count: int, columns: int = 2) -> Galley
+  val g = galley(120.0, raggedBottom = true)
+  g.builder.addColumns(stacked(texts("w", count)), columns, 10.0)
+  g.builder.finish()
+  g
+
+private names(from: int, to: int) -> Vector[string] = (from..to).map(i -> s"w$i")
+
+@test("three columns are stood side by side with two gutters between them")
+sideBySide()
+  val row = columnRow([texts("a", 2), texts("b", 1), texts("c", 1)], 3, 40.0)
+  assertEq(boxesOf(row).map(_.width), [12.0, 40.0, 12.0, 40.0, 12.0])
+  assertEq((row.ascent, row.descent), (8.0, 12.0))
+
+@test("one column has no gutter, and a short block has empty columns after it")
+gutters()
+  assertEq(boxesOf(columnRow([texts("a", 2)], 1, 40.0)).length, 1)
+  assertEq(boxesOf(columnRow([texts("a", 2)], 3, 40.0)).map(_.width), [12.0, 40.0, 0.0, 40.0, 0.0])
+
+@test("a balanced block is level, an uneven division leaving the last column the shortest")
+balances()
+  for (count, expected) in [(6, [3, 3]), (7, [4, 3]), (1, [1]), (60, [30, 30])]
+    assertEq(balanceColumns(lined(count), 2).map(lengths), Some(expected))
+  assertEq(balanceColumns(lined(11), 3).map(lengths), Some([4, 4, 3]))
+  assertEq(balanceColumns([], 3), Some([]))
+
+@test("a block that does not fit within the limit is not balanced")
+limited()
+  assertEq(balanceColumns(lined(6), 2, Some(26.0)).map(lengths), Some([3, 3]))
+  assertEq(balanceColumns(lined(6), 2, Some(25.9)), None)
+
+@test(
+  "columns are filled in turn to the depth, and what is left is given back without its first space"
+)
+fillsColumns()
+  val ColumnFill(columns, rest) = fillColumns(lined(9), 2, 40.0).getOrElse(fail("nothing fits"))
+  assertEq(lengths(columns), [4, 4])
+  assertEq(linesIn(rest), 1)
+  assert(not rest.head.isSpace)
+  for column in columns do assert(not column.last.isSpace)
+
+@test("where nothing fits there are no columns, unless one is forced, which takes the first piece")
+forcedColumn()
+  assertEq(fillColumns(lined(3), 2, 1.0), None)
+  val fill = fillColumns(lined(3), 2, 1.0, force = true).getOrElse(fail("nothing taken"))
+  assertEq((lengths(fill.columns), linesIn(fill.rest)), ([1], 2))
+  assertEq(fillColumns([], 2, 1.0), Some(ColumnFill([], [])))
+
+@test("a column nothing fits in ends the filling")
+stops()
+  val tall = [line(5.0), space(0.0), line(50.0, 20.0)]
+  val fill = fillColumns(tall, 3, 10.0).getOrElse(fail("nothing taken"))
+  assertEq((lengths(fill.columns), linesIn(fill.rest)), ([1], 1))
+
+@test(
+  "a block taller than the page flows onto further pages, in reading order, nothing lost or repeated"
+)
+flows()
+  val g = flowed(60)
+  assertEq(
+    rows(g),
+    [
+      [names(1, 10), names(11, 20)],
+      [names(21, 30), names(31, 40)],
+      [names(41, 50), names(51, 60)],
+    ],
+  )
+  assertEq(g.warnings, [])
+  for page in g.pages do assertNear(page.box.height, 120.0)
+
+@test("the last page of a flowing block is balanced, its columns level")
+lastPage()
+  assertEq(rows(flowed(55)).last, [names(41, 48), names(49, 55)])
+
+@test("one column flows like ordinary text, page after page")
+oneColumn()
+  assertEq(rows(flowed(24, 1)), [[names(1, 10)], [names(11, 20)], [names(21, 24)]])
+
+@test("a single line sets the first column and leaves the others empty")
+singleLine()
+  assertEq(rows(flowed(1, 3)), [[["w1"], [], []]])
+
+@test("an empty body sets nothing")
+emptyBody()
+  assertEq(flowed(0).pages.length, 0)
+  val g = galley(120.0, raggedBottom = true)
+  g.builder.addColumns([space(5.0)], 2, 10.0)
+  assert(g.builder.items.isEmpty)
+
+@test("a block begun below text on a page fills the rest of that page first")
+belowText()
+  val g = galley(120.0, raggedBottom = true)
+  g.add(text("Opening"))
+  g.builder.addColumns(stacked(texts("w", 60)), 2, 10.0)
+  g.builder.finish()
+  assertEq(g.texts(0).head, "Opening")
+  assertEq(rows(g)(0), [names(1, 9), names(10, 18)])
+  assertEq(baselines(g.pages(0).box)(1), ("w1", 22.0))
+
+@test("a block that fits nowhere below what is on the page starts the next")
+startsNext()
+  val g = galley(120.0, raggedBottom = true)
+  g.add(line(8.0, 105.0))
+  g.builder.addColumns(stacked(texts("w", 4)), 2, 10.0)
+  g.builder.finish()
+  assertEq(g.pages.length, 2)
+  assertEq(rowsOn(g.contents(1)).length, 1)
+
+@test("a piece taller than a page is set, and reported")
+tallPiece()
+  val g = galley(120.0, raggedBottom = true)
+  g.builder.addColumns(stacked([line(8.0, 200.0), line(8.0, 2.0), line(8.0, 2.0)]), 1, 10.0)
+  g.builder.finish()
+  assertEq(
+    g.contents.map(page -> rowsOn(page).flatten.map(column -> linesIn(boxesOf(column)))),
+    [[1], [2]],
+  )
+  assertEq(g.warnings.length, 1)
+
+@test("a no-break keeps a heading with the line below it at a column foot")
+heading()
+  val items = texts("a", 2) ++ [text("H"), penalty(inhibitBreak)] ++ texts("b", 3)
+  val columns = balanceColumns(stacked(items), 2).getOrElse(fail("not balanced"))
+  assertEq(columns.map(column -> column flatMap words), [["a1", "a2", "H", "b1"], ["b2", "b3"]])
+
+@test(
+  "a footnote in a column is set at the foot of the page, and its room comes out of the columns"
+)
+notes()
+  val g = galley(120.0, raggedBottom = true)
+  val items = texts("w", 80).flatMap(w ->
+    if words(w) == ["w45"] then [w, insert(text("NOTE"), 12.0)] else [w]
+  )
+  g.builder.addColumns(stacked(items), 2, 10.0)
+  g.builder.finish()
+  assertEq(rows(g).flatten.flatten, names(1, 80))
+  assertEq(g.texts.count(_.contains("NOTE")), 1)
+  val page = g.pageOf("NOTE")
+  assertEq(page, g.pageOf("w45"))
+  assert(page < g.pages.length - 1)
+  assertEq(g.texts(page).last, "NOTE")
+  assert(rows(g)(page)(0).length < 10)
+  assertEq(g.warnings, [])
+
+@test("marks and floats in a column reach the page")
+pageItems()
+  val g = galley(120.0, raggedBottom = true)
+  g.builder.addColumns(stacked([text("a"), mark("m"), float(text("F")), text("b")]), 2, 10.0)
+  g.builder.finish()
+  assertEq(g.texts, [["F", "a", "b"]])
+  assertEq(g.pages(0).marks.first, "m")
+
+@test("columns pad both sides of a listing they cut")
+cutListing()
+  val fill = fillColumns(listing((1..10).map(i -> s"q$i")), 2, 40.0).getOrElse(fail("nothing fits"))
+  val columns = fill.columns map stripsIn
+  assertEq(columns.map(_.head.cutAbove), [false, true])
+  assertEq(columns.map(_.last.cutBelow), [true, true])
+  assert(stripsIn(fill.rest).head.cutAbove)
+  for column in fill.columns do assert(heights(column).sum - column.head.ascent <= 40.0)
+
+@test("columns of a listing that flows stay within the page, padding and all")
+listingFlows()
+  val g = galley(120.0, raggedBottom = true)
+  g.builder.addColumns(listing((1..60).map(i -> s"w$i")), 2, 10.0)
+  g.builder.finish()
+  assertEq(rows(g).flatten.flatten, names(1, 60))
+  assertEq(g.warnings, [])

@@ -26,3 +26,16 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | A symbol keeps the colour in force where it was entered | a colour change later in the formula recoloured some large operators | yes |
 | 2026-12-22 | A runaway document stops with an error: 5 million expansions from one call, a million stacked sources, 500 nested evaluations | it ran out of memory or stack instead | only for runaways |
 | 2026-12-22 | A braced argument that is never closed is an error at its opening brace | the place to look is where it opened | message |
+| 2026-12-22 | `\parskip` goes directly above its paragraph and is dropped at the head of a page, as in TeX | it could land above an earlier rule, or above the topskip | yes, where parskip is not 0 |
+| 2026-12-22 | The engine's modes are an open trait, not a sum type | tables, math and pictures live in modules the engine does not depend on | no |
+| 2026-12-22 | A cutout is an item of the vertical list | it ships with its page and needs no list kept beside it | no |
+| 2026-12-22 | A value of the wrong kind for a parameter is refused at `\set` | the mistake is reported where it is made, not where it is first used | place of the message |
+| 2026-12-22 | Marks and floats inside columns go to the page | marks stayed in the column and floats were lost | yes |
+| 2026-12-22 | Output files are written only after every page has drawn | a failure leaves an existing file untouched | yes |
+| 2026-12-22 | A PDF of no pages is an error | there is nothing to write | to check |
+| 2026-12-22 | The mapping from grammar scopes to colour categories is texish's own | the `highlighter` package's mapping has no operator colour for escapes and placeholders | no |
+| 2026-12-22 | A C escape such as `\0` or `\x7f` is coloured whole | the grammar says so; the earlier engine misread `{,2}` in its pattern | yes, in C listings |
+| 2026-12-22 | Every grammar error names its file | the message was bare for a bundled grammar | message |
+| 2026-12-22 | `\range` over 10 million numbers and `\repeat` over 10 million bytes are errors | they had no limit, and exhausted memory | only for runaways |
+| 2026-12-22 | `\sort` orders words by code point | it is the order of the text itself, not of its UTF-16 form | only between rare characters |
+| 2026-12-22 | `\oklchof` is bound by the typesetting processor, `\oklch` by the language | reading a colour name needs `texish.layout`, which the language does not depend on | plain templates lack `\oklchof` |
