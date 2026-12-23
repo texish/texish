@@ -85,3 +85,4 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | A warning about a font names the line of the source | it named no line | message |
 | 2026-12-23 | The spaces in `\textsup` and `\textsub` are of the script's size | of the size of the text around it | yes |
 | 2026-12-23 | A parameter that nothing has set reads as undefined | reading it stopped the document | no |
+| 2026-12-23 | A heading goes to the next page with a `\keeptogether` or `\columns` below it that does not fit; a group too tall for a page with its heading is set loose | the heading was left alone at the foot of the page | yes |
