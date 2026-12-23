@@ -1,0 +1,237 @@
+module tests.packages.documents
+
+// What the tests of the packages `base`, `document` and `book` set documents with, and look at them by: the words
+// drawn on each sheet, with their places and fonts.
+//
+// Every character is 6 wide, 8 above the baseline and 2 below it, whatever the size of its font, and so is a space
+// 6 wide.
+import avin.collections.mutable
+import avin.io.IoError
+import tests.typeset.{Run, start}
+import texish.assets.{Asset, AssetKind, AssetSource, DirectoryAssets, MemoryAssets}
+import texish.document.{ReferenceTable, untilStable}
+import texish.engine.FontChoice
+import texish.font.{Ligatures, Typefaces}
+import texish.lang.{Outcome, TexishError}
+import texish.layout.{Box, Canvas, Color, Content, FillRule, Font, GlyphExtents, GlyphRun, Image}
+import texish.layout.{Matrix, Paint, Pen, Segment, textRun}
+import texish.typeset.Typesetting
+
+// A font that keeps what it was chosen by.
+class StyledFont(val choice: FontChoice): Font
+  override typeface -> string = choice.typeface
+  override size -> real = choice.size
+  override space -> real = 6.0
+  override xHeight -> real = 10.0
+  override monospace -> bool = choice.style contains "mono"
+  override glyphIndex(c: char) -> int = int(c)
+  override glyphExtents(glyph: int) -> GlyphExtents = GlyphExtents(6.0, 0.0, 6.0, 8.0, 2.0)
+
+// Every typeface but `nosuchface`. Only `lmroman` has a typewriter and a sans-serif of its own.
+class StyledFonts: Typefaces
+  private val made = mutable.Map[FontChoice, Font]()
+
+  override font(choice: FontChoice) -> Result[Font, TexishError] =
+    Ok(made.getOrElseUpdate(choice, StyledFont(choice)))
+
+  // The dashes and quotes that are typed with several keys are formed, and no letters are cut as one.
+  override setText(font: Font, text: string, color: Color) -> Box =
+    textRun(font, Ligatures.form(text, Ligatures.text), color)
+
+  override hasTypeface(name: string) -> bool = name != "" and name != "nosuchface"
+  override hasMember(name: string, role: string) -> bool = name == "lmroman"
+
+  override register(
+      typeface: string,
+      file: string,
+      from: string,
+      style: Set[string],
+      ligatures: Set[char],
+  ) -> Outcome = Err(TexishError(s"font file '$file' not found"))
+
+// The packages of the project, and `files` beside the document.
+class ProjectFiles(files: Map[string, string] = Map.empty()): AssetSource
+  private val own = MemoryAssets(files)
+  private val project = DirectoryAssets(installed = ["."])
+
+  override find(kind: AssetKind, name: string, from: string) -> Result[Asset, IoError] =
+    own.find(kind, name, from) match
+      Ok(file) -> Ok(file)
+      Err(_) -> project.find(kind, name, from)
+
+  override names(kind: AssetKind, from: string) -> Vector[string] =
+    (own.names(kind, from) ++ project.names(kind, from)).distinct.sorted
+
+// A run of text as it is drawn: where it begins, on which sheet from 0, and what its font was chosen by.
+data Word(text: string, x: real, y: real, sheet: int, font: FontChoice)
+
+impl Word
+  end -> real = x + 6.0 * real(text.charCount)
+  styled(tag: string) -> bool = font.style contains tag
+
+// A sheet that keeps the words drawn on it.
+private class Paper(sheet: int): Canvas
+  val words = Buffer[Word]()
+
+  override drawGlyphs(run: GlyphRun, x: real, y: real) -> unit = run.font match
+    font: StyledFont -> words += Word(run.text, x, y, sheet, font.choice)
+    _ -> fail(s"'${run.text}' is in a font of no choice")
+
+  override save() -> unit = ()
+  override restore() -> unit = ()
+  override transform(matrix: Matrix) -> unit = ()
+  override fillRect(x: real, y: real, width: real, height: real, color: Color) -> unit = ()
+
+  override drawLine(
+      x1: real,
+      y1: real,
+      x2: real,
+      y2: real,
+      thickness: real,
+      color: Color,
+  ) -> unit = ()
+
+  override drawImage(image: Image, x: real, y: real, width: real, height: real) -> unit = ()
+  override fillPath(path: Vector[Segment], rule: FillRule, paint: Paint) -> unit = ()
+  override strokePath(path: Vector[Segment], pen: Pen, color: Color) -> unit = ()
+  override clipPath(path: Vector[Segment], rule: FillRule) -> unit = ()
+
+// Words as they read: those that touch on a line are one, and others have a space between them.
+reading(words: Vector[Word]) -> string
+  val text = StringWriter()
+  var last: Option[Word] = None
+  for word in words
+    if last is Some(before) then
+      val touch = before.sheet == word.sheet and before.y == word.y
+        and -0.5 < word.x - before.end < 0.5
+      if not touch then text.write(" ")
+    text.write(word.text)
+    last = Some(word)
+  text.text
+
+// A document that has ended, by its sheets.
+class Pages(val run: Run)
+  // The words on each sheet, in the order they are drawn.
+  val sheets: Vector[Vector[Word]] = run.sheets.zipWithIndex.map((sheet, i) ->
+    val paper = Paper(i)
+    sheet.drawFromTop(paper, 0.0, 0.0)
+    paper.words.toVector
+  )
+
+  words -> Vector[Word] = sheets.flatten
+
+  // The text of each sheet as it reads, and of them all.
+  texts -> Vector[string] = sheets.map(reading)
+  text -> string = reading(words)
+
+  // The words of each sheet, their places left out.
+  strings -> Vector[Vector[string]] = sheets.map(_.map(_.text))
+
+  // A variable or a parameter as the document ended with it.
+  number(name: string) -> real = run.value(name).number.getOrElse(fail(s"$name is no number"))
+
+  // The left edge of the text, and its top and its foot on the sheet.
+  margin -> real = number("hoffset")
+  top -> real = number("voffset")
+  foot -> real = top + number("vsize")
+
+  has(text: string) -> bool = words.exists(_.text == text)
+
+  // The first word drawn that is `text`.
+  at(text: string) -> Word = words.find(_.text == text) match
+    Some(word) -> word
+    None -> fail(s"'$text' is not drawn: ${texts}")
+
+  x(text: string) -> real = at(text).x
+  y(text: string) -> real = at(text).y
+
+  // The first word drawn that has `part` in it.
+  holding(part: string) -> Word = words.find(_.text contains part) match
+    Some(word) -> word
+    None -> fail(s"'$part' is not drawn: ${texts}")
+
+  // What is above the text and what is below it, in the order of the sheets.
+  heads -> Vector[Word] = words.filter(_.y < top)
+  folios -> Vector[Word] = words.filter(_.y > foot)
+
+  // The words between `from` and `to`, both among them, that are in the text, by lines from the top.
+  lines(sheet: int = 0) -> Vector[Vector[Word]]
+    val inText = sheets(sheet).filter(word -> top <= word.y <= foot)
+    inText.groupBy(_.y).toVector.sortBy((y, _) -> y).map((_, line) -> line.sortBy(_.x))
+
+private open(source: string, files: Map[string, string], references: ReferenceTable) -> Run
+  val sheets = Buffer[Box]()
+  val said = Buffer[string]()
+  val warned = Buffer[string]()
+  val typesetting = Typesetting
+    .start(
+      StyledFonts(),
+      sheet -> sheets += sheet,
+      ProjectFiles(files),
+      tell = message -> said += message,
+      warn = message -> warned += message,
+      references = references,
+    )
+    .ok
+    .get
+  val run = Run(typesetting, sheets, said, warned)
+  run.watch()
+  run.read(source)
+  if run.error.isEmpty then run.error = run.typesetting.finish().err
+  run
+
+// Reads a document to its end, once.
+once(source: string) -> Pages = Pages(open(source, Map.empty(), ReferenceTable()).sound)
+
+// Reads a document as often as its references need, which must settle.
+settled(source: string, files: Map[string, string] = Map.empty()) -> Pages
+  val result = untilStable(
+    (references, _) ->
+      val run = open(source, files, references)
+      run.error match
+        Some(error) -> Err(error)
+        None -> Ok(run),
+    _ -> (),
+  )
+  result match
+    Ok(done) ->
+      assert(done.settled)
+      Pages(done.output)
+    Err(error) -> fail(error.toString)
+
+// Documents that begin by using a package.
+base(source: string) -> Pages = once("\\use{base}\n" + source)
+document(source: string) -> Pages = once("\\use{document}\n" + source)
+book(source: string) -> Pages = once("\\use{book}\n" + source)
+settledDocument(source: string) -> Pages = settled(s"\\use{document}\n$source\n")
+settledBook(source: string) -> Pages = settled(s"\\use{book}\n$source\n")
+
+// Makes a book one that is printed on one side of the paper.
+val oneSided = "\\geometry twoside:off\n"
+
+// Whether each of `parts` is in `text`, or none of them.
+assertHas(text: string, parts: string*) =
+  for part in parts do if not text.contains(part) then fail(s"no '$part' in: $text")
+
+assertLacks(text: string, parts: string*) =
+  for part in parts do if text.contains(part) then fail(s"'$part' in: $text")
+
+// Whether `parts` are in `text` one after another.
+assertOrder(text: string, parts: string*)
+  var from = 0
+  for part in parts
+    val at = text.indexOf(part, from)
+    if at < 0 then fail(s"no '$part' in its place in: $text")
+    from = at + part.byteLength
+
+// The boxes in a box, and those in them, and so on.
+deep(box: Box) -> Vector[Box]
+  val within: Vector[Box] = box.content match
+    Content.HBox(boxes) -> boxes
+    Content.VBox(boxes) -> boxes
+    Content.Kept(boxes) -> boxes
+    Content.Placed(parts) -> parts.map(_.box)
+    Content.Aligned(inner, _) -> [inner]
+    Content.Link(inner, _) -> [inner]
+    _ -> []
+  box +: within.flatMap(deep)
