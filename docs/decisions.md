@@ -55,3 +55,24 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | `\limsup` and `\liminf` print as "lim sup" and "lim inf" | as in LaTeX | yes |
 | 2026-12-22 | `\vdots` is an ordinary symbol | as in LaTeX; it had the spacing of an inner formula | yes, slightly |
 | 2026-12-22 | A symbol with no Unicode character of its own takes the nearest one, or stays undefined where there is none near | a wrong sign is worse than an error | new |
+| 2026-12-23 | Text in several fonts is one run that keeps the font asked for | line breaking and hyphenation see the word whole where a character came from a fallback font | yes, where fallback fonts are used |
+| 2026-12-23 | `\serif` after `\mono` returns to the family the text was in | it went to Latin Modern where the family has no typewriter face | yes |
+| 2026-12-23 | Font families are data, opened when first used | nothing is loaded that a document does not use | no |
+| 2026-12-23 | Emoji are recognised by Unicode's own property | it was a list of ranges and a guess by width | only for rare characters |
+| 2026-12-23 | Footnotes set inside a group go on counting after it | their numbers were set back at the end of the group, and repeated | yes |
+| 2026-12-23 | `\columns` ends the paragraph inside a box too | the text before it ran into the columns | yes |
+| 2026-12-23 | `\newpage` on an empty page ships a blank page | kept from the earlier engine | no |
+| 2026-12-23 | The boxes of a listing are made before any goes on a page | the head and foot of a page that ended inside a listing came out in the code face | yes |
+| 2026-12-23 | A cell may span columns, by TeX's rules | tables without it are poor | new |
+| 2026-12-23 | `\cline` takes no room | as in LaTeX | yes |
+| 2026-12-23 | `\tabular` leaves the line spacing inside its cells alone | a paragraph box in a cell had its lines run together | yes |
+| 2026-12-23 | A typed space at the end of a `\tabular` cell sets nothing; in `\halign` it counts | as LaTeX and TeX have it; it pushed centred cells to the left | yes, slightly |
+| 2026-12-23 | A document whose references never settle gets a warning | its page numbers may be wrong, and nothing said so | message |
+| 2026-12-23 | `\message` prints from the last pass only | each pass repeated it | messages |
+| 2026-12-23 | A contents title breaks between its words | a long title could not break; one inside a link is still one box | yes, for long titles |
+| 2026-12-23 | A numbered display is centred on the whole line, as TeX does, or in the space left where that is tight | it was always centred in the space left beside the number | yes, for numbered displays |
+| 2026-12-23 | An equation number that does not fit beside its display goes on a line of its own | it ran into the formula | yes |
+| 2026-12-23 | `equation`, `align` and `gather` number their rows, unless the document defines them itself | asked for by the course book; older documents keep their own | new |
+| 2026-12-23 | `\text` in a script is as small as the script | as amsmath does | yes |
+| 2026-12-23 | A `$` that is never closed is an error where it was opened | the message pointed at the end of the document | message |
+| 2026-12-23 | A word wider than the line is hyphenated where it can be | it stood out into the margin whole, when no good breaks existed | yes |
