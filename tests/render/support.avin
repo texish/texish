@@ -1,0 +1,128 @@
+module tests.render
+
+// What the rendering tests share: the fonts they draw with, images drawn on directly, and readers of
+// PNG and PDF files.
+import avin.compress.{Zlib, decompress}
+import avin.fs
+import dev.avinlang.cairo
+import texish.layout.{Box, Canvas, Color, GlyphRun, Metrics, placed}
+
+import texish.render.{
+  CairoCanvas, CairoFont, FontLibrary, PageImage, RenderError, Typeface, drawImage
+}
+
+val romanFile = "tests/fonts/lmroman10-regular.otf"
+val monoFile = "tests/fonts/lmmono10-regular.otf"
+
+// The value of a result the test expects to succeed.
+made[T](r: Result[T, RenderError]) -> T = r match
+  Ok(v) -> v
+  Err(e) -> fail(e.message)
+
+// The message of a result the test expects to fail.
+failure[T](r: Result[T, RenderError]) -> string = r match
+  Ok(_) -> fail("the call succeeded")
+  Err(e) -> e.message
+
+private val library = made(FontLibrary.make())
+val roman: Typeface = made(library.open(romanFile, "roman"))
+val mono: Typeface = made(library.open(monoFile, "mono"))
+
+// A box `width` by `height` with nothing in it, its reference point at its top left corner.
+blank(width: real, height: real) -> Box = placed([], Metrics(width, 0.0, height))
+
+// An image of 100 by 100 points at a pixel to the point, drawn on by `draw`.
+drawn(draw: CairoCanvas -> unit, background: Color = Color.white, dpi: real = 72.0) -> Drawn
+  val size = int(100.0 * dpi / 72.0)
+  val surface = cairo.imageSurface(cairo.Format.Argb32, size, size).ok.get
+  val canvas = made(CairoCanvas.on(surface, dpi / 72.0))
+  canvas fill background
+  draw(canvas)
+  made(canvas.status())
+  canvas.close()
+  val stride = surface.stride()
+  val pixels = surface.pixels().get.copy()
+  surface.close()
+  Drawn(size, stride, pixels)
+
+// The pixels of an image as Cairo keeps them: blue, green, red and alpha, multiplied by the alpha.
+class Drawn(val size: int, stride: int, pixels: Array[byte])
+  // The red, green, blue and alpha of a pixel, each from 0 to 255.
+  at(x: int, y: int) -> (int, int, int, int)
+    channel(i: int) -> int = int(pixels(y * stride + x * 4 + i))
+    (channel(2), channel(1), channel(0), channel(3))
+
+  // The columns and rows that hold a pixel other than `background`: left, top, right and bottom, the
+  // last two just past it.
+  ink(background: (int, int, int, int) = whitePixel) -> Option[(int, int, int, int)]
+    val marked = for y in 0..<size, x in 0..<size if at(x, y) != background yield (x, y)
+    if marked.isEmpty then None
+    else
+      val xs = marked.map(_.0)
+      val ys = marked.map(_.1)
+      Some((xs.min, ys.min, xs.max + 1, ys.max + 1))
+
+val whitePixel = (255, 255, 255, 255)
+val blackPixel = (0, 0, 0, 255)
+val clearPixel = (0, 0, 0, 0)
+val red = Color(1.0, 0.0, 0.0)
+val blue = Color(0.0, 0.0, 1.0)
+
+// Whether each channel of `actual` is within `tolerance` of `expected`'s.
+assertPixel(actual: (int, int, int, int), expected: (int, int, int, int), tolerance: int = 1)
+  near(a: int, b: int) -> bool = (a - b).abs <= tolerance
+  val (r, g, b, a) = actual
+  val (er, eg, eb, ea) = expected
+  if not (near(r, er) and near(g, eg) and near(b, eb) and near(a, ea)) then
+    fail(s"the pixel is $actual, not $expected")
+
+assertNear(actual: real, expected: real, tolerance: real = 0.000001)
+  if not (expected - tolerance <= actual <= expected + tolerance) then
+    fail(s"$actual is not within $tolerance of $expected")
+
+// Run `body` with a new directory, removed after it.
+inDirectory(body: string -> unit)
+  val dir = fs.tempDir("texish-render").ok.get
+  defer dir.close()
+  body(dir.path)
+
+bytesOf(file: string) -> Array[byte] = fs.readBytes(file).ok.get
+
+// The big-endian 32-bit number at `at`.
+word32(bytes: Array[byte], at: int) -> int =
+  (0..<4).foldLeft(0, (n, i) -> n * 256 + int(bytes(at + i)))
+
+// The data of a PNG's `IDAT` chunk, decompressed: each row of pixels after a byte naming its filter.
+pngRows(png: Array[byte]) -> Array[byte]
+  val packed = Buffer[byte]()
+  var at = 8
+  while at < png.length
+    val length = word32(png, at)
+    if string.fromUtf8Lossy(png.slice(at + 4, at + 8)) == "IDAT" then
+      packed.addAll(png.slice(at + 8, at + 8 + length))
+    at += length + 12
+  decompress(packed.toArray(), Zlib).ok.get
+
+// Everything a PDF says as text: the file, then each of its compressed streams opened.
+pdfText(file: string) -> string
+  val bytes = bytesOf(file)
+  val out = Buffer[string]()
+  out += string.fromUtf8Lossy(bytes)
+  val begin = "stream\n".utf8
+  val end = "\nendstream".utf8
+  var at = indexOf(bytes, begin, 0)
+  while at >= 0
+    val from = at + begin.length
+    val to = indexOf(bytes, end, from)
+    if to < 0 then at = -1
+    else
+      decompress(bytes.slice(from, to), Zlib).ok.foreach(b -> out += string.fromUtf8Lossy(b))
+      at = indexOf(bytes, begin, to + end.length)
+  out.toVector.mkString("\n")
+
+private indexOf(bytes: Array[byte], part: Array[byte], from: int) -> int
+  var at = from
+  while at + part.length <= bytes.length
+    if (0..<part.length).forall(i -> bytes(at + i) == part(i)) then return at
+    at += 1
+  -1

@@ -1,0 +1,227 @@
+module texish.lang
+
+import avin.math
+
+// How deep an expression's parentheses, calls and powers may be nested.
+private val expressionDepth: int = 500
+
+// Evaluates an arithmetic expression such as `sin(30deg) + 2*cos(pi/3) * 1.5in`, the language of `\calc`,
+// to a number, or answers what is wrong with it.
+//
+// `+ -` bind loosest, then `* / %`, a sign, and `^`, which groups to the right: `-3^2` is -9. A number may
+// have a unit of length, and is then that many points. A name is a function where a parenthesis follows it,
+// and else a constant, `pi`, `tau` or `e`, or what `resolve` answers for it. The trigonometric functions
+// take radians, and those ending in `d` degrees.
+evalMath(
+    input: string,
+    resolve: (string) -> Option[real] = _ -> None,
+    fontUnits: FontUnits = noFontUnits,
+) -> Result[real, string] =
+  MathParser(input, resolve, fontUnits).parse().mapErr(e -> s"$e in expression \"$input\"")
+
+private class MathParser(
+    text: string,
+    resolve: (string) -> Option[real],
+    fontUnits: FontUnits,
+)
+  // The byte offset of the next character.
+  private var at = 0
+  private var depth = 0
+
+  parse() -> Result[real, string]
+    if peek() == endOfText then return Err("empty expression")
+    val value = sum()?
+    if peek() == endOfText then Ok(value) else Err(s"unexpected '${peek()}'")
+
+  // The next character that is not white space, which is skipped.
+  private peek() -> char
+    while at < text.byteLength
+      val c = text.charAt(at)
+      // most characters are told apart without asking what Unicode has them as
+      if (c > ' ' and c < '\u{7F}') or not c.isWhitespace then return c
+      at = past(c)
+    endOfText
+
+  // The offset after `c`, which is the next character.
+  private past(c: char) -> int = at + (if c < '\u{80}' then 1 else c.toString().byteLength)
+
+  private accept(c: char) -> bool
+    if peek() != c or c == endOfText then return false
+    at += 1
+    true
+
+  private sum() -> Result[real, string]
+    if depth >= expressionDepth then return Err("too much nesting")
+    depth += 1
+    defer depth -= 1
+    var value = product()?
+    loop
+      if accept('+') then value += product()?
+      elif accept('-') then value -= product()?
+      else return Ok(value)
+
+  private product() -> Result[real, string]
+    var value = signed()?
+    loop
+      if accept('*') then value *= signed()?
+      elif accept('/')
+        val divisor = signed()?
+        if divisor == 0.0 then return Err("division by zero")
+        value /= divisor
+      elif accept('%') then value = value rem signed()?
+      else return Ok(value)
+
+  private signed() -> Result[real, string]
+    var negative = false
+    loop
+      if accept('-') then negative = not negative
+      elif not accept('+') then break
+    val value = power()?
+    Ok(if negative then -value else value)
+
+  // The exponent may have a sign of its own, `2^-3`.
+  private power() -> Result[real, string]
+    val base = atom()?
+    if not accept('^') then return Ok(base)
+    if depth >= expressionDepth then return Err("too much nesting")
+    depth += 1
+    defer depth -= 1
+    Ok(math.pow(base, signed()?))
+
+  private atom() -> Result[real, string]
+    val c = peek()
+    if accept('(')
+      val value = sum()?
+      close()?
+      Ok(value)
+    elif c.isDigit or c == '.' then number()
+    elif c.isLetter or c == '_' then name()
+    elif c == endOfText then Err("unexpected end of expression")
+    else Err(s"unexpected '$c'")
+
+  private close() -> Result[unit, string] = if accept(')') then Ok(()) else Err("expected ')'")
+
+  private takeWhile(wanted: (char) -> bool) -> string
+    val start = at
+    val end = text.indexWhere(c -> not wanted(c), at)
+    at = if end < 0 then text.byteLength else end
+    text.slice(start, at)
+
+  // A number, with its unit where letters follow that are one. Any others are left, to be reported.
+  private number() -> Result[real, string]
+    val digits = takeWhile(c -> c.isDigit or c == '.')
+    val value = digits.toRealOption().okOr(s"malformed number '$digits'")?
+    val end = at
+    val unitName = takeWhile(_.isLetter)
+    if unitName.isEmpty then return Ok(value)
+    lengthUnit(unitName) match
+      Some(points) -> Ok(value * points)
+      None ->
+        at = end
+        Ok(value)
+
+  private lengthUnit(name: string) -> Option[real] =
+    if name == "mu" then None else unitPoints(name, fontUnits)
+
+  private name() -> Result[real, string]
+    val called = takeWhile(isNameChar)
+    if not accept('(') then return valueOf(called).okOrElse(() -> s"unknown name '$called'")
+    val arguments = Vector.newBuilder[real]()
+    if peek() != ')'
+      arguments.addOne(sum()?)
+      while accept(',') do arguments.addOne(sum()?)
+    close()?
+    applyFunction(called, arguments.result())
+
+  private valueOf(name: string) -> Option[real] = name match
+    "pi" -> Some(math.Pi)
+    "tau" -> Some(2.0 * math.Pi)
+    "e" -> Some(math.E)
+    _ -> resolve(name)
+
+// What stands for the end of an expression.
+private val endOfText: char = '\u{0}'
+
+private applyFunction(name: string, arguments: Vector[real]) -> Result[real, string] =
+  if functions.get(name) is Some(f) then f(name, arguments) else Err(s"unknown function '$name'")
+
+private type MathFunction = (string, Vector[real]) -> Result[real, string]
+
+private val functions: Map[string, MathFunction] = {
+  "sin": ofOne(math.sin),
+  "cos": ofOne(math.cos),
+  "tan": ofOne(math.tan),
+  "asin": ofOne(math.asin),
+  "acos": ofOne(math.acos),
+  "atan": ofOne(math.atan),
+  "atan2": ofTwo(math.atan2),
+  "sinh": ofOne(math.sinh),
+  "cosh": ofOne(math.cosh),
+  "tanh": ofOne(math.tanh),
+  "sind": ofOne(x -> math.sin(radians(x))),
+  "cosd": ofOne(x -> math.cos(radians(x))),
+  "tand": ofOne(x -> math.tan(radians(x))),
+  "asind": ofOne(x -> degrees(math.asin(x))),
+  "acosd": ofOne(x -> degrees(math.acos(x))),
+  "atand": ofOne(x -> degrees(math.atan(x))),
+  "atan2d": ofTwo((y, x) -> degrees(math.atan2(y, x))),
+  "deg": ofOne(degrees),
+  "rad": ofOne(radians),
+  "sqrt": ofOne(math.sqrt),
+  "cbrt": ofOne(math.cbrt),
+  "exp": ofOne(math.exp),
+  "ln": ofOne(math.log),
+  "log": ofOne(math.log10),
+  "log2": ofOne(math.log2),
+  "logb": ofTwo((b, x) -> math.log(x) / math.log(b)),
+  "pow": ofTwo(math.pow),
+  "hypot": ofTwo(math.hypot),
+  "abs": ofOne(x -> math.abs(x)),
+  "floor": ofOne(math.floor),
+  "ceil": ofOne(math.ceil),
+  "round": ofOne(roundHalfUp),
+  "trunc": ofOne(math.trunc),
+  "sign": ofOne(x -> math.signum(x)),
+  "mod": ofTwo((x, y) -> x rem y),
+  "min": ofSome((x, y) -> math.min(x, y)),
+  "max": ofSome((x, y) -> math.max(x, y)),
+  "and": ofBits((x, y) -> x & y),
+  "or": ofBits((x, y) -> x | y),
+  "xor": ofBits((x, y) -> x ^ y),
+  "not": ofOne(x -> (~bits(x)).toReal),
+  "shl": ofTwo((x, n) -> (bits(x) << (bits(n) & 63)).toReal),
+  "shr": ofTwo((x, n) -> (bits(x) >> (bits(n) & 63)).toReal),
+}
+
+private ofOne(f: (real) -> real) -> MathFunction = (name, arguments) -> arguments match
+  [x] -> Ok(f(x))
+  _ -> Err(s"$name expects 1 argument")
+
+private ofTwo(f: (real, real) -> real) -> MathFunction = (name, arguments) -> arguments match
+  [x, y] -> Ok(f(x, y))
+  _ -> Err(s"$name expects 2 arguments")
+
+// A function of any number of arguments but none, taken from the left.
+private ofSome(f: (real, real) -> real) -> MathFunction = (name, arguments) -> arguments match
+  [] -> Err(s"$name expects at least 1 argument")
+  _ -> Ok(arguments.reduce(f))
+
+// As `ofSome`, of the whole parts of the arguments as bits.
+private ofBits(f: (long, long) -> long) -> MathFunction = (name, arguments) -> arguments match
+  [] -> Err(s"$name expects at least 1 argument")
+  _ -> Ok(arguments.map(bits).reduce(f).toReal)
+
+private radians(x: real) -> real = x * (math.Pi / 180.0)
+
+private degrees(x: real) -> real = x * (180.0 / math.Pi)
+
+// The nearest whole number, a half going up: 2.5 is 3 and -2.5 is -2.
+roundHalfUp(x: real) -> real
+  val below = math.floor(x)
+  if x - below >= 0.5 then below + 1.0 else below
+
+// The whole part of a number as 64 bits, two's complement; one out of range is the nearest there is, and
+// what is not a number 0.
+private bits(x: real) -> long
+  if x.isNaN then 0
+  else x.toLongOption.getOrElse(if x > 0.0 then long.MaxValue else long.MinValue)

@@ -21,3 +21,15 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | A table cell whose glue cannot stretch still takes its column's full width | it stayed narrow and pushed later columns out of line | yes |
 | 2026-12-22 | A column of negative width stays negative in a table with a `\noalign` | the `\noalign` alone changed it to 0 | yes |
 | 2026-12-22 | Code is highlighted by a binding to sysl's `highlighter` package, in `texish.highlight` | it runs the TextMate grammars unchanged on the regex engine they were written for; a port on avin's own regexes lacks matching from a position and would differ silently in POSIX classes. Cost: the Oniguruma library | no |
+| 2026-12-22 | An accent over a single letter sits at the attachment point its font gives | the font's designer placed it; the earlier engine centred on half the width by accident of a wrapping box | yes, slightly |
+| 2026-12-22 | A formula sets each size from its own font (text, script, scriptscript) | sizes are chosen once, not rescaled at every use | no |
+| 2026-12-22 | A symbol keeps the colour in force where it was entered | a colour change later in the formula recoloured some large operators | yes |
+| 2026-12-22 | A runaway document stops with an error: 5 million expansions from one call, a million stacked sources, 500 nested evaluations | it ran out of memory or stack instead | only for runaways |
+| 2026-12-22 | A braced argument that is never closed is an error at its opening brace | the place to look is where it opened | message |
+| 2026-12-22 | `\parskip` goes directly above its paragraph and is dropped at the head of a page, as in TeX | it could land above an earlier rule, or above the topskip | yes, where parskip is not 0 |
+| 2026-12-22 | The engine's modes are an open trait, not a sum type | tables, math and pictures live in modules the engine does not depend on | no |
+| 2026-12-22 | A cutout is an item of the vertical list | it ships with its page and needs no list kept beside it | no |
+| 2026-12-22 | A value of the wrong kind for a parameter is refused at `\set` | the mistake is reported where it is made, not where it is first used | place of the message |
+| 2026-12-22 | Marks and floats inside columns go to the page | marks stayed in the column and floats were lost | yes |
+| 2026-12-22 | Output files are written only after every page has drawn | a failure leaves an existing file untouched | yes |
+| 2026-12-22 | A PDF of no pages is an error | there is nothing to write | to check |

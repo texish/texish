@@ -1,0 +1,186 @@
+module texish.render
+
+import dev.avinlang.cairo
+import texish.layout.{Canvas, Color, FillRule, GlyphRun, LineCap, LineJoin, Matrix, Paint, Pen}
+import texish.layout.{Segment, Stop, miterLimit}
+import texish.layout.{Close, CurveTo, LineTo, Linear, MoveTo, NonZero, Radial, Solid}
+
+// A canvas drawing on a Cairo surface: an image, a page of a PDF, a window. It draws only runs set in
+// a [CairoFont].
+//
+// Once Cairo has failed at something it draws nothing more, and [CairoCanvas.status] says why.
+class CairoCanvas private (private val context: cairo.Context): Canvas
+  private var failure: Option[cairo.CairoError] = None
+
+  // `Ok` while everything asked for has been drawn, and what went wrong first otherwise.
+  status() -> Result[unit, RenderError] = failure match
+    Some(e) -> Err(Undrawable(e.message))
+    None -> context.status().mapErr(e -> Undrawable(e.message))
+
+  // Give back what the canvas holds, but not the surface it draws on. Closing it again does nothing.
+  close() = context.close()
+
+  // Colour everything inside the clip.
+  fill(color: Color)
+    setColor(color)
+    context.paint()
+
+  override save() -> unit = context.save()
+  override restore() -> unit = context.restore()
+
+  override transform(matrix: Matrix) -> unit =
+    context.transform(
+      cairo.Matrix(matrix.xx, matrix.yx, matrix.xy, matrix.yy, matrix.dx, matrix.dy),
+    )
+
+  override fillRect(x: real, y: real, width: real, height: real, color: Color) -> unit
+    setColor(color)
+    context.setFillRule(cairo.FillRule.Winding)
+    context.newPath()
+    context.rectangle(x, y, width, height)
+    context.fill()
+
+  override drawLine(
+      x1: real,
+      y1: real,
+      x2: real,
+      y2: real,
+      thickness: real,
+      color: Color,
+  ) -> unit = strokePath([MoveTo(x1, y1), LineTo(x2, y2)], Pen(thickness), color)
+
+  // The run's text goes with its glyphs onto a surface that keeps text, so that it can be searched for
+  // in a PDF and copied out: character by character where each has one glyph, and otherwise as a whole.
+  override drawGlyphs(run: GlyphRun, x: real, y: real) -> unit = run.font match
+    font: CairoFont ->
+      context.setFontFace(font.face.cairoFace)
+      context.setFontSize(font.size)
+      val glyphs = run.glyphs.map(g -> cairo.Glyph(long(g.glyph), x + g.x, y + g.y)).toArray()
+      if font.emboldenWidth <= 0.0 then
+        setColor(run.color)
+        showGlyphs(run.text, glyphs)
+      else if run.color.alpha >= 1.0 then showBold(run.text, glyphs, font.emboldenWidth, run.color)
+      else
+
+        // The outline overlaps the glyph it is drawn round, so the two are made one shape before that
+        // shape is made translucent.
+        context.pushGroup()
+        showBold(run.text, glyphs, font.emboldenWidth, run.color with {alpha = 1.0})
+        context.popGroupToSource()
+        context.paintWithAlpha(run.color.alpha)
+    other -> fail(
+      s"a Cairo canvas cannot draw the font ${other.typeface}, which is not a Cairo font"
+    )
+
+  override fillPath(path: Vector[Segment], rule: FillRule, paint: Paint) -> unit
+    if setPaint(paint) then
+      trace(path, rule)
+      context.fill()
+
+  override strokePath(path: Vector[Segment], pen: Pen, color: Color) -> unit
+    setColor(color)
+    context.setLineWidth(pen.width)
+    context.setLineCap(capOf(pen.cap))
+    context.setLineJoin(joinOf(pen.join))
+    context.setMiterLimit(miterLimit)
+    context.setDash(pen.dashes.toArray(), pen.dashOffset)
+    trace(path, NonZero)
+    context.stroke()
+
+  override clipPath(path: Vector[Segment], rule: FillRule) -> unit
+    trace(path, rule)
+    context.clip()
+
+  private setColor(color: Color) = context.setSourceRgba(
+    color.red,
+    color.green,
+    color.blue,
+    color.alpha,
+  )
+
+  // Draw with `paint` from now on, and answer whether that could be done.
+  private setPaint(paint: Paint) -> bool = paint match
+    Solid(color) ->
+      setColor(color)
+      true
+    Linear(x1, y1, x2, y2, stops) -> setGradient(cairo.linearGradient(x1, y1, x2, y2), stops)
+    Radial(x1, y1, r1, x2, y2, r2, stops) ->
+      setGradient(cairo.radialGradient(x1, y1, r1, x2, y2, r2), stops)
+
+  private setGradient(
+      made: Result[cairo.Pattern, cairo.CairoError],
+      stops: Vector[Stop],
+  ) -> bool = made match
+    Ok(pattern) ->
+      defer pattern.close()
+      for Stop(offset, c) in stops
+        pattern.addColorStopRgba(offset, c.red, c.green, c.blue, c.alpha)
+      context.setSource(pattern)
+      true
+    Err(e) ->
+      failure = failure.orElse(Some(e))
+      false
+
+  // Make `path` the current one, its inside told by `rule`.
+  private trace(path: Vector[Segment], rule: FillRule)
+    context.setFillRule(ruleOf(rule))
+    context.newPath()
+    for segment in path do segment match
+      MoveTo(x, y) -> context.moveTo(x, y)
+      LineTo(x, y) -> context.lineTo(x, y)
+      CurveTo(x1, y1, x2, y2, x, y) -> context.curveTo(x1, y1, x2, y2, x, y)
+      Close -> context.closePath()
+
+  private showGlyphs(text: string, glyphs: Array[cairo.Glyph]) = forC(text) match
+    Some(kept) if not kept.isEmpty -> context.showTextGlyphs(
+      kept,
+      glyphs,
+      clusters(kept, glyphs.length),
+    )
+    _ -> context.showGlyphs(glyphs)
+
+  // The glyphs filled, and a line `width` wide drawn round each, its corners round so that they
+  // thicken evenly.
+  private showBold(text: string, glyphs: Array[cairo.Glyph], width: real, color: Color)
+    setColor(color)
+    showGlyphs(text, glyphs)
+    context.newPath()
+    context.glyphPath(glyphs)
+    context.setLineWidth(width)
+    context.setLineJoin(cairo.LineJoin.Round)
+    context.setDash([])
+    context.stroke()
+
+object CairoCanvas
+  // A canvas on `surface` with its origin at the top left corner, a point being `scale` of the
+  // surface's units.
+  on(surface: cairo.Surface, scale: real = 1.0) -> Result[CairoCanvas, RenderError]
+    val options = cairo.fontOptions().mapErr(e -> Undrawable(e.message))?
+    defer options.close()
+
+    // Advances are the font's own everywhere, not whole pixels on an image.
+    options.setHintMetrics(cairo.HintMetrics.Off)
+    val context = surface.context().mapErr(e -> Undrawable(e.message))?
+    context.setFontOptions(options)
+    context.scale(scale, scale)
+    Ok(CairoCanvas(context))
+
+// Which bytes of `text` each of `count` glyphs draws.
+private clusters(text: string, count: int) -> Array[cairo.TextCluster] =
+  if text.charCount == count then
+    text.chars.map(c -> cairo.TextCluster(c.toString().byteLength, 1)).toArray()
+  else [cairo.TextCluster(text.byteLength, count)]
+
+private ruleOf(rule: FillRule) -> cairo.FillRule = rule match
+  FillRule.NonZero -> cairo.FillRule.Winding
+  FillRule.EvenOdd -> cairo.FillRule.EvenOdd
+
+private capOf(cap: LineCap) -> cairo.LineCap = cap match
+  LineCap.Butt -> cairo.LineCap.Butt
+  LineCap.Round -> cairo.LineCap.Round
+  LineCap.Square -> cairo.LineCap.Square
+
+private joinOf(join: LineJoin) -> cairo.LineJoin = join match
+  LineJoin.Miter -> cairo.LineJoin.Miter
+  LineJoin.Round -> cairo.LineJoin.Round
+  LineJoin.Bevel -> cairo.LineJoin.Bevel
