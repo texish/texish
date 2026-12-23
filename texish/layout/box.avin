@@ -1,0 +1,294 @@
+module texish.layout
+
+import avin.math
+
+// The size of a box about its reference point, which is at its left edge on its baseline: `ascent`
+// above the baseline and `descent` below it. Either may be negative.
+data Metrics(width: real, ascent: real, descent: real)
+
+// What typesetting puts in lists: a size, and what is there.
+//
+// The size is worked out once, when the box is made, so measuring a box costs nothing however much is
+// in it. Boxes are made by the functions of this module, which work out the size each kind has;
+// [placed] makes one of any size from parts in any places.
+data Box(metrics: Metrics, content: Content)
+
+// The kinds of box. Each is drawn, and classed as space or material, by a `match` with no catch-all,
+// so a kind added here is not complete until both are written for it.
+data Content
+  // Text, or a glyph chosen by its index.
+  Glyphs(run: GlyphRun)
+
+  // A filled rectangle the size of the box. A `running` one takes the width of the vertical box it is
+  // put in.
+  Rule(color: Color, running: bool)
+
+  // A filled rectangle the size of the box, which takes from the horizontal box it is put in each of
+  // the ascent and descent it does not state.
+  VRule(color: Color, ascent: Option[real], descent: Option[real])
+
+  // Fixed space in a horizontal list; `indent` marks the space that opens a paragraph.
+  HSpace(indent: bool)
+
+  // Fixed space in a vertical list.
+  VSpace
+
+  // Space not yet set to a size.
+  Flex(glue: Glue)
+
+  // How bad a break is here, from `forceBreak` to `inhibitBreak`.
+  Penalty(value: int)
+
+  // Boxes side by side on one baseline.
+  HBox(boxes: Vector[Box])
+
+  // Boxes one below another.
+  VBox(boxes: Vector[Box])
+
+  // Boxes each in its own place.
+  Placed(parts: Vector[Part])
+
+  // A box moved right in a vertical list.
+  Aligned(box: Box, shift: real)
+
+  // A note beside the text, attached to a point in a vertical list where it takes no room.
+  Marginal(box: Box, offset: real, rise: real)
+
+  // A box on a background, in a frame, or both, `pad` from its edges.
+  Frame(box: Box, pad: real, rule: real, frameColor: Option[Color], fill: Option[Color])
+
+  // A box with a line `gap` above it.
+  Overline(box: Box, thickness: real, gap: real, color: Color)
+
+  // A box with a line just below its baseline.
+  Underline(box: Box, thickness: real, color: Color)
+
+  // A box turned, scaled or mirrored about its reference point.
+  Transform(box: Box, matrix: Matrix)
+
+// A box in a [Placed] one: its reference point is `dx` right of the whole's and `dy` below it.
+data Part(box: Box, dx: real = 0.0, dy: real = 0.0)
+
+impl Box
+  width -> real = metrics.width
+  ascent -> real = metrics.ascent
+  descent -> real = metrics.descent
+  height -> real = metrics.ascent + metrics.descent
+
+  // Whether this is space, which is dropped at a break, and gives a line no height.
+  isSpace -> bool = content match
+    HSpace | VSpace | Flex | Penalty -> true
+    Overline(box, _, _, _) -> box.isSpace
+    Underline(box, _, _) -> box.isSpace
+    Glyphs | Rule | VRule | HBox | VBox | Placed | Aligned | Marginal | Frame | Transform -> false
+
+  // Where the ink begins and ends, from the left edge. The width of text takes in the white space the
+  // font leaves at the sides of its first and last glyphs, which this leaves out; any other box but a
+  // row of boxes has ink across its whole width.
+  ink -> (real, real)
+    val marks = content match
+      Glyphs(run) -> runInk(run)
+      HBox(boxes) -> rowInk(boxes)
+      _ -> None
+    marks.getOrElse((0.0, width))
+
+  // This horizontal box made at least `ascent` high and `descent` deep, its running rules with it.
+  // Any other box is as it was.
+  packagedTo(ascent: real, descent: real) -> Box = content match
+    HBox(boxes) -> hbox(boxes, ascent, descent)
+    _ -> self
+
+private rowInk(boxes: Vector[Box]) -> Option[(real, real)]
+  var ink: Option[(real, real)] = None
+  var x = 0.0
+  for box in boxes
+    if not box.isSpace and (box.width > 0.0 or box.height > 0.0) then
+      val (left, right) = box.ink
+      ink = joinInk(ink, x + left, x + right)
+    x += box.width
+  ink
+
+// The greatest of `values`, and at least zero.
+private extent(values: Vector[real]) -> real = values.foldLeft(0.0, (a, b) -> math.max(a, b))
+
+// A rule of the given size. The width of a `running` one stands only until it is put in a vertical
+// box with something else to set the width. A negative ascent or descent sets the rule wholly below or
+// above the baseline, and one whose height is not positive draws nothing. The width is not negative.
+rule(
+    width: real,
+    ascent: real,
+    descent: real,
+    color: Color,
+    running: bool = false,
+) -> Box
+  if width < 0.0 then fail("rule width is non-negative")
+  Box(Metrics(width, ascent, descent), Rule(color, running))
+
+// A vertical rule `thickness` wide. An ascent or descent it is given counts toward the height of its
+// line; one it is not given comes from the line, and is zero until the rule is in one. The thickness
+// is not negative.
+vrule(
+    thickness: real,
+    color: Color,
+    ascent: Option[real] = None,
+    descent: Option[real] = None,
+) -> Box
+  if thickness < 0.0 then fail("rule thickness is non-negative")
+  val metrics = Metrics(thickness, ascent.getOrElse(0.0), descent.getOrElse(0.0))
+  Box(metrics, VRule(color, ascent, descent))
+
+hspace(width: real, indent: bool = false) -> Box = Box(Metrics(width, 0.0, 0.0), HSpace(indent))
+
+vspace(height: real) -> Box = Box(Metrics(0.0, 0.0, height), VSpace)
+
+// Glue as an item of a list. Until it is set it measures its natural size along either kind of list.
+flex(glue: Glue) -> Box = Box(Metrics(glue.natural, 0.0, glue.natural), Flex(glue))
+
+penalty(value: int) -> Box = Box(Metrics(0.0, 0.0, 0.0), Penalty(value))
+
+// An invisible box of no width that makes its line at least this high and deep.
+strut(ascent: real, descent: real) -> Box = placed([], Metrics(0.0, ascent, descent))
+
+// `boxes` side by side, at least `ascent` high and `descent` deep. The height and depth are the
+// greatest of the material, and never less than zero; space gives none. A vertical rule runs to
+// them where it does not state its own.
+hbox(boxes: Vector[Box], ascent: real = 0.0, descent: real = 0.0) -> Box
+  val material = boxes.filterNot(_.isSpace)
+  val high = math.max(ascent, extent(material map statedAscent))
+  val deep = math.max(descent, extent(material map statedDescent))
+  val resolved = boxes.map(box -> runTo(box, high, deep))
+  Box(Metrics(boxes.map(_.width).sum, high, deep), HBox(resolved))
+
+// `box`, sized to a line `ascent` high and `descent` deep where it is a vertical rule.
+private runTo(box: Box, ascent: real, descent: real) -> Box = box.content match
+  VRule(_, a, d) ->
+    val metrics = Metrics(box.width, a.getOrElse(ascent), d.getOrElse(descent))
+    Box(metrics, box.content)
+  _ -> box
+
+private statedAscent(box: Box) -> real = box.content match
+  VRule(_, ascent, _) -> ascent.getOrElse(0.0)
+  _ -> box.ascent
+
+private statedDescent(box: Box) -> real = box.content match
+  VRule(_, _, descent) -> descent.getOrElse(0.0)
+  _ -> box.descent
+
+// `boxes` one below another, on the baseline of the last. A box that ends in space has no depth: its
+// baseline is its bottom edge.
+vbox(boxes: Vector[Box]) -> Box
+  val height = boxes.map(_.height).sum
+  val descent = boxes.lastOption match
+    Some(last) if not last.isSpace -> last.descent
+    _ -> 0.0
+  column(boxes, height - descent, descent)
+
+// `boxes` one below another, on the baseline of the first.
+vtop(boxes: Vector[Box]) -> Box
+  val ascent = boxes.headOption.map(_.ascent).getOrElse(0.0)
+  column(boxes, ascent, boxes.map(_.height).sum - ascent)
+
+// A vertical box as wide as its widest item, unset glue aside. Its running rules take the width of
+// the widest of the others, or keep their own where no other has any.
+private column(boxes: Vector[Box], ascent: real, descent: real) -> Box
+  val fixed = extent(boxes.filterNot(isRunning).map(columnWidth))
+  val resolved = boxes.map(box -> widenTo(box, fixed))
+  val width = resolved.map(columnWidth).maxOption.getOrElse(0.0)
+  Box(Metrics(width, ascent, descent), VBox(resolved))
+
+// `box`, made `width` wide where it is a running rule and there is a width to take.
+private widenTo(box: Box, width: real) -> Box = box.content match
+  Rule(color, true) if width > 0.0 -> rule(width, box.ascent, box.descent, color)
+  _ -> box
+
+private isRunning(box: Box) -> bool = box.content match
+  Rule(_, running) -> running
+  _ -> false
+
+// Glue measures its natural size both ways, and in a vertical list that size is its height.
+private columnWidth(box: Box) -> real = box.content match
+  Flex -> 0.0
+  _ -> box.width
+
+// A box of the size `metrics` says, whatever is in it, with each part drawn in its place, in order.
+placed(parts: Vector[Part], metrics: Metrics) -> Box = Box(metrics, Placed(parts))
+
+// `box` drawn `down` below where it stands, or above when negative, in the room it had.
+shift(box: Box, down: real) -> Box = placed([Part(box, dy = down)], box.metrics)
+
+// `box` moved up by `lift`, or down when negative, its height and depth going with it but not below
+// zero.
+raise(box: Box, lift: real) -> Box
+  val ascent = math.max(0.0, box.ascent + lift)
+  val descent = math.max(0.0, box.descent - lift)
+  placed([Part(box, dy = -lift)], Metrics(box.width, ascent, descent))
+
+// `box` with room left around it.
+margin(box: Box, top: real, right: real, bottom: real, left: real) -> Box
+  val metrics = Metrics(box.width + left + right, box.ascent + top, box.descent + bottom)
+  placed([Part(box, dx = left)], metrics)
+
+// The room `box` takes along the chosen axes and none along the others, with `box` drawn there only
+// when `visible`.
+phantom(box: Box, keepWidth: bool, keepHeight: bool, visible: bool) -> Box
+  val metrics = Metrics(
+    if keepWidth then box.width else 0.0,
+    if keepHeight then box.ascent else 0.0,
+    if keepHeight then box.descent else 0.0,
+  )
+  placed(if visible then [Part(box)] else [], metrics)
+
+// `box` drawn `dx` right of the reference point and `dy` below it, taking no room.
+overlay(box: Box, dx: real, dy: real) -> Box = placed([Part(box, dx, dy)], Metrics(0.0, 0.0, 0.0))
+
+// A sheet of a fixed size, its baseline at its bottom edge. Each box is given with the place of its
+// top left corner, right of and below the sheet's own.
+sheet(width: real, height: real, boxes: Vector[(Box, real, real)]) -> Box
+  val parts = boxes.map((box, dx, dy) -> Part(box, dx, dy + box.ascent - height))
+  placed(parts, Metrics(width, height, 0.0))
+
+// `box` moved right by `shift` in a vertical list, its width taking the shift in.
+aligned(box: Box, shift: real) -> Box =
+  Box(box.metrics with {width = box.width + shift}, Aligned(box, shift))
+
+// A note drawn with its left edge `offset` right of the list's and its top `rise` above the point it
+// is attached to. It takes no room.
+marginal(box: Box, offset: real, rise: real) -> Box =
+  Box(Metrics(0.0, 0.0, 0.0), Marginal(box, offset, rise))
+
+// `box` with `sep` of padding on every side, over `fill` where there is one, and in a frame of
+// thickness `rule` where there is a colour for it. The frame is outside the padding.
+frame(
+    box: Box,
+    sep: real,
+    rule: real,
+    frameColor: Option[Color],
+    fill: Option[Color],
+) -> Box
+  val drawn = frameColor.filter(_ -> rule > 0.0)
+  val pad = if drawn.isDefined then sep + rule else sep
+  val metrics = Metrics(box.width + 2.0 * pad, box.ascent + pad, box.descent + pad)
+  Box(metrics, Frame(box, pad, rule, drawn, fill))
+
+// `box` with a line `thickness` thick across its width, `gap` above it. The height takes the line in.
+overline(box: Box, thickness: real, gap: real, color: Color) -> Box
+  val metrics = box.metrics with {ascent = box.ascent + gap + thickness}
+  Box(metrics, Overline(box, thickness, gap, color))
+
+// `box` with a line across its width one point below its baseline, in the room it had.
+underline(box: Box, color: Color, thickness: real = 0.8) -> Box =
+  Box(box.metrics, Underline(box, thickness, color))
+
+// `box` mapped by `matrix` about its reference point. The size is that of the upright rectangle
+// around the result, whose left edge is the box's own; the baseline stays.
+transform(box: Box, matrix: Matrix) -> Box
+  val corners = [
+    matrix.map(0.0, -box.ascent),
+    matrix.map(0.0, box.descent),
+    matrix.map(box.width, -box.ascent),
+    matrix.map(box.width, box.descent),
+  ]
+  val xs = corners.map((x, _) -> x)
+  val ys = corners.map((_, y) -> y)
+  val metrics = Metrics(xs.max - xs.min, math.max(0.0, -ys.min), math.max(0.0, ys.max))
+  Box(metrics, Transform(box, matrix with {dx = matrix.dx - xs.min}))

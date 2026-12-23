@@ -1,0 +1,130 @@
+module texish.layout
+
+import avin.math
+
+// What a warning is given to. A caller adds where in the document it arose.
+type Reporter = (string) -> unit
+
+// The size a list is set to along its own direction.
+data Target
+  // The sum of its items' own sizes.
+  Natural
+
+  // Exactly this size.
+  To(size: real)
+
+  // This much more than its natural size, or less when negative.
+  Spread(amount: real)
+
+// The direction a list runs in, with the words its warnings use.
+private data Direction(
+    name: string,
+    excess: string,
+    deficit: string,
+    measure: (Box) -> real,
+    space: (real) -> Box,
+)
+
+private val across = Direction("\\hbox", "wide", "narrow", box -> box.width, size -> hspace(size))
+private val down = Direction("\\vbox", "tall", "short", box -> box.height, size -> vspace(size))
+
+// `items` side by side, their glue set to bring them to `target`.
+//
+// All of the change goes to the glue of the highest order that can take it, in proportion to its
+// stretch or shrink; other glue keeps its natural size. Stretch has no limit. Finite shrink is a hard
+// one: past it the box is overfull, and is reported with what did not fit. So is an underfull box
+// whose glue cannot stretch; one with no glue at all is filled out with space at its end. `context` is
+// added to the end of each warning, to place the box in what built it.
+hpack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
+  hbox(setList(items, target, across, message -> report(message + context)))
+
+// `items` one below another, on the baseline of the last, their glue set as [hpack] sets it.
+vpack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
+  vbox(setList(items, target, down, message -> report(message + context)))
+
+// `items` one below another, on the baseline of the first, their glue set as [hpack] sets it.
+vtopPack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
+  vtop(setList(items, target, down, message -> report(message + context)))
+
+private setList(
+    items: Vector[Box],
+    target: Target,
+    direction: Direction,
+    report: Reporter,
+) -> Vector[Box]
+  val measure = direction.measure
+  val natural = items.map(measure).sum
+  target match
+    Natural -> setEach(items, direction, g -> g.natural)
+    To(size) -> setGlue(items, size - natural, direction, report)
+    Spread(amount) -> setGlue(items, amount, direction, report)
+
+// The glue an item of a list is, if it is glue.
+private glueOf(item: Box) -> Option[Glue] = item.content match
+  Flex(glue) -> Some(glue)
+  _ -> None
+
+// `items` with each glue replaced by fixed space of the size `size` gives it.
+private setEach(items: Vector[Box], direction: Direction, size: (Glue) -> real) -> Vector[Box]
+  val space = direction.space
+  items.map(item -> glueOf(item).map(glue -> space(size(glue))).getOrElse(item))
+
+// `items` with their glue set to make them longer by `change`, or shorter when it is negative.
+private setGlue(
+    items: Vector[Box],
+    change: real,
+    direction: Direction,
+    report: Reporter,
+) -> Vector[Box]
+  val glue = items.flatMap(item -> glueOf(item))
+  if math.abs(change) <= 0.000001 then setEach(items, direction, g -> g.natural)
+  else if change > 0.0 then stretchGlue(items, glue, change, direction, report)
+  else shrinkGlue(items, glue, -change, direction, report)
+
+private stretchGlue(
+    items: Vector[Box],
+    glue: Vector[Glue],
+    excess: real,
+    direction: Direction,
+    report: Reporter,
+) -> Vector[Box] = glue.filter(_.stretch > 0.0).map(_.stretchOrder).maxOption match
+  Some(order) ->
+    val ratio = excess / glue.filter(_.stretchOrder == order).map(_.stretch).sum
+    setEach(
+      items,
+      direction,
+      g -> if g.stretchOrder == order then g.natural + ratio * g.stretch else g.natural,
+    )
+  None if glue.isEmpty ->
+    val space = direction.space
+    items :+ space(excess)
+  None ->
+    report(
+      f"underfull ${direction.name} (${excess}%.2fpt too ${direction.deficit}, no glue can stretch)",
+    )
+    setEach(items, direction, g -> g.natural)
+
+private shrinkGlue(
+    items: Vector[Box],
+    glue: Vector[Glue],
+    deficit: real,
+    direction: Direction,
+    report: Reporter,
+) -> Vector[Box]
+  overfull(by: real) = report(
+    f"overfull ${direction.name} (${by}%.2fpt too ${direction.excess})",
+  )
+  glue.filter(_.shrink > 0.0).map(_.shrinkOrder).maxOption match
+    Some(order) ->
+      val total = glue.filter(_.shrinkOrder == order).map(_.shrink).sum
+      val tooFar = order == Finite and deficit > total
+      if tooFar then overfull(deficit - total)
+      val ratio = if tooFar then 1.0 else deficit / total
+      setEach(
+        items,
+        direction,
+        g -> if g.shrinkOrder == order then g.natural - ratio * g.shrink else g.natural,
+      )
+    None ->
+      overfull(deficit)
+      setEach(items, direction, g -> g.natural)
