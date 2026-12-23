@@ -76,3 +76,11 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | `\text` in a script is as small as the script | as amsmath does | yes |
 | 2026-12-23 | A `$` that is never closed is an error where it was opened | the message pointed at the end of the document | message |
 | 2026-12-23 | A word wider than the line is hyphenated where it can be | it stood out into the margin whole, when no good breaks existed | yes |
+| 2026-12-23 | A document without the fonts it starts in stops, naming the file that is missing | the core families were compiled into the program | installation |
+| 2026-12-23 | An error in an included file or a package names that file | it named the main document | message |
+| 2026-12-23 | A document of no pages is an error | a PDF of one point square, or no PNG at all | yes |
+| 2026-12-23 | The program looks in every installation tree it finds, in order | only in the first | installation |
+| 2026-12-23 | A link to a place the document has not got is no link | the same, but Cairo would send it to the top of a page | no |
+| 2026-12-23 | A warning about a font names the line of the source | it named no line | message |
+| 2026-12-23 | The spaces in `\textsup` and `\textsub` are of the script's size | of the size of the text around it | yes |
+| 2026-12-23 | A parameter that nothing has set reads as undefined | reading it stopped the document | no |
