@@ -1,18 +1,38 @@
 module texish.render
 
+import avin.c.{ByteBlock, ByteView}
 import avin.collections.mutable.{Map as MutableMap}
+import avin.fs
 import dev.avinlang.cairo
 import dev.avinlang.freetype
 import dev.avinlang.freetype.Failed
+import texish.font.{Face, TypefaceSource}
+import texish.lang.TexishError
 import texish.layout.{Font, GlyphExtents}
 
 // The typefaces open for reading. Closing it closes no face opened from it.
-class FontLibrary private (private val library: freetype.Library)
+class FontLibrary private (private val library: freetype.Library): TypefaceSource
   // The typeface in the font file at `file`, which a document calls `typeface`.
   open(file: string, typeface: string) -> Result[Typeface, RenderError]
-    val name = forC(file).okOr(UnreadableFont(file, "a file name cannot hold U+0000"))?
-    val face = library.openFace(name).mapErr(e -> UnreadableFont(file, reasonOf(e)))?
-    typefaceOf(face, typeface).mapErr(e -> UnreadableFont(file, e.message)) match
+    val bytes = fs.readBytes(file).mapErr(_ -> UnreadableFont(file, "the file cannot be opened"))?
+    read(bytes, file, typeface)
+
+  // The typeface in the font file whose bytes these are. It is called by the name of its file until a
+  // font of it is made under another.
+  override open(bytes: Array[byte], file: string) -> Result[Face, TexishError] =
+    read(bytes, file, file).mapErr(e -> TexishError(e.message)).map(face -> face)
+
+  // FreeType reads the bytes in place for as long as the face is open, and so do those who read the
+  // tables of the font.
+  private read(
+      bytes: Array[byte],
+      file: string,
+      typeface: string,
+  ) -> Result[Typeface, RenderError]
+    val block = ByteBlock(bytes.length)
+    block.write(0, bytes)
+    val face = library.openMemoryFace(block).mapErr(e -> UnreadableFont(file, reasonOf(e)))?
+    typefaceOf(face, block, typeface).mapErr(e -> UnreadableFont(file, e.message)) match
       Ok(made) -> Ok(made)
       Err(e) ->
         face.close()
@@ -20,12 +40,16 @@ class FontLibrary private (private val library: freetype.Library)
 
   close() = library.close()
 
-// Why FreeType could not open a font, said here for the common failures, since a FreeType built without
+// Why FreeType could not open a font, said here for the common failure, since a FreeType built without
 // its error texts has only a number for each.
 private reasonOf(e: freetype.FreeTypeError) -> string = e match
-  Failed(_, code) if code == freetype.cannotOpenResource -> "the file cannot be opened"
   Failed(_, code) if code == freetype.unknownFileFormat -> "the file is not a font"
+  Failed(_, code) if streamErrors contains code -> "the file is not a font"
   _ -> freetype.describe(e)
+
+// FreeType's codes for reading past the end, which in bytes held in memory is all that a failure to read
+// can be. It answers one for a file too short to tell its format by.
+private val streamErrors = 0x51..0x5a
 
 object FontLibrary
   make() -> Result[FontLibrary, RenderError] =
@@ -39,10 +63,11 @@ object FontLibrary
 class Typeface private (
     val name: string,
     private val face: freetype.Face,
+    private val bytes: ByteBlock,
     private val outline: cairo.FontFace,
     private val measuring: cairo.ScaledFont,
     private val unitsPerEm: real,
-)
+): Face
   private val measured = MutableMap.empty[int, GlyphExtents]()
 
   // Whether the font says that all its characters have one width.
@@ -50,10 +75,16 @@ class Typeface private (
 
   // This typeface at `size` points. With `syntheticBold` its glyphs are drawn heavier than they are,
   // for a typeface with no bold cut; they measure the same.
-  at(size: real, syntheticBold: bool = false) -> CairoFont = CairoFont(self, size, syntheticBold)
+  at(size: real, syntheticBold: bool = false) -> CairoFont =
+    CairoFont(self, name, size, syntheticBold)
+
+  override at(typeface: string, size: real, syntheticBold: bool) -> Font =
+    CairoFont(self, typeface, size, syntheticBold)
+
+  override data -> ByteView = bytes
 
   // Give back what the typeface holds. Closing it again does nothing.
-  close()
+  override close()
     measuring.close()
     outline.close()
     face.close()
@@ -84,7 +115,11 @@ class Typeface private (
 // The em a font that names none, one of bitmaps alone, is measured at.
 private val defaultUnitsPerEm = 1000
 
-private typefaceOf(face: freetype.Face, name: string) -> Result[Typeface, cairo.CairoError]
+private typefaceOf(
+    face: freetype.Face,
+    bytes: ByteBlock,
+    name: string,
+) -> Result[Typeface, cairo.CairoError]
   val units = real(if face.unitsPerEm() > 0 then face.unitsPerEm() else defaultUnitsPerEm)
   val options = cairo.fontOptions()?
   defer options.close()
@@ -97,14 +132,18 @@ private typefaceOf(face: freetype.Face, name: string) -> Result[Typeface, cairo.
     cairo.identityMatrix(),
     options,
   ) match
-    Ok(measuring) -> Ok(Typeface(name, face, outline, measuring, units))
+    Ok(measuring) -> Ok(Typeface(name, face, bytes, outline, measuring, units))
     Err(e) ->
       outline.close()
       Err(e)
 
 // A typeface at a size, which a [CairoCanvas] can draw.
-class CairoFont private (val face: Typeface, val size: real, val syntheticBold: bool): Font
-  override typeface -> string = face.name
+class CairoFont private (
+    val face: Typeface,
+    val typeface: string,
+    val size: real,
+    val syntheticBold: bool,
+): Font
   override space -> real = glyphExtents(glyphIndex(' ')).advance
 
   override xHeight -> real

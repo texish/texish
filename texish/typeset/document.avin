@@ -1,0 +1,143 @@
+module texish.typeset
+
+import texish.assets.{AssetSource, DirectoryAssets}
+import texish.document.{OutlineItem, ReferenceTable, untilStable}
+import texish.engine.{FontChoice, FontLibrary, ImageLibrary, NoImages, Param, startingFont}
+import texish.hyphenation.Hyphenator
+import texish.lang.TexishError
+import texish.layout.{Box, Color}
+
+// How a document is to be set, and where it finds what it names.
+class DocumentOptions(
+  // Where packages, included files, images and the rest are kept.
+  val assets: AssetSource = DirectoryAssets(),
+
+  // The name of the document's file, which errors and warnings name, and the directory it is in, from which it
+  // names others.
+  val name: Option[string] = None,
+  val directory: string = ".",
+
+  // The font the document starts in.
+  val font: FontChoice = startingFont,
+
+  // The width and height of the paper in points, where it is not letter paper. The margins stay as they are, and
+  // the document may choose another paper itself.
+  val paper: Option[(real, real)] = None,
+
+  // How the words of the language with a tag are hyphenated.
+  val patterns: string -> Option[Hyphenator] = _ -> None,
+
+  // What opens the images the document shows.
+  val images: ImageLibrary = NoImages,
+
+  // How often the document is set at most for its cross-references to settle.
+  val maxPasses: int = 4,
+)
+
+// A document that has been set.
+data TypesetDocument(
+  // The sheets of paper, each a box of its size.
+  sheets: Vector[Box],
+
+  // The colour of the paper.
+  background: Color,
+
+  // What the document said with `\message`, and what is to be warned of, in order.
+  messages: Vector[string],
+  warnings: Vector[string],
+
+  // What the document says of itself, by field: `title`, `author`, `subject`, `keywords` and `creator`.
+  information: Map[string, string],
+
+  // The outline to show beside the pages, and the landmark that each destination of a link is at.
+  outline: Vector[OutlineItem],
+  destinations: Map[string, string],
+
+  // Its labels as `\newlabel` lines, for another document that refers to them.
+  labels: string,
+
+  // How often it was set, and whether the cross-references had settled by then.
+  passes: int,
+  settled: bool,
+)
+
+// A document with a mistake in it: the mistake, and what the document said and what was warned of before it.
+data DocumentFailure(error: TexishError, messages: Vector[string], warnings: Vector[string])
+
+// Sets the document `source` in the fonts of `fonts`. It is set afresh until its cross-references settle, and only
+// what the last time gives is kept: its sheets, its messages and its warnings.
+typesetDocument(
+    source: string,
+    fonts: FontLibrary,
+    options: DocumentOptions = DocumentOptions(),
+) -> Result[TypesetDocument, DocumentFailure]
+  var last = Pass()
+  val run = untilStable(
+    (references, _) ->
+      last = Pass()
+      last.set(source, fonts, options, references).map(typesetting -> (last, typesetting)),
+    _ -> (),
+    maxPasses = options.maxPasses,
+  ).mapErr(error -> DocumentFailure(error, last.messages.toVector, last.warnings.toVector))?
+  val (pass, typesetting) = run.output
+  if not run.settled
+    pass.warnings += s"the cross-references had not settled after ${run.passes} passes, so a number or a page in the text may be wrong"
+  Ok(
+    TypesetDocument(
+      pass.sheets.toVector,
+      typesetting.pageColor,
+      pass.messages.toVector,
+      pass.warnings.toVector,
+      typesetting.information.toMap,
+      typesetting.navigation.outline,
+      typesetting.navigation.destinations,
+      typesetting.references.labelsFile,
+      run.passes,
+      run.settled,
+    )
+  )
+
+// One time a document is set, with all that comes of it.
+private class Pass
+  val sheets = Buffer[Box]()
+  val messages = Buffer[string]()
+  val warnings = Buffer[string]()
+
+  set(
+      source: string,
+      fonts: FontLibrary,
+      options: DocumentOptions,
+      references: ReferenceTable,
+  ) -> Result[Typesetting, TexishError]
+    val typesetting = Typesetting.start(
+      fonts,
+      sheet -> sheets += sheet,
+      options.assets,
+      options.font,
+      tell = message -> messages += message,
+      warn = message -> warnings += message,
+      patterns = options.patterns,
+      images = options.images,
+      references = references,
+    )?
+    options.paper.foreach((width, height) -> typesetting.setPaper(width, height))
+    typesetting.processor.setBaseDir(options.directory)
+    typesetting.processor.sourceName = options.name
+    typesetting.process(source)?
+    typesetting.finish()?
+    Ok(typesetting)
+
+impl Typesetting
+  // Changes the paper, the text growing or shrinking with it so that the margins stay.
+  private setPaper(width: real, height: real)
+    val params = engine.params
+    params.set(
+      Param.hsize,
+      params.number(Param.hsize) + width - params.number(Param.paperWidth),
+    )
+    params.set(
+      Param.vsize,
+      params.number(Param.vsize) + height - params.number(Param.paperHeight),
+    )
+    params.set(Param.paperWidth, width)
+    params.set(Param.paperHeight, height)
