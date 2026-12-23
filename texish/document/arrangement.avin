@@ -1,0 +1,159 @@
+module texish.document
+
+import texish.layout.{Box, sheet}
+
+// A page arrangement decides how finished pages are placed on the sheets of paper.
+//
+// It is handed each page in document order, as a box the size of the page, all of one size, and hands
+// each sheet it has composed, a box the size of the paper, to the function it is given. It draws
+// nothing. One that needs later pages keeps what it has until [Arrangement.flush].
+trait Arrangement
+  // The size of the paper, width and height, for pages `pw` by `ph`.
+  sheetSize(pw: real, ph: real) -> (real, real)
+
+  // Take the next page.
+  add(page: Box, ship: Box -> unit)
+
+  // Ship the pages still kept, when the document ends. The arrangement is then empty.
+  flush(ship: Box -> unit) = ()
+
+// One page a sheet: each is shipped as it comes.
+object SimpleArrangement: Arrangement
+  override sheetSize(pw: real, ph: real) -> (real, real) = (pw, ph)
+  override add(page: Box, ship: Box -> unit) = ship(page)
+
+// A grid of `rows` by `cols` pages on each sheet, filled left to right and then top to bottom. The
+// cells a last sheet has no pages for are left blank. Both numbers are at least 1.
+class NupArrangement(rows: int, cols: int): Arrangement
+  if rows < 1 or cols < 1 then fail("rows and cols are positive")
+  private val kept = Buffer[Box]()
+
+  override sheetSize(pw: real, ph: real) -> (real, real) = (real(cols) * pw, real(rows) * ph)
+
+  override add(page: Box, ship: Box -> unit)
+    kept += page
+    if kept.length == rows * cols then emit(ship)
+
+  override flush(ship: Box -> unit)
+    if kept.nonEmpty then emit(ship)
+
+  private emit(ship: Box -> unit)
+    val pw = kept(0).width
+    val ph = kept(0).height
+    val cells = kept.toVector.zipWithIndex.map((page, i) ->
+      (page, real(i rem cols) * pw, real(i / cols) * ph)
+    )
+    kept.clear()
+    ship(sheet(real(cols) * pw, real(rows) * ph, cells))
+
+// A saddle-stitched booklet, two pages side by side on each side of a sheet, which is folded once down
+// the middle. Nothing is shipped until [Arrangement.flush], since the order depends on the last page.
+// The sides come out front then back, outermost sheet first, as a duplex printer takes them.
+//
+// With no `signature` every sheet nests inside the one before it. A `signature`, a positive multiple
+// of 4, folds the book into groups of that many pages. A short run is filled out with blank pages just
+// before its last page, which stays on the outside.
+//
+// `duplexShift` is how far, in points, the printer lands a front to the right of its back: fronts are
+// placed that much to the left. `rightBound` puts the spine on the right, for a book whose pages turn
+// left to right.
+class TwoUpBookletArrangement(
+    signature: Option[int] = None,
+    duplexShift: real = 0.0,
+    rightBound: bool = false,
+): Arrangement
+  checkSignature(signature)
+  private val kept = Buffer[Box]()
+
+  override sheetSize(pw: real, ph: real) -> (real, real) = (2.0 * pw, ph)
+
+  override add(page: Box, ship: Box -> unit) = kept += page
+
+  override flush(ship: Box -> unit)
+    if kept.nonEmpty then
+      val pw = kept(0).width
+      val ph = kept(0).height
+      val sides = sheetSides(kept.toVector, sheet(pw, ph, []), signature, rightBound)
+      kept.clear()
+      for ((left, right), i) in sides.zipWithIndex do
+        val dx = if i rem 2 == 0 then -duplexShift else 0.0
+        ship(sheet(2.0 * pw, ph, [(left, dx, 0.0), (right, pw + dx, 0.0)]))
+
+// The booklet of [TwoUpBookletArrangement] with two of its sheets on one of twice the height, the outer
+// one above, to be printed on both sides turning on the long edge, cut across the middle, and folded.
+// Where the folded sheets are odd in number, the lower half of the last tall sheet is blank.
+class FourUpBookletArrangement(
+    signature: Option[int] = None,
+    duplexShift: real = 0.0,
+    rightBound: bool = false,
+): Arrangement
+  checkSignature(signature)
+  private val kept = Buffer[Box]()
+
+  override sheetSize(pw: real, ph: real) -> (real, real) = (2.0 * pw, 2.0 * ph)
+
+  override add(page: Box, ship: Box -> unit) = kept += page
+
+  override flush(ship: Box -> unit)
+    if kept.nonEmpty then
+      val pw = kept(0).width
+      val ph = kept(0).height
+      val blank = sheet(pw, ph, [])
+      val sides = sheetSides(kept.toVector, blank, signature, rightBound)
+      kept.clear()
+
+      // Each folded sheet is its front and its back.
+      val folded = sides.grouped(2).toVector
+      val empty = [(blank, blank), (blank, blank)]
+      val filled = if folded.length rem 2 == 1 then folded :+ empty else folded
+
+      def tall(top: (Box, Box), bottom: (Box, Box), dx: real) -> Box
+        val (topLeft, topRight) = top
+        val (bottomLeft, bottomRight) = bottom
+        sheet(
+          2.0 * pw,
+          2.0 * ph,
+          [
+            (topLeft, dx, 0.0),
+            (topRight, pw + dx, 0.0),
+            (bottomLeft, dx, ph),
+            (bottomRight, pw + dx, ph),
+          ],
+        )
+
+      for pair in filled.grouped(2) do
+        val upper = pair(0)
+        val lower = pair(1)
+        ship(tall(upper(0), lower(0), -duplexShift))
+        ship(tall(upper(1), lower(1), 0.0))
+
+private checkSignature(signature: Option[int])
+  if signature.exists(n -> n <= 0 or n rem 4 != 0) then
+    fail("a signature is a positive multiple of 4")
+
+// The left and right pages of every side of every folded sheet of a run of pages, which is not empty:
+// front then back, outermost sheet first, signature by signature.
+private sheetSides(
+    pages: Vector[Box],
+    blank: Box,
+    signature: Option[int],
+    rightBound: bool,
+) -> Vector[(Box, Box)]
+  val length = pages.length
+  val size = signature.getOrElse(roundUp(length, 4))
+  val total = roundUp(length, size)
+  val blanks = (length..<total).map(_ -> blank)
+  val padded = pages.take(length - 1) ++ blanks ++ pages.takeRight(1)
+
+  val sides = padded.grouped(size).toVector.flatMap(group ->
+    val n = group.length
+    (0..<n / 4).flatMap(s ->
+      [(group(n - 1 - 2 * s), group(2 * s)), (group(2 * s + 1), group(n - 2 - 2 * s))]
+    )
+  )
+
+  // A right-bound book is the left-bound one in a mirror.
+  if rightBound then sides.map((left, right) -> (right, left)) else sides
+
+// The least multiple of `step` that is at least `n`.
+private roundUp(n: int, step: int) -> int = (n + step - 1) / step * step
