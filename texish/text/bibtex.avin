@@ -18,6 +18,10 @@ module texish.text
 // `\TeX` and `\LaTeX`, which read as their names. The argument of `\url`, `\nolinkurl` or `\path` is an
 // address and is kept as written; a `~` meant to be seen in prose is `\textasciitilde` or `\~{}`.
 //
+// A formula, `$…$`, `\(…\)` or `\ensuremath{…}`, is kept as it is written, since what it stands for is
+// not text. In the decoded value it is `$…$` between two marks, `formulaStart` and `formulaEnd`, which
+// no other text has: a `$` outside them is the character, from `\$` or from a `$` that opens nothing.
+//
 // Reading takes time in proportion to the length of the text.
 
 // One name of an `author` or `editor` list: "Donald E. Knuth" is first "Donald E.", last "Knuth";
@@ -45,7 +49,7 @@ impl BibEntry
 
   // A name-list field split into names; none when the entry has no such field.
   names(field: string) -> Vector[BibName] = raw.get(field) match
-    Some(value) -> splitBibNames(decodeBib(protectGroups(value)))
+    Some(value) -> splitBibNames(decodeBib(protected(value)))
     None -> []
 
 // The fields in which a `~` or a `--` is part of the value.
@@ -279,19 +283,27 @@ splitBibNames(decoded: string) -> Vector[BibName]
 private val heldSpace = '\u{1}'
 private val heldComma = '\u{2}'
 
-private protectGroups(raw: string) -> string
+private protected(raw: string) -> string
+  val cs = raw.chars.toArray()
+  val closes = formulaCloses(cs)
+  val out = Buffer[char]()
   var depth = 0
-  raw.map(c ->
+  var formulaTo = 0
+  for k in 0..<cs.length
+    val c = cs(k)
     if c == '{'
       depth += 1
     else if c == '}'
       depth -= 1
-    if depth > 0 and c.isWhitespace
-      heldSpace
-    else if depth > 0 and c == ','
-      heldComma
+    if closes(k) > 0 then formulaTo = formulaTo.max(closes(k))
+    val held = depth > 0 or k < formulaTo
+    if held and c.isWhitespace
+      out += heldSpace
+    else if held and c == ','
+      out += heldComma
     else
-      c)
+      out += c
+  out.mkString("")
 
 private release(part: string) -> string = part.map(c ->
   if c == heldSpace then ' ' elif c == heldComma then ',' else c).trim
@@ -399,7 +411,54 @@ private letterCommand(name: string) -> Option[string] = name match
   "textemdash" -> Some("—")
   "ldots" | "dots" -> Some("…")
   "textasciitilde" -> Some("~")
+  "textdollar" -> Some("$")
   _ -> None
+
+// What a formula in a decoded value is between, its dollar signs included. They are code points that Unicode
+// keeps for use inside a program and that are never characters of a text.
+val formulaStart = '\u{fdd0}'
+val formulaEnd = '\u{fdd1}'
+
+// For each place in a value where a formula opens, the place just after the signs that close it, and 0 for
+// every other place. A formula is closed by the signs it was opened with, in the same brace group; one that
+// is not closed there is no formula, so what is kept as one always has its braces in pairs.
+private formulaCloses(cs: Array[char]) -> Array[int]
+  val closes = Array.fill(cs.length, 0)
+  // Where the formula still open in each group around `i` was opened, or -1.
+  val open = Buffer(-1)
+  var i = 0
+
+  isDoubled(at: int) -> bool = at + 1 < cs.length and cs(at) == '$' and cs(at + 1) == '$'
+
+  while i < cs.length
+    val from = open.last
+    cs(i) match
+      '\\' ->
+        if i + 1 < cs.length and cs(i + 1) == '('
+          open(open.length - 1) = i
+        else if i + 1 < cs.length and cs(i + 1) == ')' and from >= 0 and cs(from) == '\\'
+          closes(from) = i + 2
+          open(open.length - 1) = -1
+        i += 2
+      '{' ->
+        open += -1
+        i += 1
+      '}' ->
+        open.trimEnd(1)
+        if open.isEmpty then open += -1
+        i += 1
+      '$' ->
+        val width = if isDoubled(i) then 2 else 1
+        if from >= 0 and cs(from) == '$' and (not isDoubled(from) or width == 2)
+          val signs = if isDoubled(from) then 2 else 1
+          closes(from) = i + signs
+          open(open.length - 1) = -1
+          i += signs
+        else
+          if from < 0 or cs(from) == '$' then open(open.length - 1) = i
+          i += width
+      _ -> i += 1
+  closes
 
 // The commands whose argument is an address.
 private isAddressCommand(name: string) -> bool =
@@ -412,11 +471,17 @@ private class Decoder(cs: Array[char])
   private val n: int = cs.length
   private var i = 0
   private val out = Buffer[char]()
+  private val closes = formulaCloses(cs)
 
   decode() -> string
     while i < n
       val c = cs(i)
-      if c == '\\' and i + 1 < n
+      if closes(i) > 0
+        val signs = if c == '$' and cs(i + 1) != '$' then 1 else 2
+        formula(i, i + signs, closes(i) - signs, closes(i))
+      else if c == formulaStart or c == formulaEnd
+        i += 1
+      else if c == '\\' and i + 1 < n
         command()
       else if c == '{' or c == '}'
         i += 1
@@ -438,6 +503,28 @@ private class Decoder(cs: Array[char])
         out += c
         i += 1
     out.mkString("").trim
+
+  // Puts the formula written from `from` to `until`, and goes on from `after`. One with nothing in it is left as the
+  // characters it is written with. Its white space is closed up, and two slashes are kept from
+  // beginning a comment where the formula is read again.
+  private formula(start: int, from: int, until: int, after: int)
+    val body = Buffer[char]()
+    for k in from..<until
+      val c = cs(k)
+      if c.isWhitespace
+        if body.nonEmpty and body.last != ' ' then body += ' '
+      else if c != formulaStart and c != formulaEnd
+        if c == '/' and body.nonEmpty and body.last == '/' then body ++= "{}".chars
+        body += c
+    if body.forall(_ == ' ')
+      if cs(start) == '$' then out ++= slice(start, after).chars
+    else
+      out += formulaStart
+      out += '$'
+      out ++= body
+      out += '$'
+      out += formulaEnd
+    i = after
 
   private put(text: string, width: int)
     out ++= text.chars
@@ -474,6 +561,7 @@ private class Decoder(cs: Array[char])
       val name = slice(i + 1, end)
       i = end
       if isAddressCommand(name) and address() then return
+      if name == "ensuremath" and ensured() then return
       letterCommand(name) match
         Some(text) ->
           out ++= text.chars
@@ -485,11 +573,29 @@ private class Decoder(cs: Array[char])
       i += 2
 
   // Copies the braced address after the command as written; false when no brace follows.
-  private address() -> bool
+  private address() -> bool = braced() match
+    Some((from, until)) ->
+      out ++= slice(from, until).trim.chars
+      i = (until + 1).min(n)
+      true
+    None -> false
+
+  // Puts the braced argument after the command as a formula; false when there is none, when it has a formula of
+  // its own in it, which is then the one to set, or when it ends in a backslash, which would escape the closing sign.
+  private ensured() -> bool = braced() match
+    Some((from, until)) if until < n and (from..<until).forall(
+      k -> closes(k) == 0
+    ) and cs(until - 1) != '\\' ->
+      formula(i, from, until, until + 1)
+      true
+    _ -> false
+
+  // Where the text in the braces that follow begins and ends. Braces never closed hold the rest of the value.
+  private braced() -> Option[(int, int)]
     var open = i
     while open < n and cs(open).isWhitespace
       open += 1
-    if open >= n or cs(open) != '{' then return false
+    if open >= n or cs(open) != '{' then return None
     var depth = 0
     var close = open
     while close < n
@@ -499,9 +605,7 @@ private class Decoder(cs: Array[char])
         depth -= 1
       if depth == 0 then break
       close += 1
-    out ++= slice(open + 1, close).trim.chars
-    i = (close + 1).min(n)
-    true
+    Some((open + 1, close))
 
   // The argument of an accent: `{x}`, ` x`, `x` or `\i`. A braced one ends at the first `}` and is
   // decoded; one that is never closed is the rest of the value as written.
