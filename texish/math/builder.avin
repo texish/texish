@@ -52,6 +52,9 @@ class MathBuilder(
   // A builder for a part of this formula, set in `style`.
   nested(style: MathStyle) -> MathBuilder = MathBuilder(family, style, ink, Command)
 
+  // A builder for a cell of an array of the kind `pattern`, in the style such an array's cells have.
+  cell(pattern: ArrayPattern) -> MathBuilder = nested(pattern.cellStyle)
+
   // A builder for what is between braces, in the style in force. Its box is added as an ordinary atom.
   group -> MathBuilder = MathBuilder(family, current, ink, Brace)
 
@@ -95,6 +98,10 @@ class MathBuilder(
   addCommand(name: string) -> Result[unit, string]
     mathCommand(name) match
       Some(Symbol(symbol)) -> addSymbol(symbol)
+      Some(Spaced(symbol, before, after)) ->
+        addSpace(before)
+        addSymbol(symbol)
+        addSpace(after)
       Some(OperatorName(text, cls, limits)) -> addName(text, cls, limits)
       Some(MathUnits(units)) -> addSpace(units)
       None -> return Err(s"Unknown math symbol: \\$name")
@@ -172,6 +179,15 @@ class MathBuilder(
       ink,
     )
 
+  // A fraction of a continued fraction, as `\cfrac` sets it: in display style whatever is in force, with its
+  // numerator, at least a line high, where `numAlign` has it over the rule. The numerator is set in the
+  // style in force at display size, and the denominator in the `cramp` of that, so that one fraction in
+  // another is as large.
+  continuedFraction(num: Box, denom: Box, numAlign: ColumnAlign = Centered) -> Box
+    val large = family.at(MathStyle.Display)
+    val params = large.metrics.fraction(true)
+    fractionBox(strutted(num, large.size), denom, params, ink, numAlign)
+
   // A root over `radicand`, which is set in the `cramp` of the style in force, its `degree` in the
   // `rootDegree`.
   radical(radicand: Box, degree: Option[Box] = None) -> Box
@@ -179,15 +195,13 @@ class MathBuilder(
     val height = params.verticalGap + params.ruleThickness + radicand.height
     radicalBox(font.radicalSign(height, ink), radicand, degree, params, ink)
 
-  // `nucleus` with the accent `c` centred over it: over its attachment point where it is one glyph that has
-  // one, and else over its middle. A nucleus higher than the accent was made for raises it. A `wide` accent
-  // grows to the width of the nucleus.
+  // `nucleus` with the accent `c` centred over it: over its attachment point where it is, or is a box
+  // holding, just one glyph of this font that has one, and else over its middle. A nucleus higher than the
+  // accent was made for raises it. A `wide` accent grows to the width of the nucleus.
   accent(c: char, nucleus: Box, wide: bool = false) -> Box
     val metrics = font.metrics
     val mark = if wide then font.horizontalVariant(c, nucleus.width, ink) else font.glyphBox(c, ink)
-    val over = nucleus.content match
-      Glyphs(run) if run.glyphs.length == 1 -> metrics.topAccentAttachment(run.glyphs(0).glyph)
-      _ -> None
+    val over = soleGlyph(nucleus, font.font).flatMap(metrics.topAccentAttachment)
     val under = if wide then None else metrics.topAccentAttachment(font.font.glyphIndex(c))
     accented(
       nucleus,
@@ -215,34 +229,48 @@ class MathBuilder(
     val (upper, lower) = if side == Over then (Some(note), None) else (None, Some(note))
     limits(box, upper, lower, font.metrics.limits)
 
-  // An array of `rows`, the cells set in the `cell` of the style in force. A `tight` one has small gaps, as
-  // a stack of lines in a script does.
-  array(rows: Vector[Vector[Box]], pattern: ArrayPattern, tight: bool = false) -> Box
-    val em = font.size
-    val gap = (if tight then 0.3 else 0.9) * em
+  // An array of `rows`, the cells set by [MathBuilder.cell]. The gaps are in ems of the full math size, or in
+  // a [ArrayPattern.SmallCentered] array of the size in force. The lines of a display are each at least as
+  // high as a line of type and stand 3/10 em further apart than lines of type do.
+  array(rows: Vector[Vector[Box]], pattern: ArrayPattern) -> Box
+    val em = if pattern == SmallCentered then font.size else family.text.size
     val count = rows.map(_.length).maxOption.getOrElse(0)
     val (columns, seps) = pattern match
-      AllCentered -> (Vector.fill(count, ColumnAlign.Centered), Vector.fill(count, gap))
-      AllLeft -> (Vector.fill(count, ColumnAlign.FlushLeft), Vector.fill(count, gap))
+      AllCentered | Gathered ->
+        (Vector.fill(count, ColumnAlign.Centered), Vector.fill(count, 0.9 * em))
+      SmallCentered -> (Vector.fill(count, ColumnAlign.Centered), Vector.fill(count, 0.3 * em))
+      AllLeft -> (Vector.fill(count, ColumnAlign.FlushLeft), Vector.fill(count, 0.9 * em))
       Alternating -> (
         alternate(count, ColumnAlign.FlushRight, ColumnAlign.FlushLeft),
         // the space a relation has on its left, then the gap between two equations
         alternate(count, mu(5.0, em), 2.0 * em),
       )
-    val rowSep = (if tight then 0.2 else 0.45) * em
-    matrix(rows, ArrayLayout(font.metrics.axisHeight, rowSep, columns, seps), ink)
+    val axis = font.metrics.axisHeight
+    val layout = pattern match
+      AllCentered | AllLeft -> ArrayLayout(axis, 0.45 * em, columns, seps)
+      SmallCentered -> ArrayLayout(axis, 0.2 * em, columns, seps)
+      Alternating | Gathered -> ArrayLayout(
+        axis,
+        0.3 * em,
+        columns,
+        seps,
+        minAscent = strutAscent * em,
+        minDescent = strutDescent * em,
+        lineSkip = 0.1 * em,
+      )
+    matrix(rows, layout, ink)
 
-  // The array of plain TeX's `\cases`: columns flush left, `quad` apart.
+  // The array of plain TeX's `\cases`: columns flush left, `quad` apart, the cells set in text style.
   cases(rows: Vector[Vector[Box]], quad: real) -> Box
     val count = rows.map(_.length).maxOption.getOrElse(0)
     val columns = Vector.fill(count, ColumnAlign.FlushLeft)
-    val rowSep = 0.45 * font.size
+    val rowSep = 0.45 * family.text.size
     val layout = ArrayLayout(font.metrics.axisHeight, rowSep, columns, Vector.fill(count, quad))
     matrix(rows, layout, ink)
 
   // LaTeX's `array`: columns as `spec` has them, half an em either side of each, and rows at least a line
-  // high with no gap, so that rules touch them. `hrules` counts the rules at each edge of a row, from the top.
-  // No row may have more cells than `spec` has columns.
+  // high with no gap, so that rules touch them. The cells are set in text style. `hrules` counts the rules
+  // at each edge of a row, from the top. No row may have more cells than `spec` has columns.
   columnArray(
       rows: Vector[Vector[Box]],
       spec: ColumnSpec,
@@ -252,8 +280,7 @@ class MathBuilder(
       return Err(
         s"a row of the array has more cells than its column spec '${spec.text}' has columns",
       )
-    val em = font.size
-    val line = 1.2 * em
+    val em = family.text.size
     val layout = ArrayLayout(
       font.metrics.axisHeight,
       0.0,
@@ -262,8 +289,8 @@ class MathBuilder(
       pad = 0.5 * em,
       vrules = spec.vrules,
       hrules = hrules,
-      minAscent = 0.7 * line,
-      minDescent = 0.3 * line,
+      minAscent = strutAscent * em,
+      minDescent = strutDescent * em,
     )
     Ok(matrix(rows, layout, ink))
 
