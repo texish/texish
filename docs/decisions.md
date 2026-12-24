@@ -126,3 +126,4 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-24 | A tap on a link in the document goes to its place; one that leads out of it does nothing | the places are had from the drawn boxes, as for a PDF; opening a browser is a step of its own | no |
 | 2026-12-24 | A clear or half-clear page is shown on white paper | as other readers show such a PDF | no |
 | 2026-12-24 | The opacity of `\color[…]` and its like, and the second factor of `\scalebox`, may be worked out by a command or a variable | only a number written out was heard, and anything else passed over in silence; found in the cover of The Texish Book | yes, where such a value stood |
+| 2026-12-24 | The `map` package draws its map with `\drawmap{…}`; it was `\map{…}` | it took the place of the `\map` that makes a keyed map, so that a package that keeps one, such as `music`, could not be read after it | yes: such a document says `\drawmap` |
