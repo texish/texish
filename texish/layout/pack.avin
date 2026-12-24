@@ -16,17 +16,42 @@ data Target
   // This much more than its natural size, or less when negative.
   Spread(amount: real)
 
+// How the glue of a list was set to bring it to a size. All of the glue whose order is `order` was given
+// `ratio` times its stretch, or where `ratio` is negative, -`ratio` times its shrink was taken from it. `misfit`
+// is how much too long the list still is, or how much too short when negative.
+data Setting(ratio: real, order: Order, misfit: real = 0.0)
+
+impl Setting
+  // How far the glue had to go, on TeX's scale: 0 where it is at rest or endless, 100 where it gave all it has,
+  // at most 10000, which is also that of a list too short with nothing to stretch, and 1000000 for one too long.
+  badness -> real =
+    if misfit > 0.0 then 1000000.0
+    else if misfit < 0.0 then 10000.0
+    else if order != Finite then 0.0
+    else badnessAt(math.abs(ratio))
+
+// The items of a list whose glue has been set, and how, where it is not at its natural size.
+private data SetList(items: Vector[Box], setting: Option[Setting] = None)
+
+impl SetList
+  private packedBy(pack: (Vector[Box]) -> Box) -> Box
+    val box = pack(items)
+    if setting.isEmpty then box else box with {setting = setting}
+
 // The direction a list runs in, with the words its warnings use.
 private data Direction(
     name: string,
     excess: string,
     deficit: string,
     measure: @sendable (Box) -> real,
-    space: @sendable (real) -> Box,
+    space: @sendable (real, Option[Glue]) -> Box,
 )
 
-private val across = Direction("\\hbox", "wide", "narrow", box -> box.width, size -> hspace(size))
-private val down = Direction("\\vbox", "tall", "short", box -> box.height, size -> vspace(size))
+private val across = Direction("\\hbox", "wide", "narrow", box -> box.width, (size, glue) ->
+  Box(Metrics(size, 0.0, 0.0), HSpace(false, glue)))
+
+private val down = Direction("\\vbox", "tall", "short", box -> box.height, (size, glue) ->
+  Box(Metrics(0.0, 0.0, size), VSpace(glue)))
 
 // `items` side by side, their glue set to bring them to `target`.
 //
@@ -36,30 +61,35 @@ private val down = Direction("\\vbox", "tall", "short", box -> box.height, size 
 // whose glue cannot stretch; one with no glue at all is filled out with space at its end. `context` is
 // added to the end of each warning, to place the box in what built it.
 hpack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
-  hbox(setList(items, target, across, message -> report(message + context)))
+  setList(
+    items,
+    target,
+    across,
+    message -> report(message + context),
+  ) packedBy (boxes -> hbox(boxes))
 
 // `items` one below another, on the baseline of the last, their glue set as [hpack] sets it.
 vpack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
-  vbox(setList(items, target, down, message -> report(message + context)))
+  setList(items, target, down, message -> report(message + context)) packedBy vbox
 
 // `items` one below another, on the baseline of the first, their glue set as [hpack] sets it.
 vtopPack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
-  vtop(setList(items, target, down, message -> report(message + context)))
+  setList(items, target, down, message -> report(message + context)) packedBy vtop
 
 // `items` with their glue set as [vpack] sets it, for a list that is to be part of another.
 vset(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Vector[Box] =
-  setList(items, target, down, message -> report(message + context))
+  setList(items, target, down, message -> report(message + context)).items
 
 private setList(
     items: Vector[Box],
     target: Target,
     direction: Direction,
     report: Reporter,
-) -> Vector[Box]
+) -> SetList
   val measure = direction.measure
   val natural = items.map(measure).sum
   target match
-    Natural -> setEach(items, direction, g -> g.natural)
+    Natural -> SetList(setEach(items, direction, g -> g.natural))
     To(size) -> setGlue(items, size - natural, direction, report)
     Spread(amount) -> setGlue(items, amount, direction, report)
 
@@ -68,12 +98,13 @@ private glueOf(item: Box) -> Option[Glue] = item.content match
   Flex(glue) -> Some(glue)
   _ -> None
 
-// `items` with each glue replaced by fixed space of the size `size` gives it, or by its leaders.
+// `items` with each glue replaced by fixed space of the size `size` gives it, or by its leaders. Either keeps
+// the glue it was.
 private setEach(items: Vector[Box], direction: Direction, size: (Glue) -> real) -> Vector[Box]
   val space = direction.space
   items.map(item -> glueOf(item) match
-    Some(glue @ Glue(_, _, _, _, _, _, Some(leaders))) -> filled(leaders, size(glue))
-    Some(glue) -> space(size(glue))
+    Some(glue @ Glue(_, _, _, _, _, _, Some(leaders), _)) -> filled(leaders, glue, size(glue))
+    Some(glue) -> space(size(glue), Some(glue))
     None -> item
   )
 
@@ -83,9 +114,9 @@ private setGlue(
     change: real,
     direction: Direction,
     report: Reporter,
-) -> Vector[Box]
+) -> SetList
   val glue = items.flatMap(item -> glueOf(item))
-  if math.abs(change) <= 0.000001 then setEach(items, direction, g -> g.natural)
+  if math.abs(change) <= 0.000001 then SetList(setEach(items, direction, g -> g.natural))
   else if change > 0.0 then stretchGlue(items, glue, change, direction, report)
   else shrinkGlue(items, glue, -change, direction, report)
 
@@ -95,20 +126,23 @@ private stretchGlue(
     excess: real,
     direction: Direction,
     report: Reporter,
-) -> Vector[Box] = glue.filter(_.stretch > 0.0).map(_.stretchOrder).maxOption match
+) -> SetList = glue.filter(_.stretch > 0.0).map(_.stretchOrder).maxOption match
   Some(order) ->
     val ratio = excess / glue.filter(_.stretchOrder == order).map(_.stretch).sum
-    setEach(
+    val set = setEach(
       items,
       direction,
       g -> if g.stretchOrder == order then g.natural + ratio * g.stretch else g.natural,
     )
+    SetList(set, Some(Setting(ratio, order)))
   None if glue.isEmpty ->
     val space = direction.space
-    items :+ space(excess)
+    val filled = items :+ space(excess, None)
+    SetList(filled, if items.isEmpty then None else Some(Setting(0.0, Finite, -excess)))
   None ->
     report(f"underfull ${direction.name} (${excess}%.2fpt too ${direction.deficit}, no glue can stretch)")
-    setEach(items, direction, g -> g.natural)
+    val set = setEach(items, direction, g -> g.natural)
+    SetList(set, Some(Setting(0.0, Finite, -excess)))
 
 private shrinkGlue(
     items: Vector[Box],
@@ -116,7 +150,7 @@ private shrinkGlue(
     deficit: real,
     direction: Direction,
     report: Reporter,
-) -> Vector[Box]
+) -> SetList
   overfull(by: real) = report(f"overfull ${direction.name} (${by}%.2fpt too ${direction.excess})")
   glue.filter(_.shrink > 0.0).map(_.shrinkOrder).maxOption match
     Some(order) ->
@@ -124,11 +158,13 @@ private shrinkGlue(
       val tooFar = order == Finite and deficit > total
       if tooFar then overfull(deficit - total)
       val ratio = if tooFar then 1.0 else deficit / total
-      setEach(
+      val set = setEach(
         items,
         direction,
         g -> if g.shrinkOrder == order then g.natural - ratio * g.shrink else g.natural,
       )
+      SetList(set, Some(Setting(-ratio, order, if tooFar then deficit - total else 0.0)))
     None ->
       overfull(deficit)
-      setEach(items, direction, g -> g.natural)
+      val set = setEach(items, direction, g -> g.natural)
+      SetList(set, Some(Setting(0.0, Finite, deficit)))

@@ -1,0 +1,214 @@
+module texish.typeset
+
+import avin.math
+import texish.font.glyphClusters
+import texish.lang.{Value, giveData}
+
+import texish.layout.{
+  Aligned, BaselineSkip, Box, Cutout, Discretionary, Drawing, Fil, Fill, Filled, Finite, Flex,
+  Float, Frame, Glue, GlueSource, GlyphRun, Glyphs, HBox, HSpace, Insert, Kept, Landmark, LeftSkip,
+  LineSkip, Link, Marginal, Mark, Order, Overline, ParFillSkip, ParSkip, Penalty, Placed, Raster,
+  RightSkip, Rule, SentenceSpace, Strip, Transform, Underline, VBox, VRule, VSpace, WordSpace,
+  Written,
+}
+
+// `\boxparts name`: how what is in the box was set, as a sequence of maps, one for each of its parts in order.
+// The box stays as it was.
+//
+// Every part has its `kind`, the place of its reference point and its `width`, `height` and `depth`. The place
+// is `x` right of the reference point of the box that was named and `y` above it, however deep in it the part
+// is, which is how a picture has its coordinates. A box among the parts has `parts` of its own.
+private registerBoxParts(t: Typesetting)
+  val p = t.processor
+  p.registerValue("boxparts", (_, place) ->
+    val box = t.register(p.readIdentifier(place)?, "boxparts", place)?
+    giveData(p, Value.Sequence(partsIn(box, 0.0, 0.0))))
+
+// Which way the list a part is in runs.
+private data Along
+  Row
+  Column
+
+// The parts of `box`, whose reference point is at `(x, y)`.
+private partsIn(box: Box, x: real, y: real) -> Vector[Value] = box.content match
+  HBox(boxes) -> rowParts(boxes, x, y)
+  Discretionary(_, _, noBreak) -> rowParts(noBreak, x, y)
+  VBox(boxes) -> columnParts(boxes, x, y + box.ascent)
+  Kept(boxes) -> columnParts(boxes, x, y + box.ascent)
+  Placed(parts) -> parts.map(part -> partOf(part.box, x + part.dx, y - part.dy, Row))
+  Aligned(inner, shift) -> [partOf(inner, x + shift, y, Row)]
+  Frame(inner, pad, _, _, _) -> [partOf(inner, x + pad, y, Row)]
+  Link(inner, _) -> [partOf(inner, x, y, Row)]
+  Overline(inner, _, _, _) -> [partOf(inner, x, y, Row)]
+  Underline(inner, _, _) -> [partOf(inner, x, y, Row)]
+  Glyphs | Rule | VRule | HSpace | VSpace | Flex | Filled | Penalty | Marginal | Insert | Float ->
+    []
+  Mark | Landmark | Strip | Transform | Drawing | Raster | Cutout -> []
+
+private rowParts(boxes: Vector[Box], x: real, y: real) -> Vector[Value]
+  var left = x
+  boxes.map(box ->
+    val at = left
+    left += box.width
+    partOf(box, at, y, Row)
+  )
+
+private columnParts(boxes: Vector[Box], x: real, top: real) -> Vector[Value]
+  var edge = top
+  boxes.map(box ->
+    val at = edge - box.ascent
+    edge -= box.height
+    partOf(box, x, at, Column)
+  )
+
+// `box` as a part of a list that runs `along`, its reference point at `(x, y)`.
+private partOf(box: Box, x: real, y: real, along: Along) -> Value = box.content match
+  Glyphs(run) -> part("text", box, x, y, textEntries(run, box.width, x, y))
+  HSpace(indent, None) -> kern(box, x, y, box.width, Row, if indent then "parindent" else "")
+  VSpace(None) -> kern(box, x, y, box.height, Column, "")
+  HSpace(_, Some(glue)) -> gluePart(box, x, y, glue, box.width, Row)
+  VSpace(Some(glue)) -> gluePart(box, x, y, glue, box.height, Column)
+  Filled(_, glue) -> gluePart(box, x, y, glue, box.width, Row)
+  Flex(glue) -> gluePart(box, x, y, glue, glue.natural, along)
+  Penalty(value) -> part("penalty", box, x, y, [("penalty", Value.Num(real(value)))])
+  Rule | VRule -> part("rule", box, x, y, [])
+  HBox -> boxPart("hbox", box, x, y)
+  VBox | Kept -> boxPart("vbox", box, x, y)
+  Discretionary -> boxPart("discretionary", box, x, y)
+  Placed | Aligned | Frame | Link | Overline | Underline -> boxPart("box", box, x, y)
+  Transform -> part("transform", box, x, y, [])
+  Drawing -> part("picture", box, x, y, [])
+  Raster -> part("image", box, x, y, [])
+  Strip -> part("listing", box, x, y, [])
+  Marginal -> part("marginal", box, x, y, [])
+  Insert -> part("insert", box, x, y, [])
+  Float -> part("float", box, x, y, [])
+  Mark -> part("mark", box, x, y, [])
+  Landmark -> part("landmark", box, x, y, [])
+  Cutout -> part("cutout", box, x, y, [])
+
+// What every part has, and then `more`.
+private part(
+    kind: string,
+    box: Box,
+    x: real,
+    y: real,
+    more: Vector[(string, Value)],
+) -> Value = entries([("kind", Value.Text(kind))]
+  ++ place(x, y, box.width, box.ascent, box.descent)
+  ++ more)
+
+private entries(named: Vector[(string, Value)]) -> Value
+  var made: SeqMap[string, Value] = {}
+  for (name, value) in named do made = made.updated(name, value)
+  Value.Mapping(made)
+
+private place(
+    x: real,
+    y: real,
+    width: real,
+    height: real,
+    depth: real,
+) -> Vector[(string, Value)] = [
+  ("x", Value.Dimen(x)),
+  ("y", Value.Dimen(y)),
+  ("width", Value.Dimen(width)),
+  ("height", Value.Dimen(height)),
+  ("depth", Value.Dimen(depth)),
+]
+
+// The characters of a run, its font, and its `glyphs`: one map for each letter with its marks, or ligature,
+// with its own characters and place, its advance as `width`, and the `height` and `depth` of its ink.
+private textEntries(run: GlyphRun, width: real, x: real, y: real) -> Vector[(string, Value)]
+  val glyphs = glyphClusters(run, width).map(cluster ->
+    entries(
+      [("text", Value.Text(cluster.text))]
+      ++ place(x + cluster.x, y - cluster.y, cluster.width, cluster.ascent, cluster.descent),
+    ))
+  [
+    ("text", Value.Text(run.text)),
+    ("font", Value.Text(run.font.typeface)),
+    ("size", Value.Dimen(run.font.size)),
+    ("glyphs", Value.Sequence(glyphs)),
+  ]
+
+// Fixed space, `size` long. The `name` is that of the parameter it comes from, if it has one.
+private kern(box: Box, x: real, y: real, size: real, along: Along, name: string) -> Value =
+  part("kern", box, x, y, spaceEntries(size, along, name))
+
+private spaceEntries(size: real, along: Along, name: string) -> Vector[(string, Value)] = [
+  ("direction", Value.Text(if along is Row then "horizontal" else "vertical")),
+  ("name", Value.Text(name)),
+  ("size", Value.Dimen(size)),
+]
+
+// Glue that was set to `size`. Its `stretch` and `shrink` are numbers, of points or of the endless unit that
+// `stretchorder` and `shrinkorder` name; `glue` is all of it as one value.
+private gluePart(box: Box, x: real, y: real, glue: Glue, size: real, along: Along) -> Value
+  val metrics = along match
+    Row ->
+      box.metrics with {width = size, descent = if box.content is Flex then 0.0 else box.descent}
+    Column -> box.metrics with {width = 0.0}
+  val value = Value.Glue(
+    glue.natural,
+    glue.stretch,
+    glue.shrink,
+    levelOf(glue.stretchOrder),
+    levelOf(glue.shrinkOrder),
+  )
+  part(
+    "glue",
+    box with {metrics = metrics},
+    x,
+    y,
+    spaceEntries(size, along, nameOf(glue.source))
+      ++ [
+        ("glue", value),
+        ("natural", Value.Dimen(glue.natural)),
+        ("stretch", Value.Num(glue.stretch)),
+        ("stretchorder", Value.Text(orderName(glue.stretchOrder))),
+        ("shrink", Value.Num(glue.shrink)),
+        ("shrinkorder", Value.Text(orderName(glue.shrinkOrder))),
+        ("leaders", Value.Bool(glue.leaders.isDefined)),
+      ],
+  )
+
+private levelOf(order: Order) -> int = order match
+  Finite -> 0
+  Fil -> 1
+  Fill -> 2
+
+private orderName(order: Order) -> string = order match
+  Finite -> "finite"
+  Fil -> "fil"
+  Fill -> "fill"
+
+// The parameter that glue comes from, and nothing where the document wrote it.
+private nameOf(source: GlueSource) -> string = source match
+  Written -> ""
+  WordSpace -> "spaceskip"
+  SentenceSpace -> "xspaceskip"
+  BaselineSkip -> "baselineskip"
+  LineSkip -> "lineskip"
+  ParSkip -> "parskip"
+  LeftSkip -> "leftskip"
+  RightSkip -> "rightskip"
+  ParFillSkip -> "parfillskip"
+
+// A box with its own `parts`. Of its glue of the order `order`, `ratio` is how much of the stretch was used, or
+// of the shrink where it is negative. The `badness` is a whole number on TeX's scale, and `overfull` how much
+// too long the content is.
+private boxPart(kind: string, box: Box, x: real, y: real) -> Value =
+  part(
+    kind,
+    box,
+    x,
+    y,
+    [
+      ("ratio", Value.Num(box.setting.fold(0.0, _.ratio))),
+      ("order", Value.Text(orderName(box.setting.fold(Finite, _.order)))),
+      ("badness", Value.Num(real(math.round(box.setting.fold(0.0, _.badness))))),
+      ("overfull", Value.Dimen(box.setting.fold(0.0, s -> math.max(0.0, s.misfit)))),
+      ("parts", Value.Sequence(partsIn(box, x, y))),
+    ],
+  )
