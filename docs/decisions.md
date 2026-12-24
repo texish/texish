@@ -103,3 +103,5 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | In a picture as large as its ink, a letter of a formula counts for what is drawn of it, as text does | it counted for its advance, so the picture was off centre by part of a point | yes, slightly |
 | 2026-12-23 | Glyphs are measured alike for PNG and PDF | on an image, glyphs of the CJK fonts came out a thousandth of the size higher and deeper than in a PDF | yes, in PNG, by 0.01pt |
 | 2026-12-23 | Text is drawn just where it was set | its place was rounded to 1/256 of a pixel, which can move a letter by a quarter of a pixel | yes, in PNG, single letters |
+| 2026-12-23 | The packages take the typeface of what they set besides the text from `\docfont`, and of headings and titles from `\headingfont`, which follows it; each piece has a style macro over them (`\sectionstyle`, `\headlinestyle`, `\caltitlestyle`) | each macro named Latin Modern, so a document in another typeface had to redefine it whole | no |
+| 2026-12-23 | A digit under a barcode is centred by its width | it was taken to be half an em wide, as those of Latin Modern Sans are | no |
