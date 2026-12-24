@@ -14,13 +14,19 @@ module texish.text
 // no-break space, `--` and `---` into the dashes and ``` `` ``` and `''` into curly quotes, and turns
 // the TeX accent commands (`\"o`, `{\'e}`, `\c{c}`, `\v s`, …) and special letters (`\ss`, `\o`,
 // `\ae`, `\l`, …) into the characters they name. `\&` and the other escaped specials become
-// themselves, and any other command is dropped with its argument kept (`\emph{x}` reads `x`), except
+// themselves, and any other command is dropped with its argument kept (`\uppercase{x}` reads `x`), except
 // `\TeX` and `\LaTeX`, which read as their names. The argument of `\url`, `\nolinkurl` or `\path` is an
 // address and is kept as written; a `~` meant to be seen in prose is `\textasciitilde` or `\~{}`.
 //
 // A formula, `$…$`, `\(…\)` or `\ensuremath{…}`, is kept as it is written, since what it stands for is
 // not text. In the decoded value it is `$…$` between two marks, `formulaStart` and `formulaEnd`, which
 // no other text has: a `$` outside them is the character, from `\$` or from a `$` that opens nothing.
+//
+// Text in another face, by a command with its text in braces, `\emph{x}` or `\textbf{x}`, or by one that holds
+// to the end of its group, `{\em x}`, keeps its face in the fields of an entry: `faceStart`, the name of the
+// command that turns to the face, `faceNamed`, the text, `faceEnd`. The commands are those of LaTeX and of texish,
+// each named by texish's own (`emshape`, `bfseries`, …). Faces hold other faces, each ending inside the one around
+// it, and none is empty or has a space at its ends. A name has no faces: it is sorted and shortened as plain text.
 //
 // Reading takes time in proportion to the length of the text.
 
@@ -40,11 +46,11 @@ impl Display for BibError
   display(out: Writer, spec: FormatSpec) = out.writeField(s"line $line: $reason", spec)
 
 impl BibEntry
-  // Every field decoded to text, except those that hold addresses, which are kept as written.
+  // Every field decoded to text with its faces, except those that hold addresses, which are kept as written.
   fields() -> OrderedMap[string, string] =
     var out = OrderedMap.empty[string, string]()
     for (name, value) in raw
-      out = out.updated(name, if isAddressField(name) then value.trim else decodeBib(value))
+      out = out.updated(name, if isAddressField(name) then value.trim else decodeBibFaces(value))
     out
 
   // A name-list field split into names; none when the entry has no such field.
@@ -462,14 +468,60 @@ private formulaCloses(cs: Array[char]) -> Array[int]
 private isAddressCommand(name: string) -> bool =
   name == "url" or name == "nolinkurl" or name == "path"
 
-// Decodes a value to the text it stands for, without the spaces and controls at its ends.
-decodeBib(raw: string) -> string = Decoder(raw.chars.toArray()).decode()
+// What a face in a decoded value is written with. Like the marks of a formula they are never characters of a text.
+val faceStart = '\u{fdd2}'
+val faceNamed = '\u{fdd3}'
+val faceEnd = '\u{fdd4}'
 
-private class Decoder(cs: Array[char])
+private isMark(c: char) -> bool = formulaStart <= c <= faceEnd
+
+// The face a command with its text in braces sets it in, by the name of texish's command that turns to it.
+private faceOfSpan(name: string) -> Option[string] = name match
+  "emph" -> Some("emshape")
+  "italic" | "textit" -> Some("itshape")
+  "slanted" | "textsl" -> Some("slshape")
+  "bold" | "textbf" -> Some("bfseries")
+  "mono" | "texttt" -> Some("ttfamily")
+  "smallcaps" | "textsc" -> Some("scshape")
+  "allsmallcaps" -> Some("allscshape")
+  "sans" | "textsf" -> Some("sffamily")
+  "serif" | "textrm" -> Some("rmfamily")
+  "textup" -> Some("upshape")
+  "textmd" -> Some("mdseries")
+  "textnormal" -> Some("normalfont")
+  _ -> None
+
+// The face a command turns to for the rest of its group.
+private faceOfGroup(name: string) -> Option[string] = name match
+  "em" -> Some("emshape")
+  "it" -> Some("itshape")
+  "sl" -> Some("slshape")
+  "bf" -> Some("bfseries")
+  "tt" -> Some("ttfamily")
+  "sc" -> Some("scshape")
+  "sf" -> Some("sffamily")
+  "rm" -> Some("rmfamily")
+  "emshape" | "itshape" | "slshape" | "bfseries" | "ttfamily" | "scshape" | "allscshape" -> Some(name)
+  "sffamily" | "rmfamily" | "upshape" | "mdseries" | "normalfont" -> Some(name)
+  _ -> None
+
+// Decodes a value to the text it stands for, without the spaces and controls at its ends and without its faces.
+decodeBib(raw: string) -> string = Decoder(raw.chars.toArray(), false).decode()
+
+// As [decodeBib], with the faces the text is in.
+decodeBibFaces(raw: string) -> string = Decoder(raw.chars.toArray(), true).decode()
+
+private class Decoder(cs: Array[char], keepsFaces: bool)
   private val n: int = cs.length
   private var i = 0
   private val out = Buffer[char]()
   private val closes = formulaCloses(cs)
+  // The faces the text is in at `i`, outermost first, and how many of them are begun in `out`: one begins with its
+  // first character, so that one with no text leaves nothing.
+  private val faces = Buffer[string]()
+  private var begun = 0
+  // How many faces there were where each brace still open was opened, with the whole value for the first.
+  private val groups = Buffer(0)
 
   decode() -> string
     while i < n
@@ -477,14 +529,23 @@ private class Decoder(cs: Array[char])
       if closes(i) > 0
         val signs = if c == '$' and cs(i + 1) != '$' then 1 else 2
         formula(i, i + signs, closes(i) - signs, closes(i))
-      else if c == formulaStart or c == formulaEnd
+      else if isMark(c)
         i += 1
       else if c == '\\' and i + 1 < n
         command()
-      else if c == '{' or c == '}'
+      else if c == '{'
+        groups += faces.length
+        i += 1
+      else if c == '}'
+        if groups.length > 1
+          endFaces(groups.last)
+          groups.trimEnd(1)
         i += 1
       else if c == '~'
         put("\u{a0}", 1)
+      else if faces contains "ttfamily" and "-`'".indexOf(c) >= 0
+        // a typewriter forms no dashes and no quotes
+        put(c.toString, 1)
       else if run('-', 3)
         put("—", 3)
       else if run('-', 2)
@@ -498,9 +559,30 @@ private class Decoder(cs: Array[char])
         while i < n and cs(i).isWhitespace
           i += 1
       else
-        out += c
-        i += 1
+        put(c.toString, 1)
+    endFaces(0)
     out.mkString("").trim
+
+  // Adds text that is seen, in the faces it is in.
+  private emit(text: string)
+    if text.isEmpty then return ()
+    while begun < faces.length
+      out += faceStart
+      out ++= faces(begun).chars
+      out += faceNamed
+      begun += 1
+    out ++= text.chars
+
+  // Leaves all but the outermost `count` faces. A space at the end of one is put after it.
+  private endFaces(count: int)
+    while faces.length > count
+      if begun == faces.length
+        val spaced = out.last == ' '
+        if spaced then out.trimEnd(1)
+        out += faceEnd
+        if spaced then out += ' '
+        begun -= 1
+      faces.trimEnd(1)
 
   // Puts the formula written from `from` to `until`, and goes on from `after`. One with nothing in it is left as the
   // characters it is written with. Its white space is closed up, and two slashes are kept from
@@ -511,21 +593,16 @@ private class Decoder(cs: Array[char])
       val c = cs(k)
       if c.isWhitespace
         if body.nonEmpty and body.last != ' ' then body += ' '
-      else if c != formulaStart and c != formulaEnd
+      else if not isMark(c)
         if c == '/' and body.nonEmpty and body.last == '/' then body ++= "{}".chars
         body += c
     if body.forall(_ == ' ')
-      if cs(start) == '$' then out ++= slice(start, after).chars
-    else
-      out += formulaStart
-      out += '$'
-      out ++= body
-      out += '$'
-      out += formulaEnd
+      if cs(start) == '$' then emit(slice(start, after))
+    else emit(s"$formulaStart$$${body.mkString("")}$$$formulaEnd")
     i = after
 
   private put(text: string, width: int)
-    out ++= text.chars
+    emit(text)
     i += width
 
   // Whether `c` stands at `i` and in the `width - 1` places after it.
@@ -553,27 +630,43 @@ private class Decoder(cs: Array[char])
     val c = cs(i + 1)
     if combining(c).nonEmpty and (not isWordLetter(c) or i + 2 >= n or not isWordLetter(cs(i + 2)))
       i += 2
-      out ++= accent(c, argument()).chars
+      emit(accent(c, argument()))
     else if isWordLetter(c)
       val end = pastLetters(i + 1)
       val name = slice(i + 1, end)
       i = end
       if isAddressCommand(name) and address() then return
       if name == "ensuremath" and ensured() then return
+      if keepsFaces and faced(name) then return
       letterCommand(name) match
         Some(text) ->
-          out ++= text.chars
+          emit(text)
           // a control word takes the spaces after it, but a logo is a word of its sentence
           if not name.endsWith("TeX") then skipBlanks()
         None -> skipBlanks()
     else
-      out += c
+      emit(c.toString)
       i += 2
+
+  // Begins the face `name` turns to, that of its argument or of the rest of its group; false when it is no such
+  // command, or has no argument in braces.
+  private faced(name: string) -> bool
+    if faceOfGroup(name) is Some(face)
+      skipBlanks()
+      faces += face
+      return true
+    (faceOfSpan(name), braced()) match
+      (Some(face), Some((from, _))) ->
+        groups += faces.length
+        faces += face
+        i = from
+        true
+      _ -> false
 
   // Copies the braced address after the command as written; false when no brace follows.
   private address() -> bool = braced() match
     Some((from, until)) ->
-      out ++= slice(from, until).trim.chars
+      emit(slice(from, until).trim)
       i = (until + 1).min(n)
       true
     None -> false
