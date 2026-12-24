@@ -1,6 +1,7 @@
 # Judging pages against the reference engine
 
-The corpus is `scripts/*.script`, with `packages/` and `grammars/`. Both tools are zsh scripts.
+The corpus is `scripts/*.script`, with `packages/` and `grammars/`. The two that render and
+compare are zsh scripts.
 
 ## Render the reference
 
@@ -37,3 +38,13 @@ changed digit is about 0.004%. `--worst N` (5) and `--out DIR` control the image
 Exit status: 0 everything agrees, 1 something differs, 2 nothing could be compared.
 
 Needs ImageMagick 7. Identical files take no time; a differing page takes about a second.
+
+## Compare without shaping
+
+```
+tools/strip-shaping.py <fonts> <out>
+```
+
+Copies the fonts without their kerning, shaping and MATH tables, so that pages of two engines can be
+compared for everything else. The reference engine uses the fonts beside its own program before those of
+`TEXISHHOME`, so its program has to be copied into the tree with the stripped fonts.
