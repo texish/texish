@@ -3,12 +3,13 @@ module texish.render
 import avin.c.{ByteBlock, ByteView}
 import avin.collections.mutable.{Map as MutableMap}
 import avin.fs
+import avin.math
 import dev.avinlang.cairo
 import dev.avinlang.freetype
 import dev.avinlang.freetype.Failed
 import texish.font.{Face, TypefaceSource}
 import texish.lang.TexishError
-import texish.layout.{Font, GlyphExtents}
+import texish.layout.{Contour, Edge, Font, GlyphExtents, Matrix}
 
 // The typefaces open for reading. Closing it closes no face opened from it.
 class FontLibrary private (private val library: freetype.Library): TypefaceSource
@@ -69,6 +70,10 @@ class Typeface private (
     private val unitsPerEm: real,
 ): Face
   private val measured = MutableMap.empty[int, GlyphExtents]()
+  private val outlined = MutableMap.empty[int, Option[Vector[Contour]]]()
+
+  // Whether the curves of the font are quadratic: those of its `glyf` table are, and no others.
+  private lazy val quadratic: bool = face.sfntTable("glyf").ok.exists(_.nonEmpty)
 
   // Whether the font says that all its characters have one width.
   val monospace: bool = face.isFixedWidth()
@@ -97,6 +102,28 @@ class Typeface private (
   // The measures of a glyph where the font's em is one point; all zero for an index the font has no
   // glyph at.
   private unitExtents(glyph: int) -> GlyphExtents = measured.getOrElseUpdate(glyph, measure(glyph))
+
+  // The outline of a glyph where the font's em is one point, the y axis pointing up; `None` for one that marks the
+  // page by other means, as an image does.
+  private unitOutline(glyph: int) -> Option[Vector[Contour]] =
+    outlined.getOrElseUpdate(glyph, traced(glyph))
+
+  // Whether the font has curves for a glyph, and not only an image or nothing at all.
+  private hasOutline(glyph: int) -> bool =
+    face.loadGlyph(glyph, freetype.LoadFlags.noScale | freetype.LoadFlags.noBitmap) match
+      Ok(_) if face.glyphFormat() == freetype.GlyphFormat.Outline ->
+        val metrics = face.glyphMetrics()
+        metrics.width > 0 and metrics.height > 0
+      _ -> false
+
+  // Cairo would trace the pixels of a glyph that is an image, so it is asked only for one that has curves.
+  private traced(glyph: int) -> Option[Vector[Contour]] =
+    if not unitExtents(glyph).hasInk then Some([])
+    else if not hasOutline(glyph) then None
+    else
+      val perUnit = Matrix(1.0 / unitsPerEm, 0.0, 0.0, -1.0 / unitsPerEm)
+      glyphPath(outline, glyph, unitsPerEm).ok.map(path ->
+        contoursOf(path, quadratic).map(_ mappedBy perUnit))
 
   private measure(glyph: int) -> GlyphExtents =
     if not (0 <= glyph and long(glyph) < face.glyphCount())
@@ -136,6 +163,62 @@ private typefaceOf(
       outline.close()
       Err(e)
 
+// The path of a glyph `size` units to the em, its curves cubic and its y axis pointing down.
+private glyphPath(
+    face: cairo.FontFace,
+    glyph: int,
+    size: real,
+) -> Result[Vector[cairo.Segment], cairo.CairoError]
+  val options = cairo.fontOptions()?
+  defer options.close()
+  options.setHintMetrics(cairo.HintMetrics.Off)
+  options.setHintStyle(cairo.HintStyle.None)
+  val surface = cairo.imageSurface(cairo.Format.A8, 1, 1)?
+  defer surface.close()
+  val context = surface.context()?
+  defer context.close()
+  context.setFontOptions(options)
+  context.setFontFace(face)
+  context.setFontSize(size)
+  context.glyphPath([cairo.Glyph(long(glyph), 0.0, 0.0)])
+  Ok(context.copyPath()?.segments)
+
+// The closed curves of a path. Where the font's own are `quadratic`, each cubic curve is one of them written with two
+// controls, and is given back the one it was made from.
+private contoursOf(path: Vector[cairo.Segment], quadratic: bool) -> Vector[Contour]
+  val contours = Vector.newBuilder[Contour]()
+  val edges = Buffer[Edge]()
+  var start = (0.0, 0.0)
+  var at = start
+  finish()
+    if edges.nonEmpty then contours.addOne(Contour(start.0, start.1, edges.toVector))
+    edges.clear()
+    at = start
+  for segment in path do segment match
+    cairo.MoveTo(x, y) ->
+      finish()
+      start = (x, y)
+      at = start
+    cairo.LineTo(x, y) ->
+      edges += Edge([], x, y)
+      at = (x, y)
+    cairo.CurveTo(x1, y1, x2, y2, x, y) ->
+      val controls: Vector[(real, real)] =
+        if quadratic then [(control(at.0, x1, x2, x), control(at.1, y1, y2, y))]
+        else [(x1, y1), (x2, y2)]
+      edges += Edge(controls, x, y)
+      at = (x, y)
+    cairo.ClosePath -> finish()
+  finish()
+  contours.result()
+
+// Along one axis, the control of the quadratic curve that is the cubic one from `from` by `c1` and `c2` to `to`. Each
+// of these is two thirds of the way to it from its end, cut to a 256th of a unit by Cairo. FreeType places points to
+// a 64th, so the nearest of those is the font's own.
+private control(from: real, c1: real, c2: real, to: real) -> real
+  val near = (3.0 * (c1 + c2) - from - to) / 4.0
+  real(math.round(near * 64.0)) / 64.0
+
 // A typeface at a size, which a [CairoCanvas] can draw.
 class CairoFont private (
     val face: Typeface,
@@ -163,3 +246,6 @@ class CairoFont private (
       e.ascent * size,
       e.descent * size,
     )
+
+  override outline(glyph: int) -> Option[Vector[Contour]] =
+    (face unitOutline glyph).map(_.map(_ mappedBy Matrix(size, 0.0, 0.0, size)))

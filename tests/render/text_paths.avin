@@ -1,0 +1,167 @@
+module tests.render
+
+// The outlines of the glyphs of real fonts, and what a picture makes of them.
+import avin.fs
+import texish.layout.{Box, Color, Contour, Font, PictureBuilder, outlines}
+import texish.layout.{LineJoin, Matrix, textRun}
+
+private val truetype = made(library.open("tests/fonts/JetBrainsMono-Regular.ttf", "jetbrains"))
+
+private outlineOf(font: Font, c: char) -> Vector[Contour] = (font outline font.glyphIndex(c)).get
+
+// The contours of `text` as large as `size`, its reference point at `(x, y)` of a picture.
+private shapeOf(font: Font, text: string, x: real, y: real) -> Vector[Contour] =
+  outlines(textRun(font, text, Color.black))
+    .ok
+    .get
+    .map(_ mappedBy Matrix(1.0, 0.0, 0.0, -1.0, x, y))
+
+// The pixels, by their places in the picture, of what `draw` draws in one 100 by 100.
+private outlined(draw: PictureBuilder -> unit) -> (int, int) -> (int, int, int, int)
+  val builder = PictureBuilder()
+  draw(builder)
+  val image = pictureImage(builder.result(Some(100.0), Some(100.0), _ -> ()))
+  (x, y) -> image.at(x, 99 - y)
+
+@test("a glyph of straight lines has the points its font gives it, in the font's units")
+capitalI()
+  // the font's em is 1000 units
+  val bar = outlineOf(truetype.at(1000.0), 'I').head
+  val corners = [
+    (105.0, 0.0),
+    (105.0, 82.0),
+    (254.0, 82.0),
+    (254.0, 648.0),
+    (105.0, 648.0),
+    (105.0, 730.0),
+    (495.0, 730.0),
+    (495.0, 648.0),
+    (346.0, 648.0),
+    (346.0, 82.0),
+    (495.0, 82.0),
+    (495.0, 0.0),
+  ]
+  assertEq(bar.points.length, corners.length)
+  for ((x, y), (cornerX, cornerY)) in bar.points zip corners
+    assertNear(x, cornerX)
+    assertNear(y, cornerY)
+
+@test("a TrueType glyph has its font's own quadratic curves, control points and all")
+quadraticO()
+  val contours = outlineOf(truetype.at(1000.0), 'o')
+  assertEq(contours.map(_.edges.length), [14, 10])
+  val outer = contours.head
+  assertEq(outer.edges.map(_.controls.length), [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1])
+  val expected = [
+    (300.0, -8.0),
+    (234.0, -8.0),
+    (186.0, 17.0),
+    (138.0, 42.0),
+    (111.5, 89.5),
+    (85.0, 137.0),
+    (85.0, 202.0),
+    (85.0, 348.0),
+    (85.0, 414.0),
+    (111.5, 461.0),
+  ]
+  for ((x, y), (px, py)) in outer.points.take(expected.length) zip expected
+    assertNear(x, px)
+    assertNear(y, py)
+  assertEq(outer.last, (outer.x, outer.y))
+
+@test("a glyph of an OpenType font with cubic curves keeps them")
+cubicO()
+  val contours = outlineOf(roman.at(10.0), 'o')
+  assertEq(contours.length, 2)
+  assert(contours.flatMap(_.edges).forall(edge -> edge.controls.length != 1))
+  assert(contours.flatMap(_.edges).exists(edge -> edge.controls.length == 2))
+
+@test("an outline grows with the size and fits the ink that was measured")
+scaled()
+  for face in [roman, truetype]
+    val font = face at 20.0
+    val twice = face at 40.0
+    for c in "Hxgo&".chars
+      val points = outlineOf(font, c).flatMap(_.points)
+      val larger = outlineOf(twice, c).flatMap(_.points)
+      for ((x, y), (x2, y2)) in points zip larger
+        assertNear(x2, 2.0 * x)
+        assertNear(y2, 2.0 * y)
+      val e = font glyphExtents font.glyphIndex(c)
+      assertNear(points.map(_.0).min, e.inkLeft, 0.02)
+      assertNear(points.map(_.0).max, e.inkRight, 0.02)
+      assertNear(points.map(_.1).max, e.ascent, 0.02)
+      assertNear(-points.map(_.1).min, e.descent, 0.02)
+
+@test("a space, and an index past the glyphs of the font, have an empty outline")
+emptyOutlines()
+  assertEq(outlineOf(roman.at(10.0), ' '), [])
+  assertEq((roman.at(10.0) outline 1000000), Some([]))
+
+@test("a filled letter has its hole, in fonts that go round either way")
+holes()
+  for face in [roman, truetype]
+    val font = face at 150.0
+    val e = font glyphExtents font.glyphIndex('o')
+    val x = 50.0 - (e.inkLeft + e.inkRight) / 2.0
+    val y = 50.0 - (e.ascent - e.descent) / 2.0
+    val at = outlined(drawing ->
+      drawing setFill Color.black
+      drawing outline shapeOf(font, "o", x, y))
+    assertEq(at(50, 50), whitePixel, face.name)
+    val stem = int(x + e.inkLeft + 5.0)
+    assertEq(at(stem, 50), blackPixel, face.name)
+
+@test("a stroked letter is a line round it, empty inside")
+strokedLetter()
+  val at = outlined(drawing ->
+    drawing setStroke red
+    drawing setLineWidth 2.0
+    drawing outline shapeOf(truetype.at(100.0), "I", 20.0, 10.0))
+  // the stem reaches from 25.4 to 34.6 past the pen
+  assertPixel(at(45, 40), redPixel)
+  assertEq(at(50, 40), whitePixel)
+
+@test("a clip to a letter keeps what is inside it")
+clippedLetter()
+  val at = outlined(drawing ->
+    drawing.clip(drawing outline shapeOf(truetype.at(100.0), "I", 20.0, 10.0))
+    drawing setFill blue
+    drawing.noStroke()
+    drawing.rect(0.0, 0.0, 100.0, 50.0))
+  assertEq(at(50, 40), (0, 0, 255, 255))
+  assertEq(at(40, 40), whitePixel)
+  assertEq(at(50, 60), whitePixel)
+
+@test("the outline of a face made bold covers the letter and the line drawn round it to embolden it")
+boldOutline()
+  val bold = truetype.at(100.0, syntheticBold = true)
+  val plain = truetype at 100.0
+  val lined = outlined(drawing ->
+    drawing setFill Color.black
+    drawing setStroke Color.black
+    drawing setLineWidth bold.emboldenWidth
+    drawing setLineJoin LineJoin.Round
+    drawing outline shapeOf(plain, "e", 20.0, 20.0))
+  val filled = outlined(drawing ->
+    drawing.noStroke()
+    drawing setFill Color.black
+    drawing outline shapeOf(bold, "e", 20.0, 20.0))
+  val differing =
+    for x in 0..<100, y in 0..<100 if (lined(x, y).0 - filled(x, y).0).abs > 64 yield (x, y)
+  assert(differing.length <= 2, s"$differing")
+  val edge = outlineOf(plain, 'e').flatMap(_.points).map(_.0).max
+  val wide = shapeOf(bold, "e", 0.0, 0.0).flatMap(_.points).map(_.0).max
+  assertNear(wide, edge + 1.75, 0.3)
+
+@test("a glyph that is a coloured image has no outline")
+emojiOutline()
+  val file = "/System/Library/Fonts/Apple Color Emoji.ttc"
+  if not fs.isFile(file) then eprintln(s"skipped: there is no $file")
+  else
+    val face = made(library.open(file, "emoji"))
+    val font = face at 20.0
+    val die = font glyphIndex '🎲'
+    assert(font.glyphExtents(die).hasInk)
+    assertEq(font outline die, None)
+    face.close()
