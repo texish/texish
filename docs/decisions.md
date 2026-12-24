@@ -96,3 +96,4 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | `\centerline` gives a warning for what is wider than the measure, by `\hbox within:` | asked for by a book: a word stood out over both edges of the paper, and nothing said so | message |
 | 2026-12-23 | A mistake a bundled package finds (an unknown citation or glossary entry, a chess move it cannot read, data too long for a symbol) is a warning | it was an ordinary message, with no line and lost among the document's own | message |
 | 2026-12-23 | A line that no breaking keeps within the tolerance may end after a slash of an address | the address went whole to the next line and left the one before it stretched | line breaks |
+| 2026-12-23 | A warning about something in an argument names the line it is written on, and a paragraph there its own lines | it named the line the argument ends on, far from the cause in a long picture, table or box | message |
