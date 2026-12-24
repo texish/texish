@@ -9,8 +9,11 @@ data PathEnd(x: real, y: real, dx: real, dy: real)
 // How far ink may lie outside the declared size of a picture before it is reported.
 val pictureTolerance = 0.5
 
+// How round the corners of a rectangle are: the radius of each, 0.0 for a sharp one.
+data CornerRadii(topLeft: real, topRight: real, bottomRight: real, bottomLeft: real)
+
 // What a builder keeps itself of the drawing state, which a group restores. `strokeChosen` is whether the
-// stroke has been set, to a colour or to none.
+// stroke has been set, to a colour or to none, and `matrix` maps the coordinates in force to the picture's.
 private data BuilderState(
     fill: Option[Paint] = None,
     stroke: Option[Color] = None,
@@ -21,6 +24,7 @@ private data BuilderState(
     lineWidth: real = 1.0,
     x: real = 0.0,
     y: real = 0.0,
+    matrix: Matrix = Matrix.identity,
 )
 
 // Builds a picture step by step, in coordinates with the y axis pointing up.
@@ -28,13 +32,25 @@ private data BuilderState(
 // A shape is painted with the colours set when it is drawn; setting others later leaves it as it is. A
 // shape drawn with no fill, and before any stroke is set or turned off, is stroked in `ink`, the colour
 // of the text around the picture.
+//
+// A shape is painted by itself, but in a clip and while a path is tracked it is a part of the path there. It
+// is a subpath of its own in that path, and no line joins it to what is before it. An arc and an open smooth
+// curve are segments as well as shapes: where a line or a curve has begun a subpath that is still open, they
+// go on from its end.
 class PictureBuilder(var ink: Color = Color.black)
   private val kept = Buffer[PictureOp]()
   private var state = BuilderState()
   private val saved = Buffer[BuilderState]()
   private var clipping = false
 
-  // The ends of the path being tracked, as far as it has been drawn.
+  // Where the path so far ends and where its last subpath begins, in the coordinates of the picture, which a
+  // change of those in force leaves alone; `None` where there is no path yet. `goingOn` is whether an arc
+  // goes on from that end.
+  private var pen: Option[(real, real)] = None
+  private var subpath: Option[(real, real)] = None
+  private var goingOn = false
+
+  // The ends of the path being tracked, as far as it has been drawn, in the coordinates of the picture.
   private var tracking = false
   private var start: Option[(real, real)] = None
   private var startWay: Option[(real, real)] = None
@@ -57,6 +73,20 @@ class PictureBuilder(var ink: Color = Color.black)
 
   // Whether a clip is being drawn, where shapes give their outlines and nothing is painted.
   inClip -> bool = clipping
+
+  // Whether shapes are a part of a path, that of a clip or one being tracked, and not painted by themselves.
+  inPath -> bool = clipping or tracking
+
+  // Where a line or curve drawn next begins, in the coordinates in force. In a path that is the end of the
+  // path, and `None` where there is nothing of it yet; elsewhere it is the current point.
+  pathPoint -> Option[(real, real)] = if inPath then pen.map(fromPicture) else Some(currentPoint)
+
+  private toPicture(x: real, y: real) -> (real, real) = state.matrix.map(x, y)
+
+  // Where a point of the picture is in the coordinates in force. Flat ones, in which nothing shows, have no
+  // answer, and the numbers are left as they are.
+  private fromPicture(place: (real, real)) -> (real, real) =
+    state.matrix.inverse.fold(place, _.map(place.0, place.1))
 
   setFill(paint: Paint)
     state = state with {fill = Some(paint)}
@@ -114,8 +144,15 @@ class PictureBuilder(var ink: Color = Color.black)
   setLineCap(cap: LineCap) = kept += SetLineCap(cap)
   setLineJoin(join: LineJoin) = kept += SetLineJoin(join)
 
-  // Draw what follows in coordinates that `matrix` maps to those in force.
-  transform(matrix: Matrix) = kept += Concat(matrix)
+  // Draw what follows in coordinates that `matrix` maps to those in force. A path so far stays where it is,
+  // and the current point with it.
+  transform(matrix: Matrix)
+    kept += Concat(matrix)
+    state = state with {matrix = state.matrix times matrix}
+    if inPath then stayAtPen()
+
+  // Make the end of the path the current point, whatever the coordinates in force.
+  private stayAtPen() = pen.map(fromPicture).foreach((x, y) -> setCurrentPoint(x, y))
 
   translate(dx: real, dy: real) = transform(Matrix.identity with {dx = dx, dy = dy})
   scale(sx: real, sy: real) = transform(Matrix(sx, 0.0, 0.0, sy))
@@ -126,37 +163,50 @@ class PictureBuilder(var ink: Color = Color.black)
     val s = math.sin(radians)
     transform(Matrix(c, -s, s, c))
 
-  // Run `body`, and put the drawing state back as it was. The answer is that of `body`.
+  // Run `body`, and put the drawing state back as it was. What `body` adds to a path stays in it, and the
+  // path goes on from there. The answer is that of `body`.
   group[T](body: -> T) -> T
     saved += state
     kept += SaveState
     val result = body
     kept += RestoreState
     state = saved.remove(saved.length - 1)
+    if inPath then stayAtPen()
     result
 
   // Keep what follows, to the end of the group, to what is inside the shapes and paths that `body`
   // draws, which together are one path and are not painted. The answer is that of `body`.
   clip[T](body: -> T) -> T
     kept += NewPath
+    forgetPath()
     val outer = clipping
     clipping = true
     val result = body
     clipping = outer
     kept += ClipPath
+    forgetPath()
     result
 
   // Run `body`, noting where the path it draws starts and ends, for [PictureBuilder.pathStart] and
-  // [PictureBuilder.pathEnd]. The answer is that of `body`.
+  // [PictureBuilder.pathEnd]. Shapes in it are a part of the path. One tracked in another is a part of that
+  // one, whose ends are noted. The answer is that of `body`.
   track[T](body: -> T) -> T
+    if tracking then return body
     tracking = true
+    if clipping then goingOn = false else forgetPath()
     start = None
     startWay = None
     end = None
     endWay = None
     val result = body
     tracking = false
+    if clipping then goingOn = false
     result
+
+  private forgetPath()
+    pen = None
+    subpath = None
+    goingOn = false
 
   // The start of the path last tracked, and the direction it leaves in; `None` where it goes nowhere.
   pathStart -> Option[PathEnd] = pathEndOf(start, startWay)
@@ -165,35 +215,80 @@ class PictureBuilder(var ink: Color = Color.black)
   pathEnd -> Option[PathEnd] = pathEndOf(end, endWay)
 
   private pathEndOf(place: Option[(real, real)], way: Option[(real, real)]) -> Option[PathEnd] =
-    for (x, y) in place, (dx, dy) in way yield PathEnd(x, y, dx, dy)
+    for place in place, way in way yield
+      val (x, y) = fromPicture(place)
+      // a direction is mapped as the points at both ends of it
+      val (farX, farY) = fromPicture((place.0 + way.0, place.1 + way.1))
+      PathEnd(x, y, farX - x, farY - y)
 
   // Note a line or curve to `(x, y)`, where `leaving` and `arriving` are the directions it may have at
   // its start and its end, the first that has a length being the one it has.
   private note(leaving: Vector[(real, real)], arriving: Vector[(real, real)], x: real, y: real)
     if tracking then
-      start = start orElse Some(currentPoint)
-      startWay = startWay orElse leaving.find(hasLength)
-      endWay = arriving.find(hasLength) orElse endWay
-      end = Some((x, y))
+      val turned = state.matrix with {dx = 0.0, dy = 0.0}
+      startWay = startWay orElse leaving.find(hasLength).map((dx, dy) -> turned.map(dx, dy))
+      endWay = arriving.find(hasLength).map((dx, dy) -> turned.map(dx, dy)) orElse endWay
+      end = Some(toPicture(x, y))
 
-  // Begin a new path, but in a clip, whose shapes are all one path.
+  // Begin a new path, but in a path that shapes are a part of, where what comes next is a subpath of its own.
   newPath()
-    if not clipping then kept += NewPath
+    if not inPath then
+      kept += NewPath
+      forgetPath()
+    goingOn = false
+
+  // Note that a subpath begins at `(x, y)`.
+  private begin(x: real, y: real)
+    val place = toPicture(x, y)
+    subpath = Some(place)
+    pen = Some(place)
+    if tracking then start = start orElse Some(place)
+
+  // Note that the path has come to `(x, y)`.
+  private reach(x: real, y: real)
+    pen = Some(toPicture(x, y))
+    setCurrentPoint(x, y)
 
   moveTo(x: real, y: real)
-    if tracking then start = start orElse Some((x, y))
+    begin(x, y)
+    goingOn = true
     kept += MoveTo(x, y)
     setCurrentPoint(x, y)
 
+  // Where a segment begins: at the end of the path or, where there is none yet, at `(x, y)`, which begins one.
+  private segmentFrom(x: real, y: real) -> (real, real) = pen match
+    Some(place) ->
+      goingOn = true
+      fromPicture(place)
+    None ->
+      moveTo(x, y)
+      (x, y)
+
+  // A straight line to `(x, y)`. With no path yet it only begins one there.
   lineTo(x: real, y: real)
-    val way = [(x - state.x, y - state.y)]
+    val (x0, y0) = segmentFrom(x, y)
+    val way = [(x - x0, y - y0)]
     note(way, way, x, y)
     kept += LineTo(x, y)
-    setCurrentPoint(x, y)
+    reach(x, y)
 
-  // A cubic Bézier curve to `(x, y)`, which leaves toward `(x1, y1)` and arrives from `(x2, y2)`.
+  // A quadratic Bézier curve to `(x, y)`, which leaves toward `(qx, qy)` and arrives from there. With no path
+  // yet it begins there. It is drawn as the cubic one that is the same curve.
+  quadTo(qx: real, qy: real, x: real, y: real)
+    val (x0, y0) = segmentFrom(qx, qy)
+    curveTo(
+      x0 + (qx - x0) * 2.0 / 3.0,
+      y0 + (qy - y0) * 2.0 / 3.0,
+      x + (qx - x) * 2.0 / 3.0,
+      y + (qy - y) * 2.0 / 3.0,
+      x,
+      y,
+    )
+
+  // A cubic Bézier curve to `(x, y)`, which leaves toward `(x1, y1)` and arrives from `(x2, y2)`. With no path
+  // yet it begins at `(x1, y1)`.
   curveTo(x1: real, y1: real, x2: real, y2: real, x: real, y: real)
-    val (x0, y0) = currentPoint
+    val (x0, y0) = segmentFrom(x1, y1)
     note(
       [(x1 - x0, y1 - y0), (x2 - x0, y2 - y0), (x - x0, y - y0)],
       [(x - x2, y - y2), (x - x1, y - y1), (x - x0, y - y0)],
@@ -201,16 +296,24 @@ class PictureBuilder(var ink: Color = Color.black)
       y,
     )
     kept += CurveTo(x1, y1, x2, y2, x, y)
-    setCurrentPoint(x, y)
+    reach(x, y)
 
   // An arc of the circle of radius `r` about `(cx, cy)`, from the angle `from` to `to`, in radians:
-  // counter-clockwise, or clockwise when `negative`. A line joins the path so far to its start.
+  // counter-clockwise, or clockwise when `negative`. A line joins an open subpath to its start; anything else
+  // it leaves as it is, and begins a subpath. One with no radius is its centre.
   arc(cx: real, cy: real, r: real, from: real, to: real, negative: bool = false)
+    val radius = math.max(0.0, r)
     val way = if negative then -1.0 else 1.0
-    val x = cx + r * math.cos(to)
-    val y = cy + r * math.sin(to)
-    if tracking then
-      start = start orElse Some((cx + r * math.cos(from), cy + r * math.sin(from)))
+    val (x0, y0) = (cx + radius * math.cos(from), cy + radius * math.sin(from))
+    val (x, y) = (cx + radius * math.cos(to), cy + radius * math.sin(to))
+    if goingOn and pen is Some(place)
+      val (px, py) = fromPicture(place)
+      val joining = [(x0 - px, y0 - py)]
+      note(joining, joining, x0, y0)
+    else
+      if clipping or pen.isDefined then kept += MoveTo(x0, y0)
+      begin(x0, y0)
+    if radius > 0.0
       note(
         [(-way * math.sin(from), way * math.cos(from))],
         [(-way * math.sin(to), way * math.cos(to))],
@@ -218,20 +321,35 @@ class PictureBuilder(var ink: Color = Color.black)
         y,
       )
     kept += Arc(cx, cy, r, from, to, negative)
-    setCurrentPoint(x, y)
+    // in a clip an arc that follows no segment is a shape, from which the next one does not go on
+    goingOn = goingOn or tracking or not clipping
+    reach(x, y)
 
-  // A straight line back to the start of the subpath, joined to it there.
-  close() = kept += Close
+  // A straight line back to the start of the subpath, joined to it there. The path goes on from there, with a
+  // subpath of its own.
+  close()
+    seal()
+    if pathPoint is Some((x, y)) then setCurrentPoint(x, y)
 
-  // Paint the path with the fill and the stroke in force. In a clip this does nothing.
+  // As [PictureBuilder.close] for a shape, which leaves the current point at the last it went to.
+  private seal()
+    kept += Close
+    pen = subpath
+    goingOn = false
+
+  // Paint the path with the fill and the stroke in force. A shape that is a part of a path is only ended.
   paint()
-    if not clipping then
+    if inPath then goingOn = false
+    else
       val plain = not state.strokeChosen and state.fill.isEmpty
       val line = if plain then Some(ink faded state.strokeOpacity) else stroke
       kept += PaintPath(fill, line)
+      forgetPath()
 
   // Paint the path with the colours given and not those in force.
-  paintWith(fill: Option[Paint], stroke: Option[Color]) = kept += PaintPath(fill, stroke)
+  paintWith(fill: Option[Paint], stroke: Option[Color])
+    kept += PaintPath(fill, stroke)
+    forgetPath()
 
   line(x1: real, y1: real, x2: real, y2: real) = polyline([(x1, y1), (x2, y2)])
 
@@ -239,11 +357,59 @@ class PictureBuilder(var ink: Color = Color.black)
   rect(x: real, y: real, width: real, height: real) =
     polygon([(x, y), (x + width, y), (x + width, y + height), (x, y + height)])
 
+  // As [PictureBuilder.rect], with corners that are quarters of a circle. None has a radius of more than half
+  // the shorter side, so that they meet at most.
+  roundedRect(x: real, y: real, width: real, height: real, radii: CornerRadii)
+    val most = math.min(math.abs(width), math.abs(height)) / 2.0
+    // the radius of the corner at the end of the sides that `right` and `up` say
+    radius(right: bool, up: bool) -> real
+      val asked = (right, up) match
+        (false, false) -> radii.bottomLeft
+        (true, false) -> radii.bottomRight
+        (true, true) -> radii.topRight
+        (false, true) -> radii.topLeft
+      math.max(0.0, math.min(most, asked))
+    // a size may be negative, and the rectangle then goes left or down from its corner
+    val (sx, sy) = (if width < 0.0 then -1.0 else 1.0, if height < 0.0 then -1.0 else 1.0)
+    val (right, up) = (width >= 0.0, height >= 0.0)
+    val (farX, farY) = (x + width, y + height)
+    val first = radius(not right, not up)
+    if [first, radius(right, not up), radius(right, up), radius(not right, up)].forall(_ == 0.0)
+      rect(x, y, width, height)
+    else
+      newPath()
+      moveTo(x + sx * first, y)
+      corner(farX, y, (sx, 0.0), (0.0, sy), radius(right, not up))
+      corner(farX, farY, (0.0, sy), (-sx, 0.0), radius(right, up))
+      corner(x, farY, (-sx, 0.0), (0.0, -sy), radius(not right, up))
+      corner(x, y, (0.0, -sy), (sx, 0.0), first)
+      seal()
+      paint()
+
+  // A line up to the corner at `(x, y)` and the quarter of a circle of radius `r` that rounds it, where the path
+  // comes in the direction `into` and goes on in the direction `out`, both of the length 1.
+  private corner(x: real, y: real, into: (real, real), out: (real, real), r: real)
+    straightTo(x - into.0 * r, y - into.1 * r)
+    if r > 0.0
+      val rest = r - r * quarterHandle
+      curveTo(
+        x - into.0 * rest,
+        y - into.1 * rest,
+        x + out.0 * rest,
+        y + out.1 * rest,
+        x + out.0 * r,
+        y + out.1 * r,
+      )
+
+  // A line to `(x, y)`, or none where the path is there already.
+  private straightTo(x: real, y: real)
+    val there = pen.map(fromPicture).exists((x0, y0) -> not hasLength((x - x0, y - y0)))
+    if not there then lineTo(x, y)
+
   circle(cx: real, cy: real, r: real)
     newPath()
-    detach(cx + r, cy)
     arc(cx, cy, r, 0.0, 2.0 * Pi)
-    close()
+    seal()
     paint()
 
   // An ellipse with its axes level and upright, `rx` and `ry` from its centre to its sides.
@@ -256,7 +422,7 @@ class PictureBuilder(var ink: Color = Color.black)
     curveTo(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy)
     curveTo(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry)
     curveTo(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
-    close()
+    seal()
     paint()
 
   // The closed shape with these corners. With none there is nothing to draw.
@@ -264,7 +430,7 @@ class PictureBuilder(var ink: Color = Color.black)
     if points.nonEmpty then
       newPath()
       through(points)
-      close()
+      seal()
       paint()
 
   // The open line through these points. With none there is nothing to draw.
@@ -274,49 +440,55 @@ class PictureBuilder(var ink: Color = Color.black)
       through(points)
       paint()
 
-  // The shape these contours are the outline of. While a path is tracked they are a part of it, and are painted with
-  // it. With none there is nothing to draw.
+  // The smooth curve through `points`, as `spline` says. A closed one is a shape, and an open one goes on from an
+  // open subpath, a line joining it to its first point. A point that is where the one before it is counts once.
+  // With none there is nothing to draw.
+  smooth(points: Vector[(real, real)], spline: Spline)
+    val apart = Buffer[(real, real)]()
+    for (x, y) in points
+      if apart.isEmpty or hasLength((x - apart.last.0, y - apart.last.1)) then apart += (x, y)
+    if spline.closed and apart.length > 1
+      val ((x0, y0), (x, y)) = (apart(0), apart.last)
+      if not hasLength((x - x0, y - y0)) then apart.remove(apart.length - 1)
+    if apart.nonEmpty
+      val (x, y) = apart(0)
+      val joined = inPath and goingOn and not spline.closed
+      if joined then straightTo(x, y)
+      else
+        newPath()
+        moveTo(x, y)
+      spline.edges(apart.toVector) foreach edge
+      if spline.closed then seal()
+      if not joined and (spline.closed or not tracking) then paint()
+
+  // The shape these contours are the outline of. With none there is nothing to draw.
   outline(contours: Vector[Contour])
     if contours.nonEmpty then
-      val alone = not tracking
-      if alone then newPath()
+      newPath()
       for contour in contours
         moveTo(contour.x, contour.y)
         contour.edges foreach edge
-        close()
-      if alone then paint()
+        seal()
+      paint()
 
-  // A line or curve from the current point. A quadratic curve is drawn as the cubic one that is the same curve.
+  // A line or curve from the end of the path.
   private edge(e: Edge) = e.controls match
     [(x1, y1), (x2, y2)] -> curveTo(x1, y1, x2, y2, e.x, e.y)
-    [(qx, qy)] ->
-      val (x0, y0) = currentPoint
-      curveTo(
-        x0 + (qx - x0) * 2.0 / 3.0,
-        y0 + (qy - y0) * 2.0 / 3.0,
-        e.x + (qx - e.x) * 2.0 / 3.0,
-        e.y + (qy - e.y) * 2.0 / 3.0,
-        e.x,
-        e.y,
-      )
+    [(qx, qy)] -> quadTo(qx, qy, e.x, e.y)
     _ -> lineTo(e.x, e.y)
 
-  // An arc drawn by itself, as [PictureBuilder.arc] takes one.
+  // An arc drawn by itself, as [PictureBuilder.arc] takes one. In a path it is a segment of it.
   arcShape(cx: real, cy: real, r: real, from: real, to: real, negative: bool = false)
-    newPath()
-    detach(cx + r * math.cos(from), cy + r * math.sin(from))
-    arc(cx, cy, r, from, to, negative)
-    paint()
+    if inPath then arc(cx, cy, r, from, to, negative)
+    else
+      newPath()
+      arc(cx, cy, r, from, to, negative)
+      paint()
 
   private through(points: Vector[(real, real)])
     val (x, y) = points.head
     moveTo(x, y)
     for (px, py) in points.tail do lineTo(px, py)
-
-  // Begin a subpath for a shape that starts with an arc, where another shape may be in the path before
-  // it and a line would join them.
-  private detach(x: real, y: real)
-    if clipping then moveTo(x, y)
 
   // Draw `box` upright with its `anchor` at `(x, y)`.
   place(box: Box, anchor: Anchor, x: real, y: real) = kept += Place(box, anchor, x, y)
