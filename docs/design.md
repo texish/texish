@@ -20,7 +20,8 @@ Each layer depends only on those above it in this table.
 | `texish.font` | the catalogue of typefaces, font selection and fallback, OpenType tables, shaping, bidi; the `TypefaceSource` trait |
 | `texish.typeset` | the handler that sets a document on the engine, the commands of typesetting by family, and `Typesetting`, which puts it all together |
 | `texish.render` | the Cairo and FreeType implementations of `Font`, `Canvas` and `TypefaceSource` |
-| `main.avin` | the command line |
+| `texish.view` | the preview window: what is read and seen of it, the threads that typeset and draw, and the window itself |
+| `texish.cli`, `main.avin` | the command line |
 
 ## Decisions
 
@@ -75,4 +76,4 @@ on to `t.handler.active` what it does not take.
 | 3 | OpenType, shaping, bidi | waiting for avin 0.0.83 |
 | 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | done, except JPEG images |
 | 5 | math, pictures, references, index, Scripture, code listings, packages | done, except what math takes from the font's MATH table |
-| 6 | window, documentation, release | |
+| 6 | window, documentation, release | the window opens, typesets on a save and tells a mistake; its pages wait for images in `ui` |
