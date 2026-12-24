@@ -1,0 +1,138 @@
+# Packages
+
+The design of texish's packages: each in a repository of its own, named with its version in a manifest beside the
+document, and fetched by the `texish` command. Not built yet; the order of work is at the end.
+
+The rules for coordinates, versions, hashes and the cache are those of avin's packages (its spec, "Packages"), so there
+is one set of rules to know. Where texish differs, it says so here.
+
+## What a document does
+
+A document with no manifest works as it always has: `\use{music}` finds the package that came with the installation.
+Nothing is fetched, and nothing has to be set up.
+
+A document that is to give the same pages in ten years has a manifest, `texish.hocon`, beside it:
+
+```hocon
+document {
+  texish = "0.1.0"
+}
+
+packages {
+  book = "1.2.0"
+  music = "1.0.3"
+  seating { git = "github.com/someone/seating", version = "0.4.0" }
+  house { path = "../house-style" }
+}
+```
+
+- **`texish`** is the least version of the engine it is set with.
+- **A name with a version** is one of texish's own packages: `music = "1.0.3"` is `github.com/texish/music` at the tag
+  `v1.0.3`. A package of anyone else's gives its coordinate in full.
+- **`path`** is a directory, for a package being written beside the document. **`rev`** is a commit, as in avin.
+- The manifest is the nearest one above the document's own file, so the chapters of a book, set alone, use the book's.
+
+**With a manifest, a package it does not name is not found**, though the installation has it. A document that quietly
+took one from the installation would change with the next `brew upgrade`. The message says what to type:
+
+```text
+\use: the package 'music' is not in texish.hocon: add it with `texish add music`
+```
+
+A file beside the document, as `\use{mymacros}` finds today, needs no entry.
+
+## What a package is
+
+A repository whose root holds a `texish.hocon` with a `package` block, and its files:
+
+```hocon
+package {
+  name = "diagram"
+  version = "1.0.0"
+  texish = "0.1.0"
+  description = "Boxes, arrows and automata"
+}
+```
+
+A package that uses others names them in `packages`, as a document does.
+
+- **Each `.texish` file at the root is a name for `\use`.** `diagram` holds `diagram.texish`, `flowchart.texish`,
+  `automaton.texish` and `er.texish`, so a document that names `diagram` may `\use` all four. Files in directories are
+  the package's own.
+- **`fonts/`, `grammars/` and `hyphenation/`** in it are looked in as those of the installation are, so a package can
+  bring a typeface or the colours of a language.
+- **One name comes from one package.** Two packages in a document that both hold `chart.texish` are refused, naming
+  both. A file beside the document still goes before either, as it does now.
+- **A package finds its own files and those of the packages its manifest names**, and no others, so one that forgot to
+  name something fails for its author and not for its users.
+- A package is macros. It is read by the engine, and like any document it has no command that runs a program.
+
+## Which version
+
+**The highest that any manifest asks for, and never a newer one that nobody named.** If the document asks for `theorem`
+1.0.0 and `solutions` asks for 1.2.0, both get 1.2.0. There is one copy of a package in a document, because macros share one
+set of names. The versions follow from the manifests alone, so a new release changes nobody's pages until they ask.
+
+`texish.sum`, beside the manifest and kept in git with it, has the SHA-256 of each package fetched. One that later comes
+out different, because a tag was moved, is refused. It is a check and not a list of choices: the manifest has those.
+
+## Fetching
+
+Setting a document fetches what the cache has not got, says so in one line for each package, and from then on needs no
+network. The cache is shared by all documents: `~/Library/Caches/texish/pkg/<coordinate>/@v<version>/`, and
+`~/.cache/texish/…` on Linux. A package is cloned with `git` over `https`, put in place whole or not at all.
+
+| Command | |
+|---|---|
+| `texish add music` | names the package's latest release in the manifest, which it makes if there is none; `music@1.0.3` and `github.com/someone/seating` work too |
+| `texish remove music` | takes it out |
+| `texish update [name]` | raises the versions in the manifest to the latest releases, saying from what to what |
+| `texish packages` | what the document uses, at which versions, and who asked for them |
+| `texish vendor` | copies the packages into `vendor/` beside the manifest, which is then used and nothing fetched: for an archive, or a publisher |
+
+`--offline` refuses to fetch. A file that has the name of a command is set with `texish ./add`.
+
+## What stays with the engine
+
+`typefaces`, `base` and `document` stay in the engine's repository and always come with it, at its version. They are the
+format itself: their macros and the engine's commands change together, and a version of one without the other would not
+work. They need no entry in a manifest.
+
+The rest go to repositories of their own:
+
+| Repository | `\use` names |
+|---|---|
+| `diagram` | `diagram`, `flowchart`, `automaton`, `er` |
+| `barcode` | `barcode`, `qrcode`, `datamatrix`, `isbn` |
+| `circuit` | `circuit`, `logic` |
+| one each | `bibliography`, `book`, `box`, `calendar`, `chem`, `chess`, `chords`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `usfm` |
+
+A family is one repository because its members are built on one another and are released together.
+
+**The installation still brings all of them**, at the versions named in the engine's own `packages/texish.hocon` when it
+was released. So `brew install` gives everything and works with no network, and a release of `music` does not wait for
+one of the engine.
+
+## Tests
+
+A package's tests go with it. They are avin programs, as now, that set a document and look at its boxes, so a package's
+repository has a `tests/` directory that is an avin package depending on texish. What they share today in the engine's
+`tests/` (`Run`, `start`, `once`, `texts`, `assertNear` and the fixed fonts) becomes a module of texish, `texish.testing`,
+which anyone writing a package can use.
+
+The engine's gate still sets every package, at the versions it will be released with. A change in the engine that breaks
+one is found there and not by a user.
+
+## Order of work
+
+1. The manifest read and checked, `path` packages, and the search they change.
+2. Fetching, the cache and `texish.sum`.
+3. The commands.
+4. `texish.testing`, then one package moved, `chess`, to prove the whole way from its repository to a page.
+5. The others moved, and the installation built from them.
+
+The moves come after text shaping, which touches the packages and their tests, and before the first release, so no
+document has to change where it finds a package.
+
+What it needs is there: HOCON with the place of every value (`avin-lang/hocon`), and in avin's library running `git`,
+file locks for the cache, and hashes.
