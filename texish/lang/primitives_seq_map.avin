@@ -33,42 +33,32 @@ giveData(processor: Processor, value: Value) -> Outcome
       val shown = value.toString
       if shown.isEmpty then Ok(()) else processor.handler.valueText(shown)
 
-// The items of a `\seq` or `\map` literal, each evaluated. White space outside braces separates them, so a
-// braced item keeps the spaces in it.
-private literalItems(processor: Processor, tokens: Vector[Token]) -> Vector[Value]
-  val items = Vector.newBuilder[Value]()
-  var current = Vector.newBuilder[Token]()
-  var pending = false
-  var depth = 0
-  for token in tokens
-    if depth == 0 and (token is Space(_, _) or token is Newline(_))
-      if pending
-        items.addOne(processor.evalText(current.result()))
-        current = Vector.newBuilder[Token]()
-        pending = false
-    else
-      token match
-        BeginGroup(_) -> depth += 1
-        EndGroup(_) -> depth -= 1
-        _ -> ()
-      current.addOne(token)
-      pending = true
-  if pending then items.addOne(processor.evalText(current.result()))
-  items.result()
+// The items of a `\seq` or `\map` literal, each evaluated as an argument is. White space outside braces separates
+// them, so a braced item keeps the spaces in it, and a command has its arguments straight after it.
+private literalItems(
+    processor: Processor,
+    items: Vector[Vector[Token]],
+    place: Option[Position],
+) -> Result[Vector[Value], TexishError]
+  val values = Vector.newBuilder[Value]()
+  for item in items
+    values.addOne(item match
+      [Text(_, _)] -> processor.evalText(item)
+      _ -> processor.evalItem(item, place)?)
+  Ok(values.result())
 
-// `\seq{a b c}`: a sequence of the items written. A variable or a macro without parameters that holds a
-// text, alone in the braces, stands for the words of it.
+// `\seq{a b c}`: a sequence of the items written. A variable, a macro without parameters or a conditional that is
+// worth a text, alone in the braces, stands for the words of it.
 private seqCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val tokens = processor.readBareArgument(place)?
-  var items = literalItems(processor, tokens)
-  if tokens is [ControlSeq(_, _)]
-    items = items match
-      [Text(s)] -> wordItems(processor, s, place)
-      [Macro(_, _, _)] -> processor.evalTokensExpr(tokens, place)? match
-        Text(s) -> wordItems(processor, s, place)
-        value -> [value]
-      other -> other
-  giveData(processor, Sequence(items))
+  val items = itemsOf(processor.readBareArgument(place)?)
+  val standsForWords = items match
+    [[ControlSeq(_, _)]] -> true
+    [[ControlSeq(name, _), _*]] -> isConditional(name)
+    _ -> false
+  val values = literalItems(processor, items, place)? match
+    [Text(s)] if standsForWords -> wordItems(processor, s, place)
+    values -> values
+  giveData(processor, Sequence(values))
 
 // The words of a text as the items written out would be, numbers where they read as numbers.
 private wordItems(processor: Processor, s: string, place: Option[Position]) -> Vector[Value] =
@@ -156,7 +146,7 @@ private lastCommand(processor: Processor, place: Option[Position]) -> Outcome
 
 // `\map{key value …}`: a map that keeps its entries in the order written.
 private mapCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val items = literalItems(processor, processor.readBareArgument(place)?)
+  val items = literalItems(processor, itemsOf(processor.readBareArgument(place)?), place)?
   if items.length rem 2 != 0
     return failure("Map requires an even number of elements (key-value pairs)", place)
   var entries: SeqMap[string, Value] = {}

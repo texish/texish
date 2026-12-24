@@ -31,17 +31,49 @@ impl Typesetting
       .asPoints
       .okOrElse(() -> TexishError(s"\\$name expects a dimension", at))
 
-  // Reads a length for a command that takes one that is none as nothing.
-  size(place: Option[Position]) -> Result[real, TexishError] =
-    Ok(processor.evalArgumentExpr(place)?.number.getOrElse(0.0))
+  // The number that `value` is, or its length in points: one that was worked out, or the text of one, as a macro
+  // and a conditional give. A glue is its natural size. None where it is none of these.
+  amount(value: Value) -> Option[real] = processor.quantityOf(value).number
 
-  // Reads a number, a factor or an angle. An argument that is none is the error `expected`.
+  // Reads the number, factor, angle or length that `name` takes. For an argument that is none the error says what
+  // stands there instead, and that the command takes `what`.
+  amountArgument(
+      name: string,
+      place: Option[Position],
+      what: string = "a number",
+  ) -> Result[real, TexishError]
+    val at = argumentPlace(place)
+    val tokens = processor.readBareArgument(place)?
+    val value = processor.evalAmount(tokens, place)?
+    amount(value).okOrElse(() ->
+      TexishError(s"\\$name expects $what, not '${shownAs(value, tokens)}'", at))
+
+  // As [amountArgument], with the error `expected` for an argument that is none.
   number(expected: string, place: Option[Position]) -> Result[real, TexishError]
     val at = argumentPlace(place)
-    processor.evalArgumentExpr(place)?.number.okOr(TexishError(expected, at))
+    val tokens = processor.readBareArgument(place)?
+    amount(processor.evalAmount(tokens, place)?).okOr(TexishError(expected, at))
 
-  // The length the variable `name` is, or `usual` where it is none.
-  lengthNamed(name: string, usual: real) -> real = handler.get(name).asPoints.getOrElse(usual)
+  // The number or length among the options `given` to `command` under `name`. One that is left out or empty is
+  // None, and anything else that is not `what` the option takes is an error.
+  amountOption(
+      command: string,
+      given: Map[string, Value],
+      name: string,
+      place: Option[Position],
+      what: string = "a dimension",
+  ) -> Result[Option[real], TexishError] = given.get(name) match
+    None | Some(Value.Nil | Value.Text("")) -> Ok(None)
+    Some(value) -> amount(value) match
+      None -> failure(s"\\$command $name: expects $what, not '$value'", place)
+      points -> Ok(points)
+
+  // The number or length that the variable `name` is, None where it is not set or empty. Anything else is an error.
+  amountNamed(name: string) -> Result[Option[real], TexishError] = handler.get(name) match
+    Value.Undefined | Value.Nil | Value.Text("") -> Ok(None)
+    value -> amount(value) match
+      None -> failure(s"$name: '$value' is not a number or a dimension", None)
+      points -> Ok(points)
 
   // Reads the whole number that `name` takes. A length after it is not multiplied by it.
   wholeNumber(
@@ -92,12 +124,39 @@ impl Typesetting
     processor.readOptionalArg().map(tokens -> sourceText(tokens).trim).filter(_.nonEmpty)
 
   // Reads an optional `[…]` that is a number, written out or worked out by a command or a variable; `None` too where
-  // it is empty or something else.
-  optionalNumber(place: Option[Position]) -> Result[Option[real], TexishError] =
-    processor.readOptionalArg() match
-      Some(tokens) if sourceText(tokens).trim.nonEmpty ->
-        Ok(processor.evalTokensExpr(tokens.dropWhile(_ is Token.Space(_, _)), place)?.number)
-      _ -> Ok(None)
+  // it is empty. One that is something else is passed over, or with `expected` is that error.
+  optionalNumber(
+      place: Option[Position],
+      expected: Option[string] = None,
+  ) -> Result[Option[real], TexishError] = processor.readOptionalArg() match
+    Some(tokens) if sourceText(tokens).trim.nonEmpty ->
+      (amount(processor.evalAmount(tokens, place)?), expected) match
+        (None, Some(message)) -> failure(message, place)
+        (number, _) -> Ok(number)
+    _ -> Ok(None)
+
+  // The length that `tokens` are, for `command`, which is named in an error: one that is worked out by a command or a
+  // variable, or as [lengthOf] reads one written out.
+  lengthIn(
+      tokens: Vector[Token],
+      command: string,
+      place: Option[Position],
+  ) -> Result[real, TexishError]
+    val written = sourceText(tokens)
+    if tokens.exists(computes)
+      amount(processor.evalAmount(tokens, place)?).okOr(TexishError(
+        s"$command: '${written.trim}' is not a length",
+        place,
+      ))
+    else lengthOf(written, command, place)
+
+  // Reads an optional `[…]` that is a length, as [lengthIn] does; `None` too where it is empty.
+  optionalLength(
+      command: string,
+      place: Option[Position],
+  ) -> Result[Option[real], TexishError] = processor.readOptionalArg() match
+    Some(tokens) if sourceText(tokens).trim.nonEmpty -> lengthIn(tokens, command, place).map(Some)
+    _ -> Ok(None)
 
   // The length `s` says: `0.5\linewidth`, where `\textwidth` is the same and both are the width of the lines
   // now, or a length with its unit. `command` is named in an error.
@@ -132,14 +191,16 @@ impl Typesetting
     val body = processor.readBareArgument(place)?
     Ok(boxesIn(engine.hbox(body = () -> setTokens(body))?))
 
-  // The size something is set to by the options `given`: `to:` one, or `spread:` by an amount beyond its own.
+  // The size that the options `given` to `command` set something to: `to:` one, or `spread:` by an amount beyond its
+  // own.
   private boxTarget(
+      command: string,
       given: Map[string, Value],
       place: Option[Position],
   ) -> Result[Target, TexishError]
     (
-      given.get("to").flatMap(_.asPoints),
-      given.get("spread").flatMap(_.asPoints),
+      amountOption(command, given, "to", place)?,
+      amountOption(command, given, "spread", place)?,
     ) match
       (Some(_), Some(_)) -> failure("a box takes either to: or spread:, not both", place)
       (Some(size), None) -> Ok(To(size))
@@ -151,12 +212,13 @@ impl Typesetting
   // warning where its content is wider, though its glue may let that stand out of the box without one.
   buildBox(kind: string, place: Option[Position]) -> Result[Box, TexishError]
     val given = processor.readOptionalParams(place)?
-    val target = boxTarget(given, place)?
+    val target = boxTarget(kind, given, place)?
+    val within = amountOption(kind, given, "within", place)?
     val body = processor.readBareArgument(place)?
     // on a vertical list the box is an item, and there is no line for a space to be in
     if engine.mode is HorizontalMode then handler.flushSpace()?
     kind match
-      "hbox" -> engine.hbox(target, () -> setTokens(body), given.get("within").flatMap(_.asPoints))
+      "hbox" -> engine.hbox(target, () -> setTokens(body), within)
       "vtop" -> engine.vtop(target, () -> setTokens(body))
       _ -> engine.vbox(target, () -> setTokens(body))
 
@@ -198,6 +260,17 @@ private boxesIn(box: Box) -> Vector[Box] = box.content match
   Content.HBox(boxes) -> boxes
   Content.VBox(boxes) -> boxes
   _ -> [box]
+
+// `value` as an error names it, which `tokens` were read as: what it shows, or as it was written where it is nothing.
+private shownAs(value: Value, tokens: Vector[Token]) -> string = value match
+  Value.Undefined | Value.Nil -> sourceText(tokens).trim
+  _ -> value.toString
+
+// Whether a token is a command or a variable, other than the names of the width of the lines that [lengthOf] reads.
+private computes(token: Token) -> bool = token match
+  Token.ControlSeq("linewidth" | "textwidth", _) -> false
+  Token.ControlSeq(_, _) -> true
+  _ -> false
 
 // `tokens` as they were written, for an argument that is read as a text, as a length that names `\linewidth`
 // is. Braces are left out.

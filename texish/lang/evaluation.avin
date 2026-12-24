@@ -1,5 +1,7 @@
 module texish.lang
 
+import avin.math
+
 // Evaluating tokens to a value, without setting anything.
 impl Processor
   // Reads an argument and answers the value of what it holds.
@@ -35,12 +37,37 @@ impl Processor
     inner match
       [] -> Ok(Nil)
       [ControlSeq(name, at)] -> evalName(name, at)
-      [ControlSeq(name, _), Text(s, _)] if s.startsWith(".") ->
-        handler.get(name) match
-          Mapping(entries) -> Ok(entries.getOrElse(splitField(s).0, Undefined))
-          _ -> Ok(Undefined)
+      [ControlSeq(name, _), Text(s, _)] if s.startsWith(".") -> Ok(fieldOf(name, s))
+      [ControlSeq(name, _), Text(s, _), after*] if after.forall(_.isBlank) and isField(name, s) ->
+        Ok(fieldOf(name, s))
       [ControlSeq(name, at), rest*] -> evalCall(name, at, rest, inner, place)
+      _ if inner.head.isBlank or inner.last.isBlank -> evalSpaced(inner, place)
       _ -> evalMixedTokens(inner, place)
+
+  // Whether `written` after `name` is a field of a map, and not a full stop after a text.
+  private isField(name: string, written: string) -> bool =
+    written.startsWith(".") and handler.get(name) is Mapping(_)
+
+  // The value under the key that `written`, `.key`, begins with in the map `name`; `Undefined` where there is none.
+  private fieldOf(name: string, written: string) -> Value = handler.get(name) match
+    Mapping(entries) -> entries.getOrElse(splitField(written).0, Undefined)
+    _ -> Undefined
+
+  // The value of tokens with white space at an end. It is part of a text, and around anything else means nothing.
+  private evalSpaced(
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    var core = trimBlanks(tokens)
+    while isWrappingGroup(core) do core = trimBlanks(core.slice(1, core.length - 1))
+    val alone = core match
+      [Text(_, _)] -> evalText(core)
+      [ControlSeq(name, _)] -> handler.get(name)
+      [ControlSeq(name, _), Text(s, _)] if s.startsWith(".") -> fieldOf(name, s)
+      _ -> Undefined
+    alone match
+      Text(_) | Macro(_, _, _) | Nil | Undefined -> evalMixedTokens(tokens, place)
+      value -> Ok(value)
 
   // The value of a name that stands alone.
   private evalName(name: string, place: Option[Position]) -> Result[Value, TexishError] =
@@ -50,6 +77,7 @@ impl Processor
         None -> Ok(Undefined)
         Some(primitive) -> primitive.fixedText match
           Some(text) -> Ok(Text(literalText(text)))
+          None if isConditional(name) -> evalConditional(name, place)
           None ->
             // it may read an argument that is again a command alone, and so on, `\+\+\+`
             checkNesting()?
@@ -78,6 +106,42 @@ impl Processor
       None if value is not Undefined and rest.forall(_.isBlank) -> Ok(value)
       _ -> evalMixedTokens(tokens, place)
 
+  // The value of one item of a list whose items white space parts, as a `\seq` or the points of a line. A command
+  // in it takes its arguments from the item alone, so one that is parted from its braces is an error, and takes
+  // nothing from what comes after the list. An item that is an `amount` is evaluated as [evalAmount] does.
+  evalItem(
+      item: Vector[Token],
+      place: Option[Position],
+      amount: bool = false,
+  ) -> Result[Value, TexishError]
+    if not item.exists(_ is ControlSeq(_, _)) then return evalTokensExpr(item, place)
+    if item is [ControlSeq(name, _)]
+      val value = handler.get(name)
+      if value is not Undefined and value is not Macro(_, _, _) then return Ok(value)
+    val below = sources.length
+    val (outerWall, outerFloor) = (wall, floor)
+    pushSource(ListSource([]))
+    wall = sources.length
+    floor = wall
+    defer
+      wall = outerWall
+      floor = outerFloor
+      dropSourcesAbove(below)
+    if amount then evalAmount(item, place) else evalTokensExpr(item, place)
+
+  // Takes the rest of a conditional whose name has been read as an argument without braces, up to its `\fi`, and
+  // answers the value of the branch it chooses: `\linewidth\if{\x}2\else 1\fi`.
+  private evalConditional(name: string, place: Option[Position]) -> Result[Value, TexishError]
+    val tokens = Vector.newBuilder[Token]()
+    tokens.addOne(ControlSeq(name, place))
+    var depth = 1
+    while depth > 0
+      if not hasMoreTokens() then return failure(s"\\$name without a matching \\fi", place)
+      val token = take()
+      depth += conditionalStep(token)
+      tokens.addOne(token)
+    evalBodyExpr(tokens.result(), place)
+
   // The value of macros without parameters, one or more, and what follows them. Such a macro reads nothing
   // of what follows, so the value is their text and then that of the rest.
   private evalMacroRun(
@@ -95,6 +159,10 @@ impl Processor
         ))
       text.write(evalMacroExpr([], body, [], at)?.toString)
       rest = more
+    // a space after the macro is part of the text, and not of a number after it
+    while rest.head.isBlank
+      text.write(if rest.head is Space(s, _) then s else "\n")
+      rest = rest.tail
     rest match
       [Text(s, _)] -> text.write(s)
       _ -> text.write(evalTokensExpr(rest, place)?.toString)
@@ -186,7 +254,7 @@ impl Processor
 
   // The value of tokens that may be more than one statement, `\set a {2}\calc{a * 3}`. They are run as
   // content, with the text they write collected instead of set. The value is the last result given where
-  // the text is no more than that result shows as, or is nothing; so a number stays a number. Where more
+  // the text is no more than that result shows as, or is blank; so a number stays a number. Where more
   // was written the value is all of the text, as `Item \the\n` is its whole sentence.
   //
   // Output is collected even while it is suppressed around this, as it is when a package loads.
@@ -198,10 +266,63 @@ impl Processor
     val printed = handler.suppressing(false, () -> handler.capture(() -> processSource(source)))?
     takeResult() match
       Some(value) if printed == resultText or printed.trim == value.toString.trim -> Ok(value)
+      // a sequence or a point writes nothing, and the spaces around the command that gave it are no text
+      Some(value) if resultText.isEmpty and printed.trim.isEmpty -> Ok(value)
       result -> if printed.nonEmpty then Ok(Text(printed)) else Ok(result.getOrElse(Nil))
 
   // What a command that stands for `text` adds to a value: the text, or its source while a title is read.
   literalText(text: string) -> string = if readingTitle then escapeText(text) else text
+
+// The items of an argument whose items white space parts. It parts none inside braces, or between an `\if` and its
+// `\fi`, or, where `parentheses` are to hold together too, as those of a point do, inside those.
+itemsOf(tokens: Vector[Token], parentheses: bool = false) -> Vector[Vector[Token]]
+  val items = Vector.newBuilder[Vector[Token]]()
+  var item = Vector.newBuilder[Token]()
+  var pending = false
+  var braces = 0
+  var conditionals = 0
+  var round = 0
+  for token in tokens
+    if token.isBlank and braces == 0 and conditionals == 0 and round == 0
+      if pending
+        items.addOne(item.result())
+        item = Vector.newBuilder[Token]()
+        pending = false
+    else
+      token match
+        BeginGroup(_) -> braces += 1
+        EndGroup(_) -> braces -= 1
+        ControlSeq(_, _) if braces == 0 ->
+          conditionals = math.max(0, conditionals + conditionalStep(token))
+        Text(s, _) if parentheses and braces == 0 -> round += s.count("(") - s.count(")")
+        _ -> ()
+      item.addOne(token)
+      pending = true
+  if pending then items.addOne(item.result())
+  items.result()
+
+// Whether `name` is a command that begins a conditional.
+isConditional(name: string) -> bool = name == "if" or name == "ifx"
+
+// The index past the conditional whose `\if` is before `from`, which is the end of `tokens` where no `\fi` ends it.
+pastConditional(tokens: Vector[Token], from: int) -> int
+  var depth = 1
+  for i in from..<tokens.length
+    depth += conditionalStep(tokens(i))
+    if depth == 0 then return i + 1
+  tokens.length
+
+// How many conditionals deeper `token` goes: one where it begins one, and one less where it ends one.
+private conditionalStep(token: Token) -> int = token match
+  ControlSeq(name, _) if isConditional(name) -> 1
+  ControlSeq("fi", _) -> -1
+  _ -> 0
+
+private trimBlanks(tokens: Vector[Token]) -> Vector[Token] =
+  tokens.slice(
+    math.max(0, tokens.indexWhere(token -> not token.isBlank)),
+    tokens.lastIndexWhere(token -> not token.isBlank) + 1,
+  )
 
 // How deep in one another macros are looked into for a body that is only text.
 private val inlineLimit: int = 32
