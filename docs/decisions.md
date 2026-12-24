@@ -11,7 +11,7 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-22 | Canvas operations take colour and pen as arguments | no drawing state can leak from one box to the next | no |
 | 2026-12-22 | A character is a code point everywhere | letters beyond the BMP work in names, columns and accents | yes, where a surrogate pair was split |
 | 2026-12-22 | `NaN`, `5d`, `0x1p3` and `1e999` are not numbers | only decimal notation is texish's | yes |
-| 2026-12-22 | Of equally good paragraph breakings, the one with fuller earlier lines wins | the earlier choice followed hash order | possibly |
+| 2026-12-22 | Of equally good paragraph breakings, the one with fuller earlier lines wins | the earlier choice followed hash order: an empty box before the text could change its breaks | line breaks, where all lines stretch without limit |
 | 2026-12-22 | A mark straight after `«` keeps its full fine space of 3pt | it was halved twice | yes |
 | 2026-12-22 | A picture `\group` also restores the line width | the group restored it in the drawing but not in what a later command read | yes |
 | 2026-12-22 | A USFM `\fig` inside a span, heading, note or cell is set after what holds it | a block image cannot stand inside those arguments | yes |
@@ -97,3 +97,9 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | A mistake a bundled package finds (an unknown citation or glossary entry, a chess move it cannot read, data too long for a symbol) is a warning | it was an ordinary message, with no line and lost among the document's own | message |
 | 2026-12-23 | A line that no breaking keeps within the tolerance may end after a slash of an address | the address went whole to the next line and left the one before it stretched | line breaks |
 | 2026-12-23 | A warning about something in an argument names the line it is written on, and a paragraph there its own lines | it named the line the argument ends on, far from the cause in a long picture, table or box | message |
+| 2026-12-23 | A line break after nothing but endless glue in a box sets nothing, as straight after its brace | what `\centerline{` centres stood half a space to the right where its text began on the next line | yes, for text there |
+| 2026-12-23 | A line break before a `\picture` in a line of text is a space | the space was lost, or came after the picture | yes, slightly |
+| 2026-12-23 | A typed space between two boxes is set though a paragraph has ended since the last text | the line break of the ended paragraph swallowed it | yes, by a space |
+| 2026-12-23 | In a picture as large as its ink, a letter of a formula counts for what is drawn of it, as text does | it counted for its advance, so the picture was off centre by part of a point | yes, slightly |
+| 2026-12-23 | Glyphs are measured alike for PNG and PDF | on an image, glyphs of the CJK fonts came out a thousandth of the size higher and deeper than in a PDF | yes, in PNG, by 0.01pt |
+| 2026-12-23 | Text is drawn just where it was set | its place was rounded to 1/256 of a pixel, which can move a letter by a quarter of a pixel | yes, in PNG, single letters |
