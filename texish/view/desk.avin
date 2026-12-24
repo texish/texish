@@ -1,0 +1,117 @@
+module texish.view
+
+import avin.threads.Channel
+
+import dev.avinlang.ui.{
+  Image, fullscreen, imageFromPixels, invalidate, setFullscreen, setTitle, stop
+}
+
+import texish.render.{LinkArea, PageImage}
+
+// The most bytes of page images that are kept, besides the one that is seen.
+private val mostBytes: long = 268435456
+
+// Which drawing of a page an image is.
+private data Drawing(edition: int, spot: Spot)
+
+// What is behind the window: the state of its session, the edition its pages are of, and the images drawn of them.
+// It belongs to the window's thread.
+class Desk(file: string, space: Room, again: Channel[unit], limit: long = mostBytes)
+  var session = Session.on(file, space)
+  private var edition: Option[Edition] = None
+
+  // What has been asked for and has not come.
+  private var asked: Vector[Spot] = []
+  private val images = Shelf[Drawing, Image](limit, bytesOf, _.close())
+
+  title -> string = session.title
+
+  // The image of the page being read. Until it has been drawn it is the last there was of that page, of another size
+  // or of the document as it was before.
+  image -> Option[Image]
+    val spot = session.reader.placing?.spot
+    drawingOf(spot).flatMap(images.get).orElse(images.last(_.spot.page == spot.page))
+
+  // How many images are kept.
+  imageCount -> int = images.length
+
+  // The window has this size, in points, and this many device pixels to one.
+  fit(width: int, height: int, density: real)
+    val now = Room(real(width), real(height - barHeight), density)
+    if width > 0 and height > barHeight and now != session.space then settle(session.resized(now))
+
+  does(command: Command) = command match
+    Go(move) -> show(session.after(move))
+    TypesetAgain -> again.send(())
+    FullScreen -> _ = setFullscreen(not fullscreen())
+    CloseWindow -> stop()
+    Tap(across, down) -> linkAt(across, down).foreach(link ->
+      show(session.after(Visit(link.page, link.down))))
+
+  hear(news: News) = news match
+    Working -> show(session.begun)
+    Ready(next) ->
+      // the image that is seen stays until the page has been drawn anew
+      val seen = session.reader.placing.flatMap(placing -> drawingOf(placing.spot))
+      val page = session.reader.page
+      if seen.exists(images.has) then images.keep(drawing -> Some(drawing) == seen)
+      else images.keepLast(_.spot.page == page)
+      asked = []
+      edition = Some(next)
+      show(session.opened(next.pages))
+    Mistaken(message) -> show(session.failed(message))
+    Drawn(number, spot, drawn) ->
+      drawn match
+        Ok(image) ->
+          if edition.exists(_.number == number) then take(Drawing(number, spot), image)
+          image.close()
+        Err(message) -> if edition.exists(_.number == number) then show(session.failed(message))
+
+  close() = images.clear()
+
+  // Keeps a copy of `drawn` that the window can show.
+  private take(drawing: Drawing, drawn: PageImage)
+    val image =
+      drawn.lend((pixels, stride) -> imageFromPixels(pixels, drawn.width, drawn.height, stride))
+    asked = asked.filter(_ != drawing.spot)
+    val wanted = wantedNow
+    images.put(drawing, image, kept -> wanted.exists(spot -> drawingOf(spot) == Some(kept)))
+    if drawing.spot.page == session.reader.page then images.keep(_.edition == drawing.edition)
+    invalidate()
+
+  // Shows `next`.
+  private show(next: Session)
+    settle(next)
+    invalidate()
+
+  // Has `next` for the session, asking for the pages it needs that are not drawn yet.
+  private settle(next: Session)
+    if next.title != session.title then _ = setTitle(next.title)
+    session = next
+    if edition is Some(shown)
+      val missing = wantedNow.filter(spot -> not images.has(Drawing(shown.number, spot)))
+      if missing != asked
+        asked = missing
+        if missing.nonEmpty then shown.wanted.send(missing)
+
+  // The pages worth having drawn that fit the limit together, and always the one that is read.
+  private wantedNow -> Vector[Spot]
+    val spots = session.reader.worthDrawing
+    var left = limit
+    val fitting = Buffer[Spot]()
+    for spot in spots
+      val (width, height) = session.reader.pages(spot.page)
+      val bytes = long(width * spot.scale + 1.0) * long(height * spot.scale + 1.0) * 4
+      if fitting.isEmpty or bytes <= left then fitting += spot
+      left -= bytes
+    fitting.toVector
+
+  private drawingOf(spot: Spot) -> Option[Drawing] =
+    edition.map(shown -> Drawing(shown.number, spot))
+
+  // The link of the page being read at a point of its room.
+  private linkAt(across: real, down: real) -> Option[LinkArea]
+    val (x, y) = session.reader.pointAt(across, down)?
+    edition?.links.lift(session.reader.page)?.find(_.holds(x, y))
+
+private bytesOf(image: Image) -> long = long(image.width()) * long(image.height()) * 4
