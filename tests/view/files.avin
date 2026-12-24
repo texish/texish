@@ -1,0 +1,71 @@
+module tests.view
+
+import avin.fs
+import texish.assets.{Document, DiskStore, Image, NotingStore, Package, StoredAssets}
+import texish.view.{FileNotes, Stamps, Watch, stampOf, stampsNow}
+
+// Runs `body` with a new directory, which is removed after it.
+private inDirectory(body: string -> unit)
+  val dir = fs.createTempDir("texish-view").ok.get
+  defer
+    _ = fs.removeAll(dir)
+  body(dir)
+
+private write(file: string, text: string)
+  assert(fs.writeText(file, text, createParents = true).isOk, file)
+
+// Whether a watch of `files` sees `change`, once two readings after it agree.
+private sees(files: Stamps, change: () -> unit) -> bool
+  assertEq(Watch(files).after(stampsNow(files)), (Watch(files), false))
+  change()
+  val (first, early) = Watch(files).after(stampsNow(files))
+  assert(not early, "one reading is not enough")
+  first.after(stampsNow(files)).1
+
+@test("a file written in place, renamed over, removed and made is seen, and so is one that keeps its length")
+changes()
+  inDirectory(dir ->
+    val file = s"$dir/a.texish"
+    val missing = s"$dir/b.texish"
+    write(file, "one")
+    now() -> Stamps = Map((file, stampOf(file)), (missing, stampOf(missing)))
+    assert(now()(missing).isEmpty)
+    assert(sees(now(), () -> write(file, "three")))
+    assert(sees(now(), () -> write(file, "seven")), "the same length")
+    assert(sees(now(), () ->
+      write(s"$dir/new", "eight")
+      assert(fs.rename(s"$dir/new", file).isOk)))
+    assert(sees(now(), () -> assert(fs.remove(file).isOk)))
+    assert(sees(now(), () -> write(missing, "made"))))
+
+@test("a burst of changes counts once, when it is over, and one undone does not count")
+burst()
+  reading(size: long) -> Stamps = Map(("a", stampOf("avin.hocon").map(s -> s with {size = size})))
+  val steps = [1, 2, 3, 3, 3, 4, 3, 3].map(n -> reading(long(n)))
+  var watch = Watch(reading(1))
+  val fired = steps.map(step ->
+    val (next, changed) = watch.after(step)
+    watch = next
+    changed)
+  assertEq(fired, [false, false, false, true, false, false, false, false])
+
+@test("all that is looked for is noted, once and as it was at first, the files not found too")
+notes()
+  inDirectory(dir ->
+    write(s"$dir/part.texish", "part")
+    val notes = FileNotes()
+    val assets = StoredAssets(
+      NotingStore(DiskStore(), path -> notes.note(path)),
+      dir,
+      [s"$dir/tree"],
+    )
+    val part = assets.find(Document, "part.texish", dir).ok.get
+    val before = stampOf(part.path)
+    write(part.path, "longer")
+    assertEq(part.text(), Ok("longer"))
+    assert(assets.find(Image, "none.png", dir).isErr)
+    assert(assets.find(Package, "none", dir).isErr)
+    assertEq(notes.stamps(part.path), before)
+    assert(notes.stamps.contains(s"$dir/none.png"))
+    assert(notes.stamps.contains(s"$dir/tree/packages/none.texish"))
+    assert(sees(notes.stamps, () -> write(s"$dir/tree/packages/none.texish", "now there is"))))

@@ -1,0 +1,217 @@
+module texish.view
+
+import avin.math
+
+// How large the page is shown.
+data Zoom
+  // As large as shows all of it.
+  WholePage
+
+  // As wide as the window.
+  WholeWidth
+
+  // At this many points of the screen to a point of the page.
+  Scaled(scale: real)
+
+// The room the page is shown in, in points of the screen, each `density` device pixels across.
+data Room(width: real, height: real, density: real = 1.0)
+
+// A page to draw: `page` counts from 0, at `scale` device pixels to a point.
+data Spot(page: int, scale: real)
+
+// Where a page goes in its room, in points of the screen from the room's top left corner. What lies outside the
+// room is not seen.
+data Placing(spot: Spot, left: real, top: real, width: real, height: real)
+
+// What someone reading asks for.
+data Move
+  NextPage
+  PreviousPage
+  FirstPage
+  LastPage
+
+  // A little, or a windowful, within a page higher than the window, and on to the page beyond at its end.
+  LineDown
+  LineUp
+  ScreenDown
+  ScreenUp
+  FitPage
+  FitWidth
+  ZoomIn
+  ZoomOut
+  ActualSize
+
+  // The wheel or a trackpad: how far the window moves over the page, in points of the screen, and the time in
+  // milliseconds, from any beginning.
+  Scroll(right: real, down: real, at: long)
+
+// The sizes a page is shown at, in points of the screen to its own.
+val leastScale = 0.1
+val greatestScale = 8.0
+
+// How much one step of zooming enlarges.
+val zoomStep = 1.25
+
+// The most device pixels a page is drawn with, which holds back the scale of a large page: an image of them takes
+// four bytes for each.
+val mostPixels = 40000000.0
+
+// How far the arrows move over a page, and how far beyond its end the wheel goes to turn it, which is one notch.
+private val line = 60.0
+private val turning = 40.0
+
+// After the wheel has turned a page it is not heard for `pause` milliseconds, nor until it speeds up or stops for
+// `quiet`: a trackpad glides on after the fingers have left it, and would turn many.
+private val pause: long = 250
+private val quiet: long = 150
+
+// What a trackpad is still to be ignored for: when it turned a page, and its last movement.
+data Glide(turned: long, last: long, speed: real)
+
+// The wheel: how far it has gone beyond the end of the page, and what is left of the movement that turned one.
+data Wheel(beyond: real = 0.0, glide: Option[Glide] = None)
+
+// What is being read, and what of it is seen: pages of the sizes `pages`, in points, one of them in `room`. The
+// middle of the room is at `(x, y)` on the page, kept so that no room is left empty that the page could fill.
+data Reader(
+    pages: Vector[(real, real)],
+    page: int,
+    zoom: Zoom,
+    room: Room,
+    x: real,
+    y: real,
+    wheel: Wheel = Wheel(),
+)
+
+object Reader
+  // Nothing to read yet.
+  empty(room: Room) -> Reader = Reader([], 0, WholePage, room, 0.0, 0.0)
+
+impl Reader
+  // The points of the screen to a point of the page.
+  scale -> real
+    val (width, height) = size
+    val wanted = zoom match
+      WholePage -> math.min(room.width / width, room.height / height)
+      WholeWidth -> room.width / width
+      Scaled(scale) -> scale
+    val most = math.min(
+      greatestScale,
+      math.sqrt(mostPixels / (width * height)) / room.density,
+    )
+    math.min(math.max(wanted, leastScale), most)
+
+  // The page as it is to be drawn and where, if there is any. Its corner is on a whole device pixel.
+  placing -> Option[Placing]
+    if pages.isEmpty then return None
+    val (width, height) = size
+    val shown = scale
+    snapped(at: real) -> real = real(math.round(at * room.density)) / room.density
+    Some(Placing(
+      Spot(page, shown * room.density),
+      snapped(room.width / 2.0 - x * shown),
+      snapped(room.height / 2.0 - y * shown),
+      width * shown,
+      height * shown,
+    ))
+
+  // The pages worth having drawn: the one seen, then its neighbours, at the scale each would be seen at.
+  worthDrawing -> Vector[Spot] = [page, page + 1, page - 1]
+    .filter(n -> 0 <= n < pages.length)
+    .map(n -> Spot(n, (self with {page = n}).scale * room.density))
+
+  // The same, after the window has changed its size or gone to another screen.
+  resized(to: Room) -> Reader = (self with {room = to}).settled
+
+  // The same place in the document typeset again, or the nearest there is to it.
+  reopened(sizes: Vector[(real, real)]) -> Reader
+    if sizes.isEmpty then return self with {pages = sizes, page = 0}
+    val first = pages.isEmpty
+    val opened = self with {pages = sizes, page = math.min(page, sizes.length - 1)}
+    if first then opened.atTop else opened.settled
+
+  // What is seen after `move`.
+  after(move: Move) -> Reader
+    if pages.isEmpty then return self
+    val still = move match
+      Scroll(_, _, _) -> self
+      _ -> self with {wheel = Wheel()}
+    move match
+      NextPage -> still.turned(1).atTop
+      PreviousPage -> still.turned(-1).atTop
+      FirstPage -> (still with {page = 0}).atTop
+      LastPage -> (still with {page = pages.length - 1}).atBottom
+      LineDown -> still.moved(line)
+      LineUp -> still.moved(-line)
+      ScreenDown -> still.moved(windowful)
+      ScreenUp -> still.moved(-windowful)
+      FitPage -> (still with {zoom = WholePage}).settled
+      FitWidth ->
+        // what is at the top of the window stays there
+        val top = y - room.height / 2.0 / scale
+        val fitted = still with {zoom = WholeWidth}
+        (fitted with {y = top + room.height / 2.0 / fitted.scale}).settled
+      ZoomIn -> still.zoomed(scale * zoomStep)
+      ZoomOut -> still.zoomed(scale / zoomStep)
+      ActualSize -> still.zoomed(1.0)
+      Scroll(right, down, at) -> scrolled(right, down, at)
+
+  private size -> (real, real) = pages.lift(page) match
+    Some((width, height)) -> (math.max(width, 1.0), math.max(height, 1.0))
+    None -> (1.0, 1.0)
+
+  // A windowful, less a little that is seen again.
+  private windowful -> real = math.max(room.height - line, line)
+
+  private zoomed(to: real) -> Reader =
+    // held to the limits, so that the next step the other way is seen at once
+    val wanted = self with {zoom = Scaled(to)}
+    (wanted with {zoom = Scaled(wanted.scale)}).settled
+
+  private turned(by: int) -> Reader =
+    self with {page = math.max(0, math.min(pages.length - 1, page + by))}
+
+  private atTop -> Reader = (self with {y = 0.0}).settled
+  private atBottom -> Reader = (self with {y = size.1}).settled
+
+  // The same with no room left empty that the page could fill; a page smaller than the room is in its middle.
+  private settled -> Reader
+    val (width, height) = size
+    val shown = scale
+    self with {x = held(x, width, room.width / shown), y = held(y, height, room.height / shown)}
+
+  // Moves down by `distance` points of the screen, or up. Where the page has no more to show that way, turns it.
+  private moved(distance: real) -> Reader
+    val there = (self with {y = y + distance / scale}).settled
+    if math.abs(there.y - y) * scale >= 0.5 then there
+    else if distance > 0.0 then onward.getOrElse(self)
+    else back.getOrElse(self)
+
+  // The top of the next page, and the bottom of the one before.
+  private onward -> Option[Reader] =
+    if page + 1 < pages.length then Some(turned(1).atTop) else None
+
+  private back -> Option[Reader] = if page > 0 then Some(turned(-1).atBottom) else None
+
+  private scrolled(right: real, down: real, at: long) -> Reader
+    if wheel.glide is Some(glide)
+      val speed = math.abs(down)
+      val gliding = at - glide.last < quiet and (at - glide.turned < pause or speed < glide.speed)
+      if gliding
+        return self with {wheel = Wheel(0.0, Some(Glide(glide.turned, at, speed)))}
+    val there = (self with {x = x + right / scale, y = y + down / scale}).settled
+    val left = down - (there.y - y) * scale
+    if math.abs(left) < 0.01 then return there with {wheel = Wheel()}
+
+    // going back from beyond one end begins again
+    val beyond = if wheel.beyond * left < 0.0 then left else wheel.beyond + left
+    if math.abs(beyond) < turning then return there with {wheel = Wheel(beyond)}
+    val landed = if beyond > 0.0 then there.onward else there.back
+    landed match
+      Some(reader) -> reader with {wheel = Wheel(0.0, Some(Glide(at, at, math.abs(down))))}
+      None -> there with {wheel = Wheel()}
+
+// `at` held where a window `seen` long shows as much as it can of a page `length` long.
+private held(at: real, length: real, seen: real) -> real =
+  if seen >= length then length / 2.0
+  else math.min(math.max(at, seen / 2.0), length - seen / 2.0)

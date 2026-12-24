@@ -1,0 +1,159 @@
+module tests.view
+
+import avin.fs
+import avin.threads.{Channel, spawn}
+import avin.time.millis
+import texish.layout.{Color, rule}
+import texish.typeset.TypesetDocument
+
+import texish.view.{
+  Drawn, Edition, FileNotes, Mistaken, News, Ready, Spot, Working, keepTypeset
+}
+
+// A document whose file holds the width of each of its pages, in points, or something else for a mistake. A line
+// `+` and the name of a file reads the rest from that.
+private pagesIn(
+    dir: string,
+    name: string,
+    notes: FileNotes,
+    use: TypesetDocument -> unit,
+) -> Result[unit, string]
+  val widths = widthsIn(dir, name, notes)?
+  use(TypesetDocument(
+    widths.map(width -> rule(width, 20.0, 0.0, Color.black)),
+    Color.white,
+    [],
+    [],
+    Map.empty(),
+    [],
+    Map.empty(),
+    "",
+    1,
+    true,
+  ))
+  Ok(())
+
+private widthsIn(dir: string, name: string, notes: FileNotes) -> Result[Vector[real], string]
+  val file = fs.join(dir, name)
+  notes.note(file)
+  val text = fs.readText(file).mapErr(_ -> s"$name not found")?
+  var widths: Vector[real] = []
+  for line in text.lines
+    if line.startsWith("+") then widths = widths ++ widthsIn(dir, line.drop(1), notes)?
+    else widths = widths :+ line.toRealOption.okOr(s"$name: $line is no width")?
+  Ok(widths)
+
+// Keeps the document `book` in a new directory typeset while `body` runs, given the directory, the news, and what
+// asks for it to be typeset again.
+private keeping(text: string, body: (string, Channel[News], Channel[unit]) -> unit)
+  val dir = fs.createTempDir("texish-editions").ok.get
+  save(dir, "book", text)
+  val news = Channel[News]()
+  val again = Channel[unit]()
+  val keeper = spawn(() ->
+    keepTypeset(
+      fs.join(dir, "book"),
+      (notes, use) -> pagesIn(dir, "book", notes, use),
+      again,
+      told -> news.send(told),
+      every = millis(20),
+    ))
+  body(dir, news, again)
+  again.close()
+  keeper.join()
+  _ = fs.removeAll(dir)
+
+private save(dir: string, name: string, text: string)
+  assert(fs.writeTextAtomic(fs.join(dir, name), text).isOk)
+
+// The next news, which must come.
+private next(news: Channel[News]) -> News = select
+  news.receive() as Some(told) -> told
+  after millis(20000) -> fail("nothing more is told")
+
+// What `told` says, for a test to compare.
+private inWords(told: News) -> string = told match
+  Working -> "typesetting"
+  Ready(made) -> s"typeset: ${made.pages.map(_.0).mkString(" ")}"
+  Mistaken(message) -> s"mistake: $message"
+  Drawn(_, spot, image) -> s"drawn: $spot, ${image.map(_.width)}"
+
+// The outcome of the next typesetting, passing over what began and was overtaken.
+private outcome(news: Channel[News]) -> News
+  assertEq(inWords(next(news)), "typesetting")
+  while true
+    next(news) match
+      Working -> ()
+      told -> return told
+  Working
+
+private edition(news: Channel[News]) -> Edition = outcome(news) match
+  Ready(made) -> made
+  other -> fail(inWords(other))
+
+private widths(news: Channel[News]) -> Vector[real] = edition(news).pages.map(_.0)
+
+@test("a document is typeset at once, and again when it is saved")
+saved()
+  keeping("10\n20", (dir, news, _) ->
+    assertEq(widths(news), [10.0, 20.0])
+    save(dir, "book", "30")
+    assertEq(widths(news), [30.0]))
+
+@test("a mistake is told, from the start too, and so is that it has been mended")
+mended()
+  keeping("ten", (dir, news, _) ->
+    assertEq(inWords(outcome(news)), "mistake: book: ten is no width")
+    save(dir, "book", "10")
+    assertEq(widths(news), [10.0])
+    save(dir, "book", "x")
+    assertEq(inWords(outcome(news)), "mistake: book: x is no width")
+    save(dir, "book", "11")
+    assertEq(widths(news), [11.0]))
+
+@test("a file the document reads is watched, and one it looked for and did not find")
+included()
+  keeping("10\n+part", (dir, news, _) ->
+    assertEq(inWords(outcome(news)), "mistake: part not found")
+    save(dir, "part", "20")
+    assertEq(widths(news), [10.0, 20.0])
+    save(dir, "part", "25")
+    assertEq(widths(news), [10.0, 25.0])
+    save(dir, "book", "10")
+    assertEq(widths(news), [10.0])
+    save(dir, "part", "30")
+    // no longer the document's: the next news is of the document itself
+    save(dir, "book", "12")
+    assertEq(widths(news), [12.0]))
+
+@test("it is typeset again when that is asked for, though nothing has changed")
+asked()
+  keeping("10", (_, news, again) ->
+    val first = edition(news)
+    again.send(())
+    val second = edition(news)
+    assert(second.number > first.number)
+    assertEq(second.pages, first.pages))
+
+@test("pages are drawn as they are asked for, by the edition being read, while the next has a mistake")
+drawn()
+  keeping("10\n20", (dir, news, _) ->
+    val made = edition(news)
+    made.wanted.send([Spot(1, 2.0), Spot(0, 1.0)])
+    next(news) match
+      Drawn(number, Spot(1, _), Ok(image)) ->
+        assertEq((number, image.width, image.height), (made.number, 40, 40))
+        image.close()
+      other -> fail(inWords(other))
+    next(news) match
+      Drawn(_, Spot(0, _), Ok(image)) ->
+        assertEq(image.width, 10)
+        assertEq(image.pixel(5, 5), Color.black)
+        image.close()
+      other -> fail(inWords(other))
+    save(dir, "book", "x")
+    assertEq(inWords(outcome(news)), "mistake: book: x is no width")
+    made.wanted.send([Spot(0, 3.0)])
+    next(news) match
+      Drawn(_, _, Ok(image)) -> assertEq(image.width, 30)
+      other -> fail(inWords(other)))
