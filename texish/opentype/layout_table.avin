@@ -1,0 +1,76 @@
+module texish.opentype
+
+import avin.binary.BinaryReader
+
+// A step of a feature: subtables of one kind, the first of which that applies is used. `flag` says which
+// glyphs are passed over.
+private data Lookup(kind: int, flag: int, subtables: Vector[BinaryReader])
+
+// The features and lookups of a `GPOS` or a `GSUB` table, which `r` reads. A lookup of the kind `extension`
+// only says where the subtables of another kind are.
+private class LayoutTable(r: BinaryReader, extension: int)
+  private val scriptsAt = r u16At 4
+  private val featuresAt = r u16At 6
+  private val lookupsAt = r u16At 8
+
+  private val featureRecords: Vector[(string, int)] =
+    if featuresAt == 0 then [] else tagged(r section featuresAt)
+  private val lookupOffsets: Array[int] =
+    if lookupsAt == 0 then [].toArray() else listed(r section lookupsAt)
+
+  // The lookups of the feature `tag`, in the order they are used in: those Latin has, or else the default
+  // script, or else the first there is; and where that has none, those of every feature of the name.
+  of(tag: string) -> Vector[Lookup]
+    lookupIndices(tag).distinct.sorted.filter(_ < lookupOffsets.length).map(lookup)
+
+  private lookupIndices(tag: string) -> Vector[int]
+    val chosen = languageFeatures.flatMap(i -> featureLookups(i, tag))
+    if chosen.nonEmpty then chosen
+    else featureRecords.indices.toVector.flatMap(i -> featureLookups(i, tag))
+
+  // The features of the script's default language, by index.
+  private languageFeatures -> Vector[int]
+    if scriptsAt == 0 then return []
+    val list = r section scriptsAt
+    val records = tagged(list)
+    val chosen = records.find(_.0 == "latn")
+      .orElse(records.find(_.0 == "DFLT"))
+      .orElse(records.headOption)
+    chosen match
+      Some((_, at)) ->
+        val script = list section at
+        val language = script.u16()
+        if language == 0 then []
+        else
+          val system = script section language
+          system skip 4
+          listed(system).toVector
+      None -> []
+
+  private featureLookups(index: int, tag: string) -> Vector[int] =
+    if index >= featureRecords.length or featureRecords(index).0 != tag then []
+    else
+      val feature = r.section(featuresAt).section(featureRecords(index).1)
+      feature skip 2
+      listed(feature).toVector
+
+  private lookup(index: int) -> Lookup
+    val table = r.section(lookupsAt).section(lookupOffsets(index))
+    val kind = table.u16()
+    val flag = table.u16()
+    val subtables = listed(table).toVector.map(at -> table section at)
+    if kind != extension then Lookup(kind, flag, subtables)
+    else
+      val kinds = subtables.map(_ u16At 2)
+      Lookup(kinds.headOption.getOrElse(kind), flag, subtables.map(s -> s section s.u32At(4)))
+
+// The numbers at `r`, after their count.
+private listed(r: BinaryReader) -> Array[int] = r u16s r.u16()
+
+// The tags at `r` and the offset each has, after their count.
+private tagged(r: BinaryReader) -> Vector[(string, int)]
+  val count = r.u16()
+  if r.has(count, 6) then Vector.fill(count, (r text 4, r.u16()))
+  else
+    r reject "a list is cut short"
+    []

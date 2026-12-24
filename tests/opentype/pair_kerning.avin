@@ -1,0 +1,176 @@
+module tests.opentype
+
+// The pairs of glyphs a font kerns, from its own tables and from tables written here.
+import texish.opentype.{PairKern, PairKerning}
+
+// A `GPOS` table: the script `script`, whose usual language has the one feature `feature`, which is all of
+// `lookups`, each being of the kind `kind` and a list of its subtables.
+private gpos(
+    lookups: Vector[Vector[Array[byte]]],
+    feature: string = "kern",
+    script: string = "latn",
+    kind: int = 2,
+) -> Array[byte] = written(w ->
+  val lookupList = 42 + 4 + 2 * lookups.length
+  for n in [1, 0, 10, 34, lookupList] do w.u16(n)
+  // The script and its language.
+  w.u16(1)
+  w.text(script)
+  w.u16(8)
+  for n in [4, 0, 0, 0xffff, 1, 0] do w.u16(n)
+  // The feature.
+  w.u16(1)
+  w.text(feature)
+  w.u16(8)
+  w.u16(0)
+  w.u16(lookups.length)
+  for i in lookups.indices do w.u16(i)
+  // The lookups, each followed by its subtables.
+  w.u16(lookups.length)
+  var at = 2 + 2 * lookups.length
+  for subtables in lookups
+    w.u16(at)
+    at += 6 + 2 * subtables.length + subtables.map(_.length).sum
+  for subtables in lookups
+    for n in [kind, 0, subtables.length] do w.u16(n)
+    var from = 6 + 2 * subtables.length
+    for subtable in subtables
+      w.u16(from)
+      from += subtable.length
+    for subtable in subtables do w.bytes(subtable)
+)
+
+// A subtable of pairs by the second glyph of each, after the glyph `first`.
+private glyphPairs(first: int, pairs: (int, int)*) -> Array[byte] =
+  words(1, 12, 0x4, 0, 1, 18, 1, 1, first, pairs.length)
+    ++ pairs.toVector.map((second, kern) -> words(second, kern)).fold(words(), (a, b) -> a ++ b)
+
+// A subtable that kerns `first` by `kern` with each of `seconds`, and by nothing with any other glyph.
+private classPairs(first: int, seconds: Vector[int], kern: int) -> Array[byte] =
+  words(2, 24, 0x4, 0, 30, 40, 2, 2, 0, 0, 0, kern, 1, 1, first, 2, 1, first, first, 1)
+    ++ seconds.map(s -> words(s, s, 1)).fold(words(2, seconds.length), (a, b) -> a ++ b)
+
+private kerningOf(gpos: Array[byte]) -> PairKerning = PairKerning.from(Some(gpos), None, 1000).get
+
+private firsts(kerning: PairKerning, pairs: (int, int)*) -> Vector[int] =
+  pairs.toVector.map((left, right) -> kerning.pair(left, right).first)
+
+@test("a class of second glyphs is kerned alike, and what is in no class not at all")
+byClass()
+  val kerning = kerningOf(gpos([[classPairs(5, [7, 9], -80)]]))
+  assertEq(firsts(kerning, (5, 7), (5, 9), (5, 8), (6, 7)), [-80, -80, 0, 0])
+
+@test("the first subtable of a lookup that has the pair decides")
+exceptions()
+  val kerning = kerningOf(gpos([[glyphPairs(5, (7, -20)), classPairs(5, [7, 9], -80)]]))
+  assertEq(firsts(kerning, (5, 7), (5, 9)), [-20, -80])
+  val stopped = kerningOf(gpos([[classPairs(5, [9], -80), glyphPairs(5, (7, -20))]]))
+  assertEq(firsts(stopped, (5, 7), (5, 9)), [0, -80])
+
+@test("what separate lookups say is added")
+lookupsAdd()
+  val kerning = kerningOf(gpos([[glyphPairs(5, (7, -20))], [glyphPairs(5, (7, -5))]]))
+  assertEq(firsts(kerning, (5, 7)), [-25])
+
+@test("the lookups of another feature are no kerning")
+otherFeature()
+  val table = gpos([[glyphPairs(5, (7, -20))]], feature = "cpsp")
+  assert(PairKerning.from(Some(table), None, 1000).isEmpty)
+
+@test("the kerning of the default script, or else of the first there is, is Latin's too")
+otherScripts()
+  for script in ["DFLT", "cyrl"]
+    val kerning = kerningOf(gpos([[glyphPairs(5, (7, -20))]], script = script))
+    assertEq(firsts(kerning, (5, 7)), [-20], script)
+
+@test("a feature no language of a script names is used all the same")
+unnamedFeature()
+  val table = gpos([[glyphPairs(5, (7, -20))]])
+  // The script has no usual language.
+  table(18) = byte(0)
+  table(19) = byte(0)
+  assertEq(firsts(kerningOf(table), (5, 7)), [-20])
+
+@test("a lookup that says where its subtables are is as one that has them")
+extension()
+  val table = gpos([[words(1, 2, 0, 8) ++ glyphPairs(5, (7, -20))]], kind = 9)
+  assertEq(firsts(kerningOf(table), (5, 7)), [-20])
+  val marks = gpos([[words(1, 4, 0, 8) ++ glyphPairs(5, (7, -20))]], kind = 9)
+  assert(PairKerning.from(Some(marks), None, 1000).isEmpty)
+
+@test("both glyphs of a pair may be given an advance, and where else they are moved is passed over")
+bothAdvances()
+  // The first glyph's value has a move both ways and an advance, the second's a move and an advance.
+  val table = gpos([[words(1, 12, 0x7, 0x5, 1, 18, 1, 1, 5, 1, 7, 100, 200, -20, 300, -3)]])
+  assertEq(kerningOf(table).pair(5, 7), PairKern(-20, -3))
+
+@test("a pair kerns the same however often and among however many others it is asked for")
+askedAgain()
+  val kerning = kerningOf(gpos([[classPairs(5, [7, 9], -80)]]))
+  for _ in 0..<2, right in 0..<9000
+    assertEq(kerning.pair(5, right).first, if right == 7 or right == 9 then -80 else 0)
+
+@test("tables cut short are no kerning")
+cutShort()
+  for table in [gpos([[glyphPairs(5, (7, -20))]]), gpos([[classPairs(5, [7, 9], -80)]])]
+    for length in 0..<table.length
+      assert(PairKerning.from(Some(table.slice(0, length)), None, 1000).isEmpty, length.toString)
+
+// A subtable of a `kern` table in Microsoft's layout, with the coverage `coverage`.
+private kernSubtable(coverage: int, pairs: (int, int, int)*) -> Array[byte] =
+  words(0, 14 + 6 * pairs.length, coverage) ++ pairList(pairs.toVector)
+
+private pairList(pairs: Vector[(int, int, int)]) -> Array[byte] =
+  pairs.map((left, right, kern) -> words(left, right, kern))
+    .fold(words(pairs.length, 0, 0, 0), (a, b) -> a ++ b)
+
+private fromKern(table: Array[byte], unitsPerEm: int = 1000) -> Option[PairKerning] =
+  PairKerning.from(None, Some(table), unitsPerEm)
+
+@test("a font whose `GPOS` has no kerning has that of its `kern` table")
+kernTable()
+  val table = words(0, 1) ++ kernSubtable(1, (3, 4, -60))
+  val kerning = fromKern(table, 2048).get
+  assertEq(kerning.unitsPerEm, 2048)
+  assertEq(firsts(kerning, (3, 4), (4, 3)), [-60, 0])
+  val other = gpos([[glyphPairs(5, (7, -20))]], feature = "cpsp")
+  for unusable in [other, words(1, 0, 10)]
+    val both = PairKerning.from(Some(unusable), Some(table), 1000)
+    assertEq(firsts(both.get, (3, 4)), [-60])
+
+@test("the `kern` feature is taken before the `kern` table")
+featureFirst()
+  val table = words(0, 1) ++ kernSubtable(1, (3, 4, -60))
+  val kerning = PairKerning.from(Some(gpos([[glyphPairs(3, (4, -10))]])), Some(table), 1000)
+  assertEq(firsts(kerning.get, (3, 4)), [-10])
+
+@test("a font with neither table has no kerning")
+neither()
+  assert(PairKerning.from(None, None, 1000).isEmpty)
+
+@test("the subtables of a `kern` table add, those of columns, of least values and across the line left out")
+kernSubtables()
+  val table = words(0, 5)
+    ++ kernSubtable(1, (3, 4, -60))
+    ++ kernSubtable(0, (3, 4, 1000))
+    ++ kernSubtable(3, (3, 4, 1000))
+    ++ kernSubtable(5, (3, 4, 1000))
+    ++ kernSubtable(1, (3, 4, -7), (3, 5, 2))
+  assertEq(firsts(fromKern(table).get, (3, 4), (3, 5)), [-67, 2])
+
+@test("a `kern` table in Apple's layout is read")
+appleKern()
+  subtable(coverage: int, kern: int) -> Array[byte] =
+    words(0, 22, coverage, 0) ++ pairList([(3, 4, kern)])
+  val table = words(1, 0, 0, 3) ++ subtable(0x8000, 1000) ++ subtable(0, -60) ++ subtable(0x4000, 1000)
+  assertEq(firsts(fromKern(table).get, (3, 4)), [-60])
+
+@test("a `kern` table that promises more than it has gives the pairs that are there")
+kernCutShort()
+  // The length says less than the pairs take up, as in a table too long for it.
+  val pairs = words(0, 1, 0, 0, 1, 3, 0, 0, 0, 3, 4, -60, 3, 5, -7)
+  assertEq(firsts(fromKern(pairs).get, (3, 4), (3, 5)), [-60, -7])
+  for length in 0..<pairs.length
+    fromKern(pairs.slice(0, length)) foreach (kerning ->
+      assertEq(kerning.pair(3, 5).first, 0, length.toString)
+    )

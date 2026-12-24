@@ -1,0 +1,74 @@
+module texish.opentype
+
+import avin.binary
+import avin.binary.BinaryReader
+import avin.c.ByteView
+import avin.collections.mutable.{Map as MutableMap}
+
+// Where a table is in the file of its font.
+private data TableRecord(offset: long, length: long)
+
+// The tables of a font file, by their tags; of a collection of fonts, those of its first.
+//
+// A table is copied out of `file` when it is first asked for, and parsed once at most, so there is to be
+// one of these for each open file. One that is malformed is taken as one that is not there.
+class Sfnt(file: ByteView)
+  private val directory: Map[string, TableRecord] = readDirectory(file)
+  private val copied = MutableMap[string, Option[Array[byte]]]()
+
+  has(tag: string) -> bool = directory contains tag
+
+  // The bytes of the table `tag`; `None` where there is none, or it is not wholly in the file.
+  table(tag: string) -> Option[Array[byte]] = copied.getOrElseUpdate(tag, copy(tag))
+
+  private copy(tag: string) -> Option[Array[byte]] = directory.get(tag) match
+    Some(TableRecord(offset, length)) if offset + length <= long(file.length) ->
+      Some(file.slice(int(offset), int(offset + length)))
+    _ -> None
+
+  // How many of the font's units there are to its em; 1000 where it does not say.
+  lazy val unitsPerEm: int = number("head", 18).filter(_ > 0).getOrElse(1000)
+
+  // How many glyphs the font has; 0 where it does not say.
+  lazy val glyphCount: int = number("maxp", 4).getOrElse(0)
+
+  // Whether the outlines are PostScript's and not TrueType's.
+  hasPostScriptOutlines -> bool = has("CFF ")
+
+  // The kerning of pairs of glyphs, where the font has any.
+  lazy val pairKerning: Option[PairKerning] =
+    PairKerning.from(table("GPOS"), table("kern"), unitsPerEm)
+
+  // What the font says of the kinds of its glyphs.
+  lazy val definitions: Gdef = table("GDEF").flatMap(Gdef.read).getOrElse(Gdef.empty)
+
+  private number(tag: string, at: int) -> Option[int] =
+    table(tag).flatMap(bytes -> binary.read(bytes, r -> r u16At at).ok)
+
+// The tag a collection of fonts begins with, where one font has its version.
+private val collectionTag = "ttcf"
+
+private val headerLength = 12
+private val recordLength = 16
+
+// The directory of the font in `file`, empty where it has none.
+private readDirectory(file: ByteView) -> Map[string, TableRecord]
+  val start = binary.read(part(file, 0, headerLength + 4), r ->
+    if r.text(4) == collectionTag then r u32At headerLength else 0
+  ).ok.getOrElse(0)
+  val count = binary.read(part(file, start, headerLength), r -> r u16At 4).ok.getOrElse(0)
+  val records = part(file, start + headerLength, count * recordLength)
+  binary.read(records, r ->
+    Vector.fill(count, readRecord(r)).toMap
+  ).ok.getOrElse(Map.empty[string, TableRecord]())
+
+private readRecord(r: BinaryReader) -> (string, TableRecord)
+  val tag = r text 4
+  r skip 4
+  (tag, TableRecord(r.u32(), r.u32()))
+
+// The `length` bytes of `file` from `from`, or as many of them as there are.
+private part(file: ByteView, from: long, length: int) -> Array[byte]
+  val size = long(file.length)
+  val start = from min size
+  file.slice(int(start), int((start + length) min size))
