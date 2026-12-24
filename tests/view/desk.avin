@@ -2,10 +2,11 @@ module tests.view
 
 import avin.threads.Channel
 import texish.layout.{Color, rule}
-import texish.render.{PageImage, drawImage}
+import texish.render.{LinkArea, PageImage, drawImage}
 
 import texish.view.{
-  Desk, Drawn, Edition, Go, Mistaken, NextPage, Ready, Room, Spot, TypesetAgain, Working, ZoomIn
+  ActualSize, Desk, Drawn, Edition, Go, Mistaken, NextPage, Ready, Room, Spot, Tap, TypesetAgain,
+  Working, ZoomIn, ZoomOut, barHeight
 }
 
 private val page: (real, real) = (100.0, 200.0)
@@ -14,7 +15,9 @@ private val page: (real, real) = (100.0, 200.0)
 private newDesk(again: Channel[unit] = Channel[unit]()) -> Desk =
   Desk("a.texish", Room(100.0, 200.0), again)
 
-private picture() -> PageImage = drawImage(rule(100.0, 200.0, 0.0, Color.black)).ok.get
+// An image of the page at `scale`.
+private picture(scale: real = 1.0) -> PageImage =
+  drawImage(rule(100.0, 200.0, 0.0, Color.black), 72.0 * scale).ok.get
 
 @test("the pages near the one read are asked for once, and again only for what is missing")
 askedFor()
@@ -32,24 +35,93 @@ askedFor()
   assert(desk.image.isDefined, "the next page is there already")
   assertEq(wanted.tryReceive(), Some([Spot(2, 1.0)]))
   desk.does(Go(ZoomIn))
-  assert(desk.image.isEmpty)
+  assertEq(desk.image.map(_.width()), Some(100), "the smaller one stays until there is another")
   assertEq(wanted.tryReceive().get.head, Spot(1, 1.25))
+  desk.hear(Drawn(1, Spot(1, 1.25), Ok(picture(1.25))))
+  assertEq(desk.image.map(_.width()), Some(125))
+  desk.does(Go(ZoomOut))
+  assertEq(desk.image.map(_.width()), Some(100), "and is kept")
   desk.close()
 
-@test("an image of an edition no longer read is not shown, and the new pages are asked for")
+@test("typeset again, the image that is seen stays until the page is drawn anew, and nothing else does")
 overtaken()
   val desk = newDesk()
   val wanted = Channel[Vector[Spot]]()
-  desk.hear(Ready(Edition(1, [page], Channel[Vector[Spot]]())))
+  desk.hear(Ready(Edition(1, [page, page], Channel[Vector[Spot]]())))
   desk.hear(Drawn(1, Spot(0, 1.0), Ok(picture())))
-  desk.hear(Ready(Edition(2, [page], wanted)))
-  assert(desk.image.isEmpty, "the page has changed")
-  assertEq(wanted.tryReceive(), Some([Spot(0, 1.0)]))
-  desk.hear(Drawn(1, Spot(0, 1.0), Ok(picture())))
-  assert(desk.image.isEmpty)
+  desk.hear(Drawn(1, Spot(1, 1.0), Ok(picture())))
+  desk.hear(Ready(Edition(2, [page, page], wanted)))
+  assert(desk.image.isDefined)
+  assertEq(desk.imageCount, 1)
+  assertEq(wanted.tryReceive(), Some([Spot(0, 1.0), Spot(1, 1.0)]))
+  desk.hear(Drawn(1, Spot(1, 1.0), Ok(picture())))
+  assertEq(desk.imageCount, 1, "one of the edition before that comes late is not kept")
+  desk.hear(Drawn(2, Spot(1, 1.0), Ok(picture())))
+  assertEq(desk.imageCount, 2)
   desk.hear(Drawn(2, Spot(0, 1.0), Ok(picture())))
   assert(desk.image.isDefined)
+  assertEq(desk.imageCount, 2, "the old one is let go")
   desk.close()
+  assertEq(desk.imageCount, 0)
+
+@test("typeset again before the page was drawn at its size, the image that stood for it still does")
+overtakenTwice()
+  val desk = newDesk()
+  desk.hear(Ready(Edition(1, [page], Channel[Vector[Spot]]())))
+  desk.hear(Drawn(1, Spot(0, 1.0), Ok(picture())))
+  desk.does(Go(ZoomIn))
+  for number in 2..5 do desk.hear(Ready(Edition(number, [page], Channel[Vector[Spot]]())))
+  assertEq((desk.image.map(_.width()), desk.imageCount), (Some(100), 1))
+  desk.close()
+
+@test("a window of another size or density has the page drawn for it, and one that has not changed does not")
+fitted()
+  val desk = newDesk()
+  val wanted = Channel[Vector[Spot]]()
+  desk.hear(Ready(Edition(1, [page], wanted)))
+  _ = wanted.tryReceive()
+  desk.fit(200, 400 + barHeight, 1.0)
+  assertEq(wanted.tryReceive(), Some([Spot(0, 2.0)]), "a page that fits goes on fitting")
+  desk.fit(200, 400 + barHeight, 2.0)
+  assertEq(wanted.tryReceive(), Some([Spot(0, 4.0)]))
+  desk.fit(200, 400 + barHeight, 2.0)
+  desk.fit(0, 0, 1.0)
+  assertEq(wanted.tryReceive(), None)
+  desk.does(Go(ActualSize))
+  assertEq(wanted.tryReceive(), Some([Spot(0, 2.0)]))
+  desk.fit(500, 500, 2.0)
+  assertEq(wanted.tryReceive(), None, "a page of a size of its own keeps it")
+  desk.close()
+
+@test("pages that the limit has no room for are not drawn ahead, and what is seen is never let go")
+limited()
+  // each image takes 80000 bytes, and one of them stands for the page over the limit
+  val desk = Desk("a.texish", Room(100.0, 200.0), Channel[unit](), limit = 170000)
+  val wanted = Channel[Vector[Spot]]()
+  desk.hear(Ready(Edition(1, [page, page, page], wanted)))
+  _ = wanted.tryReceive()
+  desk.does(Go(NextPage))
+  assertEq(wanted.tryReceive(), Some([Spot(1, 1.0), Spot(2, 1.0)]))
+  desk.hear(Drawn(1, Spot(1, 1.0), Ok(picture())))
+  desk.hear(Drawn(1, Spot(2, 1.0), Ok(picture())))
+  desk.hear(Drawn(1, Spot(0, 1.0), Ok(picture())))
+  assert(desk.image.isDefined)
+  assert(desk.imageCount <= 3)
+  desk.close()
+
+@test("a tap on a link goes to its place, and one beside it nowhere")
+tapped()
+  val desk = newDesk()
+  val links = [[LinkArea(10.0, 20.0, 60.0, 40.0, 2, 50.0)], [], []]
+  desk.hear(Ready(Edition(1, [page, page, page], Channel[Vector[Spot]](), links)))
+  desk.does(Tap(70.0, 30.0))
+  assertEq(desk.session.reader.page, 0)
+  desk.does(Tap(30.0, 30.0))
+  assertEq(desk.session.reader.page, 2)
+  desk.does(Tap(30.0, 30.0))
+  assertEq(desk.session.reader.page, 2, "that page has none")
+  desk.close()
+  newDesk().does(Tap(1.0, 1.0))
 
 @test("a mistake leaves the page that is shown, and a page that cannot be drawn is told")
 mistakenDesk()

@@ -76,4 +76,4 @@ on to `t.handler.active` what it does not take.
 | 3 | OpenType, shaping, bidi | waiting for avin 0.0.83 |
 | 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | done, except JPEG images |
 | 5 | math, pictures, references, index, Scripture, code listings, packages | done, except what math takes from the font's MATH table |
-| 6 | window, documentation, release | the window opens, typesets on a save and tells a mistake; its pages wait for images in `ui` |
+| 6 | window, documentation, release | the window is done, except opening links that lead out of the document |

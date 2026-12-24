@@ -19,4 +19,6 @@ Oniguruma libraries, and SDL 3 for the preview window. Oniguruma is `brew instal
 
 opens a window on the document and writes nothing. It is typeset again whenever it, or any file it reads, is
 saved. A mistake in it is told below the page and on standard error, and the pages stay as they last were until it
-is mended. `texish --help` lists the keys.
+is mended. The page is drawn at the density of the screen and follows the window's size. The wheel or a trackpad goes
+over a page larger than the window and turns it at its end, and a tap on a link within the document goes to its place.
+`texish --help` lists the keys.

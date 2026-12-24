@@ -1,0 +1,308 @@
+module tests.view
+
+// The window with its frame loop, on SDL's dummy video driver, which shows nothing. A frame it drew is read back a
+// pixel at a time, and keys, the wheel and the pointer are pushed onto SDL's queue: what is pushed in one frame is
+// heard in the next.
+import avin.fs
+import avin.math
+import avin.process
+import avin.threads.{Channel, spawn}
+import avin.time.millis
+import dev.avinlang.cairo
+import dev.avinlang.ui.{Inbox, inbox, run, saveFrame, stop}
+import texish.layout.{Box, Color, Metrics, Part, Within, landmark, link, placed as sheetOf, rule}
+import texish.render.{PageImage, drawImage, linksOf, pointsPerInch}
+import texish.typeset.TypesetDocument
+
+import texish.view.{
+  ActualSize, Desk, Drawn, Edition, FitWidth, Go, LastPage, News, Ready, Room, Scaled, Spot,
+  WholePage, WholeWidth, ZoomIn, ZoomOut, barHeight, deskColor, keepTypeset, windowOn
+}
+
+@sysl("sh.sysl.sdl3.set_hint")
+private setHint(name: string, value: string) -> bool
+
+@sysl("sh.sysl.sdl3.Event")
+private class SdlEvent
+
+@sysl("sh.sysl.sdl3.push_event")
+private pushEvent(e: SdlEvent) -> bool
+
+@sysl("sh.sysl.sdl3.MouseButton")
+private data MouseButton
+  Left
+  Middle
+  Right
+  X1
+  X2
+  Other(code: byte)
+
+@sysl("sh.sysl.sdl3.mouse_wheel_event")
+private mouseWheelEvent(windowId: long, which: long, dx: real, dy: real) -> SdlEvent
+
+@sysl("sh.sysl.sdl3.mouse_button_event")
+private mouseButtonEvent(
+    windowId: long,
+    which: long,
+    button: MouseButton,
+    down: bool,
+    clicks: int,
+    x: real,
+    y: real,
+) -> SdlEvent
+
+@sysl("sh.sysl.sdl3.key_event")
+private keyEvent(
+    windowId: long,
+    which: long,
+    scancode: int,
+    key: long,
+    modifiers: int,
+    down: bool,
+    again: bool,
+) -> SdlEvent
+
+@sysl("sh.sysl.sdl3.scancode_from_name")
+private scancodeFromName(name: string) -> Option[int]
+
+@sysl("sh.sysl.sdl3.key_from_scancode")
+private keyFromScancode(scancode: int) -> long
+
+@sysl("sh.sysl.sdl3.KMOD_SHIFT")
+private val ShiftHeld: int
+
+@sysl("sh.sysl.sdl3.KMOD_CTRL")
+private val CtrlHeld: int
+
+// The key that SDL calls `name` goes down and comes up.
+private key(name: string, held: int = 0)
+  val code = scancodeFromName(name).get
+  for down in [true, false]
+    assert(pushEvent(keyEvent(0, 0, code, keyFromScancode(code), held, down, false)))
+
+private turnWheel(x: real, y: real) = assert(pushEvent(mouseWheelEvent(0, 0, x, y)))
+
+private pointer(x: real, y: real, down: bool) =
+  assert(pushEvent(mouseButtonEvent(0, 0, MouseButton.Left, down, 1, x, y)))
+
+// The room of the page in a window as it opens.
+private val opening = Room(820.0, real(1040 - barHeight))
+
+// Runs the window on `desk`, with `script` told the number of every frame before it is drawn, until that stops it.
+private frames(desk: Desk, script: int -> unit)
+  assert(setHint("SDL_VIDEO_DRIVER", "dummy"))
+  var ticks: Option[Inbox[int, unit]] = None
+  var open = true
+  ticks = Some(inbox((n: int) ->
+    if open
+      script(n)
+      _ = ticks.get.send(n + 1)))
+  _ = ticks.get.send(1)
+  val ran = run(windowOn(desk))
+  open = false
+  assertEq(ran, Ok(()))
+
+// A sheet 200 by 300 points with lines that no two rows or columns of pixels have alike, so that an image of it that
+// has been moved or resampled is another.
+private patternedSheet() -> Box
+  val across = (0..<40).map(i ->
+    Part(rule(real(i rem 7) * 0.4 + 0.6, 280.0, 0.0, Color(real(i) / 40.0, 0.2, 0.6)), real(i) * 4.7 + 5.0, 290.0))
+  val down = (0..<50).map(i ->
+    Part(rule(190.0, real(i rem 5) * 0.3 + 0.5, 0.0, Color(0.1, real(i) / 50.0, 0.3)), 5.0, real(i) * 5.3 + 12.0))
+  sheetOf((across ++ down).toVector, Metrics(200.0, 0.0, 300.0))
+
+private val patterned: Box = patternedSheet()
+
+// A document of these sheets, drawn whenever the desk asks.
+private class Drawer(sheets: Vector[Box])
+  private val wanted = Channel[Vector[Spot]]()
+  private var number = 0
+
+  // Gives the desk the document typeset anew.
+  open(desk: Desk)
+    number += 1
+    val sizes = sheets.map(sheet -> (sheet.width, sheet.height))
+    desk.hear(Ready(Edition(number, sizes, wanted, linksOf(sheets, Map.empty()))))
+
+  // Draws what has been asked for.
+  draw(desk: Desk) = wanted.tryReceive() match
+    Some(spots) ->
+      for spot in spots do desk.hear(Drawn(number, spot, Ok(picture(sheets(spot.page), spot))))
+    None -> ()
+
+private picture(sheet: Box, spot: Spot) -> PageImage =
+  drawImage(sheet, spot.scale * pointsPerInch).ok.get
+
+// The colour of each pixel, `0xRRGGBB`, of the frame saved in the PNG at `file`.
+private pixelsOf(file: string) -> (int, int) -> int
+  val surface = cairo.imageSurfaceFromPng(fs.readBytes(file).ok.get).ok.get
+  val (bytes, stride) = (surface.pixels().get.copy(), surface.stride())
+  surface.close()
+  (x, y) ->
+    val i = y * stride + x * 4
+    int(bytes(i + 2)) << 16 | int(bytes(i + 1)) << 8 | int(bytes(i))
+
+// Compares the page on the frame `seen` with one drawn apart from it, over the whole room of the page.
+private samePage(desk: Desk, sheet: Box, seen: (int, int) -> int)
+  val placing = desk.session.reader.placing.get
+  val page = picture(sheet, placing.spot)
+  val (left, top) = (int(math.round(placing.left)), int(math.round(placing.top)))
+  var wrong = 0
+  var inked = 0
+  for y in 0..<1040 - barHeight
+    for x in 0..<820
+      val (px, py) = (x - left, y - top)
+      val expected =
+        if 0 <= px < page.width and 0 <= py < page.height then
+          val color = page.pixel(px, py)
+          color.redByte << 16 | color.greenByte << 8 | color.blueByte
+        else deskColor
+      if expected != deskColor and expected != 0xFFFFFF then inked += 1
+      if seen(x, y) != expected then wrong += 1
+  page.close()
+  assert(inked > 1000, s"$inked pixels of ink")
+  assertEq(wrong, 0, s"pixels unlike those drawn, at ${desk.session.percentage}")
+
+// The frame that is drawn once the desk has done `moves` and has its images.
+private frameAfter(desk: Desk, drawer: Drawer, moves: () -> unit) -> (int, int) -> int
+  val dir = fs.createTempDir("texish-window").ok.get
+  val file = fs.join(dir, "frame.png")
+  frames(desk, n ->
+    if n == 1 then drawer.open(desk)
+    if n == 3 then moves()
+    drawer.draw(desk)
+    if n == 6 then saveFrame(file)
+    if n == 8 then stop())
+  val seen = pixelsOf(file)
+  assert(fs.removeDirAll(dir).isOk)
+  seen
+
+@test("each pixel of the page as it is drawn is one of the window's, whatever the size and the place")
+pixelForPixel()
+  for (name, moves) in [
+    ("whole", []),
+    ("actual size, in the middle", [Go(ActualSize)]),
+    ("wide, at the end", [Go(FitWidth), Go(LastPage)]),
+    ("larger than the room both ways", [Go(ZoomIn), Go(ZoomIn), Go(ZoomIn)]),
+  ]
+    val desk = Desk("a.texish", opening, Channel[unit]())
+    val seen = frameAfter(desk, Drawer([patterned]), () -> for move in moves do desk.does(move))
+    println(name)
+    samePage(desk, patterned, seen)
+    desk.close()
+
+@test("the keys, the wheel and a tap on a link are heard in the window")
+events()
+  val target = sheetOf([Part(landmark("there"), 0.0, 150.0)], Metrics(200.0, 0.0, 300.0))
+  val linked =
+    sheetOf(
+      [Part(link(rule(100.0, 20.0, 0.0, Color.black), Within("there")), 50.0, 100.0)],
+      Metrics(200.0, 0.0, 300.0),
+    )
+  val desk = Desk("a.texish", opening, Channel[unit]())
+  val drawer = Drawer([linked, patterned, target])
+  val page = () -> desk.session.reader.page
+  val steps: Vector[(string, () -> unit, () -> bool)] = [
+    ("Right", () -> key("Right"), () -> page() == 1),
+    ("Left", () -> key("Left"), () -> page() == 0),
+    ("Space", () -> key("Space"), () -> page() == 1),
+    ("Shift-Space", () -> key("Space", ShiftHeld), () -> page() == 0),
+    ("Page Down", () -> key("PageDown"), () -> page() == 1),
+    ("Page Up", () -> key("PageUp"), () -> page() == 0),
+    ("Down", () -> key("Down"), () -> page() == 1),
+    ("Up", () -> key("Up"), () -> page() == 0),
+    ("End", () -> key("End"), () -> page() == 2),
+    ("Home", () -> key("Home"), () -> page() == 0),
+    ("w", () -> key("W"), () -> desk.session.reader.zoom == WholeWidth),
+    ("p", () -> key("P"), () -> desk.session.reader.zoom == WholePage),
+    ("0", () -> key("0"), () -> desk.session.reader.zoom == Scaled(1.0)),
+    ("=", () -> key("="), () -> desk.session.reader.zoom == Scaled(1.25)),
+    ("Ctrl and -", () -> key("-", CtrlHeld), () -> desk.session.reader.zoom == Scaled(1.0)),
+    ("p again", () -> key("P"), () -> desk.session.reader.zoom == WholePage),
+    ("the wheel", () -> turnWheel(0.0, -3.0), () -> page() == 1),
+    ("the first again", () -> key("Home"), () -> page() == 0),
+    ("a tap beside the link", () -> pointer(410.0, 800.0, true), () -> true),
+    ("let go", () -> pointer(410.0, 800.0, false), () -> page() == 0),
+    ("a tap on the link", () -> pointer(410.0, 300.0, true), () -> true),
+    ("let go of it", () -> pointer(410.0, 300.0, false), () -> page() == 2),
+  ]
+  var failed: Vector[string] = []
+  var done = 0
+  frames(desk, n ->
+    if n == 1 then drawer.open(desk)
+    drawer.draw(desk)
+    // each has three frames to come about
+    if n >= 4 and n rem 3 == 1
+      val step = (n - 4) / 3
+      if step > 0
+        val (name, _, came) = steps(step - 1)
+        if not came() then failed = failed :+ name
+        done += 1
+      if step < steps.length then steps(step).1()
+      else key("Q"))
+  assertEq((failed, done), ([], steps.length))
+  desk.close()
+
+// The memory this process holds, in megabytes.
+private memory() -> int = int(process.residentBytes(process.pid()).ok.get / 1048576)
+
+@test("typeset again and zoomed sixty times, a document leaves no images behind")
+leavesNothing()
+  val dir = fs.createTempDir("texish-window").ok.get
+  val file = fs.join(dir, "book")
+  assert(fs.writeText(file, "0").isOk)
+  val again = Channel[unit]()
+  val desk = Desk(file, opening, again)
+  val news = inbox((told: News) -> desk.hear(told))
+  _ = spawn(() ->
+    keepTypeset(
+      file,
+      (notes, use) ->
+        notes.note(file)
+        val sheets = Vector.fill(3, patternedSheet())
+        use(TypesetDocument(
+          sheets,
+          Color.white,
+          [],
+          [],
+          Map.empty(),
+          [],
+          Map.empty(),
+          "",
+          1,
+          true,
+        ))
+        Ok(())
+      ,
+      again,
+      told -> _ = news.send(told),
+      every = millis(20),
+      ))
+  var rounds = 0
+  var most = 0
+  var early = 0
+  var ready = 0
+  frames(desk, n ->
+    most = math.max(most, desk.imageCount)
+    // the page is there as it is to be seen, and nothing is being typeset
+    val placing = desk.session.reader.placing
+    val shown = placing.exists(at ->
+      desk.image.exists(image -> at.takes(image.width(), image.height(), desk.session.reader.room)))
+    if shown and not desk.session.working
+      ready += 1
+      if ready rem 3 == 0
+        rounds += 1
+        if rounds == 15 then early = memory()
+        desk.does(Go(if rounds rem 6 < 3 then ZoomIn else ZoomOut))
+        assert(fs.writeText(file, s"$rounds").isOk)
+        again.send(())
+    if rounds == 75 or n == 20000 then stop())
+  val late = memory()
+  again.close()
+  desk.close()
+  _ = fs.removeDirAll(dir)
+  println(s"$rounds rounds, at most $most images, $early MB after 15 of them and $late MB at the end")
+  assertEq(rounds, 75)
+  assert(most <= 12, s"$most images")
+  assert(late - early < 100, s"from $early MB to $late MB")
+  assertEq(desk.imageCount, 0)
