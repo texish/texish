@@ -3,12 +3,18 @@ module texish.opentype
 import avin.binary.BinaryReader
 
 // A step of a feature: subtables of one kind, the first of which that applies is used. `flag` says which
-// glyphs are passed over.
-private data Lookup(kind: int, flag: int, subtables: Vector[BinaryReader])
+// glyphs are passed over, and `markSet` is the set of marks it names where it looks at no others.
+private data Lookup(kind: int, flag: int, markSet: int, subtables: Vector[BinaryReader])
+
+private val usesMarkSet = 0x10
 
 // The features and lookups of a `GPOS` or a `GSUB` table, which `r` reads. A lookup of the kind `extension`
 // only says where the subtables of another kind are.
 private class LayoutTable(r: BinaryReader, extension: int)
+  // How many more numbers may be read. No font says a thing a great many times, but offsets that all lead
+  // to one place could make a small table one without end.
+  private var left = long(r.length) * 16 + 65536
+
   private val scriptsAt = r u16At 4
   private val featuresAt = r u16At 6
   private val lookupsAt = r u16At 8
@@ -17,6 +23,45 @@ private class LayoutTable(r: BinaryReader, extension: int)
     if featuresAt == 0 then [] else tagged(r section featuresAt)
   private val lookupOffsets: Array[int] =
     if lookupsAt == 0 then [].toArray() else listed(r section lookupsAt)
+
+  // Whether `count` more numbers may be read, which are then counted; the table is malformed if not.
+  allows(count: int) -> bool
+    left -= long(count)
+    if left < 0 then r reject "a table says too much over and over"
+    left >= 0
+
+  // The next `count` numbers of `from`, which reads a part of this table.
+  numbers(from: BinaryReader, count: int) -> Array[int] =
+    if allows(count) then from u16s count else [].toArray()
+
+  // Every lookup, by its index.
+  lookups -> Vector[Lookup] = lookupOffsets.indices.toVector.map(lookup)
+
+  // Every feature by its index: its tag and the indices of its lookups.
+  features -> Vector[(string, Vector[int])] =
+    featureRecords.map((tag, at) ->
+      val feature = r.section(featuresAt).section(at)
+      feature skip 2
+      (tag, numbers(feature, feature.u16()).toVector)
+    )
+
+  // Every script: its tag and the indices of the features of its usual language, the one that language
+  // cannot be set without among them.
+  scripts -> Vector[(string, Vector[int])] =
+    if scriptsAt == 0 then []
+    else
+      val list = r section scriptsAt
+      tagged(list).map((tag, at) ->
+        val script = list section at
+        val language = script.u16()
+        if language == 0 then (tag, [])
+        else
+          val system = script section language
+          system skip 2
+          val required = system.u16()
+          val named = numbers(system, system.u16()).toVector
+          (tag, if required == noFeature then named else named :+ required)
+      )
 
   // The lookups of the feature `tag`, in the order they are used in: those Latin has, or else the default
   // script, or else the first there is; and where that has none, those of every feature of the name.
@@ -58,11 +103,20 @@ private class LayoutTable(r: BinaryReader, extension: int)
     val table = r.section(lookupsAt).section(lookupOffsets(index))
     val kind = table.u16()
     val flag = table.u16()
-    val subtables = listed(table).toVector.map(at -> table section at)
-    if kind != extension then Lookup(kind, flag, subtables)
+    val subtables = numbers(table, table.u16()).toVector.map(at -> table section at)
+    val markSet = if (flag & usesMarkSet) != 0 then table.u16() else 0
+    if kind != extension then Lookup(kind, flag, markSet, subtables)
     else
       val kinds = subtables.map(_ u16At 2)
-      Lookup(kinds.headOption.getOrElse(kind), flag, subtables.map(s -> s section s.u32At(4)))
+      Lookup(
+        kinds.headOption.getOrElse(kind),
+        flag,
+        markSet,
+        subtables.map(s -> s section s.u32At(4)),
+      )
+
+// The index that says there is no feature.
+private val noFeature = 0xffff
 
 // The numbers at `r`, after their count.
 private listed(r: BinaryReader) -> Array[int] = r u16s r.u16()
