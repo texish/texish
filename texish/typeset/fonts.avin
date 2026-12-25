@@ -2,7 +2,8 @@ module texish.typeset
 
 import texish.engine.FontChoice
 import texish.font.{MonoScale, Typefaces}
-import texish.lang.{Outcome, Position, TexishError, Token, Value, failure}
+import texish.lang.{Body, LastSetting, Setting}
+import texish.lang.{Command, Outcome, Position, TexishError, Token, Value, failure}
 import texish.layout.{GlyphExtents, shift}
 
 // How a command of the text goes on from the font it is in.
@@ -25,21 +26,23 @@ private registerFonts(t: Typesetting)
     Ok(()))
 
   // `\textsub{…}` and `\textsup{…}`: a script in the text, smaller than it, below its baseline or above.
-  t.processor.register("textsub", (_, place) -> t.textScript(subscriptDrop, place))
-  t.processor.register("textsup", (_, place) -> t.textScript(-superscriptRise, place))
+  val script: Command = (_, place) -> t.changeFont(_.scaled(scriptSize), place)
+  for (name, drop) in [("textsub", subscriptDrop), ("textsup", -superscriptRise)]
+    t.processor.registerInLine(name, [Body(look = Some(script))], (_, place) ->
+      t.textScript(drop, place))
 
 private registerFontChoices(t: Typesetting)
   val p = t.processor
 
   // `\typeface{name}`: another typeface, in its plain style, at the size of the text.
-  p.register("typeface", (_, place) ->
+  p.registerChange("typeface", [Setting], (_, place) ->
     p.evalArgumentExpr(place)? match
       Value.Text(name) -> t.declareFont(_.family(name), place)
       _ -> failure(raw"\typeface expects a typeface name", place))
 
   // `\font{typeface}{size}{style}`: the style is the tags of it, parted by spaces, or `regular`,
   // which it is too where the line or the group ends before it.
-  p.register("font", (_, place) ->
+  p.registerChange("font", [Setting, Setting, LastSetting("regular")], (_, place) ->
     val typeface = p.evalArgumentExpr(place)?
     val size = p.evalArgumentExpr(place)?
     val style = p.evalLastArgument(place)?.getOrElse(Value.Text(""))
@@ -49,14 +52,14 @@ private registerFontChoices(t: Typesetting)
       _ -> failure(raw"\font expects <typeface> <size> <style>", place))
 
   // `\fontsize{size}`: another size, in the typeface and style of the text.
-  p.register("fontsize", (_, place) ->
+  p.registerChange("fontsize", [Setting], (_, place) ->
     t.amount(p.evalAmount(p.readBareArgument(place)?, place)?) match
       Some(points) -> t.declareFont(_.sized(points), place)
       None -> failure(raw"\fontsize expects a number", place))
 
   // `\fontscale{factor}{style}`: the typeface of the text at a part of its size, in the style given, read as that of
   // `\font` is.
-  p.register("fontscale", (_, place) ->
+  p.registerChange("fontscale", [Setting, LastSetting("regular")], (_, place) ->
     val factor = p.evalArgumentExpr(place)?
     val style = p.evalLastArgument(place)?.getOrElse(Value.Text(""))
     (p.quantityOf(factor), style) match
@@ -77,7 +80,7 @@ private registerFontChoices(t: Typesetting)
 // Commands that change the font for the rest of the group.
 private registerDeclarations(t: Typesetting)
   declare(name: string, change: FontChange) =
-    t.processor.register(name, (_, place) -> t.changeFont(change, place))
+    t.processor.registerChange(name, [], (_, place) -> t.changeFont(change, place))
   declare("itshape", _.italic)
   declare("slshape", _.slanted)
   declare("emshape", _.emphasized)
@@ -89,7 +92,7 @@ private registerDeclarations(t: Typesetting)
   declare("rmfamily", _.roman)
   declare("sffamily", _.sans)
   declare("normalfont", _.plain)
-  t.processor.register("ttfamily", (_, place) -> t.enterTypewriter(place))
+  t.processor.registerChange("ttfamily", [], (_, place) -> t.enterTypewriter(place))
 
 // Commands that set their argument in another font.
 //
@@ -98,18 +101,22 @@ private registerDeclarations(t: Typesetting)
 // `\serif` set text, and the others change nothing.
 private registerSpans(t: Typesetting)
   val limit = SpanLimit("shapebreaklimit", 0.0)
-  shape(name: string, change: FontChange) = t.processor.register(name, (p, place) ->
-    t.fontSpan(p.readContentArgument(place)?, limit, () -> t.changeFont(change, place)))
+  span(name: string, look: Command, command: Command) =
+    t.processor.registerInLine(name, [Body(boxed = false, look = Some(look))], command)
+  shape(name: string, change: FontChange) =
+    span(name, (_, place) -> t.changeFont(change, place), (p, place) ->
+      t.fontSpan(p.readContentArgument(place)?, limit, () -> t.changeFont(change, place)))
   shape("bold", _.bold)
   shape("italic", _.italic)
   shape("slanted", _.slanted)
   shape("smallcaps", _.smallCaps)
   shape("allsmallcaps", _.allSmallCaps)
-  role(name: string, change: FontChange) = t.processor.register(name, (_, place) ->
-    t.roleSpan(limit, () -> t.changeFont(change, place), place))
+  role(name: string, change: FontChange) =
+    span(name, (_, place) -> t.changeFont(change, place), (_, place) ->
+      t.roleSpan(limit, () -> t.changeFont(change, place), place))
   role("sans", _.sans)
   role("serif", _.roman)
-  t.processor.register("mono", (_, place) ->
+  span("mono", (_, place) -> t.enterTypewriter(place), (_, place) ->
     t.roleSpan(SpanLimit("monobreaklimit", 20.0), () -> t.enterTypewriter(place), place))
 
 // `\glyphwidth{typeface}{size}{code}`, `\glyphheight` and `\glyphdepth`: how far the ink of a character reaches to the
@@ -177,8 +184,18 @@ impl Typesetting
     defer engine.exitGroup()
     change()?
     val most = amountNamed(limit.variable)?.getOrElse(limit.unset)
-    val short = 0.0 < most and real(spanLength(body)) <= most
+    val short = 0.0 < most and real(body.map(lengthOfToken).sum) <= most
     handler.tyingSpaces(short, () -> processor.processTokenList(body))
+
+  // How many characters of a span a token is: a space, a tie and a command are one each, and a variable those it
+  // shows as.
+  private lengthOfToken(token: Token) -> int = token match
+    Token.Text(s, _) -> s.charCount
+    Token.ControlSeq(name, _) -> handler.get(name) match
+      Value.Undefined | Value.Macro(_, _, _) -> 1
+      value -> value.toString.charCount
+    Token.Space(_, _) | Token.Newline(_) | Token.Active(_, _) -> 1
+    _ -> 0
 
   // As [fontSpan], for a member of the family, which is text in a formula too.
   private roleSpan(limit: SpanLimit, change: () -> Outcome, place: Option[Position]) -> Outcome
@@ -208,13 +225,6 @@ impl Typesetting
 // The tags of a style as it is written, `bold italic`. `regular` is no tag.
 private styleOf(tags: string) -> Set[string] =
   tags.toLower.words.toSet.excl("regular")
-
-// How many characters a span has, a space, a tie and a command each being one.
-private spanLength(body: Vector[Token]) -> int = body.map(match
-  Token.Text(s, _) -> s.charCount
-  Token.Space(_, _) | Token.Newline(_) | Token.Active(_, _) | Token.ControlSeq(_, _) -> 1
-  _ -> 0
-).sum
 
 // The character with a code, where there is one.
 private characterOf(code: int) -> Option[char] =

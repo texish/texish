@@ -1,0 +1,287 @@
+module texish.lang
+
+// How a command that is a part of a line is recorded. Where output is collected for a value, such a command is not
+// carried out but kept, to be carried out where the value is used: in the font, the size and the colour in force
+// there.
+//
+// `arguments` are what it reads, in order. What they are is settled where they are written, as it is in a formula.
+// `changes` says that the command sets nothing itself and changes how the rest of its group is set, as `\bfseries`
+// does.
+class Recording(val arguments: Vector[Part], val changes: bool = false)
+
+// An argument of a command that can be recorded, by how the command reads it.
+data Part
+  // `{…}`, or the next token: a number, a name, a colour.
+  Setting
+  // As `Setting`, for a last one that may be left out where the line or the group ends, and is `usual` then.
+  LastSetting(usual: string)
+  // `[…]`, which may be left out.
+  Bracket
+  // A length without braces, `9pt` or `-0.5\w`, which with `glue` may have a `plus` and a `minus` after it.
+  Quantity(glue: bool = false)
+  // `name:value` pairs: those `known`, or all of them where it is empty.
+  Options(known: Vector[string] = [])
+  // A braced argument read verbatim, as an address is.
+  AsTyped
+  // Content. It is `boxed` where the command puts it in a box of its own, and `shown` where a reader sees it. `look`
+  // puts in force the font or the colour that the content is set in; it reads the arguments before this one, as the
+  // command does.
+  Body(boxed: bool = true, shown: bool = true, look: Option[Command] = None)
+  // A box written there, `\hbox{…}`. One that cannot be recorded is built by `build`.
+  BoxArgument(build: (Option[Position]) -> Result[HostObject, TexishError])
+
+impl Processor
+  // Binds a command that is a part of a line, and is recorded where a value is collected.
+  registerInLine(name: string, arguments: Vector[Part], command: Command) =
+    registerPrimitive(name, Primitive(command, recording = Some(Recording(arguments))))
+
+  // Binds a command that changes how the rest of its group is set, and is recorded where a value is collected.
+  registerChange(name: string, arguments: Vector[Part], command: Command) =
+    registerPrimitive(
+      name,
+      Primitive(command, recording = Some(Recording(arguments, changes = true))),
+    )
+
+  // Runs the primitive `name`, or records it where output is collected and it can be.
+  runPrimitive(name: string, primitive: Primitive, place: Option[Position]) -> Outcome =
+    (primitive.recording, handler.sink) match
+      (Some(recording), Some(collector)) if handler.records ->
+        recordInLine(name, primitive, recording, collector, place)
+      _ -> primitive.run(self, place)
+
+  // Records that the variable `name` was set to `value` in the group that is open, where it is one that steers how a
+  // line is set: what is recorded after it goes by it.
+  recordSteering(name: string, value: Value)
+    if handler.sink is Some(collector) and handler.records and handler.steers(name)
+      val given = ControlSeq(handler.give(name, value), None)
+      collector.change(Recorded(
+        [ControlSeq("set", None), ControlSeq(name, None), BeginGroup(None), given, EndGroup(None)],
+        [],
+      ))
+
+  // Reads the arguments of a command and records it. The current result is left as it was.
+  private recordInLine(
+      name: string,
+      primitive: Primitive,
+      recording: Recording,
+      collector: Collector,
+      place: Option[Position],
+  ) -> Outcome
+    val outerResult = lastResult
+    val outerText = resultText
+    defer
+      lastResult = outerResult
+      resultText = outerText
+    if not recording.changes
+      collector.record(recorded(name, primitive, recording, place)?)
+      return Ok(())
+    val arguments = settledArguments(name, recording, place)?.tokens
+    // it is carried out too, for what follows in the group and is not recorded: a table is made here
+    if collector.isWhole then collector.rememberLook(handler.rememberLook())
+    carryOut(primitive.run, arguments, place)?
+    collector.change(Recorded(ControlSeq(name, place) +: arguments, []))
+    Ok(())
+
+  // The record of a command whose name has been read. What a reader sees of it is its content, or where it has none,
+  // what it makes when it is carried out here.
+  private recorded(
+      name: string,
+      primitive: Primitive,
+      recording: Recording,
+      place: Option[Position],
+  ) -> Result[Content, TexishError]
+    val settled = settledArguments(name, recording, place)?
+    val tokens = ControlSeq(name, place) +: settled.tokens
+    if settled.shown is Some(shown) then return Ok(Recorded(tokens, shown))
+    val made = handler.collect(() -> carryOut(primitive.run, settled.tokens, place))?
+    Ok(Recorded(tokens, wordsOf(made.text), made.isFill))
+
+  // Runs `command` with `arguments` for it to read, and nothing after them.
+  private carryOut(
+    command: Command,
+    arguments: Vector[Token],
+    place: Option[Position],
+  ) -> Outcome = walled(() ->
+    pushSource(ListSource(arguments))
+    command(self, place))
+
+  private settledArguments(
+      name: string,
+      recording: Recording,
+      place: Option[Position],
+  ) -> Result[SettledArguments, TexishError]
+    var tokens: Vector[Token] = []
+    var seen: Option[Vector[Content]] = None
+    for part in recording.arguments
+      part match
+        Body(boxed, shown, look) ->
+          val content = collectBody(readBareContentArgument(place)?, look, tokens, place)?
+          val parts = if not shown then [] elif boxed then content.partsInBox else content.parts
+          seen = Some(seen.getOrElse([]) ++ parts)
+          val given = ControlSeq(handler.give(name, content), place)
+          tokens = tokens ++ [BeginGroup(place), given, EndGroup(place)]
+        BoxArgument(build) ->
+          val (box, parts) = settledBox(name, build, place)?
+          seen = Some(seen.getOrElse([]) ++ parts)
+          tokens = tokens ++ box
+        _ -> tokens = tokens ++ settledPart(name, part, place)?
+    Ok(SettledArguments(tokens, seen))
+
+  // The content `body` as a value, collected in a group of its own with `look` in force, which reads `before`.
+  private collectBody(
+      body: Vector[Token],
+      look: Option[Command],
+      before: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    handler.enterScope()?
+    val changed = look match
+      Some(command) -> carryOut(command, before, place)
+      None -> Ok(())
+    val outcome = changed.flatMap(_ -> handler.collect(() -> processWhole(body)))
+    val closed = handler.exitScope()
+    val collected = outcome?
+    closed?
+    Ok(collected.value)
+
+  // An argument that is no content, as tokens that the command reads as it would have read what was written.
+  private settledPart(
+      name: string,
+      part: Part,
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError] = part match
+    Setting -> settledSetting(place)
+    LastSetting(usual) ->
+      val left = [BeginGroup(place), Token.Text(usual, place), EndGroup(place)]
+      skipArgumentSpaces()
+      peekToken() match
+        Newline(_) ->
+          nextToken()
+          skipSpaces()
+          Ok(left)
+        EndGroup(_) | EndOfInput(_) -> Ok(left)
+        _ -> settledSetting(place)
+    Bracket -> readOptionalArg() match
+      Some(tokens) -> Ok(([Token.Text("[", place)] ++ settled(tokens)?) :+ Token.Text("]", place))
+      None -> Ok([])
+    Quantity(glue) -> settledQuantity(glue, place)
+    Options(known) -> settledOptions(known, place)
+    AsTyped ->
+      val typed = VerbatimText(readRawArgument(place)?)
+      Ok([ControlSeq(handler.give(name, Native(typed)), place)])
+    Body(_, _, _) | BoxArgument(_) -> Ok([])
+
+  private settledSetting(place: Option[Position]) -> Result[Vector[Token], TexishError]
+    val tokens = settled(wholeArgument(readBareArgument(place)?, place)?)?
+    Ok((BeginGroup(place) +: tokens) :+ EndGroup(place))
+
+  // `argument`, or where it is an `\if` without braces, that and the rest of it.
+  private wholeArgument(
+      argument: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError] = argument match
+    [ControlSeq(name, _)] if isConditional(name) -> readConditional(name, place)
+    _ -> Ok(argument)
+
+  // Tokens with everything in them that has a meaning of its own in the language settled, as it is in a formula. What
+  // depends on the font, as a length in `em` does, is left as it is.
+  private settled(tokens: Vector[Token]) -> Result[Vector[Token], TexishError]
+    if not tokens.exists(_ is ControlSeq(_, _)) then return Ok(tokens)
+    if tokens is [Text(s, _), ControlSeq(name, at)] and isNumber(s)
+      if handler.get(name) is Dimen(_) | Glue(_, _, _, _, _) then return Ok([scaled(s, name, at)?])
+    if handler.sink is not Some(collector) then return Ok(tokens)
+    handler.enterScope()?
+    val outcome = collector.settling(() -> processTokenList(tokens), measures = true)
+    val closed = handler.exitScope()
+    val formula = outcome?
+    closed?
+    Ok(formula.tokens)
+
+  // `factor` times the length that `name` is, as one token: written out, `.5` and `20pt` would be another number.
+  private scaled(
+      factor: string,
+      name: string,
+      place: Option[Position],
+  ) -> Result[Token, TexishError]
+    val by = Value.Text(factor).number.getOrElse(1.0)
+    Ok(ControlSeq(handler.give(name, scaleBy(by, name, place)?), place))
+
+  // A length as [evalSignedArgumentExpr] reads it, its signs and its factor before it, and as glue with what
+  // [readGlueContinuation] reads after it. `begun` is its first token where that has been read.
+  private settledQuantity(
+      glue: bool,
+      place: Option[Position],
+      begun: Option[Token] = None,
+  ) -> Result[Vector[Token], TexishError]
+    var tokens: Vector[Token] = []
+    var first = begun
+    var isRead = false
+    while not isRead
+      hasMoreTokens()
+      val depth = sources.length
+      val argument = first match
+        Some(token) -> [token]
+        None -> wholeArgument(readArgument(place)?, place)?
+      first = None
+      tokens = tokens ++ settled(argument)?
+      argument match
+        [Text(s, _)] if s.isEmpty or s == "=" or isSignRun(s) -> ()
+        [Text(s, _)] ->
+          isRead = true
+          if (isNumber(s)
+              and isWithin(depth)
+              and top.peek() is ControlSeq(name, at)
+              and mayFollowFactor(name))
+            nextToken()
+            tokens = tokens.dropRight(1) :+ scaled(s, name, at)?
+        _ -> isRead = true
+    if glue then for keyword in ["plus", "minus"] do tokens = tokens ++ flexTokens(keyword)
+    Ok(tokens)
+
+  private flexTokens(keyword: string) -> Vector[Token]
+    val skipped = takeSpaces()
+    if peekToken() is not Text(word, at) or word != keyword
+      pushBack(skipped)
+      return []
+    nextToken()
+    skipSpaces()
+    [Space(" ", at), Token.Text(keyword, at), Space(" ", at), nextToken()]
+
+  // The options of a command, as [readOptionalParams] reads them.
+  private settledOptions(
+      known: Vector[string],
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    var tokens: Vector[Token] = []
+    loop
+      skipSpaces()
+      if peekToken() is not Text(s, at) then return Ok(tokens)
+      if s.splitOnce(":") is not Some((name, rest)) or not isName(name)
+        return Ok(tokens)
+      if known.nonEmpty and not known.contains(name) then return Ok(tokens)
+      nextToken()
+      val begun = if rest.isEmpty then None else Some(Token.Text(rest, at))
+      if tokens.nonEmpty then tokens = tokens :+ Space(" ", at)
+      tokens = (tokens :+ Token.Text(s"$name:", at)) ++ settledQuantity(false, place, begun)?
+
+  // A box for the command `name` to read, and its text: the record of one that can be recorded, or one built here.
+  private settledBox(
+      name: string,
+      build: (Option[Position]) -> Result[HostObject, TexishError],
+      place: Option[Position],
+  ) -> Result[(Vector[Token], Vector[Content]), TexishError]
+    skipSpaces()
+    while expandNextMacro()? do skipSpaces()
+    if peekToken() is ControlSeq(kind, at)
+      if primitives.get(kind) is Some(primitive) and primitive.recording is Some(recording)
+        nextToken()
+        if recorded(kind, primitive, recording, at)? is Recorded(tokens, shown, _)
+          return Ok((tokens, shown))
+    val box = build(place)?
+    Ok((
+      [ControlSeq("copy", place), ControlSeq(handler.give(name, Native(box)), place)],
+      wordsOf(box.toString),
+    ))
+
+// The arguments of a command as they are recorded, and what a reader sees of its content where it has any.
+private data SettledArguments(tokens: Vector[Token], shown: Option[Vector[Content]])

@@ -9,6 +9,14 @@ data Content
   Formula(body: Vector[Token], form: FormulaForm, source: string, place: Option[Position])
   // An object of the host's, as a box is, that was made where the value was written and is set as it is.
   Held(host: HostObject)
+  // A command that is a part of a line, with its arguments, all in them settled: it is carried out where the value is
+  // set. `shown` is what a reader sees of it. It `isFill` where it is only room that stretches, as `\hfil` is.
+  Recorded(tokens: Vector[Token], shown: Vector[Content], isFill: bool = false)
+  // A text that is source, as an index files its terms: a title has it as it is.
+  AsSource(text: string)
+  // What is after a change of the font, the colour or the like, up to the end of the group that the change is in. The
+  // change is the first part.
+  Group(parts: Vector[Content])
 
 // How a formula was written.
 data FormulaForm
@@ -23,8 +31,23 @@ impl Content
   // The part as whatever reads text gets it.
   text -> string = self match
     Words(text) -> text
+    AsSource(text) -> text
     Formula(_, form, source, _) -> form.aroundSource(source)
     Held(host) -> host.toString
+    Recorded(_, shown, _) -> textOf(shown)
+    Group(parts) -> textOf(parts)
+
+  // Whether the part is only room that stretches.
+  isRoom -> bool = self match
+    Held(host) -> host.isFill
+    Recorded(_, _, isFill) -> isFill
+    _ -> false
+
+// The parts as whatever reads text gets them.
+textOf(content: Vector[Content]) -> string = content.map(_.text).mkString("")
+
+// A text as the parts of a material.
+wordsOf(text: string) -> Vector[Content] = if text.isEmpty then [] else [Words(text)]
 
 impl FormulaForm
   // `body` with the signs of the form around it, as it is typed.
@@ -45,19 +68,34 @@ impl FormulaForm
 
 // Takes what a document writes in place of the page.
 class Collector
-  private val out = StringWriter()
+  // What is being collected: the whole, and in it, for each group open in which something has changed, what came after
+  // the change.
+  private val spans = Buffer[Span](Span())
 
-  // The parts that are more than characters, each with where its text begins and ends in the whole.
-  private val parts = Buffer[(int, int, Content)]()
+  // The innermost of them.
+  private var span: Span = spans(0)
+
+  // For each group that is open, whether it has a span.
+  private val groups = Buffer[bool]()
+
+  // Whether the whole has one, outside every group.
+  private var hasChanged = false
+
+  // What puts back the look of the text as it was before the whole changed it.
+  private var look: Option[() -> unit] = None
 
   // The formula being collected, whose parts are taken as tokens.
   private var open: Option[FormulaRecorder] = None
 
   // All that was written, as text.
-  text -> string = out.text
+  text -> string =
+    if spans.length == 1 then span.text else spans.toVector.map(_.text).mkString("")
 
   // Whether any of it was more than characters.
-  holdsMore -> bool = parts.nonEmpty
+  holdsMore -> bool = spans.length > 1 or span.holdsMore
+
+  // Whether it is only room that stretches.
+  isFill -> bool = spans.length == 1 and span.isFill
 
   // The formula that is being collected, if one is.
   recorder -> Option[FormulaRecorder] = open
@@ -65,44 +103,123 @@ class Collector
   // Takes characters.
   write(s: string) = open match
     Some(formula) -> formula.add(Token.Text(s, None))
-    None -> out.write(s)
+    None -> span.write(s)
 
   // Takes the parts of a material.
   add(content: Vector[Content]) =
-    for part in content do take(part)
+    for part in content do span.take(part)
 
   // Takes an object of the host's.
-  hold(host: HostObject) = take(Held(host))
+  hold(host: HostObject) = span.take(Held(host))
+
+  // Takes the record of a command.
+  record(command: Content) = span.take(command)
 
   // Takes a value as it is set: a material by its parts, an object that is set whole, and all else as the text it
   // shows as.
   addValue(value: Value) = value match
     Material(_, content) -> add(content)
     Native(host) if host.isSet -> hold(host)
-    _ -> out.write(value.toString)
+    _ -> span.write(value.toString)
 
-  private take(part: Content)
-    val start = out.length
-    out.write(part.text)
-    if part is not Words(_) then parts += (start, out.length, part)
+  // Takes the record of a command that changes how what follows it in its group is set.
+  change(command: Content)
+    if groups.isEmpty
+      if not hasChanged then beginSpan()
+      hasChanged = true
+    else
+      if not groups.last then beginSpan()
+      groups(groups.length - 1) = true
+    span.takeChange(command)
+
+  // Says that a group opens in what is collected, and that the innermost closes.
+  openGroup() = groups += false
+
+  closeGroup()
+    if groups.nonEmpty and groups.remove(groups.length - 1) then endSpan()
+
+  // Whether no group is open in what is collected.
+  isWhole -> bool = groups.isEmpty
+
+  // Has `restore` run at the end, which puts back the look of the text as it is now, before the whole first changes
+  // it.
+  rememberLook(restore: () -> unit)
+    if look.isEmpty then look = Some(restore)
+
+  // Ends the collecting, however it went: what the whole changed ends with it.
+  end()
+    while spans.length > 1 do endSpan()
+    hasChanged = false
+    if look is Some(restore) then restore()
+    look = None
+
+  private beginSpan()
+    span = Span()
+    spans += span
+
+  // A change that nothing comes after changes nothing.
+  private endSpan()
+    val ended = spans.remove(spans.length - 1)
+    span = spans.last
+    if ended.hasMoreThanChanges then span.take(Group(ended.content))
+
+  // Runs `body`, which writes the parts of a formula, and answers what it wrote. With `measures` they are those of an
+  // argument that may be a length.
+  settling(
+      body: () -> Outcome,
+      measures: bool = false,
+  ) -> Result[FormulaRecorder, TexishError]
+    val formula = FormulaRecorder(measures)
+    val outer = open
+    open = Some(formula)
+    val outcome = body()
+    open = outer
+    outcome?
+    Ok(formula)
 
   // Takes a formula, whose parts `body` writes.
   addFormula(form: FormulaForm, place: Option[Position], body: () -> Outcome) -> Outcome
-    val formula = FormulaRecorder()
-    open = Some(formula)
-    val outcome = body()
-    open = None
-    outcome?
-    take(Formula(formula.tokens, form, formula.source, place))
+    val formula = settling(body)?
+    span.take(Formula(formula.tokens, form, formula.source, place))
     Ok(())
 
   // What was collected, as a text or a material.
   textOrMaterial -> Value = if holdsMore then value else Text(text)
 
   // What was collected, as a value: `Nil` where nothing was written.
-  value -> Value
+  value -> Value =
+    if holdsMore then Material(text, span.content)
+    else
+      val whole = text
+      if whole.isEmpty then Nil else Text(whole)
+
+// Characters and other parts in the order they were written.
+private class Span
+  private val out = StringWriter()
+
+  // The parts that are more than characters, each with where its text begins and ends in the whole.
+  private val parts = Buffer[(int, int, Content)]()
+
+  private var changes = 0
+
+  text -> string = out.text
+  holdsMore -> bool = parts.nonEmpty
+  hasMoreThanChanges -> bool = parts.length > changes or not out.isEmpty
+  isFill -> bool = parts.length == 1 and parts(0).2.isRoom
+
+  write(s: string) = out.write(s)
+
+  take(part: Content)
+    val start = out.length
+    out.write(part.text)
+    if part is not Words(_) then parts += (start, out.length, part)
+
+  takeChange(part: Content)
+    changes += 1
+    take(part)
+
+  content -> Vector[Content]
     val whole = text
-    if parts.isEmpty then return if whole.isEmpty then Nil else Text(whole)
     val content = Vector.newBuilder[Content]()
     var done = 0
     for (start, end, part) in parts
@@ -110,10 +227,11 @@ class Collector
       content.addOne(part)
       done = end
     if done < whole.byteLength then content.addOne(Words(whole.sliceFrom(done)))
-    Material(whole, content.result())
+    content.result()
 
-// Takes the parts of a formula as they are settled, as the tokens to set it from and as source.
-class FormulaRecorder
+// Takes the parts of a formula as they are settled, as the tokens to set it from and as source. Where it `measures`,
+// the parts are those of an argument that may be a length.
+class FormulaRecorder(val measures: bool = false)
   private val parts = Vector.newBuilder[Token]()
   private val written = SourceWriter()
 
