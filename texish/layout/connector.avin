@@ -1,0 +1,145 @@
+module texish.layout
+
+import avin.math
+
+// The lines that join two things in a picture: straight ones and those with right angles, which run from middle to
+// middle and are cut where they leave the one thing and come to the other, and curves from border to border.
+
+// How a line with right angles goes: the directions of its parts in turn.
+data Turns
+  Across
+  AcrossUp
+  UpAcross
+  AcrossUpAcross
+  UpAcrossUp
+
+// The corners of a line from `p` to `q` that turns as `turns` says. The part in the middle of three is at `turn`,
+// a place across for `AcrossUpAcross` and up for `UpAcrossUp`. Places that are the same are one.
+corners(p: (real, real), q: (real, real), turns: Turns, turn: real) -> Vector[(real, real)]
+  val between: Vector[(real, real)] = turns match
+    Across -> []
+    AcrossUp -> [(q.0, p.1)]
+    UpAcross -> [(p.0, q.1)]
+    AcrossUpAcross -> [(turn, p.1), (turn, q.1)]
+    UpAcrossUp -> [(p.0, turn), (q.0, turn)]
+  val all = Buffer[(real, real)]()
+  for point in [p] ++ between ++ [q]
+    if all.isEmpty or hasLength(from(all.last, point)) then all += point
+  all.toVector
+
+// The line that runs `side` to the left of the one with these corners.
+besideLine(points: Vector[(real, real)], side: real) -> Vector[(real, real)]
+  if side == 0.0 or points.length < 2 then return points
+  // the way to the left of each part
+  val lefts = points.zip(points.drop(1)).map((p, q) ->
+    val (dx, dy) = from(p, q)
+    val length = math.hypot(dx, dy)
+    (-dy / length, dx / length))
+  points.zipWithIndex.map((point, i) ->
+    val before = lefts(math.max(0, i - 1))
+    val after = lefts(math.min(lefts.length - 1, i))
+    // at a corner the two lines beside meet, and where a line only goes on there is one
+    val share = 1.0 + before.0 * after.0 + before.1 * after.1
+    val reach = if share > 0.000001 then side / share else side / 2.0
+    (point.0 + reach * (before.0 + after.0), point.1 + reach * (before.1 + after.1)))
+
+// A line with these corners without what is inside the border it begins at and what is inside the one it ends at,
+// each `None` where it is to begin or end at the very point. None where nothing is left of it, the one border
+// touching or overlapping the other.
+cutLine(
+    points: Vector[(real, real)],
+    leaves: Option[Border],
+    enters: Option[Border],
+) -> Option[Vector[(real, real)]]
+  // the crossings of a border, each as the part of the line it is on and how far along that
+  crossingsOf(border: Border) -> Vector[(int, real)] =
+    points.zip(points.drop(1)).zipWithIndex.flatMap((part, i) ->
+      border.crossings(part.0, part.1).sorted.map(distance -> (i, distance)))
+  val left: (int, real) = leaves match
+    None -> (0, 0.0)
+    Some(border) -> crossingsOf(border).lastOption match
+      Some(place) -> place
+      None -> if border encloses points.last then return None else (0, 0.0)
+  isPast(place: (int, real)) -> bool =
+    place.0 > left.0 or (place.0 == left.0 and place.1 > left.1 + 0.000001)
+  val (lastX, lastY) = from(points(points.length - 2), points.last)
+  val last = (points.length - 2, math.hypot(lastX, lastY))
+  val reached: (int, real) = enters match
+    None -> last
+    Some(border) -> crossingsOf(border).find(isPast) match
+      Some(place) -> place
+      None -> if border encloses points.last then return None else last
+  if not isPast(reached) then return None
+  at(place: (int, real)) -> (real, real)
+    val (p, q) = (points(place.0), points(place.0 + 1))
+    val (dx, dy) = from(p, q)
+    val part = place.1 / math.hypot(dx, dy)
+    (p.0 + part * dx, p.1 + part * dy)
+  Some([at(left)] ++ points.slice(left.0 + 1, reached.0 + 1) ++ [at(reached)])
+
+// The line with these corners, each rounded by a quarter of a circle of radius `radius`, or a smaller one where
+// the line is too short beside it.
+roundedLine(points: Vector[(real, real)], radius: real) -> Vector[PathCurve]
+  val curves = Vector.newBuilder[PathCurve]()
+  var here = points(0)
+  straightTo(q: (real, real))
+    if hasLength(from(here, q)) then curves addOne straightCurve(here, q)
+    here = q
+  for i in 1..<points.length - 1
+    val (before, corner, after) = (points(i - 1), points(i), points(i + 1))
+    val (back, on) = (from(corner, before), from(corner, after))
+    val (backLength, onLength) = (math.hypot(back.0, back.1), math.hypot(on.0, on.1))
+    // a part between two corners is shared by them
+    val r = [
+      radius,
+      if i == 1 then backLength else backLength / 2.0,
+      if i == points.length - 2 then onLength else onLength / 2.0,
+    ].min
+    if r <= 0.0 or backLength == 0.0 or onLength == 0.0 then straightTo(corner)
+    else
+      toBack(by: real) = (corner.0 + by * back.0 / backLength, corner.1 + by * back.1 / backLength)
+      toOn(by: real) = (corner.0 + by * on.0 / onLength, corner.1 + by * on.1 / onLength)
+      straightTo(toBack(r))
+      val rest = r - r * quarterHandle
+      curves addOne PathCurve(here, toBack(rest), toOn(rest), toOn(r))
+      here = toOn(r)
+  straightTo(points.last)
+  curves.result()
+
+// The curve from `p`, which it leaves in the direction `out`, to `q`, which it comes to from the direction `back`,
+// both of the length 1, with handles `reach` long.
+handledCurve(
+    p: (real, real),
+    out: (real, real),
+    q: (real, real),
+    back: (real, real),
+    reach: real,
+) -> PathCurve =
+  PathCurve(
+    p,
+    (p.0 + reach * out.0, p.1 + reach * out.1),
+    (q.0 + reach * back.0, q.1 + reach * back.1),
+    q,
+  )
+
+// What is left of a path of these edges without the first `begin` and the last `end` of its length; nothing where
+// they are all of it.
+shortened(curves: Vector[PathCurve], begin: real, end: real) -> Vector[PathCurve]
+  if begin <= 0.0 and end <= 0.0 then return curves
+  val whole = PathMeasure(curves, curves.headOption.map(_.a), false)
+  if begin + end >= whole.length then return []
+  if whole.stepAt(begin) is not Some(first) or whole.stepAt(whole.length - end) is not Some(last)
+    return []
+  val parts = Vector.newBuilder[PathCurve]()
+  for i in first.edge..last.edge
+    val curve = curves(i)
+    val part =
+      if i == first.edge and i == last.edge
+        // the part after the first cut, whose parameter goes from there to the end
+        val rest = curve.split(first.t).1
+        if first.t >= 1.0 then rest else rest.split((last.t - first.t) / (1.0 - first.t)).0
+      else if i == first.edge then curve.split(first.t).1
+      else if i == last.edge then curve.split(last.t).0
+      else curve
+    if not part.isPoint then parts addOne part
+  parts.result()
