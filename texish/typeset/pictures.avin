@@ -1,10 +1,11 @@
 module texish.typeset
 
 import texish.engine.{Engine, FontChoice, HorizontalMode}
-import texish.lang.{Outcome, Position, TexishError, failure}
+import texish.lang.{Outcome, Position, TexishError, Value, failure}
 
 import texish.layout.{
-  Anchor, Box, Color, FillRule, Font, LineCap, LineJoin, PictureBuilder, Reporter, glyph
+  Anchor, Box, Color, CornerRadii, FillRule, Font, LineCap, LineJoin, PictureBuilder, Reporter,
+  Spline, glyph
 }
 
 // A picture being drawn. The commands in it draw with `builder`; the words, spaces and line breaks between them
@@ -51,6 +52,13 @@ impl Typesetting
     val builder = drawing(name, place)?
     if builder.inClip then failure(s"\\$name paints, so it $notInClip", place) else Ok(builder)
 
+  // As [painting], for a command that draws a path of its own, for which the one being built would have to go.
+  drawingApart(name: string, place: Option[Position]) -> Result[PictureBuilder, TexishError]
+    val builder = painting(name, place)?
+    if builder.inPath
+      failure(s"\\$name draws a path of its own, so it is not allowed inside \\path", place)
+    else Ok(builder)
+
   // Binds a command that draws in a picture.
   private bindDrawing(name: string, draw: (PictureBuilder, Option[Position]) -> Outcome) =
     processor.register(name, (_, place) -> draw(drawing(name, place)?, place))
@@ -78,6 +86,7 @@ private registerPictures(t: Typesetting)
   registerShapes(t)
   registerPaths(t)
   registerPlacement(t)
+  registerTextPaths(t)
 
 // `\picture width:… height:… padding:… {…}`: a drawing as a box. Along an axis that is given no size, or `auto`, it
 // is as large as what is drawn, with the padding at each end; along the others its coordinates begin at the
@@ -172,7 +181,9 @@ private registerTransforms(t: Typesetting)
   t.bindDrawing("rotate", (drawing, place) ->
     Ok(drawing rotate radians(t.amountArgument("rotate", place)?)))
 
-// Shapes, each painted by itself with what is in force, or in a `\clip` a part of its outline.
+// Shapes, each painted by itself with what is in force, or in a `\path` or a `\clip` a part of the path there. An
+// `\arc`, an `\arcn` and an open `\spline` go on from a path that is open, joined to it by a line; any other shape
+// is apart from what is before it.
 private registerShapes(t: Typesetting)
   // Binds a shape that is drawn from `count` numbers, `what` they are.
   shape(name: string, count: int, what: string, draw: (PictureBuilder, Vector[real]) -> unit) =
@@ -182,7 +193,6 @@ private registerShapes(t: Typesetting)
 
   shape("line", 4, "two points, x1 y1 x2 y2", (drawing, n) ->
     drawing.line(n(0), n(1), n(2), n(3)))
-  shape("rect", 4, "x y width height", (drawing, n) -> drawing.rect(n(0), n(1), n(2), n(3)))
   shape("circle", 3, "a centre and a radius, x y r", (drawing, n) ->
     drawing.circle(n(0), n(1), n(2)))
   shape("ellipse", 4, "a centre and two radii, x y rx ry", (drawing, n) ->
@@ -193,10 +203,52 @@ private registerShapes(t: Typesetting)
     shape(name, 5, "a centre, a radius and two angles, x y r a0 a1", (drawing, n) ->
       drawing.arcShape(n(0), n(1), n(2), radians(n(3)), radians(n(4)), negative))
 
+  // `\rect radius:… {x y width height}`: with a radius its corners are round, all alike or, for four in braces, the
+  // top left, the top right, the bottom right and the bottom left in turn.
+  t.bindDrawing("rect", (drawing, place) ->
+    val radii = cornerRadii(t, t.callOptions("rect", place)?.get("radius"), place)?
+    val n = t.numbersFor("rect", 4, "x y width height", place)?
+    radii match
+      Some(round) -> Ok(drawing.roundedRect(n(0), n(1), n(2), n(3), round))
+      None -> Ok(drawing.rect(n(0), n(1), n(2), n(3))))
+
+  // `\spline closed:… tension:… monotone:… {…}`: a smooth curve through points.
+  t.bindDrawing("spline", (drawing, place) ->
+    val options = t.callOptions("spline", place)?
+    val tension = options.get("tension") match
+      None -> 0.0
+      Some(value) -> t.amount(value) match
+        Some(n) if 0.0 <= n <= 1.0 -> n
+        _ -> return failure(s"\\spline tension: expects a number from 0 to 1, not '$value'", place)
+    on(name: string) -> bool = options.get(name).exists(_.truthy)
+    val numbers = t.numbers("spline", place)?
+    if numbers.length mod 2 != 0
+      return failure(s"\\spline expects points but got ${numbers.length} numbers", place)
+    Ok(drawing.smooth(pairs(numbers), Spline(on("closed"), tension, on("monotone")))))
+
   t.bindDrawing("polygon", (drawing, place) ->
     Ok(drawing polygon pairs(t.numbers("polygon", place)?)))
   t.bindDrawing("polyline", (drawing, place) ->
     Ok(drawing polyline pairs(t.numbers("polyline", place)?)))
+
+// The radii that the option `radius:` of a rectangle gives.
+private cornerRadii(
+    t: Typesetting,
+    given: Option[Value],
+    place: Option[Position],
+) -> Result[Option[CornerRadii], TexishError]
+  if given is not Some(value) then return Ok(None)
+  val parts = value match
+    Value.Sequence(items) -> items
+    Value.Text(s) -> s.split(" ").filter(_.nonEmpty).map(Value.Text)
+    _ -> [value]
+  parts.flatMap(t.amount).filter(_ >= 0.0) match
+    [all] if parts.length == 1 -> Ok(Some(CornerRadii(all, all, all, all)))
+    [a, b, c, d] if parts.length == 4 -> Ok(Some(CornerRadii(a, b, c, d)))
+    _ -> failure(
+      s"\\rect radius: expects one length that is not negative or four, not '$value'",
+      place,
+    )
 
 // Numbers as points, two for each. An odd one at the end is left out.
 private pairs(numbers: Vector[real]) -> Vector[Coordinate] =
@@ -215,6 +267,23 @@ private registerPaths(t: Typesetting)
   t.bindDrawing("curveto", (drawing, place) ->
     val n = t.numbersFor("curveto", 6, "two control points and an end point", place)?
     Ok(drawing.curveTo(n(0), n(1), n(2), n(3), n(4), n(5))))
+  t.bindDrawing("quadto", (drawing, place) ->
+    val n = t.numbersFor("quadto", 4, "a control point and an end point", place)?
+    Ok(drawing.quadTo(n(0), n(1), n(2), n(3))))
+
+  // The same measured from the end of the path, every point of a curve from its beginning.
+  t.bindDrawing("rmoveto", (drawing, place) ->
+    val to = offsets(t, drawing, "rmoveto", 2, "a point", place)?
+    Ok(drawing.moveTo(to(0), to(1))))
+  t.bindDrawing("rlineto", (drawing, place) ->
+    val to = offsets(t, drawing, "rlineto", 2, "a point", place)?
+    Ok(drawing.lineTo(to(0), to(1))))
+  t.bindDrawing("rcurveto", (drawing, place) ->
+    val n = offsets(t, drawing, "rcurveto", 6, "two control points and an end point", place)?
+    Ok(drawing.curveTo(n(0), n(1), n(2), n(3), n(4), n(5))))
+  t.bindDrawing("rquadto", (drawing, place) ->
+    val n = offsets(t, drawing, "rquadto", 4, "a control point and an end point", place)?
+    Ok(drawing.quadTo(n(0), n(1), n(2), n(3))))
   t.bindDrawing("close", (drawing, _) -> Ok(drawing.close()))
 
   // `\group{…}`: a part of the drawing after which colours, pen, coordinates and clip are what they were.
@@ -225,11 +294,33 @@ private registerPaths(t: Typesetting)
   // `\clip{…}`: keeps what is drawn next, to the end of the `\group`, to the inside of the shapes and paths in
   // the braces.
   t.bindDrawing("clip", (drawing, place) ->
+    if drawing.inPath
+      return failure(
+        raw"\clip is a path of its own, so it is not allowed inside \path or another \clip",
+        place,
+      )
     val body = p.readArgument(place)?
     drawing clip p.processTokenList(body))
 
-// `\path arrow:… head:… size:… {…}`: a path of `\moveto`, `\lineto`, `\curveto` and `\close`, painted with what is in
-// force. With `arrow:` there is a head at its `end`, its `start` or `both`, pointing the way the path goes there.
+// Reads the `count` numbers that the command `name` takes as points measured from the end of the path, and answers
+// where those points are. A `+` or `++` among them counts from the end of the path too.
+private offsets(
+    t: Typesetting,
+    drawing: PictureBuilder,
+    name: string,
+    count: int,
+    what: string,
+    place: Option[Position],
+) -> Result[Vector[real], TexishError]
+  val (x, y) = drawing.pathPoint.okOrElse(() ->
+    TexishError(s"\\$name has no point to go from: a path begins with \\moveto", place))?
+  drawing.setCurrentPoint(0.0, 0.0)
+  val read = t.numbersFor(name, count, what, place)?
+  Ok(read.zipWithIndex.map((n, i) -> n + (if i mod 2 == 0 then x else y)))
+
+// `\path arrow:… head:… size:… {…}`: a path of segments, `\moveto`, `\lineto`, `\curveto` and the like, and of shapes,
+// painted with what is in force. One in another path is a part of it. With `arrow:` there is a head at its `end`, its
+// `start` or `both`, pointing the way the path goes there.
 private path(
     t: Typesetting,
     drawing: PictureBuilder,
@@ -238,14 +329,17 @@ private path(
   val options = t.callOptions("path", place)?
   val ends = options.get("arrow").map(_.toString).filter(_.nonEmpty) match
     None -> None
-    Some(_) if drawing.inClip -> return failure(
-      raw"\path arrow: paints an arrowhead, so it is not allowed inside \clip",
-      place,
-    )
+    Some(_) if drawing.inPath ->
+      val outer = if drawing.inClip then "clip" else "path"
+      return failure(
+        s"\\path arrow: paints an arrowhead, so it is not allowed inside \\$outer",
+        place,
+      )
     Some(name) -> Some(HeadedEnds.parse(name).okOrElse(() ->
       TexishError(s"unknown \\path arrow '$name' (end, start, both)", place))?)
   val head = arrowheadIn(t, "path", options, place)?
   val body = t.processor.readArgument(place)?
+  if drawing.inPath then return drawing.track(t.processor.processTokenList(body))
   drawing.newPath()
   drawing.track(t.processor.processTokenList(body))?
   // a colour that the text took on in the body ended with it

@@ -93,6 +93,9 @@ impl Processor
   //
   // A braced argument comes without its braces, which say where it ends and make no group of it: a setting
   // made in an argument holds in the body of the macro after it. A macro that wants a group writes one.
+  //
+  // The argument of a parameter that takes a value is evaluated as soon as it is read, and what stands for it
+  // in the body is a variable of this call's own.
   readMacroArgs(
       params: Vector[MacroParam],
       place: Option[Position],
@@ -110,8 +113,24 @@ impl Processor
             None -> readOptionalArg().getOrElse(default)
         Star -> readStarFlag(place)
         Raw -> [Token.Text(readRawArgument(place)?, place)]
-      arguments.addOne(Argument(param.name, tokens))
+      val given = if param.takesValue then valueGiven(param.name, tokens, place)? else tokens
+      arguments.addOne(Argument(param.name, given))
     Ok(arguments.result())
+
+  // Evaluates the argument of a parameter, and answers what stands for the value. A name that is not defined
+  // gives an empty value. The current result is left as it was: an argument is no part of what the macro writes.
+  private valueGiven(
+      name: string,
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    val outerResult = lastResult
+    val outerText = resultText
+    val value = evalTokensExpr(tokens, place)?
+    lastResult = outerResult
+    resultText = outerText
+    val at = tokens.headOption.flatMap(_.position).orElse(place)
+    Ok([ControlSeq(handler.give(name, if value is Undefined then Nil else value), at)])
 
   private readNamedArguments(
       params: Vector[MacroParam],
@@ -319,16 +338,15 @@ impl Processor
       _ -> "").mkString("").trim)
 
   // Reads the parameters a macro or an environment is defined with, up to the brace of its body. A word is
-  // a mandatory one, `[name:default]` an optional one, `*` a star, and `<name>` one read verbatim.
+  // a mandatory one, `[name:default]` an optional one, `*` a star, and `<name>` one read verbatim. A mandatory
+  // one takes the value of its argument where an `=` ends the word, `name=`, and an optional one where an `=`
+  // stands before the default, `[name=default]`.
   readMacroParams() -> Vector[MacroParam]
     val params = Vector.newBuilder[MacroParam]()
     loop
       skipSpaces()
       peekToken() match
-        Text(s, at) if s.startsWith("[") ->
-          val spec = readSpec(']')
-          val (name, default) = spec.splitOnce(":").getOrElse((spec, ""))
-          params.addOne(MacroParam(name.trim, Optional(textTokens(default, at))))
+        Text(s, _) if s.startsWith("[") -> params.addOne(optionalParam(readOptionalArg().get))
         Text(s, at) if s.startsWith("*") ->
           nextToken()
           pushBack(textTokens(s.sliceFrom(1), at))
@@ -336,10 +354,10 @@ impl Processor
         Text(s, _) if s.startsWith("<") -> params.addOne(MacroParam(readSpec('>').trim, Raw))
         Text(s, _) if s.headOption.exists(_.isLetter) ->
           nextToken()
-          params.addOne(MacroParam(s, Mandatory))
+          params.addOne(MacroParam(s.stripSuffix("="), Mandatory, takesValue = s.endsWith("=")))
         _ -> return params.result()
 
-  // Takes a bracketed parameter that comes next, and answers its text between the brackets. What follows
+  // Takes a parameter between angle brackets that comes next, and answers the text between them. What follows
   // it in the same token is put back.
   private readSpec(close: char) -> string
     val spec = StringWriter()
@@ -439,6 +457,19 @@ private opensGroup(token: Token) -> bool = token is BeginGroup(_)
 private startsWith(prefix: string) -> (Token) -> bool = token -> token match
   Text(s, _) -> s.startsWith(prefix)
   _ -> false
+
+// The parameter that `[…]` declares, from the tokens between its brackets: a name, and after the first colon or
+// equals sign its default, without the white space around it.
+private optionalParam(spec: Vector[Token]) -> MacroParam
+  val textOf = (token: Token) -> if token is Text(s, _) then s else ""
+  for (token, i) in spec.zipWithIndex
+    if token is Text(s, at)
+      val cut = s.indexWhere(c -> c == ':' or c == '=')
+      if cut >= 0
+        val name = spec.take(i).map(textOf).mkString("") + s.sliceUntil(cut)
+        val default = trimBlanks(textTokens(s.sliceFrom(cut + 1), at) ++ spec.drop(i + 1))
+        return MacroParam(name.trim, Optional(default), takesValue = s.charAt(cut) == '=')
+  MacroParam(spec.map(textOf).mkString("").trim, Optional([]))
 
 // The name and the rest of a token that gives one of the optional `params` by name.
 private namedOption(params: Vector[MacroParam], token: Token) -> Option[(string, string)]
