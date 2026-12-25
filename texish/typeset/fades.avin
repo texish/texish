@@ -1,0 +1,112 @@
+module texish.typeset
+
+import texish.lang.{Outcome, Position, TexishError, Token, Value, failure}
+import texish.layout.{Blend, Box, Layer, Linear, Paint, PictureBuilder, Solid, Stop, layered, veil}
+
+// Parts of a drawing, and boxes, that are drawn as one and then faded, or blended with what is under them. The
+// opacities in force in them, as `\opacity` sets, hold for each shape there as well.
+private registerFades(t: Typesetting)
+  // `\group opacity:… blend:… {…}`: a part of the drawing after which colours, pen, coordinates and clip are what they
+  // were. With either option it is drawn as one, so that shapes in it that overlap do not show through each other.
+  t.bindDrawing("group", (drawing, place) ->
+    val options = t.onlyOptions("group", ["opacity", "blend"], place)?
+    val body = t.processor.readArgument(place)?
+    if options.isEmpty then drawing group t.processor.processTokenList(body)
+    else
+      val opacity = t.amountOption("group", options, "opacity", place, "a number")?.getOrElse(1.0)
+      val layer = Layer.even(opacity, t.blendOption("group", options, place)?)
+      asOne(t, "group with an option", drawing, layer, body, place))
+
+  // `\fade from:… to:… {…}` and `\fade center:… radius:… focus:… {…}`: a group that is opaque at the first point, or at
+  // the focus, and clear at the second, or on the circle and outside it. `opacity:{…}` gives other opacities, two or
+  // more, at even distances along the way.
+  t.bindDrawing("fade", (drawing, place) ->
+    val known = linearOptions ++ radialOptions ++ ["opacity"]
+    val options = t.onlyOptions("fade", known, place)?
+    val along = linearOptions.exists(options.contains(_))
+    val around = radialOptions.exists(options.contains(_))
+    if along == around
+      return failure(raw"\fade takes either from: and to:, or center: and radius:", place)
+    val shape =
+      if along then t.linear("fade", options, place)? else t.radial("fade", options, place)?
+    val layer = Layer(shape(t.opacityStops("fade", options, place)?))
+    val body = t.processor.readArgument(place)?
+    asOne(t, "fade", drawing, layer, body, place))
+
+  // `\fadebox opacity:… toward:… blend:… {…}`: content in a line, in a box in which no line breaks, drawn as one and
+  // faded. `toward:` a side, it is opaque at the other and clear there, or has the opacities given on the way.
+  t.processor.register("fadebox", (_, place) ->
+    val options = t.onlyOptions("fadebox", ["opacity", "toward", "blend"], place)?
+    val blend = t.blendOption("fadebox", options, place)?
+    val mask = boxMask(t, options, place)?
+    val box = t.lineBox(place)?
+    t.engine.add(layered(box, Layer(mask(box), blend))))
+
+// Runs `body`, which the command `what` took, drawing it as one. Where only the measures of a path are taken it is a
+// group like any other.
+private asOne(
+    t: Typesetting,
+    what: string,
+    drawing: PictureBuilder,
+    layer: Layer,
+    body: Vector[Token],
+    place: Option[Position],
+) -> Outcome
+  if drawing.inPath
+    if drawing.measuring then return drawing group t.processor.processTokenList(body)
+    val outer = if drawing.inClip then "clip" else "path"
+    return failure(s"\\$what paints, so it is not allowed inside \\$outer", place)
+  drawing.layered(layer, t.processor.processTokenList(body))
+
+// What the options of `\fadebox` make of a box: its mask, in points from its reference point with the y axis up.
+private boxMask(
+    t: Typesetting,
+    options: Map[string, Value],
+    place: Option[Position],
+) -> Result[Box -> Paint, TexishError]
+  if options.get("toward") is not Some(value)
+    val opacity = t.amountOption("fadebox", options, "opacity", place, "a number")?.getOrElse(1.0)
+    return Ok(_ -> Solid(veil(opacity)))
+  val stops = t.opacityStops("fadebox", options, place)?
+  // from one side to the other; a box with no size that way has nothing to fade
+  between(x1: real, y1: real, x2: real, y2: real) -> Paint =
+    if x1 == x2 and y1 == y2 then Solid(veil(1.0)) else Linear(x1, y1, x2, y2, stops)
+  value.toString.trim match
+    "right" -> Ok(box -> between(0.0, 0.0, box.width, 0.0))
+    "left" -> Ok(box -> between(box.width, 0.0, 0.0, 0.0))
+    "up" -> Ok(box -> between(0.0, -box.descent, 0.0, box.ascent))
+    "down" -> Ok(box -> between(0.0, box.ascent, 0.0, -box.descent))
+    _ -> failure(s"\\fadebox toward: expects right, left, up or down, not '$value'", place)
+
+impl Typesetting
+  // The way of blending among the options `given` to `command`.
+  private blendOption(
+      command: string,
+      given: Map[string, Value],
+      place: Option[Position],
+  ) -> Result[Blend, TexishError] = given.get("blend") match
+    None -> Ok(Blend.Normal)
+    Some(value) -> Blend.parse(value.toString.trim).okOr(TexishError(
+      s"unknown \\$command blend '$value' (${Blend.names})",
+      place,
+    ))
+
+  // The opacities among the options `given` to `command`, two or more parted by spaces, as the stops of a mask at even
+  // distances: from opaque to clear where there are none.
+  private opacityStops(
+      command: string,
+      given: Map[string, Value],
+      place: Option[Position],
+  ) -> Result[Vector[Stop], TexishError]
+    if given.get("opacity") is not Some(value)
+      return Ok([Stop(0.0, veil(1.0)), Stop(1.0, veil(0.0))])
+    val parts = value match
+      Value.Sequence(items) -> items
+      Value.Text(s) -> s.words.map(Value.Text).toVector
+      _ -> [value]
+    val opacities = parts flatMap amount
+    if opacities.length != parts.length or opacities.length < 2
+      failure(s"\\$command opacity: expects two numbers or more from 0 to 1, not '$value'", place)
+    else
+      val last = real(opacities.length - 1)
+      Ok(opacities.zipWithIndex.map((opacity, i) -> Stop(real(i) / last, veil(opacity))))

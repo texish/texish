@@ -25,7 +25,7 @@ warpedPath(
     allowed: (real, real) -> real,
 ) -> Result[Vector[Segment], string]
   val tracing = Tracing(warp, Matrix.identity, allowed)
-  for strand in strands(path) do tracing.add(strand.courses, strand.closed)?
+  for trail in trails(path) do tracing.add(trail.courses, trail.closed)?
   Ok(tracing.result)
 
 private class WarpCanvas(warp: Warp, allowed: (real, real) -> real): Canvas
@@ -45,6 +45,19 @@ private class WarpCanvas(warp: Warp, allowed: (real, real) -> real): Canvas
   override save()
     saved += (matrix, rule)
     ops += SaveState
+
+  // An opacity that is the same everywhere is so after any map.
+  override saveLayer(layer: Layer) -> unit
+    if layer.mask is not Solid(_)
+      refuse("a group that fades from place to place cannot be bent")
+    saved += (matrix, rule)
+    ops += SaveLayer(layer)
+
+  // Paints what `body` paints as one, and as opaque as `opacity`.
+  private faded(opacity: real, body: -> unit)
+    if opacity < 1.0 then saveLayer(Layer.even(opacity)) else save()
+    body
+    restore()
 
   override restore()
     val (outer, outerRule) = saved.remove(saved.length - 1)
@@ -80,7 +93,7 @@ private class WarpCanvas(warp: Warp, allowed: (real, real) -> real): Canvas
     if outline(loops, by) then ops += PaintPath(Some(Solid(color)), None)
 
   private shapes(path: Vector[Segment]) -> Vector[Vector[Course]] =
-    strands(path).map(_.shut.courses)
+    trails(path).map(_.shut.courses)
 
   override fillRect(x: real, y: real, width: real, height: real, color: Color) = paint(
     [polygonLoop([(x, y), (x + width, y), (x + width, y + height), (x, y + height)])],
@@ -99,7 +112,7 @@ private class WarpCanvas(warp: Warp, allowed: (real, real) -> real): Canvas
 
   override drawGlyphs(run: GlyphRun, x: real, y: real) =
     glyphOutlines(run, x, y, Matrix.identity) match
-      Ok(contours) -> paint(contours.map(contour -> strandOf(contour).courses), NonZero, run.color)
+      Ok(contours) -> paint(contours.map(contour -> trailOf(contour).courses), NonZero, run.color)
       Err(message) -> refuse(message)
 
   override drawImage(image: Image, x: real, y: real, width: real, height: real) =
@@ -150,9 +163,19 @@ private class WarpCanvas(warp: Warp, allowed: (real, real) -> real): Canvas
       band: real -> Vector[(real, real)],
   )
     if stops.isEmpty then return ()
-    if stops.exists(_.color.alpha < 1.0)
-      refuse("a gradient that can be seen through cannot be bent")
+    val opacity = stops.head.color.alpha
+    if stops.exists(_.color.alpha != opacity)
+      refuse("a gradient that is clearer in one place than in another cannot be bent")
       return ()
+    val solid = stops.map(stop -> stop with {color.alpha = 1.0})
+    faded(opacity, solidBands(solid, area, rising, band))
+
+  private solidBands(
+      stops: Vector[Stop],
+      area: Bounds,
+      rising: bool,
+      band: real -> Vector[(real, real)],
+  )
     fill(corners: Vector[(real, real)], color: Color) =
       if corners.length > 2 then paint([polygonLoop(corners)], NonZero, color)
     val steps = Buffer[(real, Color)]()
@@ -175,17 +198,16 @@ private class WarpCanvas(warp: Warp, allowed: (real, real) -> real): Canvas
       if stops.head.offset > 0.0 then fill(band(stops.head.offset), stops.head.color)
 
   // Paints the marks of `hatch` in the part of them that is in `area`, which is that of the path in force as a clip.
-  private hatched(hatch: Hatch, path: Vector[Segment], area: Bounds)
-    val see = hatch.opacity < 1.0
-    if see and hatch.background.alpha > 0.0
-      refuse("a hatching with a background that can be seen through cannot be bent")
-      return ()
+  private hatched(hatch: Hatch, path: Vector[Segment], area: Bounds) =
+    faded(hatch.opacity, solidHatched(hatch, path, area))
+
+  private solidHatched(hatch: Hatch, path: Vector[Segment], area: Bounds)
     val whole = [polygonLoop(area.corners)]
     if hatch.background.alpha > 0.0 then paint(whole, NonZero, hatch.background)
     localMatrix((area.minX + area.maxX) / 2.0, (area.minY + area.maxY) / 2.0) match
       Err(message) -> refuse(message)
       Ok(local) -> hatch.tint(local, 10.0 * allowed(local.dx, local.dy)) match
-        Some(even) -> paint(whole, NonZero, even faded hatch.opacity)
+        Some(even) -> paint(whole, NonZero, even)
         None ->
           val ends = hatch.marks(path, everywhere) flatMap match
             Segment.MoveTo(x, y) -> Some((x, y))
@@ -219,7 +241,7 @@ private class WarpCanvas(warp: Warp, allowed: (real, real) -> real): Canvas
                   ],
                 )
                 if bar.length > 2 then marks.addOne(polygonLoop(bar))
-          paint(marks.result(), NonZero, hatch.color faded hatch.opacity)
+          paint(marks.result(), NonZero, hatch.color)
 
   // The matrix that is nearest to the map as a whole at a point: that of a drawing small enough not to be bent.
   private localMatrix(x: real, y: real) -> Result[Matrix, string]

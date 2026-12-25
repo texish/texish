@@ -1,0 +1,109 @@
+module texish.typeset
+
+import avin.math
+import texish.lang.{Position, TexishError, Value, failure}
+import texish.layout.{Matrix, PictureBuilder}
+
+// What the coordinates after it are put through, to the end of the `\group`. Of several, the last is done first to
+// what is drawn after them all. In a `\path` or a `\clip` they are for the points that come after.
+//
+// `about:` is the point, in the coordinates in force, that stays where it is; without it that is the origin.
+//
+// Coordinates that are flattened to a line or a point, as by `\scale{0 1}`, are no error. Nothing drawn in them shows.
+private registerTransforms(t: Typesetting)
+  t.bindDrawing("translate", (drawing, place) ->
+    val by = t.numbersFor("translate", 2, "dx dy", place)?
+    Ok(drawing.translate(by(0), by(1))))
+
+  t.bindDrawing("scale", (drawing, place) ->
+    val fixed = t.fixedPoint("scale", place)?
+    val by = t.numbersFor("scale", 2, "sx sy", place)?
+    Ok(drawing transform keeping(Matrix(by(0), 0.0, 0.0, by(1)), fixed)))
+
+  // `\rotate about:… {degrees}`: counter-clockwise.
+  t.bindDrawing("rotate", (drawing, place) ->
+    val fixed = t.fixedPoint("rotate", place)?
+    val angle = radians(t.amountArgument("rotate", place)?)
+    val (c, s) = (math.cos(angle), math.sin(angle))
+    Ok(drawing transform keeping(Matrix(c, -s, s, c), fixed)))
+
+  // `\skew about:… {across up}`: lines that go up lean to the right by the first angle, in degrees, and lines that go
+  // across climb by the second. Heights are left as they are by the first, and widths by the second.
+  t.bindDrawing("skew", (drawing, place) ->
+    val fixed = t.fixedPoint("skew", place)?
+    val by = t.numbersFor("skew", 2, "angles across and up", place)?
+    if by.take(2).find(angle -> not (-90.0 < angle < 90.0)) is Some(angle)
+      return failure(
+        s"\\skew expects angles between -90 and 90 degrees, not ${Value.Num(angle)}",
+        place,
+      )
+    val across = math.tan(radians(by(0)))
+    val up = math.tan(radians(by(1)))
+    Ok(drawing transform keeping(Matrix(1.0, across, up, 1.0), fixed)))
+
+  // `\reflect{x1 y1 x2 y2}`: across the line through two points, which has no ends. Text is reversed with the rest.
+  t.bindDrawing("reflect", (drawing, place) ->
+    val line = t.lineFor("reflect", place)?
+    val (x, y) = found("reflect", place, line.direction)?
+    val (even, odd) = (x * x - y * y, 2.0 * x * y)
+    Ok(drawing transform keeping(Matrix(even, odd, odd, -even), Some(line.from))))
+
+  // `\transformby{a b c d e f}`: the point `(x, y)` goes to `(a x + c y + e, b x + d y + f)`, the numbers in the order
+  // that PostScript, PDF and SVG have them in.
+  t.bindDrawing("transformby", (drawing, place) ->
+    val n = t.numbersFor("transformby", 6, "a matrix, a b c d e f", place)?
+    Ok(drawing transform Matrix(n(0), n(2), n(1), n(3), n(4), n(5))))
+
+// The commands that take a point from one system of coordinates to another. `computed` binds a command whose result is a
+// value.
+//
+// `\topicture{point}` is where a point of the coordinates in force is in those of the whole picture, before any
+// transform, and `\frompicture{point}` is the way back. A point kept as the first gives it is therefore found again in
+// any other coordinates of the picture by the second.
+private registerPicturePoints(
+    t: Typesetting,
+    computed: (string, Option[Position] -> Result[Value, TexishError]) -> unit,
+)
+  computed("topicture", place ->
+    val drawing = drawnOnPicture(t, "topicture", place)?
+    val (x, y) = t.point("topicture", place)?
+    Ok(pointValue(drawing.coordinates.map(x, y))))
+
+  computed("frompicture", place ->
+    val drawing = drawnOnPicture(t, "frompicture", place)?
+    val (x, y) = t.point("frompicture", place)?
+    drawing.coordinates.inverse match
+      Some(back) -> Ok(pointValue(back.map(x, y)))
+      None -> failure(
+        raw"\frompicture: the coordinates here are flattened, so no point of them is the one asked for",
+        place,
+      ))
+
+// The picture that the command `name` draws in, where a matrix takes its coordinates to those of the whole.
+private drawnOnPicture(
+    t: Typesetting,
+    name: string,
+    place: Option[Position],
+) -> Result[PictureBuilder, TexishError]
+  val drawing = t.drawing(name, place)?
+  if drawing.sheet.isEmpty then Ok(drawing)
+  else
+    failure(
+      s"\\$name: no matrix takes the coordinates in a \\perspective, \\bend or \\warp to those of the picture",
+      place,
+    )
+
+impl Typesetting
+  // Reads the options of the transform `name`, of which there is one, `about:`.
+  private fixedPoint(
+      name: string,
+      place: Option[Position],
+  ) -> Result[Option[Coordinate], TexishError] =
+    pointOption(name, onlyOptions(name, ["about"], place)?, "about", place)
+
+// The map that does what `linear` does about the origin about the point `fixed`, where there is one.
+private keeping(linear: Matrix, fixed: Option[Coordinate]) -> Matrix = fixed match
+  None -> linear
+  Some((x, y)) ->
+    val (movedX, movedY) = linear.map(x, y)
+    linear with {dx = x - movedX, dy = y - movedY}
