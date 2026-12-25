@@ -4,7 +4,8 @@ import texish.engine.FontChoice
 import texish.font.{MonoScale, Typefaces, featureNamed}
 import texish.lang.{Amount, Body, LastSetting, Setting}
 import texish.lang.{Command, Outcome, Position, TexishError, Token, Value, failure}
-import texish.layout.{GlyphExtents, shift}
+import texish.layout.{Box, GlyphExtents, shift}
+import texish.opentype.ScriptShape
 
 // How a command of the text goes on from the font it is in.
 private type FontChange = FontChoice -> FontChoice
@@ -25,11 +26,11 @@ private registerFonts(t: Typesetting)
     t.fonts.sansFamily = t.familyArgument("sfdefault", place)?
     Ok(()))
 
-  // `\textsub{…}` and `\textsup{…}`: a script in the text, smaller than it, below its baseline or above.
-  val script: Command = (_, place) -> t.changeFont(_.scaled(scriptSize), place)
-  for (name, drop) in [("textsub", subscriptDrop), ("textsup", -superscriptRise)]
-    t.processor.registerInLine(name, [Body(look = Some(script))], (_, place) ->
-      t.textScript(drop, place))
+  // `\textsubscript{…}` and `\textsuperscript{…}`: a script in the text.
+  for (name, raised) in [("textsubscript", false), ("textsuperscript", true)]
+    val look: Command = (_, place) -> t.changeFont(_.scaled(t.scriptShape(raised).size), place)
+    t.processor.registerInLine(name, [Body(look = Some(look))], (_, place) ->
+      t.textScript(raised, place))
 
 private registerFontChoices(t: Typesetting)
   val p = t.processor
@@ -153,10 +154,10 @@ private registerGlyphMeasures(t: Typesetting)
 // A span this long or shorter is not broken: so many characters as `variable` says, or `unset`.
 private data SpanLimit(variable: string, unset: real)
 
-// The size of a script in the text, and how far it is from the baseline, as parts of the size of the text.
-private val scriptSize = 0.7
-private val subscriptDrop = 0.18
-private val superscriptRise = 0.42
+// The shape of a script in the text where the font says nothing of it. It is that of LaTeX, which sets one as in a
+// formula: 7 points in text of 10, and as far from the baseline as sub1 and sup2 of the font cmsy10 say.
+private val usualSubscript = ScriptShape(0.7, 0.15)
+private val usualSuperscript = ScriptShape(0.7, 0.362892)
 
 impl Typesetting
   // Sets the text in `choice` from here on. A typewriter is that of `monofont`, where the document names one.
@@ -218,18 +219,52 @@ impl Typesetting
   // Whether what is read now is set, and neither dropped nor collected as a text.
   private setsText -> bool = not handler.outputSuppressed and not handler.capturing
 
-  // Reads content and sets it as a script, its baseline `drop` times the size of the text below that of the
-  // text.
-  private textScript(drop: real, place: Option[Position]) -> Outcome
+  private scriptShape(raised: bool) -> ScriptShape =
+    fonts.scriptShape(engine.font, raised).getOrElse(if raised then usualSuperscript
+      else usualSubscript)
+
+  // Reads content and sets it as a script.
+  private textScript(raised: bool, place: Option[Position]) -> Outcome
     val body = processor.readBareContentArgument(place)?
     if not setsText then return processor.processTokenList(body)
-    val size = engine.font.size
+    val text = plainText(body, place)?
     engine.leaveVertical()
     handler.flushSpace()?
-    val script = engine.hbox(body = () ->
-      changeFont(_.scaled(scriptSize), place)?
-      setTokens(body))?
-    engine.add(shift(script, size * drop))
+    engine.add(script(raised, text, () -> setTokens(body), place)?)
+
+  // The box of what `body` sets, as a script in the text, `raised` or lowered. `text` is what it sets, where that is
+  // characters and nothing more. If the font has letters of its own for them, they are those, which are drawn for the
+  // size of the text and stand where they belong; else the letters of the text are made smaller, and moved.
+  private script(
+      raised: bool,
+      text: Option[string],
+      body: () -> Outcome,
+      place: Option[Position] = None,
+  ) -> Result[Box, TexishError] =
+    text.flatMap(s -> fonts.scriptFeature(engine.font, s, raised)) match
+      Some(feature) -> engine.hbox(body = () ->
+        // each character has a letter of its own, and is not to be joined to the next before it has that
+        changeFont(_ featuringAll [feature, "-liga", "-clig"], place)?
+        body())
+      None ->
+        val shape = scriptShape(raised)
+        val distance = engine.font.size * shape.distance
+        val box = engine.hbox(body = () ->
+          changeFont(_.scaled(shape.size), place)?
+          body())?
+        Ok(shift(box, if raised then -distance else distance))
+
+  // The characters that `tokens` set, `None` where they set anything else or change how it looks.
+  private plainText(
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Option[string], TexishError]
+    if tokens is [Token.Text(s, _)] then return Ok(Some(s))
+    val value = processor.rehearse(() ->
+      processor.keepingContent(() -> processor.evalBodyExpr(tokens, place)))?
+    Ok(value match
+      Value.Material(_, _) | Value.Native(_) -> None
+      other -> Some(other.toString))
 
 impl FontChoice
   private featuringAll(features: Vector[string]) -> FontChoice =
