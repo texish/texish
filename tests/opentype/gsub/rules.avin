@@ -1,0 +1,606 @@
+module tests.opentype.gsub
+
+// The glyphs a font puts in the place of others, from tables written here.
+import tests.opentype.{fontFile, joined, view, words}
+import texish.opentype.{Gdef, GlyphBuffer, Gsub, Sfnt, Substitution}
+
+// The kinds of a lookup.
+private val single = 1
+private val multiple = 2
+private val alternate = 3
+private val ligature = 4
+private val context = 5
+private val chained = 6
+private val extension = 7
+private val fromEnd = 8
+
+// Each glyph for another, given in the order of the first of each pair.
+private swaps(pairs: (int, int)*) -> Array[byte] =
+  table([Number(2), At(covering(pairs.toVector.map(_.0)*)), Number(pairs.length)]
+    ++ numbers(pairs.toVector.map(_.1)*))
+
+private shifts(by: int, glyphs: int*) -> Array[byte] =
+  table([Number(1), At(covering(glyphs*)), Number(by)])
+
+// Each glyph for all of a list, which is how the kinds `multiple` and `alternate` are both written.
+private lists(sets: (int, Vector[int])*) -> Array[byte] =
+  table([Number(1), At(covering(sets.toVector.map(_.0)*))]
+    ++ counted(sets.toVector.map((_, glyphs) -> words(([glyphs.length] ++ glyphs)*))))
+
+// The ligatures that begin with `first`, each the glyphs after it and what they make.
+private ligatures(first: int, made: (Vector[int], int)*) -> Array[byte]
+  val written = made.toVector.map((rest, glyph) -> words(([glyph, rest.length + 1] ++ rest)*))
+  table([Number(1), At(covering(first))] ++ counted([table(counted(written))]))
+
+// The lookups used on the glyphs of a rule, by the index of each.
+private steps(used: Vector[(int, int)]) -> Vector[Piece] =
+  numbers(used.flatMap((index, lookup) -> [index, lookup])*)
+
+// A rule by the coverage of each glyph.
+private inContext(glyphs: Vector[int], used: (int, int)*) -> Array[byte] =
+  table(numbers(3, glyphs.length, used.length)
+    ++ glyphs.map(g -> At(covering(g)))
+    ++ steps(used.toVector))
+
+// The same with the glyphs before, the nearest first, and after.
+private inChain(
+    before: Vector[int],
+    glyphs: Vector[int],
+    after: Vector[int],
+    used: (int, int)*,
+) -> Array[byte] =
+  table(numbers(3)
+    ++ [before, glyphs, after].flatMap(part -> counted(part.map(g -> covering(g))))
+    ++ numbers(used.length)
+    ++ steps(used.toVector))
+
+private read(bytes: Array[byte], definitions: Gdef = Gdef.empty) -> Substitution =
+  Gsub.read(bytes, definitions).get.forScript("arab")
+
+// What the feature `test` of a table with these lookups makes of `glyphs`, the feature being the first
+// lookup alone, or those of `used`.
+private made(
+    glyphs: Vector[int],
+    lookups: Vector[WrittenLookup],
+    used: Vector[int] = [0],
+    definitions: Gdef = Gdef.empty,
+) -> Vector[int]
+  val run = GlyphBuffer.of(glyphs)
+  read(layoutTable([("test", used)], lookups), definitions).apply(run, "test")
+  run.glyphs
+
+// Uses `feature` on the glyph `glyph` standing by itself.
+private alone(font: Substitution, glyph: int, feature: string) -> Vector[int]
+  val run = GlyphBuffer.of([glyph])
+  font.applyAt(run, 0, feature)
+  run.glyphs
+
+private val arabicForms = ["isol", "fina", "medi", "init"]
+
+// Shapes glyphs as Arabic is, each to have the form named for it: what they are made of, then their forms,
+// then ligatures.
+private shape(font: Substitution, glyphs: Vector[int], forms: string*) -> Vector[int]
+  val run = GlyphBuffer.of(glyphs)
+  font.apply(run, "ccmp", "locl")
+  for form in arabicForms do font.applyAmong(run, source -> forms(source) == form, form)
+  font.apply(run, "rlig")
+  font.apply(run, "liga")
+  run.glyphs
+
+private val forms = read(layoutTable(
+  [("isol", [0]), ("init", [1]), ("medi", [2]), ("fina", [3])],
+  [
+    WrittenLookup(single, [swaps((10, 100))]),
+    WrittenLookup(single, [shifts(10, 10, 11)]),
+    WrittenLookup(single, [swaps((11, 211))]),
+    WrittenLookup(extension, [joined(words(1, single, 0, 8), shifts(100, 12))]),
+  ],
+))
+
+@test("a font has the features of its script, and is of the script that was asked for")
+featuresOfScript()
+  assert(arabicForms.forall(forms.has))
+  assert(not forms.has("liga"))
+  assertEq(forms.script, Some("arab"))
+  assert(forms.isOwn)
+
+@test("a glyph is swapped for the one a list has in its place")
+swapped()
+  assertEq(alone(forms, 10, "isol"), [100])
+  assertEq(alone(forms, 11, "medi"), [211])
+
+@test("each glyph covered is swapped for the one so many numbers on")
+shifted()
+  assertEq(alone(forms, 10, "init"), [20])
+  assertEq(alone(forms, 11, "init"), [21])
+
+@test("a lookup that says where its subtables are does what they do")
+extended()
+  assertEq(alone(forms, 12, "fina"), [112])
+
+@test(
+  "a glyph the feature does not cover is left, and so is every glyph by a feature there is none of"
+)
+uncovered()
+  assertEq(alone(forms, 99, "init"), [99])
+  assertEq(alone(forms, 10, "fina"), [10])
+  assertEq(alone(forms, 10, "liga"), [10])
+
+@test("numbers of glyphs go round from the last to the first")
+shiftedRound()
+  assertEq(made([3, 65535], [WrittenLookup(single, [shifts(-5, 3)])]), [65534, 65535])
+  assertEq(made([65535], [WrittenLookup(single, [shifts(2, 65535)])]), [1])
+
+@test("a glyph is split before its form is chosen, and what it is split into has its form")
+splitBeforeForm()
+  val font = read(layoutTable(
+    [("ccmp", [0]), ("init", [1])],
+    [
+      WrittenLookup(multiple, [lists((10, [50, 60]))]),
+      WrittenLookup(multiple, [lists((50, [150]))]),
+    ],
+  ))
+  assertEq(shape(font, [10], "init"), [150, 60])
+  assertEq(shape(font, [10], "isol"), [50, 60])
+
+private rlig(lookups: WrittenLookup*) -> Substitution =
+  read(layoutTable([("isol", [0]), ("rlig", [1])], lookups.toVector))
+
+private val swap99 = WrittenLookup(single, [swaps((99, 199))])
+
+@test("a rule swaps each glyph of a pair, and leaves a pair it does not have")
+pairInContext()
+  val font = rlig(
+    swap99,
+    WrittenLookup(context, [inContext([10, 11], (0, 2), (1, 3))]),
+    WrittenLookup(single, [swaps((10, 110))]),
+    WrittenLookup(single, [swaps((11, 111))]),
+  )
+  assertEq(shape(font, [10, 11], "isol", "isol"), [110, 111])
+  assertEq(shape(font, [10, 77], "isol", "isol"), [10, 77])
+  assertEq(shape(font, [10], "isol"), [10])
+
+@test("a rule that wants a glyph before those it changes is used only after it")
+wantsBefore()
+  val font = rlig(
+    swap99,
+    WrittenLookup(chained, [inChain([10], [11], [], (0, 2))]),
+    WrittenLookup(single, [swaps((11, 211))]),
+  )
+  assertEq(shape(font, [10, 11], "isol", "isol"), [10, 211])
+  assertEq(shape(font, [12, 11], "isol", "isol"), [12, 11])
+  assertEq(shape(font, [11], "isol"), [11])
+
+@test("a run of glyphs becomes one ligature, and one that is not all there stays")
+ligated()
+  val font = read(layoutTable(
+    [("isol", [0]), ("liga", [1])],
+    [swap99, WrittenLookup(ligature, [ligatures(10, ([11, 12], 200))])],
+  ))
+  assertEq(shape(font, [10, 11, 12], "isol", "isol", "isol"), [200])
+  assertEq(shape(font, [10, 11, 99], "isol", "isol", "isol"), [10, 11, 199])
+
+@test("a rule may make a ligature, which shortens the run before forms are chosen")
+ligatureInContext()
+  val font = read(layoutTable(
+    [("isol", [0]), ("ccmp", [1])],
+    [
+      swap99,
+      WrittenLookup(context, [inContext([20, 21], (0, 2))]),
+      WrittenLookup(ligature, [ligatures(20, ([21], 210))]),
+    ],
+  ))
+  assertEq(shape(font, [20, 21], "isol", "isol"), [210])
+
+@test("the first of the ligatures that fits is made, in the font's order")
+firstLigature()
+  val longFirst = [WrittenLookup(ligature, [ligatures(1, ([1, 2], 50), ([1], 51))])]
+  assertEq(made([1, 1, 2, 1, 1, 1], longFirst), [50, 51, 1])
+  val shortFirst = [WrittenLookup(ligature, [ligatures(1, ([1], 51), ([1, 2], 50))])]
+  assertEq(made([1, 1, 2], shortFirst), [51, 2])
+
+@test("a glyph with other forms takes the first of them, and stays where the list is empty")
+otherForms()
+  assertEq(made([5, 6, 7], [WrittenLookup(alternate, [lists((5, [50, 51]), (6, []))])]), [50, 6, 7])
+
+@test("a glyph may be split into none, and is then gone")
+splitIntoNone()
+  assertEq(made([5, 6, 5, 5], [WrittenLookup(multiple, [lists((5, []))])]), [6])
+
+@test("the first subtable that has a glyph is used, and the lookups of a feature one after another")
+order()
+  val both = [
+    WrittenLookup(single, [swaps((1, 2)), swaps((1, 3), (5, 6))]),
+    WrittenLookup(single, [swaps((2, 4))]),
+  ]
+  assertEq(made([1, 5], both, [0, 1]), [4, 6])
+  // It is the order of the font's list that counts, and a lookup named twice is used once.
+  assertEq(made([1, 5], both, [1, 0, 0]), [4, 6])
+
+@test("features used together have their lookups used in the font's order")
+together()
+  val font = read(layoutTable(
+    [("aaaa", [1]), ("bbbb", [0])],
+    [WrittenLookup(single, [swaps((1, 2))]), WrittenLookup(single, [swaps((2, 3))])],
+  ))
+  val run = GlyphBuffer.of([1])
+  font.apply(run, "aaaa", "bbbb")
+  assertEq(run.glyphs, [3])
+  val apart = GlyphBuffer.of([1])
+  font.apply(apart, "aaaa")
+  font.apply(apart, "bbbb")
+  assertEq(apart.glyphs, [2])
+
+// Rules by glyph: a set for the one glyph `first`, each rule the glyphs after it and the lookups used.
+private rulesByGlyph(first: int, rules: (Vector[int], Vector[(int, int)])*) -> Array[byte]
+  val written = rules.toVector.map((rest, used) ->
+    table(numbers(rest.length + 1, used.length) ++ numbers(rest*) ++ steps(used))
+  )
+  table([Number(1), At(covering(first))] ++ counted([table(counted(written))]))
+
+private val swap10s = WrittenLookup(single, [swaps((10, 110), (11, 111), (12, 112))])
+
+@test("rules written by glyph are tried in order, and one that changes nothing keeps the rest from being tried")
+rulesOfGlyphs()
+  val rules = rulesByGlyph(10, ([12], []), ([11], [(1, 1)]), ([], [(0, 1)]))
+  val lookups = [WrittenLookup(context, [rules]), swap10s]
+  assertEq(made([10, 11], lookups), [10, 111])
+  assertEq(made([10, 12], lookups), [10, 12])
+  assertEq(made([10, 10], lookups), [110, 110])
+
+@test("rules written by class have a set for each class of first glyph, and class 0 is every other glyph")
+rulesOfClasses()
+  // 10 and 11 are of class 1; the set of class 0 is not there.
+  val classes = words(1, 10, 2, 1, 1)
+  val rule = table(numbers(2, 1, 0, 0, 1))
+  val rules = table([
+    Number(2),
+    At(covering(10, 11, 12)),
+    At(classes),
+    Number(2),
+    Number(0),
+    At(table(counted([rule]))),
+  ])
+  val lookups = [WrittenLookup(context, [rules]), swap10s]
+  assertEq(made([10, 12], lookups), [110, 12])
+  assertEq(made([11, 500], lookups), [111, 500])
+  assertEq(made([10, 11], lookups), [10, 11])
+  assertEq(made([12, 500], lookups), [12, 500])
+
+// A rule with what is wanted before, after the first and after them all, the lookup 1 used on the first.
+private chainedRule(before: Vector[int], rest: Vector[int], after: Vector[int]) -> Array[byte] =
+  words(([before.length]
+    ++ before
+    ++ [rest.length + 1]
+    ++ rest
+    ++ [after.length]
+    ++ after
+    ++ [1, 0, 1])*)
+
+@test("a chained rule by glyph wants those before it from the nearest on, and those after")
+chainedGlyphs()
+  val set = table(counted([chainedRule([2, 1], [11], [3])]))
+  val rules = table([Number(1), At(covering(10))] ++ counted([set]))
+  val lookups = [WrittenLookup(chained, [rules]), swap10s]
+  assertEq(made([1, 2, 10, 11, 3], lookups), [1, 2, 110, 11, 3])
+  for other in [[2, 1, 10, 11, 3], [2, 10, 11, 3], [1, 2, 10, 11], [1, 2, 10, 11, 4], [1, 2, 10, 3]]
+    assertEq(made(other, lookups), other)
+
+@test("a chained rule by class has classes of its own for what is before, changed and after")
+chainedClasses()
+  classOf(glyph: int, n: int) = At(words(1, glyph, 1, n))
+  val set = table(counted([chainedRule([1], [], [3])]))
+  val rules = table([Number(2), At(covering(10)), classOf(1, 1), classOf(10, 2), classOf(1, 3)]
+    ++ [Number(3), Number(0), Number(0), At(set)])
+  val lookups = [WrittenLookup(chained, [rules]), swap10s]
+  assertEq(made([1, 10, 1], lookups), [1, 110, 1])
+  assertEq(made([1, 10, 10], lookups), [1, 10, 10])
+
+@test("what is before a glyph is seen as the same lookup has left it")
+seesWhatWasDone()
+  val chain = [
+    WrittenLookup(chained, [inChain([110], [11], [], (0, 1)), inChain([], [10], [], (0, 1))]),
+    swap10s,
+  ]
+  assertEq(made([10, 11], chain), [110, 111])
+
+@test("a substitution from the end sees what is after a glyph as already done")
+backwards()
+  // 1 before 2 or 20 becomes 20, and so on back along the run.
+  val change = table([
+    Number(1),
+    At(covering(1)),
+    Number(0),
+    Number(1),
+    At(covering(2, 20)),
+    Number(1),
+    Number(20),
+  ])
+  assertEq(made([1, 1, 1, 2, 1], [WrittenLookup(fromEnd, [change])]), [20, 20, 20, 2, 1])
+  val before = table([
+    Number(1),
+    At(covering(1)),
+    Number(1),
+    At(covering(5)),
+    Number(0),
+    Number(1),
+    Number(20),
+  ])
+  assertEq(made([5, 1, 1], [WrittenLookup(fromEnd, [before])]), [5, 20, 1])
+
+@test("the steps after one that splits a glyph count the glyphs it was split into")
+stepsAfterSplit()
+  val lookups = [
+    WrittenLookup(context, [inContext([10, 12], (0, 1), (1, 2), (2, 2))]),
+    WrittenLookup(multiple, [lists((10, [10, 11]))]),
+    swap10s,
+  ]
+  assertEq(made([10, 12, 10], lookups), [10, 111, 112, 10])
+
+@test("the steps after one that makes a ligature do not count the glyphs that are gone")
+stepsAfterLigature()
+  val lookups = [
+    WrittenLookup(context, [inContext([10, 11, 12], (0, 1), (1, 2), (2, 2))]),
+    WrittenLookup(ligature, [ligatures(10, ([11], 200))]),
+    swap10s,
+  ]
+  assertEq(made([10, 11, 12, 12], lookups), [200, 112, 12])
+
+@test("a rule may use another rule, which sees the whole run")
+nestedRules()
+  val lookups = [
+    WrittenLookup(chained, [inChain([], [10], [], (0, 1))]),
+    WrittenLookup(chained, [inChain([1], [10], [2], (0, 2))]),
+    swap10s,
+  ]
+  assertEq(made([1, 10, 2], lookups), [1, 110, 2])
+  assertEq(made([1, 10, 3], lookups), [1, 10, 3])
+
+@test("a step on a glyph the rule does not have, or by a lookup there is none of, does nothing")
+stepsOutside()
+  val lookups = [WrittenLookup(context, [inContext([10], (1, 1), (0, 9), (0, 1))]), swap10s]
+  assertEq(made([10, 11], lookups), [110, 11])
+
+// 1 is a base, 2 a ligature, and 3 to 5 are marks: 3 and 4 of the classes 1 and 2, 4 and 5 in the only set.
+private val kinds = Gdef.read(table(numbers(1, 2)
+    ++ [At(words(1, 1, 5, 1, 2, 3, 3, 3)), Number(0), Number(0), At(words(1, 3, 2, 1, 2))]
+  :+ At(joined(words(1, 1, 0, 8), covering(4, 5))))).get
+
+// What a ligature of 9 and 10 makes of `glyphs`, its lookup having the flag `flag`.
+private across(flag: int, glyphs: int*) -> Vector[int] =
+  made(
+    glyphs.toVector,
+    [WrittenLookup(ligature, [ligatures(9, ([10], 90))], flag)],
+    definitions = kinds,
+  )
+
+@test("a ligature is made across the glyphs its lookup skips, which stay after it")
+skipped()
+  assertEq(across(0, 9, 3, 10), [9, 3, 10])
+  assertEq(across(0x8, 9, 3, 4, 10, 5), [90, 3, 4, 5])
+  assertEq(across(0x8, 9, 1, 10), [9, 1, 10])
+  assertEq(across(0x2, 9, 1, 10), [90, 1])
+  assertEq(across(0x4, 9, 2, 10), [90, 2])
+  assertEq(across(0x4, 9, 3, 10), [9, 3, 10])
+
+@test("a lookup may skip the marks that are not of a class, or not of a set")
+skippedMarks()
+  assertEq(across(0x100, 9, 4, 10), [90, 4])
+  assertEq(across(0x100, 9, 3, 10), [9, 3, 10])
+  assertEq(across(0x10, 9, 3, 10), [90, 3])
+  assertEq(across(0x10, 9, 4, 10), [9, 4, 10])
+  assertEq(across(0x10, 9, 1, 10), [9, 1, 10])
+
+@test("a set of marks that is not there has no marks, so all are skipped")
+missingMarkSet()
+  val lookup = WrittenLookup(ligature, [ligatures(9, ([10], 90))], flag = 0x10, markSet = 7)
+  assertEq(made([9, 4, 10], [lookup], definitions = kinds), [90, 4])
+
+@test("a lookup does nothing to a glyph it skips, and rules look past one on either side")
+skippedInContext()
+  val skipping = WrittenLookup(single, [swaps((3, 30))], flag = 0x8)
+  assertEq(made([3], [skipping], definitions = kinds), [3])
+  val rule = WrittenLookup(chained, [inChain([7], [10], [8], (0, 1))], flag = 0x8)
+  assertEq(made([7, 3, 10, 4, 8], [rule, swap10s], definitions = kinds), [7, 3, 110, 4, 8])
+
+@test("a lookup a rule uses on a glyph changes it even where it would skip it by itself")
+stepOnSkipped()
+  val lookups = [
+    WrittenLookup(context, [inContext([3], (0, 1))]),
+    WrittenLookup(single, [swaps((3, 30))], flag = 0x8),
+  ]
+  assertEq(made([3], lookups, definitions = kinds), [30])
+
+@test("each glyph knows the characters it stands for")
+sources()
+  val font = read(
+    layoutTable(
+      [("ccmp", [0]), ("liga", [1])],
+      [
+        WrittenLookup(multiple, [lists((5, [6, 7]))]),
+        WrittenLookup(ligature, [ligatures(9, ([10], 90)), ligatures(90, ([6], 91))], flag = 0x8),
+      ],
+    ),
+    kinds,
+  )
+  val run = GlyphBuffer.of([1, 9, 3, 10, 5])
+  font.apply(run, "ccmp")
+  assertEq(run.glyphs, [1, 9, 3, 10, 6, 7])
+  assertEq((0..<run.length).map(run.source).toVector, [0, 1, 2, 3, 4, 4])
+  font.apply(run, "liga")
+  assertEq(run.glyphs, [1, 90, 3, 6, 7])
+  assertEq((0..<run.length).map(run.sources).toVector, [[0], [1, 3], [2], [4], [4]])
+  font.apply(run, "liga")
+  assertEq(run.glyphs, [1, 91, 3, 7])
+  assertEq((0..<run.length).map(run.sources).toVector, [[0], [1, 3, 4], [2], [4]])
+  assertEq(run.source(1), 1)
+
+@test("glyphs are put into a buffer for the characters they are said to stand for")
+givenSources()
+  val run = GlyphBuffer()
+  run.add(5, 7)
+  run.add(6, [8, 9])
+  run.add(7, [10])
+  assertEq(run.glyphs, [5, 6, 7])
+  assertEq((0..<run.length).map(run.sources).toVector, [[7], [8, 9], [10]])
+  assertEq((0..<run.length).map(run.source).toVector, [7, 8, 10])
+
+@test("a feature at one place changes the glyph there and no other, and sees those around it")
+atOnePlace()
+  val font = read(layoutTable(
+    [("init", [0])],
+    [
+      WrittenLookup(chained, [inChain([], [10], [11], (0, 1)), inChain([10], [12], [], (0, 1))]),
+      swap10s,
+    ],
+  ))
+  use(at: int) -> Vector[int]
+    val run = GlyphBuffer.of([10, 11, 10, 12])
+    font.applyAt(run, at, "init")
+    run.glyphs
+  assertEq(use(0), [110, 11, 10, 12])
+  assertEq(use(1), [10, 11, 10, 12])
+  assertEq(use(3), [10, 11, 10, 112])
+  assertEq(use(-1), [10, 11, 10, 12])
+  assertEq(use(4), [10, 11, 10, 12])
+
+@test("a feature on some glyphs changes nothing that would take another with it")
+amongSome()
+  val font =
+    read(layoutTable([("liga", [0])], [WrittenLookup(ligature, [ligatures(10, ([11], 200))])]))
+  use(among: int -> bool) -> Vector[int]
+    val run = GlyphBuffer.of([10, 11, 10, 11])
+    font.applyAmong(run, among, "liga")
+    run.glyphs
+  assertEq(use(_ >= 2), [10, 11, 200])
+  assertEq(use(_ != 1), [10, 11, 200])
+  assertEq(use(_ == 0), [10, 11, 10, 11])
+  val run = GlyphBuffer.of([10, 11])
+  font.applyAt(run, 0, "liga")
+  assertEq(run.glyphs, [10, 11])
+
+@test("nothing is made of an empty run")
+emptyRun()
+  assertEq(made([], [swap99]), [])
+
+@test(
+  "the script is the first of those asked for that the font has, or the default one, or the first"
+)
+scriptChoice()
+  bound(has: string, asked: string*) -> Substitution =
+    Gsub.read(layoutTable([("test", [0])], [swap99], script = has)).get.forScript(asked*)
+  assertEq(bound("deva", "dev2", "deva").script, Some("deva"))
+  assert(bound("deva", "dev2", "deva").isOwn)
+  for other in ["DFLT", "dflt", "cyrl"]
+    val stands = bound(other, "latn")
+    assertEq(stands.script, Some(other))
+    assert(not stands.isOwn and stands.has("test"))
+
+@test("a feature the language cannot be set without is one of its features")
+requiredFeature()
+  val language = words(0, 0, 0)
+  val scripts = joined(words(1), "latn".utf8, words(8), table([At(language), Number(0)]))
+  val features = joined(words(1), "rlig".utf8, words(8, 0, 1, 0))
+  val lookup = table(numbers(single, 0) ++ counted([swaps((1, 2))]))
+  val bytes = table(numbers(1, 0) ++ [At(scripts), At(features), At(table(counted([lookup])))])
+  val font = Gsub.read(bytes).get.forScript("latn")
+  val run = GlyphBuffer.of([1])
+  font.apply(run, "rlig")
+  assertEq(run.glyphs, [2])
+
+@test("a font with no scripts or no lookups has no features")
+nothingThere()
+  for offsets in [[0, 0, 0], [0, 0, 10]]
+    val font = Gsub.read(words(([1, 0] ++ offsets ++ [0])*)).get.forScript("latn")
+    assertEq(font.script, None)
+    assert(not font.isOwn and not font.has("liga"))
+
+@test("a table that is cut short anywhere is none")
+cutShort()
+  val classes = words(2, 1, 10, 12, 1)
+  val rule = table(numbers(2, 1, 1, 0, 1))
+  val byClass = table([
+    Number(2),
+    At(covering(10, 11)),
+    At(classes),
+    Number(2),
+    Number(0),
+    At(table(counted([rule]))),
+  ])
+  val chain = table(counted([chainedRule([1], [11], [3])]))
+  val chainByClass =
+    table([Number(2), At(covering(10)), At(classes), At(classes), At(classes)] ++ counted([chain]))
+  val back = table([
+      Number(1),
+      At(covering(1)),
+      Number(1),
+      At(covering(5)),
+      Number(1),
+      At(covering(6)),
+    ]
+    ++ numbers(1, 20))
+  val tables = [
+    WrittenLookup(single, [shifts(1, 5)]),
+    WrittenLookup(single, [swaps((5, 6))]),
+    WrittenLookup(multiple, [lists((5, [6, 7]))]),
+    WrittenLookup(alternate, [lists((5, [6, 7]))]),
+    WrittenLookup(ligature, [ligatures(5, ([6], 7))]),
+    WrittenLookup(context, [rulesByGlyph(10, ([11], [(0, 1)]))]),
+    WrittenLookup(context, [byClass]),
+    WrittenLookup(context, [inContext([10, 11], (0, 1))]),
+    WrittenLookup(chained, [table([Number(1), At(covering(10))] ++ counted([chain]))]),
+    WrittenLookup(chained, [chainByClass]),
+    WrittenLookup(chained, [inChain([1], [10], [2], (0, 1))]),
+    WrittenLookup(fromEnd, [back]),
+    WrittenLookup(extension, [joined(words(1, single, 0, 8), swaps((5, 6)))]),
+  ]
+  for lookup in tables
+    // The set of marks, which these lookups do not have, is not written at their end.
+    val whole = layoutTable([("test", [0])], [lookup with {flag = 0x10}])
+    assert(Gsub.read(whole).nonEmpty, lookup.kind.toString)
+    val end = whole.length
+    for length in 0..<end
+      assert(Gsub.read(whole.slice(0, length)).isEmpty, s"${lookup.kind} at $length of $end")
+
+@test("a font without the table, or with a malformed one, substitutes nothing")
+malformedTable()
+  val whole = layoutTable([("test", [0])], [swap99])
+  assert(Sfnt(view(fontFile([("GSUB", whole)]))).substitutions.nonEmpty)
+  assert(Sfnt(view(fontFile([("GSUB", whole.slice(0, 40))]))).substitutions.isEmpty)
+  assert(Sfnt(view(fontFile([]))).substitutions.isEmpty)
+
+@test("rules that use each other in a circle come to an end")
+circle()
+  val lookups = [
+    WrittenLookup(context, [inContext([10], (0, 1), (0, 1), (0, 1), (0, 2))]),
+    WrittenLookup(context, [inContext([10], (0, 0), (0, 0), (0, 0))]),
+    swap10s,
+  ]
+  assertEq(made(Vector.fill(50, 10), lookups), Vector.fill(50, 110))
+
+@test("a glyph that is split into itself over and over does not make a run without end")
+growth()
+  val doubled = WrittenLookup(multiple, [lists((10, Vector.fill(100, 10)))])
+  val lookups = Vector.fill(20, doubled)
+  val grown = made([10], lookups, lookups.indices.toVector)
+  assert(1000 < grown.length <= 16384, grown.length.toString)
+  // Also where it is a rule that does it, on the glyph it has just made.
+  val circle = [
+    WrittenLookup(context, [inContext([10], Vector.fill(500, (0, 1))*)]),
+    doubled,
+  ]
+  assert(made([10], circle).length <= 16384)
+
+@test("a table that says one thing without end is malformed")
+endless()
+  // Every offset of every list leads back to the same large list.
+  val same = Vector.fill(2000, 0)
+  val lookups = joined(
+    words(([2000] ++ Vector.fill(2000, 4002))*),
+    words(([5, 0, 2000] ++ Vector.fill(2000, 4006))*),
+    words(([1, 2, 2000] ++ Vector.fill(2000, 2))*),
+    words(same*),
+    words(same*),
+  )
+  val bytes = joined(words(1, 0, 0, 0, 10), lookups)
+  assert(Gsub.read(bytes).isEmpty)
