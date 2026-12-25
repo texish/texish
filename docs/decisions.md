@@ -126,3 +126,6 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-24 | A tap on a link in the document goes to its place; one that leads out of it does nothing | the places are had from the drawn boxes, as for a PDF; opening a browser is a step of its own | no |
 | 2026-12-24 | A clear or half-clear page is shown on white paper | as other readers show such a PDF | no |
 | 2026-12-24 | The opacity of `\color[…]` and its like, and the second factor of `\scalebox`, may be worked out by a command or a variable | only a number written out was heard, and anything else passed over in silence; found in the cover of The Texish Book | yes, where such a value stood |
+| 2026-12-24 | Kerning is settled pair by pair: a combining mark, a letter written from right to left and one of an Indic script are not kerned with their neighbours, and the rest of the word is | one accent could turn off the kerning of a whole word | yes, for such words |
+| 2026-12-24 | A malformed `GPOS` table counts as none, so that the kerning of a `kern` table is used where there is one | a fault in one table is no reason to lose what another says | only with broken fonts |
+| 2026-12-24 | Two characters that both come from one fallback font are kerned across a place to hyphenate too | they are where the word has no such place | slightly |
