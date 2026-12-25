@@ -87,6 +87,9 @@ class Processor(
 
   private val loadedModules = mutable.Set[string]()
 
+  // The texts of the packages that have been loaded to their end.
+  private val finishedModules = Buffer[Source]()
+
   // Whether a package is being loaded. A package is code: the layout of a body it defines is dropped, so
   // that code can be indented freely without its line breaks becoming spaces in what a macro sets.
   var inModuleLoad: bool = false
@@ -191,6 +194,7 @@ class Processor(
     val outerExpansions = expansions
     val outerLine = lines.line
     val outerReached = lines.reached
+    val outerOrigin = lines.origin
     val below = sources.length
     floor = below
     nesting += 1
@@ -200,12 +204,16 @@ class Processor(
       nesting -= 1
       dropSourcesAbove(below)
       lines.resume(outerLine, outerReached)
+      lines.origin = outerOrigin
     pushSource(source)
     start(below)?
     while hasMoreTokensAbove(below)
       if top === source then expansions = 0
       val token = take()
-      if top.authorText.isDefined then lines.begin() else lines.locate(token, top.home)
+      if top.authorText.isDefined
+        lines.begin(token)
+      else
+        lines.locate(token, top.home, top.origin)
       dispatch(token)?
     Ok(())
 
@@ -215,7 +223,8 @@ class Processor(
     else
       failure(s"values are computed more than $nestingLimit deep inside one another", None)
 
-  // Gives a token to the handler or runs what it stands for. An error without a position gets the token's.
+  // Gives a token to the handler or runs what it stands for. An error without a position gets the token's, and one
+  // in the body of a package's macro is the mistake of whoever used the macro, and is placed where that was.
   //
   // Anything but white space makes its source line one that is not blank, so that the line break after it
   // does not end a paragraph. A closing brace does not: a line of only `}` still ends it, since a group
@@ -244,7 +253,14 @@ class Processor(
       EndOfInput(_) -> Ok(())
     outcome match
       Ok(_) -> outcome
-      Err(error) -> Err(error.at(token.position))
+      Err(error) -> Err(whereWritten(error.at(token.position)))
+
+  // `error` at the command of the document that led to it, where it is in a package that was loaded before. In a
+  // package that is being loaded it stays where it is.
+  private whereWritten(error: TexishError) -> TexishError = error.position match
+    Some(place) if finishedModules.exists(_ === place.source) and lines.origin.isDefined ->
+      error with {position = lines.origin, within = Some(place)}
+    _ -> error
 
   // A stray `}` is reported where it stands, and never reaches the handler, whose groups it would unbalance.
   private closeGroup(place: Option[Position]) -> Outcome
@@ -414,6 +430,7 @@ class Processor(
 
   private pushSource(source: TokenSource)
     source.home = lines.line
+    source.origin = lines.origin
     if source.authorText is Some(text) then lines.enter(text)
     sources.addOne(source)
     top = source
@@ -498,8 +515,11 @@ class Processor(
       inModuleLoad = outerModule
       codeSyntax = outerSyntax
       directories.remove(directories.length - 1)
-    val source = TextSource(Tokenizer(Source(content, name), active), lines, Some(dir))
-    handler.suppressing(true, () -> processSource(source))
+    val text = Source(content, name)
+    val source = TextSource(Tokenizer(text, active), lines, Some(dir))
+    handler.suppressing(true, () -> processSource(source))?
+    finishedModules += text
+    Ok(())
 
 // The name a macro bound to an active character has.
 private activeName(c: char) -> string = s"active:$c"
