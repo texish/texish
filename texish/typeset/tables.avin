@@ -17,16 +17,15 @@ private registerTables(t: Typesetting)
     Ok(true))
 
   // `\cr` ends a row, and `\span` has an entry go on into the next column, in place of the `&` that would end it.
-  p.register("cr", (_, place) -> openTable(t, "cr", place)?.endRow())
-  p.register("span", (_, place) -> openTable(t, "span", place)?.spanOn())
+  p.registerPrimitive(rowEnd, Primitive((_, place) -> openTable(t, rowEnd, place)?.endRow()))
+  p.registerPrimitive(spanner, Primitive((_, place) -> openTable(t, spanner, place)?.spanOn()))
 
   // The row end of a `\tabular` is `\\`. In a group inside an entry, and anywhere else, that is a backslash.
-  val backslash = "\\"
   p.registerPrimitive(
     backslash,
     Primitive(
-      (_, _) -> t.engine.mode match
-        cell: CellMode if cell.table.endsAtBackslash -> cell.table.endRow()
+      (_, _) -> tablePart(t) match
+        Some(part) if part.table.entryHasEnded -> part.table.endRow()
         _ -> t.handler.text(if t.handler.sink.isDefined then p.literalText(backslash) else backslash),
       fixedText = Some(backslash),
     ),
@@ -38,27 +37,38 @@ private registerTables(t: Typesetting)
   for name in ["noalign", "cline"] ++ tableRules do
     p.register(name, (_, place) -> failure(s"\\$name must come at the start of a row", place))
 
+// The names of the commands that end an entry.
+private val rowEnd = "cr"
+private val spanner = "span"
+private val backslash = "\\"
+
+// The part of a table that is being built, itself or in formulas that are open in it.
+private tablePart(t: Typesetting) -> Option[TablePart] =
+  t.engine.modeUnder(_ is FormulaMode) match
+    part: TablePart -> Some(part)
+    _ -> None
+
 // The table being read, for the command `name`, which belongs in one.
 private openTable(
     t: Typesetting,
     name: string,
     place: Option[Position],
-) -> Result[TableMode, TexishError] = t.engine.mode match
-  part: TablePart -> Ok(part.table)
-  _ -> failure(s"\\$name belongs in a table", place)
+) -> Result[TableMode, TexishError] =
+  tablePart(t).map(_.table).okOrElse(() -> TexishError(s"\\$name belongs in a table", place))
 
 // `\halign{template\cr rows}`: a table whose columns are each described by a template with a `#` where the entry
-// goes, with `&` between two of them. The rows go to the list around the table, so that pages break between
-// them. It is set `to:` a width, or `spread:` by one, by the glue `tabskip` that goes around the columns.
+// goes, with `&` between two of them. Where one more `&` stands before a template, that one and those after it are
+// repeated for as long as a row goes on, and a row may then be shorter than the others. The rows go to the list
+// around the table, so that pages break between them. It is set `to:` a width, or `spread:` by one, by the glue
+// `tabskip` that goes around the columns.
 private alignment(t: Typesetting, place: Option[Position]) -> Outcome
   val target = t.boxTarget("halign", t.optionsOf("halign", ["to", "spread"], place)?, place)?
   val body = t.processor.readBareArgument(place)?
-  val (preamble, rows) = splitPreamble(body)
-  val templates = Buffer[Template]()
-  for column in columnsOf(preamble) do templates += readTemplate(t, column, place)?
+  val (line, rows) = splitPreamble(body)
+  val preamble = readPreamble(t, line, place)?
   t.engine.endParagraph()?
-  val builder = AlignmentBuilder.of(templates.length)?
-  setTable(t, TableMode(t, templates.toVector, builder, target), rows)
+  val builder = AlignmentBuilder.of(preamble.templates.length, grows = preamble.repeated.isDefined)?
+  setTable(t, TableMode(t, preamble, builder, target), rows)
 
 // Sets the rows `rows` in `table`, in a group of its own.
 private setTable(t: Typesetting, table: TableMode, rows: Vector[Token]) -> Outcome =
@@ -66,8 +76,8 @@ private setTable(t: Typesetting, table: TableMode, rows: Vector[Token]) -> Outco
     t.engine.enterGroup()
     defer t.engine.exitGroup()
     t.engine.push(table)
-    t.processor.processTokenListFrom(rows, floor -> table.start(floor))?
-    table.close())
+    t.processor.processTable(rows, floor -> table.start(floor))?
+    table.close().mapErr(_.at(rows.lastOption.flatMap(_.position))))
 
 // The template line of a table, up to the first `\cr` outside every brace, and what follows that.
 private splitPreamble(body: Vector[Token]) -> (Vector[Token], Vector[Token])
@@ -80,7 +90,21 @@ private splitPreamble(body: Vector[Token]) -> (Vector[Token], Vector[Token])
       _ -> ()
   (body, [])
 
-// The templates of a template line: what is between each `&` outside every brace and the next.
+// Reads the template line `line`. The first `&` that stands where a template would begin, at the start of the line or
+// after another, says that the columns from there on are repeated.
+private readPreamble(
+    t: Typesetting,
+    line: Vector[Token],
+    place: Option[Position],
+) -> Result[Preamble, TexishError]
+  val columns = columnsOf(line)
+  val sign = columns.init.indexWhere(_.forall(isBlank))
+  val written = if sign < 0 then columns else columns.patch(sign, [], 1)
+  val templates = Buffer[Template]()
+  for column in written do templates += readTemplate(t, column, place)?
+  Ok(Preamble(templates.toVector, if sign < 0 then None else Some(sign)))
+
+// The columns of a template line: what is between each `&` outside every brace and the next.
 private columnsOf(preamble: Vector[Token]) -> Vector[Vector[Token]]
   val columns = Buffer[Vector[Token]]()
   var depth = 0
@@ -109,10 +133,7 @@ private readTemplate(
       val at = column.indexWhere(isPlaceholder)
       val before = column.take(at).dropWhile(isBlank)
       val after = column.drop(at + 1)
-      Ok(Template(
-        () -> t.processor.processTokenList(before),
-        () -> t.processor.processTokenList(after),
-      ))
+      Ok(Tokens(before, after))
     _ -> failure("only one # in column format", place)
 
 private isBlank(token: Token) -> bool = token is Space(_, _) or token is Newline(_)
@@ -151,6 +172,6 @@ private setTabular(
   val axis = engine.font.size * 0.25
   setAll() -> Outcome
     val builder = AlignmentBuilder.of(head.templates.length, strut.ascent, strut.descent)?
-    setTable(t, TableMode(t, head.templates, builder, Natural, tabular = true), body)
+    setTable(t, TableMode(t, Preamble(head.templates), builder, Natural, tabular = true), body)
   val box = if head.where == "t" then engine.vtop(body = setAll)? else engine.vbox(body = setAll)?
   engine.add(if head.where == "c" then raise(box, axis - (box.ascent - box.descent) / 2.0) else box)
