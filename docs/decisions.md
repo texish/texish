@@ -287,3 +287,11 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-25 | A figurine in a printed chess move is 0.95 of the size of the text it is in | it was 9.5pt in text of any size | yes, in text that is not 10pt |
 | 2026-12-25 | `\chessmovestyle` is for the whole of a printed move, and `\chessfigurinestyle` for the piece in it | the moves of a game are set apart from the notes to it, most often in bold | new |
 | 2026-12-25 | The flats and sharps in chord names have a style, `\musicchordsignstyle`, bold at first, which does not follow the weight of `\musicchordstyle` | they are glyphs of the music font, and a package cannot ask for the weight of the font it is in | no |
+| 2026-12-25 | `\citationscheme{numeric}` chooses how works are cited, for `\bibliographystyle`; the brackets are `\citationopen` and `\citationclose` | a name that ends in style says how letters look | no |
+| 2026-12-25 | The headings of `usfm` are in `\headingfont` and its text in `\docfont`; `\usfmfamily` is gone | they are the two settings every package has | where `\headingfont` is set |
+| 2026-12-25 | No page ends in a heading of `usfm`, or below a book title, a major section, its reference line, a chapter label or a title of the introduction | only the smaller headings were kept with their text | yes |
+| 2026-12-25 | The whole of an origin reference in a note of `usfm`, `2:17, 19`, is bold | only what came before its first space was | yes |
+| 2026-12-25 | A note of `usfm` whose caller is `-` has no mark | USFM means that by it; a hyphen was printed | yes |
+| 2026-12-25 | A `\qc` line of `usfm` is in the middle | the glue that fills a last line moved it to a third of the measure | yes |
+| 2026-12-25 | `\lh` and `\lf` are set flush, as `\m` is | the reader knew them and the package did not, so a file with one stopped | yes |
+| 2026-12-25 | A figure of `usfm` without a caption has no space for one | the test for a caption was always true | yes |
