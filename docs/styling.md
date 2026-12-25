@@ -49,6 +49,9 @@ heading has none (`\section*`, a preface), and `\ifgiven{\num}{…}{…}` asks. 
 that may be given one piece or two would have to be written twice. The run-in `\paragraph` has the same two, though it has
 no numbers.
 
+`\ifgiven` sets the piece to see whether anything comes of it. For a piece that may hold a footnote, a subtitle or the source
+of an epigraph, `\ifwritten` asks the same of what is written there, and the footnote is set once.
+
 **The pieces come without their style**, and the layout names it, in the box or group it puts them in. A style that the
 package set around the layout would also change the leading above the heading, and so its place on the page.
 
@@ -192,7 +195,7 @@ the three: it cannot reach the body of another, does not know what is loaded, an
 Old names are not kept: nothing is released, and two names for one thing are two to learn. The names LaTeX has too are kept
 where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\partname`, `\proofname`), and not otherwise.
 
-**Done: `base`, and the headings of `document` and `book`.**
+**Done: `base`, `document` and `book`.**
 
 | Now | Becomes |
 |---|---|
@@ -205,19 +208,19 @@ where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\
 | `\paragraphstyle`, `\subparagraphstyle` | the same |
 | `\headingmeta` | `\headinglabel`, `\headingset`, `\headingend` |
 
-**`document`, the rest.**
+**`document`, the rest.** `lot…` follows `lof…`, as `quotation…` follows `quote…`.
 
 | Now | Becomes |
 |---|---|
-| `\titlestyle`, `\subtitlestyle`, `\authorstyle`, `\datestyle` | the same; new `titlesep`, `subtitlesep`, `authorsep`, `titleblockabove`, `titleblockbelow`, `\titleblocklayout title subtitle author date` |
-| `\abstractheadingstyle`, `\abstractstyle` | the same; new `\abstractname`, `abstractindent`, `abstractabove`, `abstractheadingsep`, `\abstractopen name` |
+| `\titlestyle`, `\subtitlestyle`, `\authorstyle`, `\datestyle` | the same; new `titlesep`, `subtitlesep`, `authorsep`, `titleblockabove`, `titleblockbelow`, `\titleblocklayout title subtitle author date`. `subtitlesep` is the space before the author, with a subtitle or without |
+| `\abstractheadingstyle`, `\abstractstyle` | the same; new `\abstractname`, `abstractindent`, `abstractabove`, `abstractbelow`, `abstractheadingsep`, `\abstractopen name`, `\abstractclose` |
 | `\footlinestyle` | the same; `\footline` and `\headline` are the layouts |
-| `\tocformat`, `\tocindent` | the elements `tocpart`, `tocchapter`, `tocsection`, `tocsubsection`, `tocsubsubsection`, each with `…style`, `…above`, `…indent`, `…numbersep` and `…layout num title page`. `\tocformat` goes on choosing among them |
-| `\lofformat`, `\lotformat` | `\loflayout`, `\lotlayout`, `num title page` |
+| `\tocformat`, `\tocindent` | the elements `tocpart`, `tocchapter`, `tocsection`, `tocsubsection`, `tocsubsubsection`, each with `…style`, `…above`, `…indent`, `…numbersep` and `…layout num title page`. `\tocformat` goes on choosing among them. New `tocpagesep` and `tocpagemargin`, for all of them |
+| `\lofformat`, `\lotformat` | `\loflayout`, `\lotlayout`, `num title page`, each with `…style`, `…above`, `…indent` and `…numbersep`. `\lofformat` and `\lotformat` stay as what the engine calls |
 | `\tableofcontentstitle`, `\listoffigurestitle`, `\listoftablestitle` | `\contentsname`, `\listoffiguresname`, `\listoftablesname` |
 | `\indextitle`, `\glossarytitle`, `\bibname` | `\indexname`, `\glossaryname`, `\bibliographyname` |
-| the words `Section`, `Figure`, `Table` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, `\figurename`, `\tablename` |
-| `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle` |
+| the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
+| `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle`, `dropcaplines`, `dropcapsep` |
 | `listtopsep`, `sublisttopsep` | `listabove`, `listbelow`, `sublistabove`, `sublistbelow` |
 | `listitemsep`, `sublistitemsep` | `itemsep`, `subitemsep` |
 | `listindent` | the same |
@@ -227,16 +230,16 @@ where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\
 | `abovecaptionskip` | `captionabove`; new `captionbelow` |
 | `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
 | `marginparwidth`, `marginparsep`, `\marginparstyle` | the same |
-| `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages` |
+| `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages`; new `\indexentrystyle` |
 | `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove` |
 
 **`book`, the rest.**
 
 | Now | Becomes |
 |---|---|
-| `\halftitlestyle`, `\halftitlesubtitlestyle`, `\copyrightpagestyle`, `\headlinestyle`, `\tocpartstyle` | the same; new `\halftitlelayout title subtitle`; the copyright page's indent and paragraph space go into its style |
+| `\halftitlestyle`, `\halftitlesubtitlestyle`, `\copyrightpagestyle`, `\headlinestyle`, `\tocpartstyle` | the same; new `\halftitlelayout title subtitle`, `halftitleabove`, `halftitlebelow`, `halftitlesep`; the copyright page's indent and paragraph space go into its style |
 | `\foliostyle n` | `\folionumber n`: it says which numerals, and not how they look |
-| `\dedicationfont t`, `dedicationdrop` | `\dedicationstyle`, `dedicationabove` |
+| `\dedicationfont t`, `dedicationdrop` | `\dedicationstyle`, `dedicationabove`, which is a length and no fraction |
 | `\epigraphfont t`, `\epigraphsourcefont s` | `\epigraphstyle`, `\epigraphsourcestyle` |
 | `epigraphskip`, `epigraphwidth` | `epigraphbelow`, `epigraphwidth`; new `epigraphtextsep`, `\epigraphlayout text source` |
 
