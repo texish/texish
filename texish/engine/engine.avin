@@ -1,10 +1,11 @@
 module texish.engine
 
+import avin.collections.mutable
 import texish.hyphenation.{Hyphenator, defaultLanguage, dividesAtJoints, wantsDefault}
 import texish.lang.{Outcome, Position, TexishError}
 import texish.layout
-import texish.layout.{Box, Color, Font, Glue, Glyphs, Natural, Reporter, Target, TextSetter}
-import texish.layout.{WordSpace, flex, hspace, vspace}
+import texish.layout.{Box, Color, Font, Glue, Natural, Reporter, Target, TextSetter}
+import texish.layout.{WordHyphenator, WordSpace, flex, hspace, vspace}
 
 // The font a document starts in.
 val startingFont = FontChoice("lmroman", 10.0)
@@ -13,12 +14,16 @@ val startingFont = FontChoice("lmroman", 10.0)
 usualLeading(size: real) -> Glue = Glue(size * 1.2)
 
 // What text is set with. `size` is the one the distance between its baselines goes by, that of the text where a
-// typewriter face is made to match it. `notes` is what the font of its footnotes goes by, where that is not its own.
+// typewriter face is made to match it. `language` is its language by its tag, `None` where it is in none. It
+// `breaksAnywhere` where a line may end between any two characters. `notes` is what the font of its footnotes goes
+// by, where that is not its own.
 private data Pen(
     font: Font,
     choice: FontChoice,
     color: Color,
     size: real,
+    language: Option[string] = Some(defaultLanguage),
+    breaksAnywhere: bool = false,
     notes: Option[FontChoice] = None,
 )
 
@@ -52,10 +57,6 @@ class Engine private (
 
   // Whether the next paragraph is indented.
   var indentNext: bool = false
-
-  // The language of the text, by its tag, which decides how it is hyphenated and how its punctuation is
-  // spaced; `None` where words are not to be hyphenated.
-  var language: Option[string] = Some(defaultLanguage)
 
   // Where in the source what is being set was written, for warnings.
   var position: Option[Position] = None
@@ -94,6 +95,21 @@ class Engine private (
   setColor(color: Color)
     pen = pen with {color = color}
 
+  // The language of the text, by its tag, which decides how it is hyphenated and how its punctuation is
+  // spaced; `None` where words are not to be hyphenated.
+  language -> Option[string] = pen.language
+
+  // Has what follows be in the language `tag`, until the group closes. What is set already keeps its own.
+  setLanguage(tag: Option[string])
+    pen = pen with {language = tag}
+
+  // Has a line end between any two characters of what follows, without a hyphen, until the group closes.
+  breakAnywhere()
+    pen = pen with {breaksAnywhere = true}
+
+  // The language outside every group, that of a page's own lines.
+  documentLanguage -> Option[string] = pens.headOption.getOrElse(pen).language
+
   // The colour outside every group. What is set apart from the text that calls for it, as a footnote is,
   // is set in this.
   documentColor -> Color = pens.headOption.getOrElse(pen).color
@@ -115,7 +131,7 @@ class Engine private (
   // it is.
   fontFor(choice: FontChoice) -> Result[Font, TexishError] = fonts.font(choice)
 
-  // Opens a group: what is set from here on, parameters, font and colour, is undone when it closes.
+  // Opens a group: what is set from here on, parameters, font, colour and language, is undone when it closes.
   enterGroup()
     params.enter()
     pens += pen
@@ -130,8 +146,11 @@ class Engine private (
     leaveVertical()
     mode.add(textBox(s))
 
-  // The box of `s` in the current font and colour.
-  textBox(s: string) -> Box = fonts.setText(font, s, color, jointsOf)
+  // The box of `s` in the current font, colour and language. Where a line may end anywhere in it, it is set exactly as it
+  // is written, no two characters of it as one.
+  textBox(s: string) -> Box =
+    if pen.breaksAnywhere then exactBox(s).markedAs(None, free = true)
+    else fonts.setText(font, s, color, jointsOf) markedAs language
 
   // Where the parts of `word` meet, as far as the language of the text can tell.
   private jointsOf(word: string) -> Vector[int] = language match
@@ -141,7 +160,7 @@ class Engine private (
     _ -> []
 
   // As [textBox], for a text that is set exactly as it is written, as source code is: two hyphens are two
-  // hyphens.
+  // hyphens, and it is in no language.
   exactBox(s: string) -> Box = fonts.resetText(font, s, color)
 
   // Adds a space between words. It sets nothing in a vertical list, at the start of a paragraph, or
@@ -336,13 +355,21 @@ class Engine private (
   paragraphReporter(origin: Option[Position]) -> Reporter =
     message -> warn(message + describePlace(origin, leftAt orElse position))
 
-  // How the words of `content` are hyphenated. The patterns of the language a document starts in are
-  // looked for only when there is a word they could be for.
-  private hyphenatorFor(content: Vector[Box]) -> Option[Hyphenator] = language match
-    Some(tag) if tag != defaultLanguage or content.exists(mayHyphenate) ->
-      val find = patterns
-      find(tag)
-    _ -> None
+  // How the words of a paragraph are hyphenated, each as in its own language. The patterns of a language are looked for
+  // once in a paragraph, and those of the one a document starts in only when there is a word they could be for.
+  private hyphenators() -> WordHyphenator
+    val find = patterns
+    val found = mutable.Map[string, Option[Hyphenator]]()
+    // nearly every word is in the language of the one before it
+    var last = ""
+    var its: Option[Hyphenator] = None
+    run -> run.language match
+      Some(tag) if tag != defaultLanguage or wantsDefault(run.text) ->
+        if tag != last then
+          its = found.getOrElseUpdate(tag, find(tag))
+          last = tag
+        its
+      _ -> None
 
   // Runs `body` with nothing it sets kept: it builds in a line that is thrown away, and every variable is afterwards
   // as it was.
@@ -410,10 +437,6 @@ object Engine
     ))
 
 private def outOfOrder -> TexishError = TexishError("a mode was ended out of order")
-
-private mayHyphenate(box: Box) -> bool = box.content match
-  Glyphs(run) -> wantsDefault(run.text)
-  _ -> false
 
 // Where something is that reaches from `from` to `to`, as a warning ends: ` at line 31`,
 // ` at lines 31--48 of book.texish`. Nothing where neither is known.
