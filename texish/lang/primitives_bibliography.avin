@@ -2,7 +2,7 @@ module texish.lang
 
 import avin.io.{IoError, NotFound}
 import texish.assets.Bibliography
-import texish.text.{BibEntry, BibName, bibKind, parseBib}
+import texish.text.{BibEntry, BibName, bibInitials, bibKind, bibRoles, inheritBib, parseBib}
 
 // The reading of bibliography databases. How works are cited and listed is for a package.
 private registerBibliography(processor: Processor)
@@ -11,18 +11,27 @@ private registerBibliography(processor: Processor)
 // `\readbibtex{file}`: the works in a BibTeX database, found from the directory of the file the command is
 // in, as a map from the key of each to a map of what is known of it, in the order of the file. A key given
 // twice is a warning, and the first work is kept.
+//
+// A mistake in the database is reported at its line there, and a file that cannot be read where its name is written,
+// which is in the document though a macro of a package reads it.
 private readBibtex(processor: Processor, place: Option[Position]) -> Outcome
   val from = processor.sourceDir
-  val name = readFileName(processor, place)?
-  if name.isEmpty then return failure("\\readbibtex expects a file path", place)
+  val argument = processor.readBareArgument(place)?
+  val written = argument.find(token -> not token.isBlank).flatMap(_.position).orElse(place)
+  val name = argument match
+    [Token.Text(s, _)] -> s.trim
+    _ -> processor.evalTokensExpr(argument, place)?.toString.trim
+  if name.isEmpty then return failure("\\readbibtex expects a file path", written)
   val text = processor.assets
     .find(Bibliography, name, from)
     .flatMap(_.text())
-    .mapErr(unreadable(name, _).at(place))?
-  val entries = parseBib(text, message ->
-    processor.handler.warning(s"$name: $message", place)).mapErr(error ->
-      TexishError(s"\\readbibtex{$name}: $error", place))?
-  processor.setResult(Mapping(SeqMap(entries.map(e -> (e.key, entryValue(e)))*)))
+    .mapErr(unreadable(name, _).at(written))?
+  val source = Source(text, Some(name))
+  val entries = parseBib(source.text, message ->
+    processor.handler.warning(s"$name: $message", written)).mapErr(error ->
+      TexishError(error.reason, Some(source.lineStart(error.line))))?
+  val works = inheritBib(entries).map(e -> (e.key, entryValue(e, name)))
+  processor.setResult(Mapping(SeqMap(works*)))
   Ok(())
 
 private unreadable(name: string, error: IoError) -> TexishError
@@ -30,31 +39,38 @@ private unreadable(name: string, error: IoError) -> TexishError
   TexishError(if error.kind is NotFound then message else s"$message: ${error.kind.description}")
 
 // A work as a document sees it: its `key`; its `kind`, one name for each family of types, and the
-// `entrytype` as written; each of its fields as text; and its `authors` and `editors` as sequences of names,
-// with `authorsothers` or `editorsothers` where the list ends in "and others". A thesis has its
-// `thesistype`, and an `annote` is an `annotation` too.
-private entryValue(entry: BibEntry) -> Value
-  val fields = entry.fields()
+// `entrytype` as written; its `place` in the database, for a message; each of its fields as text, as `described`
+// has them, `keywords` as a sequence; and its lists of names, `authors`, `editors`, `translators` and so on, as
+// sequences, with `authorsothers` where the list ends in "and others". A thesis has its `thesistype`.
+private entryValue(entry: BibEntry, database: string) -> Value
+  val fields = entry.described()
   var out: SeqMap[string, Value] = {
     "key": Text(entry.key),
     "kind": Text(bibKind(entry.entryType)),
     "entrytype": Text(entry.entryType),
+    "place": Text(s"$database, line ${entry.line}"),
   }
-  for (name, value) in fields do out = out.updated(name, Text(value))
-  for (field, list) in [("author", "authors"), ("editor", "editors")]
-    val names = entry.names(field)
-    val others = names.lastOption == Some(BibName("", "", "others", ""))
-    val listed = if others then names.init else names
-    out = out.updated(list, Sequence(listed.map(nameValue)))
-    if others then out = out.updated(s"${list}others", Bool(true))
-  if fields.get("annote") is Some(note) and not fields.contains("annotation")
-    out = out.updated("annotation", Text(note))
+  for (name, value) in fields
+    if name == "keywords"
+      out = out.updated(
+        name,
+        Sequence(value.split(",").map(_.trim).filter(_.nonEmpty).map(k -> Value.Text(k))),
+      )
+    elif name != "key" then out = out.updated(name, Text(value))
+  for role in bibRoles
+    if entry.raw.contains(role) or role == "author" or role == "editor"
+      val names = entry.names(role)
+      val others = names.lastOption == Some(BibName("", "", "others", ""))
+      val listed = if others then names.init else names
+      out = out.updated(s"${role}s", Sequence(listed.map(nameValue)))
+      if others then out = out.updated(s"${role}sothers", Bool(true))
   if thesisType(entry.entryType) is Some(usual)
-    out = out.updated("thesistype", Text(fields.getOrElse("type", usual)))
+    out = out.updated("thesistype", Text(thesisNamed(fields.getOrElse("type", usual))))
   Mapping(out)
 
 private nameValue(name: BibName) -> Value = Mapping({
   "first": Text(name.first),
+  "initials": Text(bibInitials(name.first)),
   "von": Text(name.von),
   "last": Text(name.last),
   "jr": Text(name.jr),
@@ -66,3 +82,11 @@ private thesisType(entryType: string) -> Option[string] = entryType match
   "mastersthesis" -> Some("Master's thesis")
   "thesis" -> Some("Thesis")
   _ -> None
+
+// The words for the keys that biblatex has for a kind of thesis.
+private thesisNamed(kind: string) -> string = kind match
+  "phdthesis" -> "PhD thesis"
+  "mathesis" | "mastersthesis" -> "Master's thesis"
+  "bathesis" -> "Bachelor's thesis"
+  "candthesis" -> "Candidate's thesis"
+  _ -> kind
