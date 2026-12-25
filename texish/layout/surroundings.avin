@@ -1,0 +1,166 @@
+module texish.layout
+
+import avin.unicode.generalCategory
+import texish.shaping.{areJoined, isJoinedAcross}
+
+// The text on either side of a run, in other runs, by which the run is set: the letters of a joined script take their
+// forms from their neighbours, and a mark goes on the letter before it, whatever colour or font those are in. Each is
+// empty where it makes no difference.
+//
+// `before` ends with the letter that the first of the run is joined to, and `after` begins with the one its last is
+// joined to. A hyphen put at the end of the run does not part the two. Where the run is `borne` it begins with a mark
+// on the letter `before` ends with, which is in the font of the run.
+data Surroundings(before: string = "", after: string = "", borne: bool = false)
+
+private val alone = Surroundings()
+
+private val firstMark = '\u{300}'
+
+private isMark(c: char) -> bool = c >= firstMark and generalCategory(c).isMark
+
+impl GlyphRun
+  // What surrounds the characters from `from` to `until` of the run, the rest of the run among it.
+  surroundingsOf(from: int, until: int) -> Surroundings = surroundingsIn(text.chars, from, until)
+
+  // The same, `cs` being the characters of the run: for one who asks of many parts, and is to have them taken out once.
+  private surroundingsIn(cs: Vector[char], from: int, until: int) -> Surroundings
+    val whole = surroundings
+    val before = if from == 0 then whole.before else joint(cs, from).map(_.0.toString).getOrElse("")
+    val after =
+      if until == cs.length then whole.after
+      else joint(cs, until).map(_.1.toString).getOrElse("")
+    if before.isEmpty and after.isEmpty then alone
+    else Surroundings(before, after, from == 0 and whole.borne)
+
+// The letters joined to each other on the two sides of the place `at` in `cs`, where there are such.
+private joint(cs: Vector[char], at: int) -> Option[(char, char)]
+  // most text is not of a joined script
+  if cs(at) < firstMark then return None
+  val before = cs.lastIndexWhere(c -> not isJoinedAcross(c), at - 1)
+  val after = cs.indexWhere(c -> not isJoinedAcross(c), at)
+  if before < 0 or after < 0 or not areJoined(cs(before), cs(after)) then None
+  else Some((cs(before), cs(after)))
+
+// `boxes`, which are in the order they are read in, with each text in them set by what is on either side of it. Text is
+// beside other text where nothing parts them but what sets nothing, as the mark of a page or a place to break that is
+// not taken; a space, a formula and any box do. The text of a link, and that with a line over or under it, is beside
+// what is around it.
+//
+// They are the very boxes given where no text depends on what is beside it.
+inSurroundings(boxes: Vector[Box], setText: TextSetter) -> Vector[Box]
+  if not boxes.exists(dependsOnOthers) then return boxes
+  val texts = AdjacentTexts()
+  for box in boxes do texts.read(box)
+  val found = texts.surroundings
+  var at = -1
+  // The boxes are gone through as [AdjacentTexts] has read them, so that its texts and these are in step.
+  setAgain(box: Box) -> Box = box.content match
+    Glyphs(run) if run.text.nonEmpty ->
+      at += 1
+      if found(at) == run.surroundings then box
+      else setText(run.font, run.text, run.color, found(at))
+    Discretionary(pre, post, noBreak) if noBreak.nonEmpty ->
+      discretionary(pre, post, noBreak.map(setAgain))
+    _ if decorated(box).isEmpty -> box
+    Link(inner, target) -> link(rowAgain(inner), target)
+    Underline(inner, thickness, color) -> underline(rowAgain(inner), color, thickness)
+    Overline(inner, thickness, gap, color) -> overline(rowAgain(inner), thickness, gap, color)
+    _ -> box
+  rowAgain(box: Box) -> Box = box.content match
+    HBox(inner) -> hbox(inner.map(setAgain), box.ascent, box.descent)
+    _ -> setAgain(box)
+  boxes.map(setAgain)
+
+// Whether there is text in `box` that may be set in another way for what is beside it, or has been.
+private dependsOnOthers(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.text.exists(mayDepend) or run.surroundings != alone
+  Discretionary(_, _, noBreak) -> noBreak.exists(dependsOnOthers)
+  _ -> decorated(box).exists(_.exists(dependsOnOthers))
+
+// Whether `c` could be a mark, or a letter that joins others. Letters of Western Europe are neither, nor are quotes and
+// dashes, so that most text is known to stand by itself without being looked at any closer.
+private mayDepend(c: char) -> bool =
+  c >= firstMark and not '\u{2000}' <= c <= '\u{206f}' or c == '\u{200d}'
+
+// The boxes of what a link, or a line over or under, is put on, where that is a row of its own width.
+private decorated(box: Box) -> Option[Vector[Box]] = box.content match
+  Link(inner, _) -> rowIn(inner)
+  Underline(inner, _, _) -> rowIn(inner)
+  Overline(inner, _, _, _) -> rowIn(inner)
+  _ -> None
+
+private rowIn(box: Box) -> Option[Vector[Box]] = box.content match
+  HBox(boxes) if box.setting.isEmpty -> Some(boxes)
+  HBox -> None
+  Glyphs -> Some([box])
+  _ -> decorated(box).map(_ -> [box])
+
+// The texts of a row, and between which of them there is nothing.
+private class AdjacentTexts
+  private val runs = Buffer[GlyphRun]()
+
+  // The number of the stretch of adjacent texts that each is in.
+  private val stretches = Buffer[int]()
+  private var stretch = 0
+
+  read(box: Box) -> unit = box.content match
+    Glyphs(run) if run.text.nonEmpty ->
+      runs += run
+      stretches += stretch
+    // a text with nothing in it
+    Glyphs(run) if run.glyphs.isEmpty -> ()
+    Discretionary(_, _, noBreak) ->
+      for inner in noBreak
+        inner.content match
+          // the kern between the letters on either side
+          HSpace -> ()
+          _ -> read(inner)
+    _ if box.isControl -> ()
+    _ ->
+      decorated(box) match
+        Some(inner) -> for part in inner do read(part)
+        None -> stretch += 1
+
+  // What surrounds each of the texts, in their order.
+  surroundings -> Vector[Surroundings]
+    val texts = runs.map(_.text.chars).toVector
+    val firsts = texts.map(_.find(c -> not isJoinedAcross(c)))
+    val lasts = texts.map(_.reverse.find(c -> not isJoinedAcross(c)))
+    // for each text, the letter before it that its first is joined to, and that after it for its last
+    val before = Array.fill(texts.length, "")
+    val after = Array.fill(texts.length, "")
+    // the last text before that has more than marks in it
+    var letters = -1
+    for i in texts.indices
+      if letters >= 0 and stretches(letters) != stretches(i) then letters = -1
+      firsts(i) foreach (first ->
+        if letters >= 0 then
+          val last = lasts(letters).get
+          if areJoined(last, first) then
+            before(i) = last.toString
+            after(letters) = first.toString
+        letters = i
+      )
+    texts.indices.map(i ->
+      bearing(texts, firsts, i) match
+        Some(from) ->
+          val text = (from..<i).map(j -> runs(j).text).mkString("")
+          // where there are only marks, what comes after them is beside their letter
+          val next = if firsts(i).isDefined then after(i) else after(from)
+          Surroundings(before(from) + text, next, borne = true)
+        None -> Surroundings(before(i), after(i))
+    ).toVector
+
+  // Where text `i` begins with a mark, the text with the letter the mark is on, where it and all between are in the font
+  // of text `i`.
+  private bearing(
+      texts: Vector[Vector[char]],
+      firsts: Vector[Option[char]],
+      i: int,
+  ) -> Option[int]
+    if not isMark(texts(i).head) then return None
+    var at = i - 1
+    while at >= 0 and stretches(at) == stretches(i) and runs(at).font == runs(i).font do
+      if firsts(at).isDefined then return Some(at)
+      at -= 1
+    None
