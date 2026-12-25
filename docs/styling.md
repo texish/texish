@@ -1,0 +1,291 @@
+# Styling
+
+How the look of a document is changed, for those who style a book and for those who write packages. An element is
+anything a package sets that has a name: a section, a quotation, a caption, the title of a plot. Each is in three parts:
+
+1. **What it does**, in its command: `\section` numbers, marks, lists, bookmarks and keeps the heading with its text. No
+   document redefines it.
+2. **Its layout**: one macro that is given the pieces and arranges them.
+3. **Its settings**: typeface and colour, the space above and below, and the like.
+
+A document changes the third often, the second when it wants another design, and the first never.
+
+## The names
+
+The name of the element comes first and the part last, always spelled out, so a name can be guessed.
+
+| Name | Made with | What it is |
+|---|---|---|
+| `\sectionstyle` | `\def` | how the letters look: `\font`, `\color`, the leading. It takes nothing and sets nothing |
+| `\sectionnumberstyle` | `\def` | the same for one piece, set over the element's own style |
+| `sectionabove`, `sectionbelow` | `\set` | the space around the element, which may stretch: `{14pt plus 3pt}` |
+| `sectionnumbersep` | `\set` | the space after a piece, before the next: here after the number |
+| `quoteindent` | `\set` | how far it is set in from the margins around it |
+| `indexentryhang` | `\set` | how much further in its run-over lines are |
+| `\sectionlayout num title` | `\def` | the arrangement of its pieces |
+| `\quoteopen`, `\quoteclose` | `\def` | the layout of an environment: what is set over its text and under it |
+| `\chaptername` | `\def` | a word the package prints itself, for another language |
+| `boxfill`, `boxrulecolor` | `\set` | the colour of an area, and of a line or a drawing |
+| `boxrule`, `boxpad`, `boxradius` | `\set` | the thickness of a rule, the room inside a frame, the radius of its corners |
+
+What is a measure or a colour is a variable, made with `\set`. What sets something, or changes how things are set, is a
+macro, made with `\def`. There is no `…font`, `…size` or `…format`: typeface, size and ink are one thing to whoever
+chooses them, and are in the style.
+
+An element that is a variant of another follows it until it is set itself: `\def quotationstyle {\quotestyle}`,
+`\def quotationabove {\quoteabove}`. That is how `\headingfont` follows `\docfont`.
+
+## Layouts
+
+```texish
+\def sectionlayout num title {
+  \leftline{\sectionstyle\ifgiven{\num}{{\sectionnumberstyle\num}\hskip\sectionnumbersep}{}\title}
+}
+```
+
+**Every heading's layout is given the same two pieces, the number and the title**, in every package and at every level,
+so one design serves them all. The number is as it is to be printed, without a word or a stop. It is empty where the
+heading has none (`\section*`, a preface), and `\ifgiven{\num}{…}{…}` asks. It is empty and not left out, since a macro
+that may be given one piece or two would have to be written twice. The run-in `\paragraph` has the same two, though it has
+no numbers.
+
+**The pieces come without their style**, and the layout names it, in the box or group it puts them in. A style that the
+package set around the layout would also change the leading above the heading, and so its place on the page.
+
+**The package keeps its promises whatever the layout does.** It sets the layout in a group and in `\keeptogether`, and does
+the marks, contents entry and bookmark after it. So a layout may use many lines, rules, and space at its end. No page ends
+in it or between it and the text, what it sets ends with it, and a bookmark leads to its first line. A layout does not
+write `\nobreak`, `\mark` or `\label`.
+
+A design for several levels is one macro that each calls:
+
+```texish
+\def ruled style num title {
+  \leftline{\style\ifgiven{\num}{\num\quad}{}\title}
+  \vskip 3pt
+  \hrule
+}
+\def sectionlayout num title {\ruled{\sectionstyle}{\num}{\title}}
+\def subsectionlayout num title {\ruled{\subsectionstyle}{\num}{\title}}
+```
+
+**An environment's layout is in two halves**, `…open` and `…close`, because its text cannot be handed over as a piece: it
+may be pages long, and hold a listing that has to be read as it is written. Both are run inside the space above and below,
+where the margins and the style hold already. `…open` is given the pieces known by then, such as a theorem's name, number
+and note. The style of an environment is run before anything of it is set, so it may change the other settings too.
+
+Run-in headings begin the paragraph that the text goes on in, so `\section` cannot be made to run in by its layout alone;
+`\paragraph` is the heading that does.
+
+## Adding to a style
+
+```texish
+\addto sectionstyle {\color{navy}}
+\addto sectionlayout {\vskip 3pt\hrule}
+```
+
+`\addto` puts code at the end of a macro and leaves the rest of it. Two packages that both do so both have their way, and
+where they disagree the later one holds, as it is set last. The code may name the parameters of the macro, as the pieces of
+a layout. It lasts to the end of the group. A misspelt name is an error, where `\def` would define a macro nobody uses.
+
+`\let\old\sectionstyle` and then `\def sectionstyle {\old\color{navy}}` works once. Done twice with the same name `\old`,
+the style calls itself without end, and neither of two packages can know what name the other took. That is why there is a
+command, and since a macro cannot reach into another's body it is one of the engine's.
+
+## Styles by context
+
+Definitions end with their group, and an element's style is run in the group of the element. So a style says how other
+elements look inside its own:
+
+```texish
+\addto boxstyle {\addto quotestyle {\itshape}}
+```
+
+A quotation in a box is in italics and others are not, with nothing new to learn. The same goes for one place in a
+document: `{\addto sectionstyle {\color{navy}} … }`.
+
+Two things groups do not give. An element cannot ask what comes before or after it ("a paragraph after a quotation"), only
+what it is in. And what is set later, a running head or a folio, has the style that holds when its page ships. Neither has
+been wanted enough to build something for.
+
+A quotation in a quotation is not styled again, or each would be smaller than the one it is in.
+
+## Kinds
+
+Where a document makes its own elements, as `\newtheorem{lemma}` and `\newboxkind{warning}` do, the kind has one name of
+its own, `\lemmastyle`. It is run after the family's `\theoremstyle` and before anything is set, so it may change any
+setting of the family for that kind:
+
+```texish
+\def lemmastyle {\set theoremabove {12pt}\def theoremheadstyle {\scshape}}
+```
+
+It need not exist. A package runs it with `\usename{\cat{\env}{style}}`, which runs the command whose name it works out,
+and nothing where there is none.
+
+## Themes
+
+A theme is a file of such definitions beside the document, and `\use{mytheme}` is the whole of using it:
+
+```texish
+\use{book}
+
+\def headingfont {cinzel}
+\addto sectionstyle {\color{navy}}
+\def chapterlayout num title { … }
+
+\whenused{box}{
+  \set boxrule {0pt}
+  \addto boxtitlestyle {\color{navy}}
+}
+```
+
+**It loads what it cannot do without.** A package is loaded once, so `\use{book}` in the theme does nothing where the
+document has it already, and otherwise puts the package where it must be, ahead of what restyles it. So the theme may stand
+before the document's packages or after them.
+
+**It styles the rest in `\whenused`**, which runs its code when that package has been loaded: at once if it has, or else
+straight after it is. If it never is, nothing happens. Without it the package's own definitions would replace the theme's
+where it came later, and `\addto` would find nothing to add to where it came first.
+
+What the document says after `\use{mytheme}` holds over the theme. Of two themes the later holds.
+
+Packages could have been made to leave alone what is defined already. But then the order of packages would matter in
+another way, as `book` replaces the title styles of `document`, and a theme could only replace a style and never add to
+one. `\docfont` and `\headingfont` alone may be set before anything is loaded.
+
+## What the engine has for it
+
+Three small commands, each of general use: `\addto`, `\whenused` and `\usename`. All else is macros. A macro can do none of
+the three: it cannot reach the body of another, does not know what is loaded, and cannot name a command it has worked out.
+
+## Beside other systems
+
+- **LaTeX.** Its own `\@startsection` puts style and behaviour in one call of six arguments. titlesec parts them, but with
+  a shape chosen from a list, and KOMA-Script has an interface per kind of element (`\setkomafont`, `\RedeclareSectionCommand`).
+  Taken: the vocabulary, KOMA's `\addtokomafont` for `\addto`, and the newer templates' division between what an element does
+  and how it is laid out. Left: a separate interface for each package.
+- **ConTeXt** has `\setuphead[section][style=…, before=…, command=…]`, the same keys for every element. That regularity is
+  what the names here are for. Left: the keys themselves. A name of a macro or a variable is as regular, and `\def`, `\set`,
+  `\let` and groups all work on it already.
+- **Typst** has `set` for settings and `show` for replacing a layout, and rules that end with their block. Taken: settings
+  and layout as two things, one way for all elements, themes as plain code. Left: `show` rules that match by pattern, for
+  which an element would have to be a value that is styled after it is made, and texish sets things as it reads them.
+
+## For whoever writes or converts a package
+
+- Give every element that has type a `…style`, a `…layout` if it has pieces, and settings for each measure that is written
+  into a macro as a number. A drawing (a chart, a chess board) has styles, colours and measures, and mostly no layout.
+- Take the typeface in a style from `\docfont` or `\headingfont`. A package that needs the height of its type measures the
+  text it has set, and does not keep the size apart.
+- Set the element in a group. In an environment run the style first.
+- Build a heading from `\headinglabel`, `\headingset`, `\headingend` of `document`, which hold the promises above.
+- Names used only inside the package must not look like these. `box` has a `\boxopen` that begins every box and has to give
+  the name up.
+- Test each part alone: that it changes what it says and that numbers, contents, bookmarks and marks stay.
+- With nothing styled, the pages must be as they were.
+
+## Every name, and what it becomes
+
+Old names are not kept: nothing is released, and two names for one thing are two to learn. The names LaTeX has too are kept
+where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\partname`, `\proofname`), and not otherwise.
+
+**Done: `base`, and the headings of `document` and `book`.**
+
+| Now | Becomes |
+|---|---|
+| `quotetopsep` | `quoteabove`, `quotebelow` |
+| `quoteindent`, `quotationindent`, `\quotestyle` | the same; new `\quoteopen`, `\quoteclose`, and all five for `quotation` |
+| `\sectionstyle`, `\subsectionstyle`, `\subsubsectionstyle` | the same; new `…numberstyle`, `…above`, `…below`, `…numbersep`, `…layout` |
+| `\chapterstyle`, `\chapternumberstyle`, `\chaptername` | the same; new `chapterabove`, `chapterbelow`, `chapternumbersep`, `\chapterlayout` |
+| `\partstyle`, `\partnumberstyle` | the same; new `partabove`, `partbelow`, `partnumbersep`, `\partlayout`, `\partname` |
+| `paragraphskip`, `subparagraphskip` | `paragraphabove`, `subparagraphabove`; new `…titlesep`, `…layout` |
+| `\paragraphstyle`, `\subparagraphstyle` | the same |
+| `\headingmeta` | `\headinglabel`, `\headingset`, `\headingend` |
+
+**`document`, the rest.**
+
+| Now | Becomes |
+|---|---|
+| `\titlestyle`, `\subtitlestyle`, `\authorstyle`, `\datestyle` | the same; new `titlesep`, `subtitlesep`, `authorsep`, `titleblockabove`, `titleblockbelow`, `\titleblocklayout title subtitle author date` |
+| `\abstractheadingstyle`, `\abstractstyle` | the same; new `\abstractname`, `abstractindent`, `abstractabove`, `abstractheadingsep`, `\abstractopen name` |
+| `\footlinestyle` | the same; `\footline` and `\headline` are the layouts |
+| `\tocformat`, `\tocindent` | the elements `tocpart`, `tocchapter`, `tocsection`, `tocsubsection`, `tocsubsubsection`, each with `…style`, `…above`, `…indent`, `…numbersep` and `…layout num title page`. `\tocformat` goes on choosing among them |
+| `\lofformat`, `\lotformat` | `\loflayout`, `\lotlayout`, `num title page` |
+| `\tableofcontentstitle`, `\listoffigurestitle`, `\listoftablestitle` | `\contentsname`, `\listoffiguresname`, `\listoftablesname` |
+| `\indextitle`, `\glossarytitle`, `\bibname` | `\indexname`, `\glossaryname`, `\bibliographyname` |
+| the words `Section`, `Figure`, `Table` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, `\figurename`, `\tablename` |
+| `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle` |
+| `listtopsep`, `sublisttopsep` | `listabove`, `listbelow`, `sublistabove`, `sublistbelow` |
+| `listitemsep`, `sublistitemsep` | `itemsep`, `subitemsep` |
+| `listindent` | the same |
+| `labelsep` | `itemlabelsep` |
+| `\itemlabelstyle` | `\descriptionlabelstyle`; `\itemlabelstyle` is then for bullets and numbers |
+| `\labelitemi` to `iv`, `\labelenumi` to `iv` | `\itemizelabeli` to `iv`, `\enumeratelabeli` to `iv` |
+| `abovecaptionskip` | `captionabove`; new `captionbelow` |
+| `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
+| `marginparwidth`, `marginparsep`, `\marginparstyle` | the same |
+| `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages` |
+| `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove` |
+
+**`book`, the rest.**
+
+| Now | Becomes |
+|---|---|
+| `\halftitlestyle`, `\halftitlesubtitlestyle`, `\copyrightpagestyle`, `\headlinestyle`, `\tocpartstyle` | the same; new `\halftitlelayout title subtitle`; the copyright page's indent and paragraph space go into its style |
+| `\foliostyle n` | `\folionumber n`: it says which numerals, and not how they look |
+| `\dedicationfont t`, `dedicationdrop` | `\dedicationstyle`, `dedicationabove` |
+| `\epigraphfont t`, `\epigraphsourcefont s` | `\epigraphstyle`, `\epigraphsourcestyle` |
+| `epigraphskip`, `epigraphwidth` | `epigraphbelow`, `epigraphwidth`; new `epigraphtextsep`, `\epigraphlayout text source` |
+
+**Packages of text.**
+
+| Package | Now | Becomes |
+|---|---|---|
+| `box` | `boxbg`, `boxtitlebg` | `boxfill`, `boxtitlefill` |
+| | `\boxtitleformat t`, `boxtitlecolor` | `\boxtitlestyle` |
+| | `boxparindent`, `boxparskip` | into `\boxstyle` |
+| | `\boxkindtitle heading num title` | `\boxtitlelayout name num title` |
+| | `boxabove`, `boxbelow`, `boxrule`, `boxrulecolor`, `boxpad`, `boxradius`, `boxframe` | the same |
+| | `\boxopen`, `\boxclose` (its own) | `\beginbox`, `\finishbox`, freeing the names |
+| `theorem` | `theorempreskip`, `theorempostskip` | `theoremabove`, `theorembelow`, and `proofabove`, `proofbelow` that follow them |
+| | `\theoremstyle{remark}` | an option, `\newtheorem style:remark …`, freeing `\theoremstyle` for the text |
+| | the heading written into it | `\theoremheadstyle`, `\theoremopen name num note`, `\proofheadstyle`, `\proofopen note` |
+| `glossary` | `\glsformat w`, `\glsfirstformat w` | `\glsstyle`, `\glsfirststyle` |
+| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossarytermstyle` |
+| `solutions` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
+| | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout num label`, `\solutionmarkerlayout label`; new `solutionabove`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
+| `bibliography` | `\bibitemskip`, `bibhang` | `bibentryabove`, `bibentryhang` |
+| | `\bibannotationskip`, `bibannotationindent`, `\bibannotationstyle` | `bibannotationabove`, and the others the same |
+| | `\bibliographystyle` | `\citationscheme`: it chooses how works are cited, and is no style |
+| | `\bibformatauthors`, `…article`, `…book` and the like | `\bibauthorslayout`, `\bibarticlelayout`, `\bibbooklayout` |
+| `usfm` | fonts written into `\usfms`, `\usfmmt` and the others; `\usfmversestyle` | `\usfmsstyle`, `\usfmmtstyle` and so on, by the marker; `\usfmversestyle` the same |
+| | `\usfmfamily`, `usfmqbase`, `usfmqstep` | `\docfont`, `usfmqindent`, `usfmqlevelindent` |
+
+**Packages of drawings.** A size goes into the style beside it, an ink ends in `color` and an area in `fill`. Measures of
+the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and may keep their names.
+
+| Package | Now | Becomes |
+|---|---|---|
+| `calendar` | `caltitlesize`, `calheadsize`, `caldaysize`, `caltitleink`, `calheadink`, `caltext` | into `\caltitlestyle`, `\calheadstyle`, `\caldaystyle` |
+| | `calweekendink`, `caltitlebg`, `calheadbg`, `calgrid`, `caltodayfill` | `\calweekendstyle`, `caltitlefill`, `calheadfill`, `calgridcolor`, `caltodayfill` |
+| `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesscoordstyle`; `\chessmovestyle` |
+| | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chesshighlightfill`, `chessbordercolor`, `chesspiececolor` |
+| `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep` |
+| `circuit`, `logic` | `ckstyle` | `ckstandard`: it is ansi or iec |
+| | `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
+| `diagram` and its family | `dgfont`; `\dglabelface`, `dglabelfont`; `dglabelgap` | `\dgnodestyle`; `\dglabelstyle`; `dglabelsep` |
+| | `dgfill`, `dglinecolor` | the same |
+| `isbn`, `qrcode`, `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcolor`, `dmcolor`; `isbnfill`, `qrfill`, `dmfill` |
+| | `\isbndigitstyle`, `\isbnlinestyle` | the same |
+| `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
+| | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `mapink`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
+| `music` | `\musiclyricfont`, `musiclyricsize`; `\musicchordfont`, `musicchordsize`, `musicchordweight` | `\musiclyricstyle`; `\musicchordstyle` |
+| | `musicfont`, `musiccolor` | the same: `musicfont` is what the notes are drawn from |
+| `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | into `\plottickstyle`, `\plotlabelstyle`, `\plottitlestyle` |
+| | `plotgridcolorminor`, `plotreflcolor` | `plotminorgridcolor`, `plotreferencecolor` |
+| `railroad` | `rrface`, `rrfont`; `rrtitlefont`; `rrbase` | `\rrlabelstyle`; `\rrtitlestyle`; `rrfill` |
+| `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
+| | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
+
+`chem`, `er`, `automaton`, `flowchart`, `barcode`, `float` and `typefaces` have no names to change.
