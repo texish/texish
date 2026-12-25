@@ -34,6 +34,21 @@ object Gsub
     Gsub(SubstitutionReader(table).lookups, table.features, table.scripts, definitions)
   ).ok
 
+// How a font spaces the glyphs of a script by what is beside them, as its `GPOS` table has it: by more than kerning of
+// pairs, for scripts whose letters have others below them, or signs that reach over the next.
+class Spacing private (table: Gsub)
+  // How each of `glyphs` is moved in text of a script, which `tags` are the names of: by what the script cannot be
+  // read without, and where it is `kerned` by its kerning as well.
+  shifts(glyphs: Vector[int], kerned: bool, tags: string*) -> Vector[Shift] =
+    table.forScript(tags*).shifts(glyphs, (if kerned then ["dist", "kern"] else ["dist"])*)
+
+object Spacing
+  // The spacing in the `GPOS` table `bytes`; `None` where it is malformed.
+  read(bytes: Array[byte], definitions: Gdef = Gdef.empty) -> Option[Spacing] = binary.read(bytes, r ->
+    val table = LayoutTable(r, positioningExtension)
+    Spacing(Gsub(spacingLookups(table), table.features, table.scripts, definitions))
+  ).ok
+
 // What a font substitutes in text of one script, in the usual language of that script.
 //
 // `script` is the script of the font this is of, `None` in a font that has none; `isOwn` says that it is
@@ -45,9 +60,19 @@ class Substitution private (
     val isOwn: bool,
     features: Map[string, Vector[int]],
 )
-  private val chosen = MutableMap[Vector[string], Vector[SubstitutionLookup]]()
+  private val chosen = MutableMap[Vector[string], Vector[int]]()
+  private val formed = MutableMap[(string, Vector[int]), bool]()
 
   has(feature: string) -> bool = features contains feature
+
+  // Whether `feature` makes one glyph of `glyphs`, with nothing before or after them.
+  joins(feature: string, glyphs: Vector[int]) -> bool =
+    has(feature) and formed.getOrElseUpdate((feature, glyphs), oneOf(feature, glyphs))
+
+  private oneOf(feature: string, glyphs: Vector[int]) -> bool
+    val run = GlyphBuffer.of(glyphs)
+    apply(run, feature)
+    run.length == 1
 
   // Uses the features `names` on all of `run`, together: their lookups are gone through in the font's
   // order, whichever of the features each is of. For one feature to see what another has made they are
@@ -60,11 +85,29 @@ class Substitution private (
   applyAmong(run: GlyphBuffer, among: int -> bool, names: string*) =
     substitute(run, names.toVector, Some(at -> among(run source at)))
 
-  // The same, on the glyph at `at` alone.
+  // Uses the features `within` and `across` on all of `run`, together. Those of `within` alone see no further than the
+  // glyphs whose first sources are of one group, which `groups` has the number of for each source.
+  applyWithin(run: GlyphBuffer, groups: Array[int], within: Vector[string], across: Vector[string])
+    val used = indicesOf(within ++ across)
+    if used.nonEmpty and run.length > 0 then
+      val free = indicesOf(across)
+      val confined = SubstitutionPass(lookups, definitions, run, None, Some(groups))
+      val unconfined = SubstitutionPass(lookups, definitions, run, None)
+      for i in used do (if free contains i then unconfined else confined).use(lookups(i))
+
+  // Uses the features `names` on the glyph at `at` alone.
   applyAt(run: GlyphBuffer, at: int, names: string*)
     if 0 <= at < run.length then
       val pass = SubstitutionPass(lookups, definitions, run, Some(_ == at))
       for lookup in lookupsOf(names.toVector) do pass.useAt(lookup, at)
+
+  // How the features `names`, which are of a table that spaces glyphs, move each of `glyphs`.
+  private shifts(glyphs: Vector[int], names: string*) -> Vector[Shift]
+    val moved = Array.fill(glyphs.length, unmoved)
+    val pass =
+      SubstitutionPass(lookups, definitions, GlyphBuffer.of(glyphs), None, None, Some(moved))
+    for lookup in lookupsOf(names.toVector) do pass.use(lookup)
+    moved.toVector
 
   private substitute(run: GlyphBuffer, names: Vector[string], picked: Option[int -> bool])
     val used = lookupsOf(names)
@@ -73,10 +116,17 @@ class Substitution private (
       for lookup in used do pass.use(lookup)
 
   private lookupsOf(names: Vector[string]) -> Vector[SubstitutionLookup] =
-    chosen.getOrElseUpdate(
-      names,
-      names.flatMap(name -> features.getOrElse(name, [])).distinct.sorted.flatMap(lookups.lift),
-    )
+    indicesOf(names).map(lookups)
+
+  // The lookups of the features `names`, by their places in the font's order.
+  private indicesOf(names: Vector[string]) -> Vector[int] = chosen.getOrElseUpdate(
+    names,
+    names
+      .flatMap(name -> features.getOrElse(name, []))
+      .distinct
+      .filter(lookups.indices.contains)
+      .sorted,
+  )
 
 // The answer where no glyph is found.
 private val nowhere = -1
@@ -85,7 +135,7 @@ private val nowhere = -1
 private val deepest = 8
 
 // Changes the glyphs of `run` where they stand. Only those at the places `picked` has are changed, all of
-// them where it is `None`.
+// them where it is `None`. With `groups`, the number of the group of each source, a rule sees the glyphs of one group.
 //
 // A malformed font could have its lookups go on for ever, or make a run grow without end, so there is a
 // limit to both that no text comes near, past which nothing more is changed.
@@ -94,6 +144,8 @@ private class SubstitutionPass(
     definitions: Gdef,
     run: GlyphBuffer,
     picked: Option[int -> bool],
+    groups: Option[Array[int]] = None,
+    shifts: Option[Array[Shift]] = None,
 )
   private var stepsLeft = long(run.length + 16) * 65536
   private val longest = run.length * 64 max 16384
@@ -119,6 +171,11 @@ private class SubstitutionPass(
 
   private isPicked(at: int) -> bool = picked match
     Some(pick) -> pick(at)
+    None -> true
+
+  // Whether a rule at `at` may look as far as `place`.
+  private isTogether(at: int, place: int) -> bool = groups match
+    Some(group) -> group(run source at) == group(run source place)
     None -> true
 
   private change(lookup: SubstitutionLookup, at: int, depth: int) -> int
@@ -168,6 +225,13 @@ private class SubstitutionPass(
             and lastOf(rule, wanted, wanted, wanted, lookup, at) != nowhere
         then replace(at, glyphs(index))
         else nowhere
+      Moved(covered, shifts) ->
+        val index = covered indexOf glyph
+        if index < 0 or shifts.isEmpty or shifts.length > 1 and index >= shifts.length then nowhere
+        else
+          move(at, if shifts.length == 1 then shifts(0) else shifts(index))
+          at + 1
+      Kerned(pairs) -> kern(pairs, lookup, at)
 
   private replace(at: int, glyph: int) -> int
     run.replace(at, glyph)
@@ -180,6 +244,25 @@ private class SubstitutionPass(
     else
       run.join(places(ligature.rest.length, lookup, at), ligature.glyph)
       last + 1 - ligature.rest.length
+
+  private move(at: int, by: Shift)
+    shifts foreach (moved ->
+      val shift = moved(at)
+      moved(at) = Shift(shift.x + by.x, shift.y + by.y, shift.advance + by.advance))
+
+  // Moves the glyph at `at` and the next one apart or together. The place to go on at: the next one, or that after it
+  // where the next is moved as well.
+  private kern(pairs: PairTable, lookup: SubstitutionLookup, at: int) -> int
+    val next = neighbour(lookup, at, 1)
+    if next >= run.length or not isTogether(at, next) then nowhere
+    else pairs.kern(run glyph at, run glyph next) match
+      Some(PairKern(first, second)) ->
+        move(at, Shift(0, 0, first))
+        if second == 0 then next
+        else
+          move(next, Shift(0, 0, second))
+          next + 1
+      None -> nowhere
 
   // The place of the last glyph `rule` changes, where it has what it wants around `at`.
   private lastOf(
@@ -215,6 +298,7 @@ private class SubstitutionPass(
       if not (0 <= place < run.length) then return nowhere
       if not wanted.matches(number, run glyph place) then return nowhere
       if changed and not isPicked(place) then return nowhere
+      if not isTogether(at, place) then return nowhere
     place
 
   // The place of the next glyph that `lookup` does not skip, which may be off either end of the run.
