@@ -1,0 +1,344 @@
+module texish.layout
+
+import avin.math
+import avin.unicode.{LineBreakClass, Script, generalCategory, lineBreakClass, script}
+
+// How text in the scripts that are not written as words with spaces between them is spaced.
+data ScriptSpacing(
+    // The space between an ideograph or a kana and a letter or figure of another script, as a part of the width of the
+    // ideograph.
+    latin: real = 0.25,
+
+    // What ending a line inside a Korean word costs.
+    hangulPenalty: int = lastResortPenalty,
+)
+
+// The cost of a break inside a Korean word, or between two Thai clusters, where the word's edge the
+// break belongs at cannot be seen. It is far above that of a hyphen, so any break at a space is
+// preferred, and below what forbids a break, so text with no space in it still wraps.
+private val lastResortPenalty = 5000
+
+// The turns in which the space of a line gives way, by JLREQ 3.8.3 and 3.8.4. The spaces between words, which stretch
+// and shrink first, have turn 0. Then a line is stretched beside Latin letters, and last between all characters; and it
+// is shrunk around dots, then beside brackets and commas, and last beside Latin letters.
+private val latinStretches = 1
+private val charactersStretch = 2
+private val dotsShrink = 1
+private val marksShrink = 2
+private val latinShrinks = 3
+
+// The boxes of a row with the text of such scripts in them cut and spaced.
+//
+// - The empty half of the square of a mark is glue beside it, so that marks in a row are closed up, and a line that ends
+//   there begins or ends with the mark itself.
+// - Between an ideograph and a Latin letter or figure there is a small space, unless the author typed one.
+//
+// In the `lines` of a paragraph the text is cut besides wherever a line may end, and what comes at the start of it has no
+// empty half. The space between two ideographs is none, and stretches by a quarter of one where nothing else is left to.
+// A Korean word has only the penalty of breaking it, so that lines are filled at the spaces. The separator of Ethiopic
+// words, and other marks like it, stay at the end of a line, and the space on both sides of them stretches.
+//
+// Text in a typewriter face keeps to its columns, and is only cut. The boxes are the very ones given where there is no such text.
+spacedByScript(
+    boxes: Vector[Box],
+    setText: TextSetter,
+    spacing: ScriptSpacing,
+    lines: bool,
+) -> Vector[Box] =
+  if not boxes.exists(hasUnspacedScript) then boxes
+  else
+    val spacer = ScriptSpacer(setText, spacing, lines)
+    for (box, i) in boxes.zipWithIndex do spacer.add(box, boxes.lift(i + 1))
+    spacer.boxes
+
+private hasUnspacedScript(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.text.exists(isUnspaced)
+  _ -> decorated(box).exists(_.exists(hasUnspacedScript))
+
+// Whether `c` is of one of the scripts whose text is cut.
+private isUnspaced(c: char) -> bool =
+  c >= '\u{e00}' and (Thai.isThai(c) or isEthiopic(c) or Cjk.isCjk(c) or Cjk.isHangul(c))
+
+private isEthiopic(c: char) -> bool = '\u{1200}' <= c <= '\u{139f}' or script(c) == Script.Ethiopic
+
+// Whether `c` parts Ethiopic words or ends their sentences, as the wordspace `፡` does.
+private isEthiopicMark(c: char) -> bool = isEthiopic(c) and generalCategory(c).isPunctuation
+
+// Whether `c` is one with the character before it.
+private isAttached(c: char) -> bool = lineBreakClass(c) match
+  LineBreakClass.CombiningMark | LineBreakClass.ZWJ -> true
+  _ -> false
+
+// A character as what is beside it is spaced from it.
+private data Letter(
+    c: char,
+
+    // The parts of its square that a mark leaves empty.
+    blank: Blank = noBlank,
+
+    // How wide it is, for one of a script whose lines end between characters.
+    width: real = 0.0,
+
+    // How much the space between words in its font stretches, for Ethiopic.
+    give: real = 0.0,
+
+    // Whether it is in a word with Hangul in it.
+    korean: bool = false,
+
+    // Whether it is in a typewriter face.
+    monospace: bool = false,
+
+    // Whether it is an Ethiopic mark with the text going on straight after it.
+    parts: bool = false,
+
+    // Whether it is as wide as an ideograph, for one at the edge of a box.
+    square: bool = false,
+)
+
+impl Letter
+  private isCjk -> bool = Cjk.isCjk(c)
+
+  // Whether it is a mark whose empty part is set beside it as space.
+  private isMark -> bool = blank.kind != MarkKind.Plain
+
+// Whether `a` and `b` are an ideograph and a letter or figure of another script, which are set a little apart.
+private areApart(a: char, b: char) -> bool =
+  Cjk.isIdeographic(a) and isForeign(b) or isForeign(a) and Cjk.isIdeographic(b)
+
+private isForeign(c: char) -> bool =
+  (c.isLetter or c.isDigit) and not Cjk.isCjk(c) and not Cjk.isHangul(c)
+
+// Cuts and spaces the text of a row, as [spacedByScript] says, which is given box by box.
+private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: bool)
+  private val out = Buffer[Box]()
+
+  // The character that stands right before what comes next, and nothing but what only marks a point between.
+  private var last: Option[Letter] = None
+
+  // Whether anything but space is set yet.
+  private var begun = false
+
+  boxes -> Vector[Box] = out.toVector
+
+  // Adds `box`, which `next` comes after.
+  add(box: Box, next: Option[Box])
+    box.content match
+      Glyphs(run) if run.text.nonEmpty -> addRun(box, run, next)
+      Penalty ->
+        endText(Some(box))
+        out += box
+      _ if box.isControl -> out += box
+      _ -> edges(box) match
+        Some((first, final)) ->
+          out ++= between(last, first)
+          out += box
+          last = Some(final)
+          begun = true
+        None ->
+          endText(Some(box))
+          out += box
+          if not box.isSpace then begun = true
+    if next.isEmpty then endText(None)
+
+  // The text `run`, which `box` holds, cut where something comes between two of its characters.
+  private addRun(box: Box, run: GlyphRun, next: Option[Box])
+    if not last.exists(letter -> isUnspaced(letter.c) or letter.isMark)
+        and not run.text.exists(isUnspaced) then
+      out += box
+      last = Some(Letter(run.text.last, monospace = run.font.monospace))
+      begun = true
+    else
+      val cs = run.text.chars
+      val korean = cs.exists(Cjk.isHangul)
+      val following = next.map(_.content) match
+        Some(Glyphs(after)) -> after.text.headOption
+        _ -> None
+      var from = 0
+      // the mark that the piece from `from` is
+      var mark = noBlank
+      addPiece(until: int)
+        if until > from then
+          val piece =
+            if from == 0 and until == cs.length then box else likePart(run, cs, from, until)
+          out += piece withoutBlank mark
+      for (c, i) in cs.zipWithIndex
+        if not isAttached(c) then
+          val letter = letterAt(run, cs, i, korean, cs.lift(i + 1).orElse(following))
+          val space = between(last, letter)
+          if space.nonEmpty or letter.isMark or mark.kind != MarkKind.Plain then
+            addPiece(i)
+            from = i
+            mark = letter.blank
+          out ++= space
+          last = Some(letter)
+          begun = true
+      addPiece(cs.length)
+
+  // `text`, a part of `run`, set as it is there.
+  private likePart(run: GlyphRun, cs: Vector[char], from: int, until: int) -> Box
+    val set = setText
+    set(
+      run.font,
+      cs.slice(from, until).mkString(""),
+      run.color,
+      run.surroundingsIn(cs, from, until),
+    )
+
+  // The character at `i` of `cs`, those of `run`, which `next` comes straight after.
+  private letterAt(
+      run: GlyphRun,
+      cs: Vector[char],
+      i: int,
+      korean: bool,
+      next: Option[char],
+  ) -> Letter
+    val c = cs(i)
+    val mono = run.font.monospace
+    val kind = if mono then MarkKind.Plain else markKind(c)
+    if Cjk.isCjk(c) or Thai.isThai(c) or c > '\u{2000}' and kind != MarkKind.Plain then
+      val box = likePart(run, cs, i, i + 1)
+      Letter(
+        c,
+        if mono then noBlank else blankOf(c, box),
+        box.width,
+        korean = korean,
+        monospace = mono,
+      )
+    else if isEthiopicMark(c) then
+      Letter(
+        c,
+        give = interwordGlue(run.font.space).stretch / 2.0,
+        monospace = mono,
+        parts = next exists goesOn,
+      )
+    else Letter(c, korean = korean, monospace = mono)
+
+  // The end of the text, which `next` comes after, or nothing.
+  private endText(next: Option[Box])
+    last foreach (letter ->
+      if letter.blank.after > 0.0 then
+        next.map(_.content) match
+          // what a forced break ends has the mark itself at its end
+          Some(Penalty(value)) if value <= forceBreak -> ()
+          Some(Flex(glue)) -> out += rigid(letter.blank.after, letter, not glue.noBreak)
+          None -> out += rigid(letter.blank.after, letter, true)
+          _ -> out += rigid(letter.blank.after, letter, false)
+    )
+    last = None
+
+  // The empty part of the square of the mark `letter`, where there is no character on that side of it.
+  private rigid(size: real, letter: Letter, breaks: bool) -> Box
+    val glue = Glue(size, shrink = shrinkOf(size, letter), shrinkTurn = turnOf(letter))
+    flex(if breaks then glue else glue.unbreakable)
+
+  // What goes between two characters.
+  private between(before: Option[Letter], b: Letter) -> Vector[Box] = before match
+    None ->
+      // a line has no space before it
+      if b.blank.before == 0.0 or lines and not begun then []
+      else [rigid(b.blank.before, b, false)]
+    Some(a) ->
+      if Thai.breakableBetween(a.c, b.c) then betweenClusters(a)
+      else if isEthiopicMark(a.c) or isEthiopicMark(b.c) then besideSeparator(a, b)
+      else besideIdeograph(a, b)
+
+  // The place a line may end between two clusters of Thai.
+  private betweenClusters(a: Letter) -> Vector[Box] =
+    if not lines then []
+    else [penalty(lastResortPenalty), flex(Glue(0.0, a.width / 6.0, a.width / 20.0))]
+
+  // The space that stretches on both sides of the mark between two Ethiopic words. A line may end after it.
+  private besideSeparator(a: Letter, b: Letter) -> Vector[Box] =
+    if not lines then []
+    else if isEthiopicMark(a.c) and goesOn(b.c) then [flex(Glue(0.0, a.give))]
+    else if b.parts and not isEthiopicMark(a.c) then [flex(Glue(0.0, b.give, noBreak = true))]
+    else []
+
+  // The space between two characters of which one is of an ideographic script or a mark made to stand among such, and
+  // the place a line may end there.
+  private besideIdeograph(a: Letter, b: Letter) -> Vector[Box]
+    val apart = areApart(a.c, b.c) and not a.monospace and not b.monospace
+    val ideograph = if a.isCjk then a.width else b.width
+    val korean = a.korean or b.korean
+    val glue =
+      if apart then
+        val space = ideograph * spacing.latin
+        Glue(
+          space,
+          math.max(ideograph / 2.0 - space, 0.0),
+          math.max(space - ideograph / 8.0, 0.0),
+          stretchTurn = latinStretches,
+          shrinkTurn = latinShrinks,
+        )
+      else
+        val size = spaceBetweenMarks(a.blank, b.blank, "、，".contains(a.c.toString))
+        Glue(
+          size,
+          ideograph / 4.0,
+          shrinkOf(size, a),
+          stretchTurn = charactersStretch,
+          shrinkTurn = if a.blank.kind == MarkKind.Dot then dotsShrink else turnOf(b),
+        )
+    val free = not korean and Cjk.breakableBetween(a.c, b.c)
+    val inWord = korean and isOfWord(a.c) and isOfWord(b.c)
+      and not Cjk.noBreakBefore(b.c) and not Cjk.noBreakAfter(a.c)
+    val held = glue with {stretch = 0.0, noBreak = true}
+    val space = if glue.natural > 0.0 then [flex(held)] else []
+    if free and (lines or glue.natural > 0.0) then [flex(glue)]
+    else if inWord and lines then penalty(spacing.hangulPenalty) +: space
+    else space
+
+// Whether `c` is of a script whose words a line may end inside, in Korean.
+private isOfWord(c: char) -> bool = Cjk.isHangul(c) or Cjk.isCjk(c)
+
+// Whether a word begins with `c`, after the mark that parts it from another.
+private goesOn(c: char) -> bool =
+  not c.isWhitespace and not isEthiopicMark(c) and not Cjk.noBreakBefore(c)
+
+// How much of the space `size` after `letter` may be taken: all of it, but for what a full stop has, which parts the
+// sentences.
+private shrinkOf(size: real, letter: Letter) -> real =
+  if letter.blank.kind == MarkKind.Stop then math.max(size - letter.blank.after, 0.0) else size
+
+private turnOf(letter: Letter) -> int =
+  if letter.blank.kind == MarkKind.Dot then dotsShrink else marksShrink
+
+// The first and the last character of `box`, a link or text with a line over or under it, where it begins and ends with text.
+private edges(box: Box) -> Option[(Letter, Letter)] = decorated(box).flatMap(row ->
+  val inner = row.filterNot(_.isControl)
+  (inner.headOption.map(_.content), inner.lastOption.map(_.content)) match
+    (Some(Glyphs(first)), Some(Glyphs(end))) if first.text.nonEmpty and end.text.nonEmpty ->
+      Some(ends(first, end))
+    _ -> None
+)
+
+private ends(first: GlyphRun, end: GlyphRun) -> (Letter, Letter) =
+  (edge(first, first.text.head, 0), edge(end, end.text.last, end.glyphs.length - 1))
+
+// The character `c` at an end of `run`, which its glyph at `at` sets.
+private edge(run: GlyphRun, c: char, at: int) -> Letter
+  val glyph = run.glyphs.lift(at).map(g -> (run.fontOf(g), run.fontOf(g).glyphExtents(g.glyph)))
+  Letter(
+    c,
+    width = glyph.map(_.1.advance).getOrElse(0.0),
+    korean = run.text.exists(Cjk.isHangul),
+    monospace = run.font.monospace,
+    square = glyph.exists((font, extents) -> isSquare(extents, font)),
+  )
+
+// Whether the end of a line of the source between `before` and `after` is no space: both of them are of an ideographic
+// script there, or one is and the other is a dash, an ellipsis or a quotation mark as wide as an ideograph.
+isWideBeside(before: Box, after: Box) -> bool =
+  (textEdge(before).map(_.1), textEdge(after).map(_.0)) match
+    (Some(a), Some(b)) -> a.isCjk and isWide(b) or isWide(a) and b.isCjk
+    _ -> false
+
+private isWide(letter: Letter) -> bool = letter.isCjk or (lineBreakClass(letter.c) match
+  LineBreakClass.BreakBoth | LineBreakClass.Inseparable -> true
+  LineBreakClass.Quotation -> letter.square
+  _ -> false
+)
+
+private textEdge(box: Box) -> Option[(Letter, Letter)] = box.content match
+  Glyphs(run) if run.text.nonEmpty -> Some(ends(run, run))
+  _ -> edges(box)
