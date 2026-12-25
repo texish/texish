@@ -13,14 +13,18 @@ class Recording(val arguments: Vector[Part], val changes: bool = false)
 data Part
   // `{…}`, or the next token: a number, a name, a colour.
   Setting
+  // As `Setting`, for a number or a length, which without braces ends with its unit.
+  Amount
   // As `Setting`, for a last one that may be left out where the line or the group ends, and is `usual` then.
   LastSetting(usual: string)
   // `[…]`, which may be left out.
   Bracket
   // A length without braces, `9pt` or `-0.5\w`, which with `glue` may have a `plus` and a `minus` after it.
   Quantity(glue: bool = false)
-  // `name:value` pairs: those `known`, or all of them where it is empty.
-  Options(known: Vector[string] = [])
+  // `name:value` pairs, of which the command knows those `known`. They may go on on the lines below.
+  Options(known: Vector[string])
+  // `name:value` pairs of the names `known` alone, each a length that ends with its unit: what comes after is text.
+  Sizes(known: Vector[string])
   // A braced argument read verbatim, as an address is.
   AsTyped
   // Content. It is `boxed` where the command puts it in a box of its own, and `shown` where a reader sees it. `look`
@@ -151,7 +155,8 @@ impl Processor
       part: Part,
       place: Option[Position],
   ) -> Result[Vector[Token], TexishError] = part match
-    Setting -> settledSetting(place)
+    Setting -> settledSetting(readBareArgument(place)?, place)
+    Amount -> settledSetting(readBareQuantity(place)?, place)
     LastSetting(usual) ->
       val left = [BeginGroup(place), Token.Text(usual, place), EndGroup(place)]
       skipArgumentSpaces()
@@ -161,19 +166,23 @@ impl Processor
           skipSpaces()
           Ok(left)
         EndGroup(_) | EndOfInput(_) -> Ok(left)
-        _ -> settledSetting(place)
+        _ -> settledSetting(readBareArgument(place)?, place)
     Bracket -> readOptionalArg() match
       Some(tokens) -> Ok(([Token.Text("[", place)] ++ settled(tokens)?) :+ Token.Text("]", place))
       None -> Ok([])
     Quantity(glue) -> settledQuantity(glue, place)
-    Options(known) -> settledOptions(known, place)
+    Options(known) -> settledOptions(known, place, areSizes = false)
+    Sizes(known) -> settledOptions(known, place, areSizes = true)
     AsTyped ->
       val typed = VerbatimText(readRawArgument(place)?)
       Ok([ControlSeq(handler.give(name, Native(typed)), place)])
     Body(_, _, _) | BoxArgument(_) -> Ok([])
 
-  private settledSetting(place: Option[Position]) -> Result[Vector[Token], TexishError]
-    val tokens = settled(wholeArgument(readBareArgument(place)?, place)?)?
+  private settledSetting(
+      written: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    val tokens = settled(wholeArgument(written, place)?)?
     Ok((BeginGroup(place) +: tokens) :+ EndGroup(place))
 
   // `argument`, or where it is an `\if` without braces, that and the rest of it.
@@ -219,6 +228,9 @@ impl Processor
     var isRead = false
     while not isRead
       hasMoreTokens()
+      if first.isEmpty
+        skipSpaces()
+        partAfter(lengthAndRest)
       val depth = sources.length
       val argument = first match
         Some(token) -> [token]
@@ -241,26 +253,30 @@ impl Processor
 
   private flexTokens(keyword: string) -> Vector[Token]
     val skipped = takeSpaces()
-    if peekToken() is not Text(word, at) or word != keyword
+    val at = peekToken().position
+    if not takeKeyword(keyword)
       pushBack(skipped)
       return []
-    nextToken()
-    skipSpaces()
     [Space(" ", at), Token.Text(keyword, at), Space(" ", at), nextToken()]
 
   // The options of a command, as [readOptionalParams] reads them.
   private settledOptions(
       known: Vector[string],
       place: Option[Position],
+      areSizes: bool,
   ) -> Result[Vector[Token], TexishError]
     var tokens: Vector[Token] = []
     loop
       skipSpaces()
+      if peekToken() is Newline(_) and not areSizes then toOptionBelow(known)
       if peekToken() is not Text(s, at) then return Ok(tokens)
-      if s.splitOnce(":") is not Some((name, rest)) or not isName(name)
+      if s.splitOnce(":") is not Some((name, written)) or not isName(name)
         return Ok(tokens)
-      if known.nonEmpty and not known.contains(name) then return Ok(tokens)
+      if areSizes and not known.contains(name) then return Ok(tokens)
       nextToken()
+      val (rest, after) = (if areSizes then lengthAndRest(written)
+        else None) getOrElse (written, "")
+      if after.nonEmpty then pushBack([Token.Text(after, at)])
       val begun = if rest.isEmpty then None else Some(Token.Text(rest, at))
       if tokens.nonEmpty then tokens = tokens :+ Space(" ", at)
       tokens = (tokens :+ Token.Text(s"$name:", at)) ++ settledQuantity(false, place, begun)?

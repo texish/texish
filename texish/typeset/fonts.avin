@@ -1,8 +1,8 @@
 module texish.typeset
 
 import texish.engine.FontChoice
-import texish.font.{MonoScale, Typefaces}
-import texish.lang.{Body, LastSetting, Setting}
+import texish.font.{MonoScale, Typefaces, featureNamed}
+import texish.lang.{Amount, Body, LastSetting, Setting}
 import texish.lang.{Command, Outcome, Position, TexishError, Token, Value, failure}
 import texish.layout.{GlyphExtents, shift}
 
@@ -48,12 +48,15 @@ private registerFontChoices(t: Typesetting)
     val style = p.evalLastArgument(place)?.getOrElse(Value.Text(""))
     (typeface, t.amount(size), style) match
       (Value.Text(name), Some(points), Value.Text(tags)) ->
-        t.declareFont(_ -> FontChoice(name, points, styleOf(tags)), place)
+        t.declareFont(
+          _.family(name).sized(points) with {style = styleOf(tags)},
+          place,
+        )
       _ -> failure(raw"\font expects <typeface> <size> <style>", place))
 
   // `\fontsize{size}`: another size, in the typeface and style of the text.
-  p.registerChange("fontsize", [Setting], (_, place) ->
-    t.amount(p.evalAmount(p.readBareArgument(place)?, place)?) match
+  p.registerChange("fontsize", [Amount], (_, place) ->
+    t.amount(p.evalAmount(p.readBareQuantity(place)?, place)?) match
       Some(points) -> t.declareFont(_.sized(points), place)
       None -> failure(raw"\fontsize expects a number", place))
 
@@ -67,14 +70,17 @@ private registerFontChoices(t: Typesetting)
         t.declareFont(font -> font.scaled(by) with {style = styleOf(tags)}, place)
       _ -> failure(raw"\fontscale expects <factor> <style>", place))
 
-  // `\loadfont{name}{file}`: a font file as the typeface `name`, looked for from the directory of the document
-  // it is named in.
+  // `\loadfont style:tags {name}{file}`: a font file as a face of the typeface `name`, looked for from the directory of
+  // the document it is named in. The face is that of the weight and slope the file says it has, or of the style given;
+  // each file of a family is loaded so, under one name.
   p.register("loadfont", (_, place) ->
+    val given = t.optionsOf("loadfont", ["style"], place)?
+    val style = given.get("style").map(tags -> styleOf(tags.toString))
     val name = p.evalArgumentExpr(place)?
     val file = p.evalArgumentExpr(place)?
     (name, file) match
       (Value.Text(typeface), Value.Text(named)) ->
-        t.fonts.register(typeface, named, p.currentDir).mapErr(_.at(place))
+        t.fonts.load(typeface, named, p.currentDir, style).mapErr(_.at(place))
       _ -> failure(raw"\loadfont expects <name> <path>", place))
 
 // Commands that change the font for the rest of the group.
@@ -93,6 +99,13 @@ private registerDeclarations(t: Typesetting)
   declare("sffamily", _.sans)
   declare("normalfont", _.plain)
   t.processor.registerChange("ttfamily", [], (_, place) -> t.enterTypewriter(place))
+
+  // `\fontfeatures{…}`: OpenType features for the text, whatever font it goes on in, by their four letters, `ss01`, or
+  // for figures `oldstyle`, `lining`, `proportional` and `tabular`. One with a `-` before it is not used.
+  t.processor.registerChange("fontfeatures", [Setting], (_, place) ->
+    val at = t.argumentPlace(place)
+    val features = featuresIn(raw"\fontfeatures", t.textArgument(place)?, at)?
+    t.declareFont(_ featuringAll features, place))
 
 // Commands that set their argument in another font.
 //
@@ -164,7 +177,7 @@ impl Typesetting
     fonts.mono(engine.fontChoice, word("monofont"), MonoScale.read(word("monoscale")))
 
   private enterTypewriter(place: Option[Position] = None) -> Outcome =
-    engine.selectFont(typewriter().mapErr(_.at(place))?).mapErr(_.at(place))
+    engine.selectFont(typewriter().mapErr(_.at(place))?, matched = true).mapErr(_.at(place))
 
   // Reads the name of a family there is.
   private familyArgument(
@@ -191,6 +204,7 @@ impl Typesetting
   // shows as.
   private lengthOfToken(token: Token) -> int = token match
     Token.Text(s, _) -> s.charCount
+    Token.Literal(s, _, _) -> s.charCount
     Token.ControlSeq(name, _) -> handler.get(name) match
       Value.Undefined | Value.Macro(_, _, _) -> 1
       value -> value.toString.charCount
@@ -221,6 +235,26 @@ impl Typesetting
       changeFont(_.scaled(scriptSize), place)?
       setTokens(body))?
     engine.add(shift(script, size * drop))
+
+impl FontChoice
+  private featuringAll(features: Vector[string]) -> FontChoice =
+    features.foldLeft(self, (choice, feature) -> choice featuring feature)
+
+// The features that `text` names for `command`.
+private featuresIn(
+    command: string,
+    text: string,
+    place: Option[Position],
+) -> Result[Vector[string], TexishError]
+  val found = Buffer[string]()
+  for word in text.words
+    featureNamed(word) match
+      Some(feature) -> found += feature
+      None -> return failure(
+        s"$command: '$word' is no feature (oldstyle, lining, proportional, tabular, or four letters, as ss01)",
+        place,
+      )
+  Ok(found.toVector)
 
 // The tags of a style as it is written, `bold italic`. `regular` is no tag.
 private styleOf(tags: string) -> Set[string] =

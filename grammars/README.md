@@ -38,6 +38,8 @@ The MIT licence, under which the copyright holders above grant these files:
 > DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+`bash` has one change: a number in the list of a `for` loop is a number, as in the arguments of a command.
+
 ## Written for texish
 
 `algol`, `avin`, `b`, `bnf`, `clojure`, `erlang`, `fortran`, `go`, `haskell`, `lisp`, `prolog`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `sysl` and `texish` were written here. `scheme` follows R7RS with SICP's

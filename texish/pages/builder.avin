@@ -2,7 +2,7 @@ module texish.pages
 
 import avin.math
 import texish.layout.{Box, Glue, Placement, Reporter}
-import texish.layout.{Float, Here, Landmark, PageTop, Penalty, Strip, aboveSpace}
+import texish.layout.{Float, Here, Landmark, PageFoot, PageTop, Penalty, Strip, aboveSpace}
 import texish.layout.{filGlue, flex, float, forceBreak, keptGroup, lineAbove, penalty, vspace}
 
 // Collects the main vertical list and breaks it into pages.
@@ -15,6 +15,12 @@ import texish.layout.{filGlue, flex, float, forceBreak, keptGroup, lineAbove, pe
 // A footnote or float is counted against the page from when it is added. A footnote stays with the
 // line it is attached to, or with the box it is in, however deep. A float that does not fit waits for the next page, while the text goes on
 // filling this one; floats keep their order, and none crosses [PageBuilder.eject].
+//
+// A page keeps `textFraction` of its height for text, whatever floats there are. A float that would leave less has a
+// page of its own, and so has one under which the text that follows has no room.
+//
+// Text that no page may break and that finds no room below the floats of its page goes ahead of them: they yield, and
+// head the next page. They yield once. On that page they stay, and such text goes to the page after it.
 //
 // `style` is asked for each time it is needed, so it may change between items. `report` is given the
 // warnings of pages whose text does not fit or cannot fill them.
@@ -32,6 +38,14 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
 
   // The floats that wait for a page, in order.
   private val waiting = Buffer[Box]()
+
+  // Whether this page takes no float at its top, and whether it takes none at all.
+  private var topClosed = false
+  private var closed = false
+
+  // How many pages there have been, and how many there had been when floats last yielded to the text.
+  private var shipped = 0
+  private var yieldedAt = -1
   private var marks = PageMarks()
   private var subMarks = PageMarks()
 
@@ -72,11 +86,44 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     parts.group match
       Some(group) if fitsEmptyPage(group) ->
         for item in parts.above do add(item)
-        if not fitsBelow(group) then pageEnd(list.toVector).foreach(breakAt)
+        makeRoomUntil(() -> fitsBelow(group))
         if fitsBelow(group) then
           for item in group +: (parts.migrating ++ parts.below) do add(item)
         else addList(items.drop(parts.above.length))
       _ -> addList(items)
+
+  // Has a box `height` tall fit on the page, if any page can take it: what is added next begins another page where
+  // this one has too little room, with a heading or the like that no page may end after, and goes ahead of the floats
+  // that would be in its way there. Where it fits nowhere it is on a page with as little else as may be.
+  makeRoom(height: real) = makeRoomUntil(() -> room >= height)
+
+  private makeRoomUntil(fits: () -> bool)
+    settle()
+    if fits() then return
+    pageEnd(list.toVector).filter(at -> list.take(at).exists(_.isMaterial)).foreach(breakAt)
+    while not fits() and list.exists(isFloat) and withoutFloats(fits) do yieldFloats()
+
+  // What `asked` answers of the page without its floats.
+  private withoutFloats(asked: () -> bool) -> bool
+    val whole = list.toVector
+    replaceList(whole.filterNot(isFloat))
+    val answer = asked()
+    replaceList(whole)
+    answer
+
+  // Has the floats of the page go to the next, and the text stay. Floats that yielded to the page before take this one
+  // for themselves, and the text goes to the next.
+  private yieldFloats()
+    val (floats, text) = list.toVector.partition(isFloat)
+    if yieldedAt == shipped - 1 and yieldedAt >= 0
+      replaceList(floats)
+      if not style().raggedBottom then push(flex(filGlue))
+      shipPage()
+      for item in text.dropWhile(_.isSpace) do append(item)
+    else
+      yieldedAt = shipped
+      waiting.insertAll(0, floats)
+      replaceList(text)
 
   // Whether `group` fits below what is on the page, with its footnotes at the foot. On a page with nothing on
   // it, it does.
@@ -96,22 +143,28 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // Add the vertical list `items` as rows of `count` columns with `gap` between them.
   //
   // The columns are filled to the foot of this page and then of each page after it, and those of the
-  // last are made level. The footnotes, marks and floats go to the page the column they are in is on,
-  // and the room for the footnotes comes out of the columns.
-  addColumns(items: Vector[Box], count: int, gap: real)
-    var rest = items.dropWhile(_.isSpace)
+  // last are made level, unless `level` is off. The floats are in the columns. The footnotes and marks go to the page
+  // the column they are in is on, and the room for the footnotes comes out of the columns.
+  addColumns(items: Vector[Box], count: int, gap: real, level: bool = true)
+    var rest = settledFloats(items, style()).dropWhile(_.isSpace)
     while rest.nonEmpty
       val all = rest
-      val balanced = fitted(
+      val balanced =
+        if not level then None
+        else fitted(
+          all,
+          room ->
+            balanceColumns(all, count, Some(room), style()).map(columns -> ColumnFill(columns, [])),
+        )
+      val filled = balanced.orElse(fitted(
         all,
-        room -> balanceColumns(all, count, Some(room)).map(columns -> ColumnFill(columns, [])),
-      )
-      val filled =
-        balanced.orElse(fitted(all, room -> fillColumns(all, count, room, force = not hasContent)))
+        room -> fillColumns(all, count, room, force = not hasContent, style = style()),
+      ))
       filled match
-        Some(ColumnFill(columns, left)) ->
-          add(columnRow(columns.map(_.filterNot(_.isPageItem)), count, gap))
-          for item in columns.flatten.filter(_.isPageItem) do add(item)
+        Some(ColumnFill(filling, left)) ->
+          val (own, columns) = pageItemsOf(filling)
+          add(columnRow(columns, count, gap, style()))
+          for item in own do add(item)
           rest = left
           if rest.nonEmpty then eject()
         // Nothing fits below what is on the page. A heading there goes with the columns.
@@ -121,9 +174,9 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // take of that room, and so does the padding above a column that begins inside a listing, so it is
   // tried again with what they leave until that is enough.
   private fitted(items: Vector[Box], attempt: real -> Option[ColumnFill]) -> Option[ColumnFill]
-    val ascent = items.head.ascent
+    val ascent = leadingAscent(items)
     roomFor(fill: ColumnFill) -> real
-      val cut = fill.columns.flatMap(_.headOption).filter(isCutAbove).map(_.ascent)
+      val cut = fill.columns.flatMap(_.find(_.isMaterial)).filter(isCutAbove).map(_.ascent)
       val high = cut.foldLeft(ascent, (a, b) -> math.max(a, b))
       roomBelowNextBaseline(high, fill.columns.flatten)
 
@@ -140,6 +193,14 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // among it, so that it decides whether a page may end there and the space stays as it was.
   addPenalty(value: int)
     insert(aboveSpace(list), penalty(value))
+
+  // Have no float go to the top of this page after this, or with `everywhere` to its foot either, as the page a
+  // chapter opens on has none above the heading. A float that may go to the foot does so there if it is no higher than
+  // `bottomFraction` of the page, and others wait for the next. Floats that are on the page already stay.
+  suppressFloats(everywhere: bool = false)
+    settle()
+    topClosed = true
+    closed = closed or everywhere
 
   // Set the next line with no glue between it and what is above it.
   suppressLeading() = unleaded = true
@@ -223,6 +284,8 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       addHere(inner, placement.tail, leaded)
     Float -> addFloat(box)
     _ ->
+      if box.isMaterial and not hasContent and list.exists(isFloat) and not fitsUnderFloats(box) then
+        shipFloatPage()
       val s = style()
       val glue = if leaded and not unleaded then s.leading.before(box, list) else None
       glue.foreach(g -> push(flex(g)))
@@ -245,14 +308,47 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       contribute(gap, leaded)
     else contribute(float(inner, if others.isEmpty then [PageTop] else others), leaded)
 
-  // Take a float for this page, or have it wait. A page with nothing on it takes a float of any size, so
-  // none waits for ever.
+  // Take a float for this page, or have it wait. One that leaves too little of a page for text has a page of its own,
+  // which is this one if nothing is on it yet.
   private addFloat(box: Box)
     settle()
+    val placed = if topClosed then atFoot(box) else Some(box)
+    placed match
+      Some(item) if waiting.isEmpty and not closed and (isBare or fitsWithText(item)) ->
+        push(item)
+        if not leavesText(extent) then shipFloatPage()
+      _ -> waiting += box
+
+  // The float `box` for the foot of a page that takes none at its top, if it may go there.
+  private atFoot(box: Box) -> Option[Box] = box.content match
+    Float(inner, placement) if placement.contains(PageFoot) ->
+      val low = not goesToTop(placement) or inner.height <= style().bottomFraction * style().height
+      if low then Some(float(inner, [PageFoot])) else None
+    _ -> None
+
+  // Whether nothing is on the page yet, not even a float.
+  private isBare -> bool = not hasContent and not list.exists(isFloat)
+
+  private fitsWithText(item: Box) -> bool
     val s = style()
-    val empty = not hasContent and not list.exists(isFloat)
-    if empty or (waiting.isEmpty and extent.add(box).size(s) <= s.height) then push(box)
-    else waiting += box
+    val all = extent.add(item)
+    all.size(s) <= s.height and leavesText(all)
+
+  // Whether the floats in `all` leave the text its part of a page.
+  private leavesText(all: Extent) -> bool
+    val s = style()
+    all.floatsSize(s) <= (1.0 - s.textFraction) * s.height + 0.000001
+
+  // Whether `first`, the first line or box of the text, fits on this page under the floats that are on it.
+  private fitsUnderFloats(first: Box) -> bool
+    val s = style()
+    val pad = math.max(s.topSkip.natural - first.firstLine.ascent, 0.0)
+    pad + extent.add(first).size(s) <= s.height + 0.000001
+
+  // Ship the page, which has floats on it and no text.
+  private shipFloatPage()
+    if not style().raggedBottom then push(flex(filGlue))
+    shipPage()
 
   // Put the space above `first`, the first line of the page and the last item of the list, that brings
   // its baseline to `skip` below the top.
@@ -274,7 +370,12 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
 
   // Break the page if it is too full.
   private settle()
-    if isTooFull then pageBreak(list.toVector, style()).foreach(breakAt)
+    if isTooFull
+      val floated = list.exists(isFloat) and not hasFittingBreak(list.toVector, style())
+      if floated and withoutFloats(() -> not isTooFull)
+        yieldFloats()
+        settle()
+      else pageBreak(list.toVector, style()).foreach(breakAt)
 
   // End the page at item `at` of the list, and start the next with what comes after it.
   private breakAt(at: int)
@@ -296,16 +397,22 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     val body = PageBody(composeBody(text, s, report), marks, subMarks, landmarksIn(page))
     replaceList([])
     topped = false
+    topClosed = false
+    closed = false
+    shipped += 1
     ship(body)
 
     val floats = waiting.toVector
     waiting.clear()
     for item in floats do append(item)
 
+  // Set the floats that wait on pages without text, as many on each as fit.
   private flushFloats()
     while waiting.nonEmpty or (not hasContent and list.exists(isFloat))
-      if not style().raggedBottom then push(flex(filGlue))
-      shipPage()
+      val s = style()
+      while waiting.headOption.exists(next -> isBare or extent.add(next).size(s) <= s.height) do
+        push(waiting.remove(0))
+      shipFloatPage()
 
   private push(box: Box)
     list += box
@@ -315,10 +422,6 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     list.clear()
     list ++= items
     extent = Extent().addAll(items)
-
-private isFloat(box: Box) -> bool = box.content match
-  Float -> true
-  _ -> false
 
 // Whether a page made too full by `box` is not to be broken until something follows it. So it is with
 // space, and with an empty line of a listing: a break beside that drops it and pads the next line,
