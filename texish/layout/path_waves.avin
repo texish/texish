@@ -1,0 +1,217 @@
+module texish.layout
+
+import avin.math
+import avin.math.Pi
+
+// A place on a curve that a parameter draws, and how fast it moves there with the parameter.
+private data Moment(place: Spot, speed: Spot)
+
+// Curves that together are the one `at` draws from `low` to `high`, and nowhere more than about `tolerance` beside it.
+private fitted(
+    low: real,
+    high: real,
+    tolerance: real,
+    at: real -> Moment,
+) -> Vector[PathCurve]
+  val found = Vector.newBuilder[PathCurve]()
+  isNear(curve: PathCurve, t: real, moment: Moment) -> bool
+    val off = from(moment.place, curve at t)
+    val speed = lengthOf(moment.speed)
+    val beside = if speed == 0.0 then lengthOf(off) else math.abs(cross(off, moment.speed)) / speed
+    beside <= tolerance and lengthOf(off) <= 100.0 * tolerance
+  fit(first: Moment, last: Moment, low: real, high: real, depth: int) -> unit
+    val third = (high - low) / 3.0
+    val curve = PathCurve(
+      first.place,
+      onward(first.place, first.speed, third),
+      onward(last.place, last.speed, -third),
+      last.place,
+    )
+    val middle = (low + high) / 2.0
+    val moment = at(middle)
+    val good = depth >= 10
+      or (isNear(curve, 0.5, moment)
+        and isNear(curve, 0.25, at(low + (high - low) / 4.0))
+        and isNear(curve, 0.75, at(high - (high - low) / 4.0)))
+    if good then found.addOne(curve)
+    else
+      fit(first, moment, low, middle, depth + 1)
+      fit(moment, last, middle, high, depth + 1)
+  if high > low then fit(at(low), at(high), low, high, 0)
+  found.result().filter(not _.isPoint)
+
+// A subpath as an axis to draw along. The way across it at a place is square to the line between the places `reach`
+// before and after it, which on a line or an arc is the way across the line or the arc itself, and which turns gradually
+// where the subpath has a corner.
+private class PathAxis(strand: Strand, reach: real)
+  private val measure = strand.measure
+  val length: real = measure.length
+
+  // The place `along` the axis, and the way it goes there. One that comes back to its start goes round, and another goes
+  // on straight at its ends.
+  private at(along: real) -> (Spot, Spot)
+    val held =
+      if measure.closed and not 0.0 <= along <= length
+        along - length * math.floor(along / length)
+      else along
+    val place = (measure along held).get
+    ((place.x, place.y), place.way.get)
+
+  // The moment `along` the axis and `aside` to its left, where the two change at the speeds `onSpeed` and `asideSpeed`.
+  moment(along: real, aside: real, onSpeed: real, asideSpeed: real) -> Moment
+    val (place, way) = at(along)
+    val (before, leaving) = at(along - reach)
+    val (after, arriving) = at(along + reach)
+    val chord = from(before, after)
+    val size = lengthOf(chord)
+    if size <= 0.000001 * reach
+      // the path turns right back here, and has no other way across
+      val across = leftOf(way)
+      Moment(
+        onward(place, across, aside),
+        sumOf((way.0 * onSpeed, way.1 * onSpeed), (across.0 * asideSpeed, across.1 * asideSpeed)),
+      )
+    else
+      val ahead = (chord.0 / size, chord.1 / size)
+      val across = leftOf(ahead)
+      val change = from(leaving, arriving)
+      // how fast the way across turns
+      val turn = cross(ahead, change) / size
+      val speed = (
+        way.0 * onSpeed + across.0 * asideSpeed - ahead.0 * turn * aside * onSpeed,
+        way.1 * onSpeed + across.1 * asideSpeed - ahead.1 * turn * aside * onSpeed,
+      )
+      Moment(onward(place, across, aside), speed)
+
+  // Only the place of that moment.
+  spot(along: real, aside: real) -> Spot = moment(along, aside, 0.0, 0.0).place
+
+// The turns of a line that goes along a path.
+//
+// - `length`: how much of the path one takes, about: it is changed so that a whole number of them fits. `count` is that
+//   number, and `None` where the length says it.
+// - `height`: from the outermost point on one side of the path to that on the other. The first turn begins to the left,
+//   or to the right for a negative one.
+// - `before` and `after`: how much of the path stays as it is at its start and its end.
+data PathTurns(
+    length: real,
+    height: real,
+    count: Option[int] = None,
+    before: real = 0.0,
+    after: real = 0.0,
+)
+
+// What a line does that goes along a path: a sine curve, straight lines from crest to crest, or the loops of a spring
+// seen from beside it.
+data PathTurn
+  Wave
+  Zigzag
+  Coil
+
+// `path` as a line with such turns along it, each subpath by itself. It begins and ends where the path does. One whose
+// ends leave no room for a turn stays as it is, and so does all of it where the height is 0.0.
+turnedPath(path: Vector[Segment], kind: PathTurn, turns: PathTurns) -> Vector[Segment] =
+  segmentsOf(strandsOf(path).map(turnedStrand(_, kind, turns)))
+
+private turnedStrand(strand: Strand, kind: PathTurn, turns: PathTurns) -> Strand
+  val measure = strand.measure
+  val room = measure.length - turns.before - turns.after
+  if turns.height == 0.0 or room <= 0.000001 * measure.length then return strand
+  // a coil ends half a turn on from a whole number of them, and is as wide as its loops
+  val more = if kind is Coil then 0.5 + 2.0 * coilReach else 0.0
+  val count = turns.count.getOrElse(turnsIn(room / turns.length - more))
+  val pitch = room / (real(count) + more)
+  val axis = PathAxis(strand, pitch / 8.0)
+  val half = turns.height / 2.0
+  val tolerance = 0.0002 * math.abs(turns.height)
+  val line = kind match
+    Zigzag ->
+      val places = [axis.spot(turns.before, 0.0)]
+        ++ (0..<(2 * count)).map(i ->
+          axis.spot(turns.before + pitch * (0.25 + 0.5 * real(i)), if i mod 2 == 0 then half else -half))
+        ++ [axis.spot(turns.before + room, 0.0)]
+      places.zip(places.tail).map(straightCurve).toVector
+    Wave ->
+      quarters(4 * count, tolerance, turn ->
+        val angle = 2.0 * Pi * turn
+        axis.moment(
+          turns.before + pitch * turn,
+          half * math.sin(angle),
+          pitch,
+          2.0 * Pi * half * math.cos(angle),
+        ))
+    Coil ->
+      val reach = coilReach * pitch
+      quarters(4 * count + 2, tolerance, turn ->
+        val angle = 2.0 * Pi * turn
+        axis.moment(
+          turns.before + pitch * turn + reach * (1.0 - math.cos(angle)),
+          half * math.sin(angle),
+          pitch + 2.0 * Pi * reach * math.sin(angle),
+          2.0 * Pi * half * math.cos(angle),
+        ))
+  val edges = strand.stretch(measure, 0.0, turns.before)
+    ++ line.filter(not _.isPoint)
+    ++ strand.stretch(measure, measure.length - turns.after, measure.length)
+  Strand(strand.start, edges, strand.closed)
+
+// How far the loops of a coil reach forward and back, as a part of the length of a turn. From a sixth on they cross.
+private val coilReach = 0.45
+
+// The most turns that a path is given, which are more than can be told apart.
+private val mostTurns = 100000.0
+
+private turnsIn(count: real) -> int =
+  int(math.max(1.0, math.min(mostTurns, math.floor(count + 0.5))))
+
+// The curve that `at` draws over so many quarters of a turn, each fitted by itself.
+private quarters(count: int, tolerance: real, at: real -> Moment) -> Vector[PathCurve] =
+  (0..<count).toVector.flatMap(i -> fitted(real(i) / 4.0, real(i + 1) / 4.0, tolerance, at))
+
+// A curly brace along `path`, or along each of its subpaths. It leaves the path at both ends, runs beside it half of
+// `height` to its left, and has its point at the fraction `at` of its length, `height` to the left; a negative height is
+// to the right. Its four bends are quarters of a circle, and narrower where the path is too short for that. With the
+// point at an end it is half a brace.
+bracedPath(path: Vector[Segment], height: real, at: real) -> Vector[Segment] =
+  segmentsOf(strandsOf(path).map(bracedStrand(_, height, at)))
+
+private bracedStrand(strand: Strand, height: real, at: real) -> Strand
+  if strand.edges.isEmpty or height == 0.0 then return strand
+  val half = height / 2.0
+  val axis = PathAxis(strand, math.min(math.abs(half), strand.measure.length) / 4.0)
+  val point = at * axis.length
+  val tolerance = 0.0002 * math.abs(height)
+  // the distances at which one edge of the path ends and the next begins
+  val corners = strand.edges.scanLeft(0.0, (sum, edge) ->
+    sum + PathMeasure([edge], Some(edge.a), false).length).tail
+  // the line beside the path from one distance to another
+  level(low: real, high: real) -> Vector[PathCurve]
+    if high - low <= 0.000001 * axis.length then return []
+    val stops = [low] ++ corners.filter(low < _ < high) ++ [high]
+    stops.zip(stops.tail).toVector.flatMap((from, to) ->
+      fitted(from, to, tolerance, along -> axis.moment(along, half, 1.0, 0.0)))
+  // the half of the brace from the end `end` to the point, `way` being 1.0 where that is forward and -1.0 where it is not
+  side(end: real, way: real, length: real) -> Vector[PathCurve]
+    if length <= 0.000001 * axis.length then return []
+    val width = math.min(math.abs(half), length / 2.0)
+    val first = fitted(0.0, Pi / 2.0, tolerance, angle ->
+      axis.moment(
+        end + way * width * (1.0 - math.cos(angle)),
+        half * math.sin(angle),
+        way * width * math.sin(angle),
+        half * math.cos(angle),
+      ))
+    val last = fitted(0.0, Pi / 2.0, tolerance, angle ->
+      axis.moment(
+        point - way * width * (1.0 - math.sin(angle)),
+        half * (2.0 - math.cos(angle)),
+        way * width * math.cos(angle),
+        half * math.sin(angle),
+      ))
+    val run =
+      if way > 0.0 then level(end + width, point - width)
+      else level(point + width, end - width).reverse.map(_.reversed)
+    first ++ run ++ last
+  val edges = side(0.0, 1.0, point)
+    ++ side(axis.length, -1.0, axis.length - point).reverse.map(_.reversed)
+  Strand(edges.head.a, edges, closed = false)

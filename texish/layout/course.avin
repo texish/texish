@@ -1,0 +1,305 @@
+module texish.layout
+
+import avin.math
+import avin.math.Pi
+
+// A point that moves, `(vx, vy)` being how fast.
+private data Motion(x: real, y: real, vx: real, vy: real)
+
+// The way of a point from `t = 0.0` to `t = 1.0`: an edge of a shape, exactly, before it is made of Bézier curves.
+private trait Course
+  at(t: real) -> Motion
+
+// Along a Bézier curve.
+private class Along(curve: PathCurve): Course
+  override at(t: real) -> Motion
+    val (x, y) = curve at t
+    val (vx, vy) = curve velocity t
+    Motion(x, y, vx, vy)
+
+// Beside a Bézier curve, `side` to the left of it, from one parameter of it to another, which may be the lesser.
+private class Beside(curve: PathCurve, side: real, from: real, to: real): Course
+  override at(t: real) -> Motion
+    val u = from + (to - from) * t
+    val (x, y) = curve at u
+    val (ux, uy) = curve way u
+    val (vx, vy) = curve velocity u
+    val pace = (math.hypot(vx, vy) - side * turnRate(curve, u)) * (to - from)
+    Motion(x - side * uy, y + side * ux, pace * ux, pace * uy)
+
+// Counter-clockwise round the circle of radius `r` about `(x, y)`, through `turn` from the angle `from`.
+private class Circling(x: real, y: real, r: real, from: real, turn: real): Course
+  override at(t: real) -> Motion
+    val angle = from + turn * t
+    val c = math.cos(angle)
+    val s = math.sin(angle)
+    Motion(x + r * c, y + r * s, -r * s * turn, r * c * turn)
+
+// How fast the direction of a curve turns to the left as its parameter grows.
+private turnRate(curve: PathCurve, t: real) -> real
+  val (vx, vy) = curve velocity t
+  val (ax, ay) = curve acceleration t
+  val square = vx * vx + vy * vy
+  if square <= 0.000000000001 then 0.0 else (vx * ay - vy * ax) / square
+
+// The straight line between two points.
+private lineCurve(from: (real, real), to: (real, real)) -> PathCurve
+  val dx = (to.0 - from.0) / 3.0
+  val dy = (to.1 - from.1) / 3.0
+  PathCurve(from, (from.0 + dx, from.1 + dy), (to.0 - dx, to.1 - dy), to)
+
+// A subpath: the edges of it that have a length, from the point `start`. One that is `closed` comes back there.
+private data Trail(start: (real, real), curves: Vector[PathCurve], closed: bool)
+
+impl Trail
+  // This one with the straight line that closes it, where it does not come back to its start by itself.
+  private shut -> Trail
+    val last = curves.lastOption.fold(start, _.d)
+    if last == start then self with {closed = true}
+    else Trail(start, curves :+ lineCurve(last, start), true)
+
+  private courses -> Vector[Course] = curves.map(Along)
+
+// The subpaths of `path` that have an edge or are closed.
+private trails(path: Vector[Segment]) -> Vector[Trail]
+  val found = Vector.newBuilder[Trail]()
+  val curves = Buffer[PathCurve]()
+  var start = (0.0, 0.0)
+  var here = start
+  var drawn = false
+  finish(closed: bool)
+    if drawn or closed
+      val trail = Trail(start, curves.toVector, false)
+      found.addOne(if closed then trail.shut else trail)
+    curves.clear()
+    drawn = false
+  add(curve: PathCurve)
+    drawn = true
+    if not curve.isPoint then curves += curve
+    here = curve.d
+  for segment in path
+    segment match
+      MoveTo(x, y) ->
+        finish(false)
+        start = (x, y)
+        here = start
+      LineTo(x, y) -> add(lineCurve(here, (x, y)))
+      CurveTo(x1, y1, x2, y2, x, y) -> add(PathCurve(here, (x1, y1), (x2, y2), (x, y)))
+      Close ->
+        finish(true)
+        here = start
+  finish(false)
+  found.result()
+
+// The contour of a glyph as a subpath.
+private trailOf(contour: Contour) -> Trail
+  var here = (contour.x, contour.y)
+  val curves = Vector.newBuilder[PathCurve]()
+  for edge in contour.edges
+    val to = (edge.x, edge.y)
+    val curve = edge.controls.length match
+      0 -> lineCurve(here, to)
+      1 ->
+        val (qx, qy) = edge.controls(0)
+        PathCurve(
+          here,
+          (here.0 + (qx - here.0) * 2.0 / 3.0, here.1 + (qy - here.1) * 2.0 / 3.0),
+          (to.0 + (qx - to.0) * 2.0 / 3.0, to.1 + (qy - to.1) * 2.0 / 3.0),
+          to,
+        )
+      _ -> PathCurve(here, edge.controls(0), edge.controls(1), to)
+    if not curve.isPoint then curves.addOne(curve)
+    here = to
+  Trail((contour.x, contour.y), curves.result(), false).shut
+
+// Makes Bézier curves of courses that `warp` has mapped, none of them further from the true one than `allowed` says
+// for the place it is at. Before the warp the courses are mapped by `matrix`.
+private class Tracing(warp: Warp, matrix: Matrix, allowed: (real, real) -> real)
+  private val out = Vector.newBuilder[Segment]()
+
+  // The middle of the shape that is traced, across.
+  private var lean = 0.0
+  private var steps = 0
+
+  result -> Vector[Segment] = out.result()
+
+  // Adds a subpath made of `courses`, each of which begins where the one before it ends. What is `closed` ends where it
+  // begins.
+  add(courses: Vector[Course], closed: bool) -> Result[unit, string]
+    if courses.isEmpty then return Ok(())
+    val across = courses.flatMap(course -> [0.0, 0.5, 1.0].map(t ->
+      val on = course at t
+      matrix.map(on.x, on.y).0))
+    lean = (across.min + across.max) / 2.0
+    val first = landing(courses.head, 0.0)?
+    out.addOne(MoveTo(first.x, first.y))
+    for course in courses
+      trace(course, 0.0, landing(course, 0.0)?, 1.0, landing(course, 1.0)?, 0)?
+    if closed then out.addOne(Close)
+    Ok(())
+
+  private landing(course: Course, t: real) -> Result[Landing, string]
+    val on = course at t
+    val (x, y) = matrix.map(on.x, on.y)
+    warp.place(x, y, lean)
+
+  // How fast the image of the point of a course moves with the parameter.
+  private velocity(course: Course, t: real) -> Result[(real, real), string]
+    val on = course at t
+    val (x, y) = matrix.map(on.x, on.y)
+    warp.velocity(
+      x,
+      y,
+      matrix.xx * on.vx + matrix.xy * on.vy,
+      matrix.yx * on.vx + matrix.yy * on.vy,
+      lean,
+    )
+
+  // Adds the part of a course between two parameters, which land at `a` and `d`.
+  private trace(
+      course: Course,
+      from: real,
+      a: Landing,
+      to: real,
+      d: Landing,
+      depth: int,
+  ) -> Result[unit, string]
+    steps += 1
+    if steps > mostSteps then return Err(s"the drawing is too broken up near ${nameOf(a)}")
+    val size = to - from
+    val early = landing(course, from + size * earlyShare)?
+    val middle = landing(course, from + size * 0.5)?
+    val late = landing(course, from + size * lateShare)?
+    val even = a.zone == early.zone and early.zone == middle.zone and middle.zone == late.zone
+    if not even or late.zone != d.zone
+      val marks = [
+        (from, a),
+        (from + size * earlyShare, early),
+        (from + size * 0.5, middle),
+        (from + size * lateShare, late),
+        (to, d),
+      ]
+      return across(course, marks, depth)
+    val most = allowed(a.x, a.y)
+    val (dx, dy) = (d.x - a.x, d.y - a.y)
+    val chord = math.hypot(dx, dy)
+    val inside = [early, middle, late]
+    if chord <= most and inside.forall(p -> math.hypot(p.x - a.x, p.y - a.y) <= most)
+      if chord > 0.0 then line(d)
+      return Ok(())
+    // a line that turns back on itself is not the line between its ends
+    onChord(p: Landing) -> bool
+      val along = ((p.x - a.x) * dx + (p.y - a.y) * dy) / chord
+      val beside = ((p.x - a.x) * dy - (p.y - a.y) * dx) / chord
+      math.abs(beside) <= most * straightShare and -most <= along <= chord + most
+    // most of the way in a small part of the course is a tear, until a shorter part of it says otherwise
+    val parts = [a, early, middle, late] zip [early, middle, late, d]
+    val leaps = parts.exists((p, q) -> math.hypot(q.x - p.x, q.y - p.y) > leapShare * chord)
+    if chord > 0.0 and not leaps and inside forall onChord
+      line(d)
+      return Ok(())
+    if depth >= mostHalvings
+      return Err(s"the map tears the drawing apart at ${nameOf(a)}, or is without end there")
+    val fitted =
+      if leaps then None
+      else
+        fit(a, velocity(course, from)?, d, velocity(course, to)?, size, early, middle, late, most)
+    if fitted is Some(curve) then out.addOne(curve)
+    else
+      val half = from + size * 0.5
+      trace(course, from, a, half, middle, depth + 1)?
+      trace(course, half, middle, to, d, depth + 1)?
+    Ok(())
+
+  private line(to: Landing) = out.addOne(LineTo(to.x, to.y))
+
+  // Adds a part of a course that is in more zones than one, `marks` being places along it in order, by parting it where
+  // it first leaves the zone it begins in. It is torn where the two sides of the border do not land together.
+  private across(
+      course: Course,
+      marks: Vector[(real, Landing)],
+      depth: int,
+  ) -> Result[unit, string]
+    val i = (1..<marks.length).find(i -> marks(i).1.zone != marks(0).1.zone).get
+    var (low, before) = marks(i - 1)
+    var (high, after) = marks(i)
+    while high - low > 0.0000000000001
+      val half = (low + high) / 2.0
+      val at = landing(course, half)?
+      if at.zone == before.zone
+        low = half
+        before = at
+      else
+        high = half
+        after = at
+    if math.hypot(after.x - before.x, after.y - before.y) > allowed(before.x, before.y)
+      val on = course at low
+      return Err(f"the path has a corner at x = ${matrix.map(on.x, on.y).0}%.4g, where what is bent along it would be torn; "
+        + "make the corner round, or keep the drawing clear of it")
+    val (from, a) = marks.head
+    val (to, d) = marks.last
+    if low - from > 0.0000000001 then trace(course, from, a, low, before, depth)?
+    if to - high > 0.0000000001 then trace(course, high, after, to, d, depth)?
+    Ok(())
+
+  // The Bézier curve from `a` to `d` that leaves and arrives in the directions of the velocities there, if it is no
+  // further than `most` from the three places between. Both its handles are as long as the velocities would make them,
+  // times what brings its middle nearest to the true one.
+  private fit(
+      a: Landing,
+      leaving: (real, real),
+      d: Landing,
+      arriving: (real, real),
+      size: real,
+      early: Landing,
+      middle: Landing,
+      late: Landing,
+      most: real,
+  ) -> Option[Segment]
+    val (ux, uy) = (leaving.0 * size / 3.0, leaving.1 * size / 3.0)
+    val (vx, vy) = (arriving.0 * size / 3.0, arriving.1 * size / 3.0)
+    val (wx, wy) = ((ux - vx) * 0.375, (uy - vy) * 0.375)
+    val square = wx * wx + wy * wy
+    val offX = middle.x - (a.x + d.x) / 2.0
+    val offY = middle.y - (a.y + d.y) / 2.0
+    val reach = math.hypot(ux, uy) + math.hypot(vx, vy)
+    val share =
+      if square <= 0.0001 * reach * reach then 1.0
+      else math.max(0.5, math.min(2.0, (offX * wx + offY * wy) / square))
+    val curve = PathCurve(
+      (a.x, a.y),
+      (a.x + share * ux, a.y + share * uy),
+      (d.x - share * vx, d.y - share * vy),
+      (d.x, d.y),
+    )
+    near(t: real, p: Landing) -> bool
+      val (x, y) = curve at t
+      val (wayX, wayY) = curve velocity t
+      val pace = math.hypot(wayX, wayY)
+      val (ex, ey) = (p.x - x, p.y - y)
+      if pace <= 0.000000001 then math.hypot(ex, ey) <= most
+      else
+        // how far along the curve it is off does not matter, unless that is a good part of the curve
+        val beside = (ex * wayY - ey * wayX) / pace
+        val along = (ex * wayX + ey * wayY) / pace
+        math.abs(beside) <= most and math.abs(along) <= math.max(most, 0.1 * reach)
+    if near(earlyShare, early) and near(0.5, middle) and near(lateShare, late)
+      Some(CurveTo(curve.b.0, curve.b.1, curve.c.0, curve.c.1, d.x, d.y))
+    else None
+
+private nameOf(at: Landing) -> string = f"(${at.x}%.4g, ${at.y}%.4g)"
+
+// Where between its ends a curve is compared with the course it stands for, besides the middle.
+private val earlyShare = 0.21
+private val lateShare = 0.77
+
+// How much of the error allowed a curve may have that a straight line stands for. A chain of such lines would show its
+// corners long before it showed its error.
+private val straightShare = 0.02
+
+// How much of a line may be gone over between two of the places looked at.
+private val leapShare = 0.95
+
+// How often a course may be halved, and how many parts one drawing may have looked at.
+private val mostHalvings = 40
+private val mostSteps = 5000000
