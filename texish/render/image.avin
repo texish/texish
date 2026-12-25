@@ -1,39 +1,53 @@
 module texish.render
 
-import dev.avinlang.cairo
+import dev.avinlang.{cairo, jpeg}
+import dev.avinlang.jpeg.ColorSpace
 import texish.engine.ImageLibrary
 import texish.layout.Image
 
 // An image a [CairoCanvas] can draw. A PDF holds it once, however often it is drawn. Its pixels are given back
 // when nothing refers to it any more.
-class CairoImage private (private val surface: cairo.Surface): Image
-  val pixelWidth: int = surface.width()
-  val pixelHeight: int = surface.height()
+//
+// `surface` has the pixels as their file stores them, and `turn` takes a place among them to its place in the image as
+// it is shown, which is `pixelWidth` by `pixelHeight`.
+class CairoImage private (
+    private val surface: cairo.Surface,
+    val pixelWidth: int,
+    val pixelHeight: int,
+    private val turn: cairo.Matrix,
+): Image
+
+// The image that `surface` has, shown as it is stored.
+private uprightImage(surface: cairo.Surface) -> CairoImage =
+  CairoImage(surface, surface.width(), surface.height(), cairo.identityMatrix())
 
 // The kinds of image file that can be read.
 private data ImageFormat
   Png
+  Jpeg
 
 private val pngSignature: Vector[byte] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+private val jpegSignature: Vector[byte] = [0xff, 0xd8]
 
 // The kind of image file `bytes` is, told by how it begins and never by its name.
 private formatOf(bytes: Array[byte]) -> Option[ImageFormat] =
-  if beginsWith(bytes, pngSignature) then Some(Png) else None
+  if beginsWith(bytes, pngSignature) then Some(Png)
+  else if beginsWith(bytes, jpegSignature) then Some(Jpeg)
+  else None
 
 private beginsWith(bytes: Array[byte], signature: Vector[byte]) -> bool =
   bytes.length >= signature.length and (0..<signature.length).forall(i -> bytes(i) == signature(i))
 
-// Opens images for a [CairoCanvas] to draw.
-class CairoImages: ImageLibrary
+// Opens images for a [CairoCanvas] to draw. A JPEG image that `photographs` has is not decoded again.
+class CairoImages(photographs: Photographs = Photographs(0)): ImageLibrary
   override supported -> bool = true
 
-  override open(bytes: Array[byte]) -> Result[Image, string]
-    val surface = formatOf(bytes) match
-      Some(Png) -> cairo.imageSurfaceFromPng(bytes).ok
-      None -> None
-    surface match
-      Some(opened) if opened.width() > 0 and opened.height() > 0 -> Ok(CairoImage(opened))
-      _ -> Err("could not be read as a PNG image")
+  override open(bytes: Array[byte]) -> Result[Image, string] = formatOf(bytes) match
+    Some(Png) -> openPng(bytes)
+    Some(Jpeg) ->
+      photographs.open(bytes).flatMap(photograph -> photographImage(photograph, bytes)).mapErr(why ->
+        s"could not be read as a JPEG image: $why")
+    None -> Err(whyUnread(bytes))
 
   override stencil(width: int, height: int, opacity: Array[byte]) -> Result[Image, string]
     val surface = cairo.imageSurface(cairo.Format.Argb32, width, height).mapErr(e -> e.message)?
@@ -45,4 +59,45 @@ class CairoImages: ImageLibrary
         for x in 0..<width do row(x * 4 + 3) = opacity(y * width + x)
         pixels.write(y * stride, row)
     surface.markDirty()
-    Ok(CairoImage(surface))
+    Ok(uprightImage(surface))
+
+private openPng(bytes: Array[byte]) -> Result[Image, string] =
+  cairo.imageSurfaceFromPng(bytes).ok match
+    Some(opened) if opened.width() > 0 and opened.height() > 0 -> Ok(uprightImage(opened))
+    _ -> Err("could not be read as a PNG image")
+
+// The image of a photograph decoded from the file `bytes`. A PDF gets the file itself, and any other surface the pixels.
+private photographImage(photograph: Photograph, bytes: Array[byte]) -> Result[Image, string]
+  val info = photograph.info
+  val surface =
+    cairo.imageSurface(cairo.Format.Rgb24, info.width, info.height).mapErr(e -> e.message)?
+
+  // a row of either is four bytes for each pixel and nothing more
+  if surface.pixels() is Some(pixels) then pixels.write(0, photograph.pixels)
+  surface.markDirty()
+
+  // A file is attached last, as a change of the pixels takes it away.
+  if isEmbedded(info.colorSpace) then
+    surface.setMimeData(cairo.mimeJpeg, bytes).mapErr(e -> e.message)?
+  Ok(CairoImage(surface, info.uprightWidth, info.uprightHeight, turnOf(info)))
+
+// Whether a file of such samples goes into a PDF as it is. The others go in as pixels. A reader takes three components
+// for luminance and colour differences unless a segment that not every file of red, green and blue has says otherwise.
+// Most files of four inks have them inverted, which Cairo does not tell the reader, so they would be shown as negatives.
+private isEmbedded(colors: ColorSpace) -> bool = colors match
+  ColorSpace.Gray | ColorSpace.YCbCr -> true
+  ColorSpace.Rgb | ColorSpace.Cmyk | ColorSpace.Ycck -> false
+
+// Where a place among the pixels as they are stored is in the image shown upright. What reads a PDF does not look at
+// the orientation in the file, so it is part of how the image is drawn.
+private turnOf(info: jpeg.Info) -> cairo.Matrix
+  val (w, h) = (real(info.width), real(info.height))
+  info.orientation match
+    2 -> cairo.Matrix(-1.0, 0.0, 0.0, 1.0, w, 0.0)
+    3 -> cairo.Matrix(-1.0, 0.0, 0.0, -1.0, w, h)
+    4 -> cairo.Matrix(1.0, 0.0, 0.0, -1.0, 0.0, h)
+    5 -> cairo.Matrix(0.0, 1.0, 1.0, 0.0, 0.0, 0.0)
+    6 -> cairo.Matrix(0.0, 1.0, -1.0, 0.0, h, 0.0)
+    7 -> cairo.Matrix(0.0, -1.0, -1.0, 0.0, h, w)
+    8 -> cairo.Matrix(0.0, -1.0, 1.0, 0.0, 0.0, w)
+    _ -> cairo.identityMatrix()

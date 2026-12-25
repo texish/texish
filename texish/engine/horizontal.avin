@@ -3,7 +3,7 @@ module texish.engine
 import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Discretionary, FactorReset, Finite, Flex, GlyphRun, Glyphs, Reporter}
 import texish.layout.{SentenceSpace, Target, TextSetter, WordSpace, endsSentence, flex, hpack}
-import texish.layout.kernedBetween
+import texish.layout.{Surroundings, inSurroundings, kernedBetween}
 
 private val emDash = '—'
 
@@ -17,6 +17,9 @@ class HorizontalList(params: Parameters, setText: TextSetter)
   // Where the space factor was last set back.
   private var reset: Option[FactorReset] = None
 
+  // The place of the last mark set beside the text, as that of a footnote is, and whether a sentence ends before it.
+  private var beside: Option[(int, bool)] = None
+
   // The place of the last typed space, which a space typed next would only double.
   private var typed: Option[int] = None
 
@@ -28,12 +31,15 @@ class HorizontalList(params: Parameters, setText: TextSetter)
 
   items -> Seq[Box] = boxes
 
+  // The boxes with each text set by the text beside it, as they are to be when no more is added.
+  settled -> Vector[Box] = inSurroundings(boxes.toVector, setText)
+
   add(box: Box)
     if opensWithDash(box) then tieBeforeDash()
     (boxes.lastOption.map(_.content), box.content) match
       (Some(Glyphs(left)), Glyphs(right)) if joins(left, right) ->
         val set = setText
-        boxes(boxes.length - 1) = set(left.font, left.text + right.text, left.color)
+        boxes(boxes.length - 1) = set(left.font, left.text + right.text, left.color, Surroundings())
       (Some(Discretionary), Glyphs) if boxes.length >= 2 ->
         val last = boxes.length - 1
         boxes(last) = kernedBetween(boxes(last), boxes(last - 1), box, setText)
@@ -45,13 +51,21 @@ class HorizontalList(params: Parameters, setText: TextSetter)
   space(tied: bool, asked: bool)
     if not asked and typed.exists(isLastSet) then return
     val glue =
-      if not tied and not params.isOn(Param.frenchSpacing) and endsSentence(boxes, reset) then
+      if not tied and not params.isOn(Param.frenchSpacing) and sentenceEnds then
         params.glue(Param.xspaceSkip) from SentenceSpace
       else params.glue(Param.spaceSkip) from WordSpace
     typed = Some(boxes.length)
     kept = asked
     beforeDash = typed
     boxes += flex(if tied then glue.unbreakable else glue)
+
+  // Has a space typed next be one after a sentence where `ends`, whatever the last thing here is.
+  keepSentence(ends: bool) = beside = Some((boxes.length - 1, ends))
+
+  // Whether a space here would be one after a sentence.
+  sentenceEnds -> bool = beside match
+    Some((at, ends)) if isLastSet(at) -> ends
+    _ -> endsSentence(boxes, reset)
 
   // Adds the space between words, whatever comes before it. It is not tied to a dash.
   controlSpace()
@@ -75,6 +89,7 @@ class HorizontalList(params: Parameters, setText: TextSetter)
   // Sets the space factor back to 1000: a stop that comes next ends a sentence, though it follow a
   // capital. The text on either side is still one run.
   resetSpaceFactor()
+    beside = None
     reset = boxes.lastOption.map(_.content) match
       Some(Glyphs(run)) if isText(run) ->
         Some(FactorReset(boxes.length - 1, run.text.charCount))
@@ -82,7 +97,7 @@ class HorizontalList(params: Parameters, setText: TextSetter)
 
   // The boxes in the order they are seen in from the left.
   inOrderSeen -> Vector[Box] =
-    visualRow(boxes.toVector, params.number(Param.parDir) == 1.0, setText)
+    visualRow(settled, params.number(Param.parDir) == 1.0, setText)
 
   // Whether anything is set yet but space, the indent of a paragraph included.
   hasContent -> bool = boxes.exists(box -> not box.isSpace and not box.isControl)
@@ -119,6 +134,9 @@ private joins(left: GlyphRun, right: GlyphRun) -> bool =
 abstract class HorizontalMode(list: HorizontalList): Mode
   items -> Seq[Box] = list.items
 
+  // The items with each text set by the text beside it.
+  settled -> Vector[Box] = list.settled
+
   // The boxes set, in the order they are seen in from the left.
   inOrderSeen -> Vector[Box] = list.inOrderSeen
 
@@ -131,6 +149,13 @@ abstract class HorizontalMode(list: HorizontalList): Mode
 
   override space(tied: bool, asked: bool) -> Outcome
     list.space(tied, asked)
+    Ok(())
+
+  // Adds a box beside the text before it, which a space after it takes no notice of.
+  addBeside(mark: Box) -> Outcome
+    val ends = list.sentenceEnds
+    add(mark)?
+    list.keepSentence(ends)
     Ok(())
 
   // Adds the space between words, whatever comes before it.
@@ -155,7 +180,7 @@ class HBoxMode(
     asRead: bool = false,
 ): HorizontalMode(list)
   override box() -> Result[Option[Box], TexishError]
-    val content = if asRead then items.toVector else inOrderSeen
+    val content = if asRead then settled else inOrderSeen
     val excess = room.map(size -> content.map(_.width).sum - size).getOrElse(0.0)
     if excess > 0.01
       report(f"overfull \\hbox (${excess}%.2fpt too wide)")

@@ -2,6 +2,12 @@ module texish.opentype
 
 import avin.binary.BinaryReader
 
+// How far right and how far up of its place a glyph is drawn, and how much further it moves the pen, in the font's
+// units.
+data Shift(x: int, y: int, advance: int)
+
+private val unmoved = Shift(0, 0, 0)
+
 // A glyph that stands for a run of others: the one its set is for, and then `rest`.
 private data Ligature(rest: Array[int], glyph: int)
 
@@ -25,7 +31,7 @@ impl Wanted
     Classes(classes) -> classes.classOf(glyph) == number
     Covered(coverages) -> coverages(number) contains glyph
 
-// What a lookup puts in the place of the glyphs `covered` has.
+// What a lookup puts in the place of the glyphs `covered` has, or how it moves them.
 private data Change
   // The glyph whose number is greater by so many.
   Shifted(covered: Coverage, by: int)
@@ -48,7 +54,12 @@ private data Change
   // One glyph for another where `rule` has what is around it, the text gone over from its end.
   FromEnd(covered: Coverage, wanted: Wanted, rule: Rule, glyphs: Array[int])
 
-// A lookup of a `GSUB` table: the first of its changes that applies is made.
+  // Each glyph moved by the shift of its index, or by the only one.
+  Moved(covered: Coverage, shifts: Vector[Shift])
+  // Two glyphs that stand side by side moved apart or together.
+  Kerned(pairs: PairTable)
+
+// A lookup of a `GSUB` table, or of a `GPOS` table that moves glyphs by what is around them: the first of its changes that applies is made.
 private data SubstitutionLookup(flag: int, markSet: int, changes: Vector[Change])
 
 impl SubstitutionLookup
@@ -59,15 +70,48 @@ impl SubstitutionLookup
 
 private val substitutionExtension = 7
 
-// Reads the lookups of `table`.
-private class SubstitutionReader(table: LayoutTable)
+// The lookups of a `GPOS` table by which it spaces glyphs. Those that join one glyph to another change nothing here.
+private spacingLookups(table: LayoutTable) -> Vector[SubstitutionLookup] =
+  SubstitutionReader(table, spaces = true).lookups
+
+// Reads the lookups of `table`, which is a `GSUB` table, or a `GPOS` table where it `spaces` glyphs.
+private class SubstitutionReader(table: LayoutTable, spaces: bool = false)
   lookups -> Vector[SubstitutionLookup] = table.lookups.map(lookup ->
     SubstitutionLookup(
       lookup.flag,
       lookup.markSet,
-      lookup.subtables.flatMap(r -> change(lookup.kind, r)),
+      lookup.subtables.flatMap(r ->
+        if spaces then spacing(lookup.kind, r) else change(lookup.kind, r)),
     )
   )
+
+  // The same for a table that spaces glyphs. Its rules are stored as those of the other are, under other numbers.
+  private spacing(kind: int, r: BinaryReader) -> Option[Change] = kind match
+    1 -> moved(r)
+    2 -> pairTable(r).map(Kerned)
+    7 -> change(5, r)
+    8 -> change(6, r)
+    _ -> None
+
+  private moved(r: BinaryReader) -> Option[Change]
+    val format = r.u16()
+    val covered = coverage(r)
+    val value = r.u16()
+    format match
+      1 -> Some(Moved(covered, [shift(r, value)]))
+      2 ->
+        val count = r.u16()
+        if table.allows(count * value.bitCount) then
+          Some(Moved(covered, Vector.fill(count, shift(r, value))))
+        else None
+      _ -> None
+
+  // The shift next in `r`, whose parts the bits of `format` name.
+  private shift(r: BinaryReader, format: int) -> Shift
+    part(bit: int) -> int = if (format & bit) == 0 then 0 else r.i16()
+    val shift = Shift(part(1), part(2), part(4))
+    for bit in [0x8, 0x10, 0x20, 0x40, 0x80] do _ = part(bit)
+    shift
 
   // The change at the start of `r`; `None` where it is of a kind or a format there is none of.
   private change(kind: int, r: BinaryReader) -> Option[Change] = (kind, r.u16()) match

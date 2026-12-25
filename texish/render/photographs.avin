@@ -1,0 +1,65 @@
+module texish.render
+
+import avin.crypto.Sha256
+import avin.threads.Mutex
+import dev.avinlang.jpeg
+import dev.avinlang.jpeg.{DecodeOptions, PixelFormat}
+
+// A decoded JPEG image, as its file stores it: rows of `info.width` pixels from the top without a break between them,
+// each pixel four bytes, blue, green, red and one more.
+private data Photograph(info: jpeg.Info, pixels: Array[byte])
+
+// The same, as it is kept.
+private data KeptPhotograph(digest: Vector[byte], info: jpeg.Info, pixels: ArraySeq[byte])
+
+// JPEG images decoded before, kept for when a document is set again: decoding one takes far longer than all else that
+// is done with it. Up to `limit` bytes of pixels are kept, the longest unused let go first. An image is known by what
+// is in its file, so one that is changed under the same name is decoded anew. Any thread may use it.
+class Photographs(limit: long): Sendable
+  // The last used is at the end.
+  private val kept = Mutex(Buffer[KeptPhotograph]())
+
+  // How many images are kept.
+  length -> int = kept.with(all -> all.length)
+
+  // Whether the image in a file with the contents `bytes` is kept.
+  has(bytes: Array[byte]) -> bool
+    val digest = digestOf(bytes)
+    kept.with(all -> all.exists(_.digest == digest))
+
+  // The image in a file with the contents `bytes`, or what is wrong with them.
+  private open(bytes: Array[byte]) -> Result[Photograph, string]
+    if limit <= 0 then return decode(bytes)
+    val digest = digestOf(bytes)
+    find(digest) match
+      Some(found) -> Ok(Photograph(found.info, found.pixels.toArray()))
+      None ->
+        val photograph = decode(bytes)?
+        if long(photograph.pixels.length) <= limit then
+          keep(KeptPhotograph(digest, photograph.info, photograph.pixels.toArraySeq))
+        Ok(photograph)
+
+  private find(digest: Vector[byte]) -> Option[KeptPhotograph] = kept.with(all ->
+    val at = all.indexWhere(_.digest == digest)
+    if at < 0 then None
+    else
+      val found = all.remove(at)
+      all += found
+      Some(found))
+
+  // Another thread may have put the same image there meanwhile.
+  private keep(photograph: KeptPhotograph)
+    val most = limit
+    kept.with(all ->
+      if not all.exists(_.digest == photograph.digest) then all += photograph
+      while all.map(one -> long(one.pixels.length)).sum > most do _ = all.remove(0))
+
+private decode(bytes: Array[byte]) -> Result[Photograph, string] =
+  jpeg.decode(bytes, DecodeOptions(PixelFormat.Bgra)) match
+    Ok(image) -> Ok(Photograph(image.info, image.pixels))
+    Err(e) -> Err(e.toString)
+
+private digestOf(bytes: Array[byte]) -> Vector[byte]
+  val hasher = Sha256()
+  hasher.update(bytes)
+  hasher.finish()
