@@ -2,12 +2,6 @@ module texish.opentype
 
 import avin.binary.BinaryReader
 
-// How far right and how far up of its place a glyph is drawn, and how much further it moves the pen, in the font's
-// units.
-data Shift(x: int, y: int, advance: int)
-
-private val unmoved = Shift(0, 0, 0)
-
 // A glyph that stands for a run of others: the one its set is for, and then `rest`.
 private data Ligature(rest: Array[int], glyph: int)
 
@@ -58,11 +52,16 @@ private data Change
   Moved(covered: Coverage, shifts: Vector[Shift])
   // Two glyphs that stand side by side moved apart or together.
   Kerned(pairs: PairTable)
+  // A glyph entered where the one before it is left.
+  Linked(table: CursiveTable)
+  // A mark put on the letter before it, on the letter of a ligature it is typed after, or on a mark before it.
+  OnLetter(table: MarkTable)
+  OnMark(table: MarkTable)
 
-// A lookup of a `GSUB` table, or of a `GPOS` table that moves glyphs by what is around them: the first of its changes that applies is made.
-private data SubstitutionLookup(flag: int, markSet: int, changes: Vector[Change])
+// A lookup of a `GSUB` or a `GPOS` table: of its changes the first that applies to a glyph is made.
+private data ChangeLookup(flag: int, markSet: int, changes: Vector[Change])
 
-impl SubstitutionLookup
+impl ChangeLookup
   // Whether it goes over the text from its end.
   fromEnd -> bool = changes.headOption match
     Some(FromEnd(_, _, _, _)) -> true
@@ -70,74 +69,71 @@ impl SubstitutionLookup
 
 private val substitutionExtension = 7
 
-// The lookups of a `GPOS` table by which it spaces glyphs. Those that join one glyph to another change nothing here.
-private spacingLookups(table: LayoutTable) -> Vector[SubstitutionLookup] =
-  SubstitutionReader(table, spaces = true).lookups
-
-// Reads the lookups of `table`, which is a `GSUB` table, or a `GPOS` table where it `spaces` glyphs.
-private class SubstitutionReader(table: LayoutTable, spaces: bool = false)
-  lookups -> Vector[SubstitutionLookup] = table.lookups.map(lookup ->
-    SubstitutionLookup(
+// Reads the lookups of `table`, which is a `GSUB` table, or a `GPOS` table where it `positions` glyphs.
+private class LookupReader(table: LayoutTable, positions: bool = false)
+  lookups -> Vector[ChangeLookup] = table.lookups.map(lookup ->
+    ChangeLookup(
       lookup.flag,
       lookup.markSet,
       lookup.subtables.flatMap(r ->
-        if spaces then spacing(lookup.kind, r) else change(lookup.kind, r)),
+        if positions then position(lookup.kind, r) else change(lookup.kind, r)),
     )
   )
 
-  // The same for a table that spaces glyphs. Its rules are stored as those of the other are, under other numbers.
-  private spacing(kind: int, r: BinaryReader) -> Option[Change] = kind match
+  // The same for a table that positions glyphs. Its rules are stored as those of the other are, under other numbers.
+  private position(kind: int, r: BinaryReader) -> Option[Change] = kind match
     1 -> moved(r)
-    2 -> pairTable(r).map(Kerned)
+    2 -> pairTable(r, table).map(Kerned)
+    3 -> cursiveTable(r, table).map(Linked)
+    4 -> markTable(r, table, toLigatures = false).map(OnLetter)
+    5 -> markTable(r, table, toLigatures = true).map(OnLetter)
+    6 -> markTable(r, table, toLigatures = false).map(OnMark)
     7 -> change(5, r)
     8 -> change(6, r)
     _ -> None
 
   private moved(r: BinaryReader) -> Option[Change]
+    val kind = r.u16()
+    val covered = table coverage r
     val format = r.u16()
-    val covered = coverage(r)
-    val value = r.u16()
-    format match
-      1 -> Some(Moved(covered, [shift(r, value)]))
-      2 ->
-        val count = r.u16()
-        if table.allows(count * value.bitCount) then
-          Some(Moved(covered, Vector.fill(count, shift(r, value))))
-        else None
-      _ -> None
-
-  // The shift next in `r`, whose parts the bits of `format` name.
-  private shift(r: BinaryReader, format: int) -> Shift
-    part(bit: int) -> int = if (format & bit) == 0 then 0 else r.i16()
-    val shift = Shift(part(1), part(2), part(4))
-    for bit in [0x8, 0x10, 0x20, 0x40, 0x80] do _ = part(bit)
-    shift
+    val count = kind match
+      1 -> 1
+      2 -> r.u16()
+      _ -> return None
+    val size = sizeOf(format)
+    val values = r nextSection long(count) * long(size)
+    if not table.allows(count) then return None
+    Some(Moved(covered, Vector.tabulate(count, i -> storedShift(values, i * size, format))))
 
   // The change at the start of `r`; `None` where it is of a kind or a format there is none of.
   private change(kind: int, r: BinaryReader) -> Option[Change] = (kind, r.u16()) match
-    (1, 1) -> Some(Shifted(coverage(r), r.i16()))
-    (1, 2) -> Some(Replaced(coverage(r), listed(r)))
-    (2, 1) -> Some(Expanded(coverage(r), parts(r).map(listed)))
-    (3, 1) -> Some(Offered(coverage(r), parts(r).map(listed)))
-    (4, 1) -> Some(Ligated(coverage(r), parts(r).map(set -> parts(set).map(ligature))))
-    (5, 1) -> Some(InContext(coverage(r), Glyphs, Glyphs, Glyphs, ruleSets(r, rule)))
+    (1, 1) -> Some(Shifted(table.coverage(r), r.i16()))
+    (1, 2) -> Some(Replaced(table.coverage(r), listed(r)))
+    (2, 1) -> Some(Expanded(table.coverage(r), parts(r).map(listed)))
+    (3, 1) -> Some(Offered(table.coverage(r), parts(r).map(listed)))
+    (4, 1) -> Some(Ligated(table.coverage(r), parts(r).map(set -> parts(set).map(ligature))))
+    (5, 1) -> Some(InContext(table.coverage(r), Glyphs, Glyphs, Glyphs, ruleSets(r, rule)))
     (5, 2) ->
-      val covered = coverage(r)
-      val wanted = Classes(classes(r))
+      val covered = table.coverage(r)
+      val wanted = Classes(table.classes(r))
       Some(InContext(covered, wanted, wanted, wanted, ruleSets(r, rule)))
     (5, 3) ->
       val (count, steps) = (r.u16(), r.u16())
       byCoverage(r, [].toArray(), numbers(r, count), [].toArray(), numbers(r, steps * 2))
-    (6, 1) -> Some(InContext(coverage(r), Glyphs, Glyphs, Glyphs, ruleSets(r, chainedRule)))
+    (6, 1) -> Some(InContext(table.coverage(r), Glyphs, Glyphs, Glyphs, ruleSets(r, chainedRule)))
     (6, 2) ->
-      val covered = coverage(r)
-      val (before, rest, after) = (Classes(classes(r)), Classes(classes(r)), Classes(classes(r)))
+      val covered = table.coverage(r)
+      val (before, rest, after) = (
+        Classes(table.classes(r)),
+        Classes(table.classes(r)),
+        Classes(table.classes(r)),
+      )
       Some(InContext(covered, before, rest, after, ruleSets(r, chainedRule)))
     (6, 3) ->
       val (before, changed, after) = (listed(r), listed(r), listed(r))
       byCoverage(r, before, changed, after, numbers(r, r.u16() * 2))
     (8, 1) ->
-      val covered = coverage(r)
+      val covered = table.coverage(r)
       val (before, after) = (listed(r), listed(r))
       val (wanted, rule) = covering(r, before, [].toArray(), after, [].toArray())
       Some(FromEnd(covered, wanted, rule, listed(r)))
@@ -152,7 +148,7 @@ private class SubstitutionReader(table: LayoutTable, spaces: bool = false)
     steps: Array[int],
   ) -> Option[Change] = changed.headOption.map(first ->
     val (wanted, rule) = covering(r, before, changed.slice(1, changed.length), after, steps)
-    InContext(coverageAt(r, first), wanted, wanted, wanted, [[rule]])
+    InContext(table.coverageAt(r, first), wanted, wanted, wanted, [[rule]])
   )
 
   private covering(
@@ -170,7 +166,7 @@ private class SubstitutionReader(table: LayoutTable, spaces: bool = false)
       Array.tabulate(after.length, i -> from + i),
       steps,
     )
-    (Covered(offsets.map(at -> coverageAt(r, at))), rule)
+    (Covered(offsets.map(at -> table.coverageAt(r, at))), rule)
 
   private ligature(r: BinaryReader) -> Ligature
     val glyph = r.u16()
@@ -189,21 +185,6 @@ private class SubstitutionReader(table: LayoutTable, spaces: bool = false)
     val rest = numbers(r, r.u16() - 1 max 0)
     val after = listed(r)
     Rule(before, rest, after, numbers(r, r.u16() * 2))
-
-  // The coverage and the classes whose offset is next in `r`.
-  private coverage(r: BinaryReader) -> Coverage = coverageAt(r, r.u16())
-
-  private coverageAt(r: BinaryReader, at: int) -> Coverage
-    if not table.allows(1) then return Listed([].toArray())
-    val read = Coverage.read(r section at)
-    table allows read.size
-    read
-
-  private classes(r: BinaryReader) -> ClassDef
-    if not table.allows(1) then return ClassDef.empty
-    val read = ClassDef.read(r section r.u16())
-    table allows read.size
-    read
 
   // The tables whose offsets are next in `r`, after their count. An offset of 0 is an empty table.
   private parts(r: BinaryReader) -> Vector[BinaryReader] =

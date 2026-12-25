@@ -5,7 +5,7 @@ import avin.collections.mutable.{Map as MutableMap}
 
 // A font's `GSUB` table: the glyphs it draws in the place of others, by feature, for each script.
 class Gsub private (
-    lookups: Vector[SubstitutionLookup],
+    lookups: Vector[ChangeLookup],
     features: Vector[(string, Vector[int])],
     scripts: Vector[(string, Vector[int])],
     definitions: Gdef,
@@ -23,30 +23,19 @@ class Gsub private (
       .find(_ -> true)
       .orElse(scripts.headOption)
     val named = chosen.map(_.1).getOrElse([]).flatMap(features.lift)
-    val used = named.groupBy(_.0).mapValues(same -> same.flatMap(_.1)).toMap
-    Substitution(lookups, definitions, chosen.map(_.0), chosen.exists(tags contains _.0), used)
+    val isOwn = chosen.exists(tags contains _.0)
+    Substitution(lookups, definitions, chosen.map(_.0), isOwn, byName(named))
+
+// The lookups of all the features of each name.
+private byName(features: Vector[(string, Vector[int])]) -> Map[string, Vector[int]] =
+  features.groupBy(_.0).mapValues(same -> same.flatMap(_.1)).toMap
 
 object Gsub
   // The table in `bytes`, for a font whose glyphs are of the kinds `definitions` says; `None` where it is
   // malformed.
   read(bytes: Array[byte], definitions: Gdef = Gdef.empty) -> Option[Gsub] = binary.read(bytes, r ->
     val table = LayoutTable(r, substitutionExtension)
-    Gsub(SubstitutionReader(table).lookups, table.features, table.scripts, definitions)
-  ).ok
-
-// How a font spaces the glyphs of a script by what is beside them, as its `GPOS` table has it: by more than kerning of
-// pairs, for scripts whose letters have others below them, or signs that reach over the next.
-class Spacing private (table: Gsub)
-  // How each of `glyphs` is moved in text of a script, which `tags` are the names of: by what the script cannot be
-  // read without, and where it is `kerned` by its kerning as well.
-  shifts(glyphs: Vector[int], kerned: bool, tags: string*) -> Vector[Shift] =
-    table.forScript(tags*).shifts(glyphs, (if kerned then ["dist", "kern"] else ["dist"])*)
-
-object Spacing
-  // The spacing in the `GPOS` table `bytes`; `None` where it is malformed.
-  read(bytes: Array[byte], definitions: Gdef = Gdef.empty) -> Option[Spacing] = binary.read(bytes, r ->
-    val table = LayoutTable(r, positioningExtension)
-    Spacing(Gsub(spacingLookups(table), table.features, table.scripts, definitions))
+    Gsub(LookupReader(table).lookups, table.features, table.scripts, definitions)
   ).ok
 
 // What a font substitutes in text of one script, in the usual language of that script.
@@ -54,7 +43,7 @@ object Spacing
 // `script` is the script of the font this is of, `None` in a font that has none; `isOwn` says that it is
 // the one that was asked for, and not one that stands in for it.
 class Substitution private (
-    lookups: Vector[SubstitutionLookup],
+    lookups: Vector[ChangeLookup],
     definitions: Gdef,
     val script: Option[string],
     val isOwn: bool,
@@ -64,6 +53,9 @@ class Substitution private (
   private val formed = MutableMap[(string, Vector[int]), bool]()
 
   has(feature: string) -> bool = features contains feature
+
+  // Whether the script has no features at all.
+  private isEmpty -> bool = features.isEmpty
 
   // Whether `feature` makes one glyph of `glyphs`, with nothing before or after them.
   joins(feature: string, glyphs: Vector[int]) -> bool =
@@ -91,23 +83,27 @@ class Substitution private (
     val used = indicesOf(within ++ across)
     if used.nonEmpty and run.length > 0 then
       val free = indicesOf(across)
-      val confined = SubstitutionPass(lookups, definitions, run, None, Some(groups))
-      val unconfined = SubstitutionPass(lookups, definitions, run, None)
+      val confined = LookupPass(lookups, definitions, run, None, Some(groups), seesJoiners = true)
+      val unconfined = LookupPass(lookups, definitions, run, None)
       for i in used do (if free contains i then unconfined else confined).use(lookups(i))
 
   // Uses the features `names` on the glyph at `at` alone.
   applyAt(run: GlyphBuffer, at: int, names: string*)
     if 0 <= at < run.length then
-      val pass = SubstitutionPass(lookups, definitions, run, Some(_ == at))
+      val pass = LookupPass(lookups, definitions, run, Some(_ == at))
       for lookup in lookupsOf(names.toVector) do pass.useAt(lookup, at)
 
-  // How the features `names`, which are of a table that spaces glyphs, move each of `glyphs`.
-  private shifts(glyphs: Vector[int], names: string*) -> Vector[Shift]
-    val moved = Array.fill(glyphs.length, unmoved)
-    val pass =
-      SubstitutionPass(lookups, definitions, GlyphBuffer.of(glyphs), None, None, Some(moved))
-    for lookup in lookupsOf(names.toVector) do pass.use(lookup)
-    moved.toVector
+  // Has the features `names`, which are of a table that positions glyphs, move those of `run` by `placing`, and after them
+  // the lookups `more`.
+  private place(
+      run: GlyphBuffer,
+      placing: Placing,
+      names: Vector[string],
+      more: Vector[ChangeLookup],
+      isMark: int -> bool,
+  )
+    val pass = LookupPass(lookups, definitions, run, None, None, Some(placing), isMark)
+    for lookup in lookupsOf(names) ++ more do pass.use(lookup)
 
   // The glyphs the feature `name` offers in the place of `glyph`, in the font's order; empty where it leaves the
   // glyph as it is, or changes it only for what is around it.
@@ -120,10 +116,10 @@ class Substitution private (
   private substitute(run: GlyphBuffer, names: Vector[string], picked: Option[int -> bool])
     val used = lookupsOf(names)
     if used.nonEmpty and run.length > 0 then
-      val pass = SubstitutionPass(lookups, definitions, run, picked)
+      val pass = LookupPass(lookups, definitions, run, picked)
       for lookup in used do pass.use(lookup)
 
-  private lookupsOf(names: Vector[string]) -> Vector[SubstitutionLookup] =
+  private lookupsOf(names: Vector[string]) -> Vector[ChangeLookup] =
     indicesOf(names).map(lookups)
 
   // The lookups of the features `names`, by their places in the font's order.
@@ -142,24 +138,30 @@ private val nowhere = -1
 // How deep one lookup may use another before the font is taken to go round in a circle.
 private val deepest = 8
 
-// Changes the glyphs of `run` where they stand. Only those at the places `picked` has are changed, all of
+// The bit of a lookup's flag that has the last of the glyphs written in one stroke keep its height, and not the first.
+private val lastKeepsHeight = 0x1
+
+// Changes the glyphs of `run` where they stand, or has `placing` move them. Only those at the places `picked` has are changed, all of
 // them where it is `None`. With `groups`, the number of the group of each source, a rule sees the glyphs of one group.
+// A joiner before or after what a rule changes is no hindrance to it, but where the rule `seesJoiners`.
 //
 // A malformed font could have its lookups go on for ever, or make a run grow without end, so there is a
 // limit to both that no text comes near, past which nothing more is changed.
-private class SubstitutionPass(
-    lookups: Vector[SubstitutionLookup],
+private class LookupPass(
+    lookups: Vector[ChangeLookup],
     definitions: Gdef,
     run: GlyphBuffer,
     picked: Option[int -> bool],
     groups: Option[Array[int]] = None,
-    shifts: Option[Array[Shift]] = None,
+    placing: Option[Placing] = None,
+    isMark: int -> bool = _ -> false,
+    seesJoiners: bool = false,
 )
   private var stepsLeft = long(run.length + 16) * 65536
   private val longest = run.length * 64 max 16384
 
   // Goes over the run with `lookup` once. What it has put into the run it does not look at again.
-  use(lookup: SubstitutionLookup)
+  use(lookup: ChangeLookup)
     if lookup.fromEnd then
       for at in (0..<run.length).reverse do useAt(lookup, at)
     else
@@ -170,7 +172,7 @@ private class SubstitutionPass(
 
   // Uses `lookup` on the glyph at `at`, and those after it that a rule or a ligature takes with it. The
   // place after them, or `nowhere` if there was nothing to do.
-  useAt(lookup: SubstitutionLookup, at: int) -> int =
+  useAt(lookup: ChangeLookup, at: int) -> int =
     if (at >= run.length
         or not isPicked(at)
         or definitions.passesOver(run glyph at, lookup.flag, lookup.markSet))
@@ -186,14 +188,14 @@ private class SubstitutionPass(
     Some(group) -> group(run source at) == group(run source place)
     None -> true
 
-  private change(lookup: SubstitutionLookup, at: int, depth: int) -> int
+  private change(lookup: ChangeLookup, at: int, depth: int) -> int
     for change in lookup.changes
       val next = make(change, lookup, at, depth)
       if next != nowhere then return next
     nowhere
 
   // Makes one change at `at`, and answers as `useAt` does.
-  private make(change: Change, lookup: SubstitutionLookup, at: int, depth: int) -> int
+  private make(change: Change, lookup: ChangeLookup, at: int, depth: int) -> int
     val glyph = run glyph at
     change match
       Shifted(covered, by) ->
@@ -241,40 +243,94 @@ private class SubstitutionPass(
         val index = covered indexOf glyph
         if index < 0 or shifts.isEmpty or shifts.length > 1 and index >= shifts.length then nowhere
         else
-          move(at, if shifts.length == 1 then shifts(0) else shifts(index))
+          placing foreach (_.move(at, if shifts.length == 1 then shifts(0) else shifts(index)))
           at + 1
       Kerned(pairs) -> kern(pairs, lookup, at)
+      Linked(table) -> link(table, lookup, at)
+      OnLetter(table) -> attach(table, at, letterBefore(table, at))
+      OnMark(table) -> attach(table, at, markBefore(lookup, at))
 
   private replace(at: int, glyph: int) -> int
     run.replace(at, glyph)
     at + 1
 
   // The glyphs the ligature goes past stay, after it.
-  private ligate(ligature: Ligature, lookup: SubstitutionLookup, at: int) -> int
+  private ligate(ligature: Ligature, lookup: ChangeLookup, at: int) -> int
     val last = seek(ligature.rest, Glyphs, lookup, at, 1, changed = true)
     if last == nowhere then nowhere
     else
-      run.join(places(ligature.rest.length, lookup, at), ligature.glyph)
+      val parts = places(ligature.rest.length, lookup, at)
+      val kinds = parts.map(place -> definitions.glyphClasses.classOf(run glyph place))
+      run.join(
+        parts,
+        ligature.glyph,
+        kinds.head != ligatureGlyph and kinds.tail.forall(_ == markGlyph),
+      )
       last + 1 - ligature.rest.length
 
-  private move(at: int, by: Shift)
-    shifts foreach (moved ->
-      val shift = moved(at)
-      moved(at) = Shift(shift.x + by.x, shift.y + by.y, shift.advance + by.advance))
-
   // Moves the glyph at `at` and the next one apart or together. The place to go on at: the next one, or that after it
-  // where the next is moved as well.
-  private kern(pairs: PairTable, lookup: SubstitutionLookup, at: int) -> int
+  // where the table can move the second of a pair as well.
+  private kern(pairs: PairTable, lookup: ChangeLookup, at: int) -> int
     val next = neighbour(lookup, at, 1)
     if next >= run.length or not isTogether(at, next) then nowhere
     else pairs.kern(run glyph at, run glyph next) match
       Some(PairKern(first, second)) ->
-        move(at, Shift(0, 0, first))
-        if second == 0 then next
-        else
-          move(next, Shift(0, 0, second))
-          next + 1
+        placing foreach (moved ->
+          moved.move(at, first)
+          second foreach (by -> moved.move(next, by)))
+        if second.isDefined then next + 1 else next
       None -> nowhere
+
+  // Has the glyph at `at` entered where the one before it is left.
+  private link(table: CursiveTable, lookup: ChangeLookup, at: int) -> int
+    val entry = table.entry(run glyph at) match
+      Some(entry) -> entry
+      None -> return nowhere
+    val before = neighbour(lookup, at, -1)
+    if before < 0 then return nowhere
+    table.exit(run glyph before) match
+      Some(exit) ->
+        val lastKeeps = (lookup.flag & lastKeepsHeight) != 0
+        placing foreach (_.link(before, at, exit, entry, lastKeeps))
+        at + 1
+      None -> nowhere
+
+  // Puts the mark at `at` on the glyph at `to`, if there is one.
+  private attach(table: MarkTable, at: int, to: int) -> int
+    if to == nowhere then return nowhere
+    table.offset(run glyph at, run glyph to, run.letterOf(to, run source at)) match
+      Some((dx, dy)) ->
+        placing foreach (_.attach(at, to, dx, dy))
+        at + 1
+      None -> nowhere
+
+  // The place of the letter that a mark at `at` is on: the nearest glyph before it that is no mark. Of the glyphs that one
+  // was split into it is the first, unless `table` has a later one.
+  private letterBefore(table: MarkTable, at: int) -> int
+    var place = at - 1
+    while (place >= 0
+        and (isMark(run glyph place)
+          or run.isJoiner(place)
+          or run.isLaterPart(place)
+            and not isMark(run glyph place - 1)
+            and not table.targets.contains(run glyph place)))
+      place -= 1
+    place
+
+  // The place of the mark just before the one at `at`, of those that `lookup` looks at, if it is on the same letter and, on a
+  // ligature, on the same part of it.
+  private markBefore(lookup: ChangeLookup, at: int) -> int
+    var place = at - 1
+    while place >= 0
+        and (run.isJoiner(place)
+          or definitions.passesOver(run glyph place, lookup.flag & ~passesKinds, lookup.markSet))
+      place -= 1
+    if place < 0 or not isMark(run glyph place) then return nowhere
+    var letter = place - 1
+    while letter >= 0 and (run.isJoiner(letter) or isMark(run glyph letter)) do letter -= 1
+    val together = letter < 0
+      or run.letterOf(letter, run source place) == run.letterOf(letter, run source at)
+    if together then place else nowhere
 
   // The place of the last glyph `rule` changes, where it has what it wants around `at`.
   private lastOf(
@@ -282,7 +338,7 @@ private class SubstitutionPass(
       before: Wanted,
       rest: Wanted,
       after: Wanted,
-      lookup: SubstitutionLookup,
+      lookup: ChangeLookup,
       at: int,
   ) -> int
     val last = seek(rule.rest, rest, lookup, at, 1, changed = true)
@@ -297,7 +353,7 @@ private class SubstitutionPass(
   private seek(
       numbers: Array[int],
       wanted: Wanted,
-      lookup: SubstitutionLookup,
+      lookup: ChangeLookup,
       at: int,
       step: int,
       changed: bool,
@@ -307,22 +363,30 @@ private class SubstitutionPass(
     var place = at
     for number in numbers
       place = neighbour(lookup, place, step)
+      if not changed and not seesJoiners then
+        while isJoiner(place) and not wanted.matches(number, run glyph place) do
+          place = neighbour(lookup, place, step)
       if not (0 <= place < run.length) then return nowhere
       if not wanted.matches(number, run glyph place) then return nowhere
       if changed and not isPicked(place) then return nowhere
       if not isTogether(at, place) then return nowhere
     place
 
-  // The place of the next glyph that `lookup` does not skip, which may be off either end of the run.
-  private neighbour(lookup: SubstitutionLookup, at: int, step: int) -> int
+  // Whether the glyph at `place`, which may be off either end of the run, is of a joiner.
+  private isJoiner(place: int) -> bool = 0 <= place < run.length and run.isJoiner(place)
+
+  // The place of the next glyph that `lookup` does not skip, which may be off either end of the run. In the placing of
+  // glyphs a joiner has no more to say, and is skipped.
+  private neighbour(lookup: ChangeLookup, at: int, step: int) -> int
     var place = at + step
     while (0 <= place < run.length
-        and definitions.passesOver(run glyph place, lookup.flag, lookup.markSet))
+        and (placing.isDefined and run.isJoiner(place)
+          or definitions.passesOver(run glyph place, lookup.flag, lookup.markSet)))
       place += step
     place
 
   // The places of the glyph at `at` and of the `count` after it.
-  private places(count: int, lookup: SubstitutionLookup, at: int) -> Vector[int]
+  private places(count: int, lookup: ChangeLookup, at: int) -> Vector[int]
     val found = Buffer(at)
     for _ in 0..<count do found += neighbour(lookup, found.last, 1)
     found.toVector
@@ -330,7 +394,7 @@ private class SubstitutionPass(
   // Takes the steps of `rule`, whose glyphs are from `at` to `last`. The indices of a step are into the
   // run as the steps before it have left it: a glyph that is split has all its parts counted, and the
   // parts of a ligature are gone.
-  private follow(rule: Rule, lookup: SubstitutionLookup, at: int, last: int, depth: int) -> int
+  private follow(rule: Rule, lookup: ChangeLookup, at: int, last: int, depth: int) -> int
     var end = last + 1
     if rule.steps.length == 0 or depth == deepest then return end
     val found = places(rule.rest.length, lookup, at).toBuffer()
