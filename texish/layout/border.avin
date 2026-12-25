@@ -1,0 +1,144 @@
+module texish.layout
+
+import avin.math
+
+// The line around a thing in a picture, at which lines to that thing stop, and the middle that they are aimed at.
+// One around a thing of no size has no curves.
+data Border(curves: Vector[PathCurve], centre: (real, real))
+
+object Border
+  // The border that `outline` draws. Its middle is that of the upright rectangle around it. None where nothing is
+  // drawn.
+  around(outline: Vector[Segment]) -> Option[Border]
+    val reach = outlineReach(outline, Matrix.identity)
+    if reach.isNothing then None
+    else
+      val centre = ((reach.minX + reach.maxX) / 2.0, (reach.minY + reach.maxY) / 2.0)
+      Some(Border(closedCurves(outline), centre))
+
+impl Border
+  mappedBy(matrix: Matrix) -> Border =
+    Border(curves.map(_ mappedBy matrix), matrix.map(centre.0, centre.1))
+
+  // How far right of the middle and above it the corner of the upright rectangle around this is.
+  corner -> (real, real)
+    val outline = curves.flatMap(curve ->
+      [
+        Segment.MoveTo(curve.a.0, curve.a.1),
+        Segment.CurveTo(curve.b.0, curve.b.1, curve.c.0, curve.c.1, curve.d.0, curve.d.1),
+      ])
+    if outline.isEmpty then (0.0, 0.0)
+    else
+      val reach = outlineReach(outline, Matrix.identity)
+      (reach.maxX - centre.0, reach.maxY - centre.1)
+
+  // The point where the ray from the middle in the direction `way` leaves the border, the farthest where it crosses
+  // it more than once. It is the middle where the ray does not cross it, as around a thing of no size.
+  toward(way: (real, real)) -> (real, real)
+    val size = math.hypot(way.0, way.1)
+    if size == 0.0 then return centre
+    val (ux, uy) = (way.0 / size, way.1 / size)
+    val ahead = curves
+      .flatMap(_.meetings(centre, (ux, uy)))
+      .filter(_ >= 0.0)
+    if ahead.isEmpty then centre
+    else (centre.0 + ahead.max * ux, centre.1 + ahead.max * uy)
+
+  // How far from `p` toward `q` the line between them crosses the border, for each time that it does.
+  crossings(p: (real, real), q: (real, real)) -> Vector[real]
+    val length = math.hypot(q.0 - p.0, q.1 - p.1)
+    if length == 0.0 then []
+    else
+      curves
+        .flatMap(_.meetings(p, ((q.0 - p.0) / length, (q.1 - p.1) / length)))
+        .filter(distance -> 0.0 <= distance <= length)
+
+  // Whether `point` is inside, a hole being outside.
+  encloses(point: (real, real)) -> bool
+    val (x, y) = point
+    var inside = false
+    for curve in curves
+      val steps = if curve.isStraight then 1 else 16
+      for i in 0..<steps
+        val (x1, y1) = curve at real(i) / real(steps)
+        val (x2, y2) = curve at real(i + 1) / real(steps)
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) / (y2 - y1) * (x2 - x1)
+          inside = not inside
+    inside
+
+// Whether every line of `outline` comes back to where it began, as that of a shape does.
+isShape(outline: Vector[Segment]) -> bool
+  val curves = measured(outline).curves
+  curves.nonEmpty and closedCurves(outline).length == curves.length
+
+// The edges of `outline`, with one from the end of each of its lines that is open back to its start.
+private closedCurves(outline: Vector[Segment]) -> Vector[PathCurve]
+  val all = Vector.newBuilder[Segment]()
+  var open = false
+  for segment in outline
+    if segment is MoveTo(_, _) and open then all addOne Close
+    open = segment is LineTo(_, _) or segment is CurveTo(_, _, _, _, _, _)
+    all addOne segment
+  if open then all addOne Close
+  measured(all.result()).curves
+
+// The straight line from `p` to `q`.
+straightCurve(p: (real, real), q: (real, real)) -> PathCurve
+  val (dx, dy) = (q.0 - p.0, q.1 - p.1)
+  PathCurve(p, (p.0 + dx / 3.0, p.1 + dy / 3.0), (q.0 - dx / 3.0, q.1 - dy / 3.0), q)
+
+impl PathCurve
+  mappedBy(matrix: Matrix) -> PathCurve =
+    PathCurve(
+      matrix.map(a.0, a.1),
+      matrix.map(b.0, b.1),
+      matrix.map(c.0, c.1),
+      matrix.map(d.0, d.1),
+    )
+
+  // Whether this is a straight line that is gone along evenly.
+  isStraight -> bool
+    val line = straightCurve(a, d)
+    val slack = 0.000000001 * (1.0 + math.abs(a.0) + math.abs(a.1) + math.abs(d.0) + math.abs(d.1))
+    [(b, line.b), (c, line.c)].forall((p, q) -> math.hypot(p.0 - q.0, p.1 - q.1) <= slack)
+
+  // The part of the curve before `t` and the part after it.
+  split(t: real) -> (PathCurve, PathCurve)
+    between(p: (real, real), q: (real, real)) -> (real, real) =
+      (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1))
+    val (ab, bc, cd) = (between(a, b), between(b, c), between(c, d))
+    val (abc, bcd) = (between(ab, bc), between(bc, cd))
+    val middle = between(abc, bcd)
+    (PathCurve(a, ab, abc, middle), PathCurve(middle, bcd, cd, d))
+
+  // How far along the endless line through `p` in the direction `way`, whose length is 1, this meets it, for each time
+  // that it does: less than zero behind `p`. Of a curve that lies along the line these are its ends.
+  private meetings(p: (real, real), way: (real, real)) -> Vector[real]
+    // how far left of the line a point is
+    aside(q: (real, real)) -> real = way.0 * (q.1 - p.1) - way.1 * (q.0 - p.0)
+    along(q: (real, real)) -> real = way.0 * (q.0 - p.0) + way.1 * (q.1 - p.1)
+    val slack = 0.0000000001
+      * (1.0 + [a, b, c, d].map(q -> math.abs(aside(q)) + math.abs(along(q))).max)
+    // a point as near as this to the start of the line is at it
+    held(distance: real) -> real = if math.abs(distance) <= slack then 0.0 else distance
+    val (from, to) = (aside(a), aside(d))
+    if isStraight
+      if math.abs(from) <= slack and math.abs(to) <= slack then [held(along(a)), held(along(d))]
+      else if math.min(from, to) > slack or math.max(from, to) < -slack then []
+      else
+        val t = math.max(0.0, math.min(1.0, from / (from - to)))
+        [held(along(a) + t * (along(d) - along(a)))]
+    else
+      val found = Vector.newBuilder[real]()
+      search(curve: PathCurve, depth: int) -> unit
+        val sides = [aside(curve.a), aside(curve.b), aside(curve.c), aside(curve.d)]
+        if sides.min <= slack and sides.max >= -slack
+          if depth == 60 or sides.forall(math.abs(_) <= slack)
+            found addOne held(along(curve.a))
+            found addOne held(along(curve.d))
+          else
+            val (before, after) = curve split 0.5
+            search(before, depth + 1)
+            search(after, depth + 1)
+      search(self, 0)
+      found.result()

@@ -20,6 +20,9 @@ class PictureMode(
     padding: real,
     report: Reporter,
 ): ReadingMode
+  // The connector that was drawn last.
+  var connector: Option[NamedPlace] = None
+
   override add(box: Box) -> Outcome =
     if builder.inClip then Err(TexishError(s"a box paints, so it $notInClip"))
     else
@@ -73,8 +76,16 @@ impl Typesetting
       name: string,
       default: Anchor,
       place: Option[Position],
+  ) -> Result[Anchor, TexishError] = anchorIn(name, callOptions(name, place)?, default, place)
+
+  // As [anchorOption], of options that have been read.
+  private anchorIn(
+      name: string,
+      options: Map[string, Value],
+      default: Anchor,
+      place: Option[Position],
   ) -> Result[Anchor, TexishError]
-    callOptions(name, place)?.get("anchor") match
+    options.get("anchor") match
       None | Some(Value.Nil | Value.Text("")) -> Ok(default)
       Some(value) -> Anchor.parse(value.toString.trim).okOr(TexishError(
         s"unknown \\$name anchor '$value' (${Anchor.names})",
@@ -95,6 +106,7 @@ private registerPictures(t: Typesetting)
   registerTextPaths(t)
   registerPathPlaces(t)
   registerPathShapes(t)
+  registerConnectors(t)
 
 // `\picture width:… height:… padding:… {…}`: a drawing as a box. Along an axis that is given no size, or `auto`, it
 // is as large as what is drawn, with the padding at each end; along the others its coordinates begin at the
@@ -183,13 +195,14 @@ private registerPen(t: Typesetting)
 
 // Shapes, each painted by itself with what is in force, or in a `\path` or a `\clip` a part of the path there. An
 // `\arc`, an `\arcn` and an open `\spline` go on from a path that is open, joined to it by a line; any other shape
-// is apart from what is before it.
+// is apart from what is before it. With `name:` the shape has a name, as [NamedPlace] says.
 private registerShapes(t: Typesetting)
   // Binds a shape that is drawn from `count` numbers, `what` they are.
   shape(name: string, count: int, what: string, draw: (PictureBuilder, Vector[real]) -> unit) =
     t.bindDrawing(name, (drawing, place) ->
+      val naming = t.naming(t.onlyOptions(name, ["name"], place)?, drawing)
       draw(drawing, t.numbersFor(name, count, what, place)?)
-      Ok(()))
+      t.nameDrawn(naming, drawing, name, place))
 
   shape("line", 4, "two points, x1 y1 x2 y2", (drawing, n) ->
     drawing.line(n(0), n(1), n(2), n(3)))
@@ -206,32 +219,40 @@ private registerShapes(t: Typesetting)
   // `\rect radius:… {x y width height}`: with a radius its corners are round, all alike or, for four in braces, the
   // top left, the top right, the bottom right and the bottom left in turn.
   t.bindDrawing("rect", (drawing, place) ->
-    val radii = cornerRadii(t, t.callOptions("rect", place)?.get("radius"), place)?
+    val options = t.onlyOptions("rect", ["name", "radius"], place)?
+    val radii = cornerRadii(t, options.get("radius"), place)?
+    val naming = t.naming(options, drawing)
     val n = t.numbersFor("rect", 4, "x y width height", place)?
     radii match
-      Some(round) -> Ok(drawing.roundedRect(n(0), n(1), n(2), n(3), round))
-      None -> Ok(drawing.rect(n(0), n(1), n(2), n(3))))
+      Some(round) -> drawing.roundedRect(n(0), n(1), n(2), n(3), round)
+      None -> drawing.rect(n(0), n(1), n(2), n(3))
+    t.nameDrawn(naming, drawing, "rect", place))
 
   // `\spline closed:… tension:… monotone:… {…}`: a smooth curve through points.
   t.bindDrawing("spline", (drawing, place) ->
-    val options = t.callOptions("spline", place)?
+    val options = t.onlyOptions("spline", ["name", "closed", "tension", "monotone"], place)?
     val tension = options.get("tension") match
       None -> 0.0
       Some(value) -> t.amount(value) match
         Some(n) if 0.0 <= n <= 1.0 -> n
         _ -> return failure(s"\\spline tension: expects a number from 0 to 1, not '$value'", place)
     on(name: string) -> bool = options.get(name).exists(_.truthy)
+    val naming = t.naming(options, drawing)
     val numbers = t.numbers("spline", place)?
     if numbers.length mod 2 != 0
       return failure(s"\\spline expects points but got ${numbers.length} numbers", place)
-    Ok(drawing.smooth(pairs(numbers), Spline(on("closed"), tension, on("monotone")))))
+    drawing.smooth(pairs(numbers), Spline(on("closed"), tension, on("monotone")))
+    t.nameDrawn(naming, drawing, "spline", place))
 
   // `\polygon radius:… {…}` and `\polyline radius:… {…}`: straight lines through points, closed or not, their corners
   // round where there is a radius.
   for (name, closed) in [("polygon", true), ("polyline", false)]
     t.bindDrawing(name, (drawing, place) ->
-      val radius = t.radiusOption(name, t.onlyOptions(name, ["radius"], place)?, place)?
-      Ok(drawing.straightLines(pairs(t.numbers(name, place)?), closed, radius.getOrElse(0.0))))
+      val options = t.onlyOptions(name, ["radius", "name"], place)?
+      val radius = t.radiusOption(name, options, place)?
+      val naming = t.naming(options, drawing)
+      drawing.straightLines(pairs(t.numbers(name, place)?), closed, radius.getOrElse(0.0))
+      t.nameDrawn(naming, drawing, name, place))
 
 // The radii that the option `radius:` of a rectangle gives.
 private cornerRadii(
@@ -320,16 +341,16 @@ private offsets(
   val read = t.numbersFor(name, count, what, place)?
   Ok(read.zipWithIndex.map((n, i) -> n + (if i mod 2 == 0 then x else y)))
 
-// `\path radius:… arrow:… head:… size:… {…}`: a path of segments, `\moveto`, `\lineto`, `\curveto` and the like, and of
+// `\path name:… radius:… arrow:… head:… size:… {…}`: a path of segments, `\moveto`, `\lineto`, `\curveto` and the like, and of
 // shapes, painted with what is in force. One in another path is a part of it. With `radius:` the corners between its
 // straight lines are round. With `arrow:` there is a head at its `end`, its `start` or `both`, pointing the way the path
-// goes there.
+// goes there. With `name:` the path has a name, as [NamedPlace] says.
 private path(
     t: Typesetting,
     drawing: PictureBuilder,
     place: Option[Position],
 ) -> Outcome
-  val options = t.onlyOptions("path", ["radius", "arrow", "head", "size"], place)?
+  val options = t.onlyOptions("path", ["name", "radius", "arrow", "head", "size"], place)?
   val radius = t.radiusOption("path", options, place)?.getOrElse(0.0)
   val ends = options.get("arrow").map(_.toString).filter(_.nonEmpty) match
     None -> None
@@ -342,13 +363,17 @@ private path(
     Some(name) -> Some(HeadedEnds.parse(name).okOrElse(() ->
       TexishError(s"unknown \\path arrow '$name' (end, start, both)", place))?)
   val head = arrowheadIn(t, "path", options, place)?
+  val naming = t.naming(options, drawing)
   val body = t.processor.readArgument(place)?
   draw() -> Outcome
     tracked() -> Outcome = drawing.track(t.processor.processTokenList(body))
     if radius > 0.0 then drawing.changing(roundedCorners(_, radius), tracked()) else tracked()
-  if drawing.inPath then return draw()
+  if drawing.inPath
+    draw()?
+    return t.nameDrawn(naming, drawing, "path", place)
   drawing.newPath()
   draw()?
+  t.nameDrawn(naming, drawing, "path", place)?
   // a colour that the text took on in the body ended with it
   drawing.ink = t.engine.color
   if ends is Some(headed) then drawing.paintCapped(headed, head) else drawing.paint()
@@ -358,15 +383,22 @@ private path(
 private registerPlacement(t: Typesetting)
   val p = t.processor
 
-  // `\at anchor:… {point}{…}`: text, or anything else a horizontal box may hold, with its middle or another
-  // anchor on the point.
+  // `\at anchor:… name:… border:… padding:… {point}{…}`: text, or anything else a horizontal box may hold, with its
+  // middle or another anchor on the point, in a border and with a name where they are given, as [ContentFrame] says.
   p.register("at", (_, place) ->
     val drawing = t.painting("at", place)?
-    val anchor = t.anchorOption("at", Anchor.Center, place)?
+    val options = t.onlyOptions("at", ["anchor"] ++ frameOptions, place)?
+    val anchor = t.anchorIn("at", options, Anchor.Center, place)?
+    val naming = t.naming(options, drawing)
     val at = t.numbersFor("at", 2, "a point", place)?
     val body = p.readBareArgument(place)?
     val box = t.engine.hbox(body = () -> t.setTokens(body))?
-    Ok(drawing.place(box, anchor, at(0), at(1))))
+    val frame = frameIn(t, "at", options, box, place)?
+    val (dx, dy) = frame anchorAt anchor
+    val middle = (at(0) - dx, at(1) - dy)
+    if frame.isPlain then drawing.place(box, anchor, at(0), at(1))
+    else drawing.framed(frame, middle)
+    t.nameFrame(naming, frame, middle))
 
   // `\glyph anchor:… {point}{codepoint}`: one character in the font of the text, its baseline or another anchor
   // on the point. It is in the colour of the fill, or else of the stroke.
