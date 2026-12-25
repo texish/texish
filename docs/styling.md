@@ -73,6 +73,8 @@ A design for several levels is one macro that each calls:
 may be pages long, and hold a listing that has to be read as it is written. Both are run inside the space above and below,
 where the margins and the style hold already. `…open` is given the pieces known by then, such as a theorem's name, number
 and note. The style of an environment is run before anything of it is set, so it may change the other settings too.
+It is run before the indents are worked out too, and those are plain lengths, so `\centering` in a style is lost. A quotation
+is centred in its `…open`: `\set leftskip {30 plus 1fil}`, and the same for `rightskip`.
 
 Run-in headings begin the paragraph that the text goes on in, so `\section` cannot be made to run in by its layout alone;
 `\paragraph` is the heading that does.
