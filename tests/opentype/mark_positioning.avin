@@ -1,0 +1,232 @@
+module tests.opentype
+
+// Where marks stand on letters and on each other, by tables written here.
+import texish.opentype.{Attachment, Gdef, MarkPositioning}
+
+// The glyphs of these tests: letters, a ligature, and marks above and below.
+private val letter = 5
+private val other = 6
+private val ligature = 7
+private val acute = 20
+private val grave = 21
+private val dot = 30
+
+// A subtable that joins `marks`, each with its class and the place of its anchor, to `targets`, each with
+// the place of an anchor for each class. An anchor at `none` is not there. Both are in order.
+private anchors(
+    marks: Vector[(int, int, (int, int))],
+    targets: Vector[(int, Vector[(int, int)])],
+) -> Array[byte]
+  val columns = targets.head.1.length
+  val markCoverage = words([1, marks.length].concat(marks.map(_.0))*)
+  val targetCoverage = words([1, targets.length].concat(targets.map(_.0))*)
+  val markArray = anchorArray(marks.length, marks.map((_, kind, at) -> ([kind], at)))
+  val places = targets.flatMap(_.1)
+  val targetArray = anchorArray(targets.length, places.map(at -> ([], at)))
+  val first = 12
+  val second = first + markCoverage.length
+  val third = second + targetCoverage.length
+  val fourth = third + markArray.length
+  joined(
+    words(1, first, second, columns, third, fourth),
+    markCoverage,
+    targetCoverage,
+    markArray,
+    targetArray,
+  )
+
+private val none = (-9999, -9999)
+
+// `count`, then for each anchor what goes before its offset and the offset, then the anchors.
+private anchorArray(count: int, entries: Vector[(Vector[int], (int, int))]) -> Array[byte]
+  var at = 2 + entries.map((before, _) -> 2 * before.length + 2).sum
+  val head = Buffer[int]()
+  val tail = Buffer[int]()
+  head += count
+  for (before, place) in entries
+    for n in before do head += n
+    if place == none then head += 0
+    else
+      head += at
+      at += 6
+      for n in [1, place.0, place.1] do tail += n
+  words(head.toVector.concat(tail.toVector)*)
+
+private onBase(subtables: Array[byte]*) -> WrittenLookup = WrittenLookup(4, subtables.toVector)
+private onMark(subtables: Array[byte]*) -> WrittenLookup = WrittenLookup(6, subtables.toVector)
+
+private table(lookups: WrittenLookup*) -> Array[byte] =
+  positioningTable([("mark", lookups.indices.toVector)], lookups.toVector)
+
+// Glyphs 20 to 39 are marks, `letter` and `other` bases and `ligature` a ligature. The dot is a mark of class
+// 2 and the others of class 1; the first set of marks has only the dot.
+private val markKinds = Gdef.read(words(
+  1, 2, 14, 0, 0, 36, 52, 2, 3, 5, 6, 1, 7, 7, 2, 20, 39, 3, 2, 2, 20, 29, 1, 30, 39, 2, 1, 1, 0, 8,
+  1, 1, 30,
+)).get
+
+private positioningOf(gpos: Array[byte], gdef: Gdef = markKinds) -> MarkPositioning =
+  MarkPositioning.from(Some(gpos), gdef, 1000).get
+
+private placed(marks: MarkPositioning, glyphs: int*) -> Vector[Option[Attachment]] =
+  marks.attachments(glyphs.toVector)
+
+// Acute and grave above the letters, by class 0, and the dot below them, by class 1.
+private val above = anchors(
+  [(acute, 0, (50, 500)), (grave, 0, (60, 510)), (dot, 1, (40, -10))],
+  [(letter, [(250, 700), (240, -20)]), (other, [(300, 650), none])],
+)
+
+// Acute and grave above either of them.
+private val stacked = anchors(
+  [(acute, 0, (50, 500)), (grave, 0, (60, 510))],
+  [(acute, [(55, 800)]), (grave, [(65, 810)])],
+)
+
+@test("a mark is where its anchor meets the letter's anchor for marks of its class")
+onLetter()
+  val marks = positioningOf(table(onBase(above)))
+  assertEq(marks.unitsPerEm, 1000)
+  assertEq(placed(marks, letter, acute), [None, Some(Attachment(0, 200, 200))])
+  assertEq(placed(marks, letter, dot), [None, Some(Attachment(0, 200, -10))])
+  assertEq(placed(marks, letter, other, grave), [None, None, Some(Attachment(1, 240, 140))])
+
+@test("each of several marks on a letter stands on the letter where no table stacks them")
+severalOnLetter()
+  assertEq(
+    placed(positioningOf(table(onBase(above))), letter, dot, acute, other),
+    [None, Some(Attachment(0, 200, -10)), Some(Attachment(0, 200, 200)), None],
+  )
+
+@test("a mark on a mark stands on that and not on the letter")
+onMarkBefore()
+  val marks = positioningOf(table(onBase(above), onMark(stacked)))
+  assertEq(
+    placed(marks, letter, acute, grave, acute),
+    [
+      None,
+      Some(Attachment(0, 200, 200)),
+      Some(Attachment(1, -5, 290)),
+      Some(Attachment(2, 15, 310)),
+    ],
+  )
+
+@test("of the lookups that place a mark the last holds, and in a lookup the first table that does")
+whichHolds()
+  val moved = anchors([(acute, 0, (0, 0))], [(letter, [(1, 2)])])
+  assertEq(
+    placed(positioningOf(table(onBase(above), onBase(moved))), letter, acute).last,
+    Some(Attachment(0, 1, 2)),
+  )
+  assertEq(
+    placed(positioningOf(table(onBase(above, moved))), letter, acute).last,
+    Some(Attachment(0, 200, 200)),
+  )
+  assertEq(
+    placed(positioningOf(table(onMark(stacked), onBase(above))), letter, acute, grave).last,
+    Some(Attachment(0, 190, 190)),
+  )
+
+@test("a table with no anchor for the two leaves them to the next")
+noAnchor()
+  val spare = anchors([(dot, 0, (0, 0))], [(other, [(7, 8)])])
+  assertEq(placed(positioningOf(table(onBase(above))), other, dot), [None, None])
+  assertEq(
+    placed(positioningOf(table(onBase(above, spare))), other, dot).last,
+    Some(Attachment(0, 7, 8)),
+  )
+
+@test("a mark with no letter before it, or on a glyph with no anchors, stands at the pen")
+onNothing()
+  val marks = positioningOf(table(onBase(above), onMark(stacked)))
+  assertEq(placed(marks), [])
+  assertEq(placed(marks, acute), [None])
+  assertEq(placed(marks, 99, acute), [None, None])
+  assertEq(placed(marks, letter, 99, acute), [None, None, None])
+  // A mark on one that is itself on nothing stands on it all the same.
+  assertEq(placed(marks, acute, grave), [None, Some(Attachment(0, -5, 290))])
+
+@test("a mark is stacked on none of the letter before")
+notAcrossLetters()
+  val marks = positioningOf(table(onMark(stacked)))
+  assertEq(placed(marks, letter, acute, letter, grave), [None, None, None, None])
+
+@test("the marks a lookup passes over are neither placed nor stood on by it")
+passedOver()
+  // The dot between the two is in the way unless the lookup passes over it.
+  glyphsBy(lookup: WrittenLookup) -> Option[Attachment] =
+    placed(positioningOf(table(lookup)), letter, acute, dot, grave).last
+  assertEq(glyphsBy(onMark(stacked)), None)
+  assertEq(glyphsBy(onMark(stacked) with {flag = 0x100}), Some(Attachment(1, -5, 290)))
+  assertEq(glyphsBy(onMark(stacked) with {flag = 0x200}), None)
+  assertEq(glyphsBy(onMark(stacked) with {flag = 0x8}), None)
+
+@test("a lookup that names a set of marks looks at no others")
+setOfMarks()
+  val inSet = onBase(above) with {flag = 0x10, markSet = Some(0)}
+  assertEq(
+    placed(positioningOf(table(inSet)), letter, acute, dot),
+    [None, None, Some(Attachment(0, 200, -10))],
+  )
+  // There is no such set, so it has no marks in it.
+  val unknown = positioningOf(table(inSet with {markSet = Some(3)}))
+  assertEq(placed(unknown, letter, dot), [None, None])
+
+@test("a lookup may pass over bases or ligatures, which places nothing of theirs")
+passedOverGlyphs()
+  for (flag, glyph) in [(0x2, letter), (0x4, ligature)]
+    val lookup = WrittenLookup(4, [anchors([(glyph, 0, (0, 0))], [(other, [(7, 8)])])])
+    // A glyph that is no mark is joined too where a table has it.
+    assertEq(
+      placed(positioningOf(table(lookup)), other, glyph).last,
+      Some(Attachment(0, 7, 8)),
+    )
+    val passing = positioningOf(table(lookup with {flag = flag}))
+    assertEq(placed(passing, other, glyph), [None, None])
+
+@test("a glyph is a mark as the font says, or else where it is placed as one")
+whatIsMark()
+  val told = positioningOf(table(onBase(above)))
+  assertEq([letter, ligature, acute, 25, 99].map(told.isMark), [false, false, true, true, false])
+  val untold = positioningOf(table(onBase(above), onMark(stacked)), Gdef.empty)
+  assertEq([letter, acute, dot, 25].map(untold.isMark), [false, true, true, false])
+  assertEq(placed(untold, letter, acute, grave).last, Some(Attachment(1, -5, 290)))
+
+@test("the features for marks are used in every script, each lookup once, and no other feature is")
+features()
+  for tag in ["mark", "mkmk", "abvm", "blwm"]
+    // The script names the first feature only.
+    val gpos = positioningTable([("kern", []), (tag, [0]), (tag, [0])], [onBase(above)])
+    assertEq(placed(positioningOf(gpos), letter, acute).last, Some(Attachment(0, 200, 200)), tag)
+  val unused = positioningTable([("kern", [0])], [onBase(above)])
+  assert(MarkPositioning.from(Some(unused), markKinds, 1000).isEmpty)
+
+@test("a lookup that says where its subtables are is as one that has them")
+markExtension()
+  val lookup = onBase(joined(words(1, 4, 0, 8), above)) with {kind = 9}
+  assertEq(placed(positioningOf(table(lookup)), letter, acute).last, Some(Attachment(0, 200, 200)))
+  val pairs = onBase(joined(words(1, 2, 0, 8), above)) with {kind = 9}
+  assert(MarkPositioning.from(Some(table(pairs)), markKinds, 1000).isEmpty)
+
+@test("a font with no table, or none of a known format, places no marks")
+noTable()
+  assert(MarkPositioning.from(None, markKinds, 1000).isEmpty)
+  assert(MarkPositioning.from(Some(table(onBase(words(2, 0, 0)))), markKinds, 1000).isEmpty)
+
+@test("a mark with a class, or a glyph with an index, that its table has no room for is not placed")
+outOfRange()
+  // The class of the mark is 3, of one; then the letter is the second of one.
+  val classes = words(1, 12, 18, 1, 24, 36, 1, 1, 20, 1, 1, 5, 1, 3, 6, 1, 0, 0, 1, 4, 1, 10, 10)
+  assertEq(placed(positioningOf(table(onBase(classes))), letter, acute), [None, None])
+  val indices =
+    words(1, 12, 18, 1, 28, 40, 1, 1, 20, 2, 1, 5, 5, 1, 1, 0, 6, 1, 0, 0, 1, 4, 1, 10, 10)
+  assertEq(placed(positioningOf(table(onBase(indices))), letter, acute), [None, None])
+
+@test("a table of marks cut short is none")
+marksCutShort()
+  val whole = table(onBase(above), onMark(stacked))
+  for length in 0..<whole.length do
+    assert(
+      MarkPositioning.from(Some(whole.slice(0, length)), markKinds, 1000).isEmpty,
+      length.toString,
+    )

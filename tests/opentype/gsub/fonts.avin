@@ -1,0 +1,173 @@
+module tests.opentype.gsub
+
+// What real fonts put in the place of their glyphs. The numbers of the glyphs were made with HarfBuzz's
+// `hb-shape` from the same files, which are those of the earlier engine; without them nothing is tested.
+import avin.fs
+import texish.layout.Font
+import texish.opentype.{GlyphBuffer, Sfnt, Substitution}
+import texish.render.FontLibrary
+
+// A font file open for its characters and for its tables.
+private class Opened(file: string)
+  private val face = FontLibrary.make().ok.get.open(fs.readBytes(file).ok.get, file).ok.get
+  private val font: Font = face.at("test", 10.0)
+  val tables = Sfnt(face.data)
+
+  of(c: char) -> int = font glyphIndex c
+
+  glyphs(text: string) -> Vector[int] = text.chars.map(of).toVector
+
+  forScript(tags: string*) -> Substitution = tables.substitutions.get.forScript(tags*)
+
+  // `text` with these features on all of it together.
+  set(text: string, script: string, features: string*) -> Vector[int]
+    val run = GlyphBuffer.of(glyphs(text))
+    forScript(script).apply(run, features*)
+    run.glyphs
+
+private withFont(file: string, use: Opened -> unit) =
+  referenceFont(file) foreach (at -> use(Opened(at)))
+
+private val garamond = "EB_Garamond/static/EBGaramond-Regular.ttf"
+private val naskh = "NotoNaskhArabic/NotoNaskhArabic-Regular.ttf"
+
+@test(
+  "EB Garamond has small capitals, for its lower-case letters alone, which are glyphs of their own"
+)
+smallCapitals()
+  withFont(garamond, font ->
+    assert(font.forScript("latn").has("smcp"))
+    for c in "abcdefghijklmnopqrstuvwxyz".chars
+      val small = font.set(c.toString, "latn", "smcp")
+      assertEq(small.length, 1)
+      assert(small != [font of c], c.toString)
+      assert(small != [font of c.toUpper], c.toString)
+    for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars do assertEq(
+      font.set(c.toString, "latn", "smcp"),
+      [font of c],
+    )
+  )
+
+@test("an Arabic face has no small capitals")
+noSmallCapitals()
+  withFont(naskh, font -> assert(not font.forScript("latn").has("smcp")))
+
+// The features text of the Latin script is set with.
+private val usual = ["ccmp", "locl", "rlig", "calt", "clig", "liga"]
+
+@test("Latin text has the ligatures and the forms by context of its face")
+latinText()
+  withFont(garamond, font ->
+    assertEq(
+      font.set("office fjord", "latn", usual*),
+      [485, 949, 425, 435, 2353, 447, 468, 485, 501, 431],
+    )
+    assertEq(font.set("Quick QUA", "latn", usual*), [88, 514, 457, 425, 471, 2353, 88, 101, 1])
+  )
+  withFont("EB_Garamond/static/EBGaramond-Italic.ttf", font ->
+    assertEq(
+      font.set("Queen gy ff", "latn", usual*),
+      [88, 536, 457, 457, 501, 2202, 470, 829, 2202, 880],
+    )
+  )
+
+@test("features that are asked for are used together with the usual ones")
+askedFeatures()
+  withFont(garamond, font ->
+    with(text: string, features: string*) = font.set(text, "latn", (usual ++ features)*)
+    assertEq(with("Quick 12", "smcp", "c2sc"), [1121, 1260, 1200, 1171, 1213, 2353, 2233, 2234])
+    assertEq(with("act Theft", "dlig"), [410, 944, 2353, 409, 435, 959])
+    assertEq(with("13/24", "frac"), [2303, 2305, 2312, 2294, 2296])
+    assertEq(with("123 fi", "onum", "smcp"), [2243, 2244, 2245, 2353, 1191, 1200])
+  )
+
+@test("the bars of tones become one contour, by rules that see what is around them")
+toneBars()
+  withFont("CharisSIL-6.200/CharisSIL-Regular.ttf", font ->
+    assertEq(font.set("˥˩˧", "latn", usual*), [2690, 2632, 2662])
+    assertEq(font.set("ffi", "latn", usual*), [782])
+  )
+
+// A word of Arabic, each letter to have the form named for it.
+private arabic(font: Opened, word: string, forms: string*) -> Vector[int] =
+  shape(font.forScript("arab"), font.glyphs(word), forms*)
+
+private formOf(font: Opened, c: char, form: string) -> int =
+  alone(font.forScript("arab"), font of c, form).head
+
+@test("an Arabic face has the forms of the script")
+arabicFace()
+  withFont(naskh, font ->
+    // Its letters stand alone as they are, so it has no feature for that.
+    assertEq(arabicForms.filter(font.forScript("arab").has), ["fina", "medi", "init"])
+    assertEq(font.forScript("arab").script, Some("arab"))
+  )
+
+@test("a lam and an alef after it take the forms they are joined in, also inside a word")
+lamAlef()
+  withFont(naskh, font ->
+    val joinedPair = arabic(font, "\u{644}\u{627}", "init", "fina")
+    assertEq(joinedPair.length, 2)
+    assert(joinedPair(0) != formOf(font, '\u{644}', "init"))
+    assert(joinedPair(1) != formOf(font, '\u{627}', "fina"))
+    val inside = arabic(font, "\u{628}\u{644}\u{627}\u{62F}", "init", "medi", "fina", "isol")
+    assert(not inside.contains(formOf(font, '\u{644}', "medi")))
+    assert(not inside.contains(formOf(font, '\u{627}', "fina")))
+  )
+
+@test("a lam and an alef are joined across a vowel, which stays between them")
+lamAlefPointed()
+  withFont(naskh, font ->
+    val plain = arabic(font, "\u{644}\u{627}", "init", "fina")
+    val pointed = arabic(font, "\u{644}\u{64E}\u{627}", "init", "none", "fina")
+    assertEq(pointed, [plain(0), font of '\u{64E}', plain(1)])
+  )
+
+@test("the pointed word Allah is one ligature, and stands for all its letters")
+allah()
+  withFont(naskh, font ->
+    val word = "\u{627}\u{644}\u{644}\u{651}\u{670}\u{647}"
+    assertEq(arabic(font, word, "isol", "init", "medi", "none", "none", "fina").length, 1)
+  )
+
+@test("the word Allah without its points stays four letters")
+allahUnpointed()
+  withFont(naskh, font ->
+    val word = "\u{627}\u{644}\u{644}\u{647}"
+    assertEq(arabic(font, word, "isol", "init", "medi", "fina").length, 4)
+  )
+
+private val indicForms = ["nukt", "akhn", "rkrf", "blwf", "half", "pstf", "vatu", "cjct"]
+private val indicSigns = ["pres", "abvs", "blws", "psts", "haln", "calt"]
+
+// A syllable of an Indic script whose glyphs are drawn in the order they are written in.
+private syllable(font: Opened, text: string, scripts: string*) -> Vector[int]
+  val run = GlyphBuffer.of(font glyphs text)
+  val substitution = font.forScript(scripts*)
+  for feature in indicForms ++ indicSigns do substitution.apply(run, feature)
+  run.glyphs
+
+@test("syllables of Telugu are joined by rules of every kind, some of them used by others")
+telugu()
+  withFont("NotoSerifTelugu/NotoSerifTelugu-Regular.ttf", font ->
+    of(text: string) = syllable(font, text, "tel2", "telu")
+    assert(font.forScript("tel2", "telu").isOwn)
+    // The form of a subjoined ra goes by its base, which two levels of rules see to.
+    assertEq(of("\u{C15}\u{C4D}\u{C30}"), [23, 539])
+    assertEq(of("\u{C2A}\u{C4D}\u{C30}"), [43, 559])
+    assertEq(of("\u{C2A}\u{C41}"), [250])
+    assertEq(of("\u{C38}\u{C4D}\u{C24}"), [57, 485])
+    assertEq(of("\u{C15}\u{C4D}\u{C37}").length, 1)
+    assertEq(of("\u{C2E}\u{C4D}\u{C2E}"), [47, 738])
+  )
+
+@test("the fonts of Indic scripts are of their own scripts and not of each other's")
+indicScripts()
+  for (file, own) in [
+    ("NotoSerifDevanagari/NotoSerifDevanagari-Regular.ttf", "dev2"),
+    ("NotoSerifTelugu/NotoSerifTelugu-Regular.ttf", "tel2"),
+  ]
+    withFont(file, font ->
+      assert(font.forScript(own).isOwn, file)
+      assert(not font.forScript(if own == "dev2" then "tel2" else "dev2").isOwn, file)
+    )
