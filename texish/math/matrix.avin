@@ -14,9 +14,11 @@ data ArrayPattern
   // Every column centred, as in a matrix.
   AllCentered
 
-  // Every column centred, with small cells and small gaps: a matrix for running text, or a stack of lines
-  // in a script.
+  // Every column centred, with small cells and small gaps: a matrix for running text.
   SmallCentered
+
+  // Every column centred, the rows being lines of a script that has more than one.
+  ScriptLines
 
   // Every column flush left.
   AllLeft
@@ -32,8 +34,12 @@ impl ArrayPattern
   // The style of the cells, which the style around the array does not change.
   cellStyle -> MathStyle = self match
     AllCentered | AllLeft -> MathStyle.Text
-    SmallCentered -> MathStyle.Script
+    SmallCentered | ScriptLines -> MathStyle.Script
     Alternating | Gathered -> MathStyle.Display
+
+// How rows of no least height are spaced: their baselines are `baselineSkip` apart, or further where that would leave
+// less than `least` between one and the next. It is how TeX sets lines, with `\baselineskip` and `\lineskip`.
+data RowPitch(baselineSkip: real, least: real)
 
 // The measures of an array. `columnSeps` holds the gap after each column but the last, and `pad` the room
 // on both sides of every column. `vrules` counts the rules at each edge of a column, from the left of the
@@ -41,7 +47,10 @@ impl ArrayPattern
 // not reach has none. Every row is at least `minAscent` high and `minDescent` deep. A column `columns` does
 // not reach is centred.
 //
-// Rows are `rowSep` apart, and `lineSkip` further where one is deeper than `minDescent` or the next higher
+// The rules between columns take no room: each is centred on the edge it is at, and of several there each begins
+// `ruleSep` after the one before. Those between rows take their thickness, and begin as far apart.
+//
+// With a `pitch` the rows are as far apart as that says. Else they are `rowSep` apart, and `lineSkip` further where one is deeper than `minDescent` or the next higher
 // than `minAscent`, as TeX parts lines too tall to stand at their usual distance.
 data ArrayLayout(
     axisHeight: real,
@@ -54,22 +63,27 @@ data ArrayLayout(
     minAscent: real = 0.0,
     minDescent: real = 0.0,
     lineSkip: real = 0.0,
-    ruleWidth: real = 0.4,
-    ruleSep: real = 2.0,
+    pitch: Option[RowPitch] = None,
+    ruleWidth: real = arrayRuleWidth,
+    ruleSep: real = doubleRuleSep,
 )
 
 impl ArrayLayout
   // The space between a row `descent` deep and one under it `ascent` high.
-  private rowGap(descent: real, ascent: real) -> real =
-    if descent > minDescent or ascent > minAscent then rowSep + lineSkip else rowSep
+  private rowGap(descent: real, ascent: real) -> real = pitch match
+    Some(rows) -> math.max(rows.least, rows.baselineSkip - descent - ascent)
+    None if descent > minDescent or ascent > minAscent -> rowSep + lineSkip
+    None -> rowSep
 
-  // The room `count` rules side by side take.
-  private ruleRun(count: int) -> real =
-    if count <= 0 then 0.0 else real(count) * ruleWidth + real(count - 1) * ruleSep
+  // How far the last of `count` rules begins after the first.
+  private ruleSpan(count: int) -> real = real(math.max(0, count - 1)) * ruleSep
+
+  // The room `count` rules one below another take.
+  private ruleRun(count: int) -> real = if count <= 0 then 0.0 else ruleSpan(count) + ruleWidth
 
   // Where each of `count` rules begins, the first being at `start`.
   private ruleStarts(count: int, start: real) -> Vector[real] =
-    (0..<count).map(k -> start + real(k) * (ruleWidth + ruleSep)).toVector
+    (0..<count).map(k -> start + real(k) * ruleSep).toVector
 
 // The columns of an array as a document writes them, `text` being what it wrote.
 data ColumnSpec(text: string, columns: Vector[ColumnAlign], vrules: Vector[int])
@@ -130,8 +144,8 @@ arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayB
   var x = 0.0
   for j in 0..columnCount
     val count = layout.vrules.lift(j).getOrElse(0)
-    verticals.addAll(layout.ruleStarts(count, x))
-    x += layout.ruleRun(count)
+    verticals.addAll(layout.ruleStarts(count, x - layout.ruleWidth / 2.0))
+    x += layout.ruleSpan(count)
     if j < columnCount then
       columnStarts.addOne(x + layout.pad)
       x += widths(j) + 2.0 * layout.pad
@@ -144,19 +158,27 @@ arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayB
   val half = (ascents.sum + descents.sum + gaps.sum + ruleHeights) / 2.0
   val metrics = Metrics(width, half + layout.axisHeight, half - layout.axisHeight)
 
-  for start in verticals.result()
-    rules.addOne(Part(rule(layout.ruleWidth, metrics.ascent, metrics.descent, color), dx = start))
-
   // down: the rules above each row, then the row
   val lefts = columnStarts.result()
+  val edges = verticals.result()
   val baselines = Vector.newBuilder[real]()
   var y = -metrics.ascent
+
+  // where the rules between the columns begin; they stop where two rules or more part the rows
+  var top = y
+  uprights(bottom: real)
+    if bottom > top then
+      for start in edges
+        rules.addOne(Part(rule(layout.ruleWidth, -top, bottom, color), dx = start))
   for i in 0..rows.length
     if 0 < i < rows.length then y += gaps(i - 1)
     val count = layout.hrules.lift(i).getOrElse(0)
+    val ends = i == 0 or i == rows.length or count > 1
+    if ends then uprights(y)
     for start in layout.ruleStarts(count, y)
       rules.addOne(Part(rule(math.max(0.0, width), 0.0, layout.ruleWidth, color), dy = start))
     y += layout.ruleRun(count)
+    if ends then top = y
     if i < rows.length then
       baselines.addOne(y + ascents(i))
       for (cell, j) in rows(i).zipWithIndex
