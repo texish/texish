@@ -1,0 +1,182 @@
+module texish.typeset
+
+import texish.lang.{Active, BeginGroup, ControlSeq, EndGroup, Newline, Position, Space, Text}
+import texish.lang.{TexishError, Token}
+
+// The columns of a `\tabular` as they are written:
+//
+//   l c r           entries at the left, in the middle, at the right
+//   p{…} m{…} b{…}  paragraphs in lines of a width, which hang from their first line, stand by their middle or stand
+//                   on their last line
+//   S               numbers, which stand with their points under one another
+//   X  X{2}         paragraphs in what the other columns leave of the table's width, in shares
+//   >{…} <{…}       what is set before each entry of the column that comes next, or after those of the one before
+//   |               a vertical rule
+//   @{…}  !{…}      what is set between two columns in every row, in place of the space there or with it
+//   *{3}{…}         columns that are repeated
+//
+// What stands between two columns belongs to the second of them, and what is at the end to the last.
+
+// What a column does with its entries.
+private data Entries
+  // Sets them in a line: at the left, the middle or the right, as `where` is `l`, `c` or `r`.
+  InLine(where: char)
+
+  // Sets numbers with their points under one another, and what is no number in the middle.
+  AsNumbers
+
+  // Sets them as paragraphs in lines `width` wide, placed as `where`, one of `t`, `m` and `b`, says.
+  InParagraphs(where: char, width: real)
+
+  // Sets them as paragraphs in a share of the width that is left.
+  InShare(share: real)
+
+// What stands beside a column.
+private data Beside
+  Bar
+
+  // The tokens of an `@{…}` or a `!{…}`.
+  Between(tokens: Vector[Token])
+
+// One column. It has the space `tabcolsep` before and after its entries, where `padBefore` and `padAfter` say so.
+private data Column(
+    entries: Entries,
+    beside: Vector[Beside] = [],
+    padBefore: bool = true,
+    before: Vector[Token] = [],
+    after: Vector[Token] = [],
+    padAfter: bool = true,
+    besideAfter: Vector[Beside] = [],
+)
+
+// Reads the columns that `spec` describes, for the command `command`, which is named in an error.
+private readColumns(
+    t: Typesetting,
+    spec: Vector[Token],
+    command: string,
+    place: Option[Position],
+) -> Result[Vector[Column], TexishError]
+  val reader = ColumnReader(t, asWritten(spec), command, place)
+  reader.read(spec)?
+  reader.finish()
+
+// Reads a column specification, `written`.
+private class ColumnReader(
+    t: Typesetting,
+    written: string,
+    command: string,
+    place: Option[Position],
+)
+  private val columns = Buffer[Column]()
+
+  // What has been read since the last column, which belongs to the next.
+  private val beside = Buffer[Beside]()
+  private val before = Buffer[Token]()
+  private var padBefore = true
+
+  finish() -> Result[Vector[Column], TexishError]
+    if before.nonEmpty then return mistake("a >{…} without a column after it", place)
+    if columns.isEmpty then return Err(TexishError(s"\\$command needs at least one column", place))
+    columns(columns.length - 1) = columns.last with {besideAfter = beside.toVector}
+    Ok(columns.toVector)
+
+  read(spec: Vector[Token]) -> Result[unit, TexishError]
+    var rest = signsOf(spec)
+    while rest.nonEmpty
+      val sign = rest.head
+      val at = sign.position.orElse(place)
+      rest = rest.drop(1)
+      // The group that has to come next, for `use`.
+      group(use: string) -> Result[Vector[Token], TexishError]
+        rest = rest.dropWhile(_.isBlank)
+        if not startsGroup(rest) then return mistake(use, at)
+        val end = groupEnd(rest)
+        val inside = rest.slice(1, end)
+        rest = rest.drop(end + 1)
+        Ok(inside)
+      sign match
+        Text("l" | "c" | "r", _) -> column(InLine(sourceText([sign]).head))
+        Text("S", _) -> column(AsNumbers)
+        Text("p", _) -> column(InParagraphs('t', width(group("p needs a width, as p{2in}")?, at)?))
+        Text("m", _) -> column(InParagraphs('m', width(group("m needs a width, as m{2in}")?, at)?))
+        Text("b", _) -> column(InParagraphs('b', width(group("b needs a width, as b{2in}")?, at)?))
+        Text("X", _) ->
+          rest = rest.dropWhile(_.isBlank)
+          val share = if startsGroup(rest) then sourceText(group("")?).trim else "1"
+          share.toRealOption match
+            Some(number) if number > 0.0 -> column(InShare(number))
+            _ -> mistake(s"X{$share}: a share is a number above 0", at)?
+        Text("|", _) -> beside += Bar
+        Text("@", _) ->
+          beside += Between(group("@ needs what is set between the columns, as @{:}")?)
+          padBefore = false
+          if columns.nonEmpty then
+            columns(columns.length - 1) = columns.last with {padAfter = false}
+        Text("!", _) ->
+          beside += Between(group("! needs what is set between the columns, as !{:}")?)
+        Text(">", _) ->
+          // of two, each is set where it is written
+          before ++= group("> needs what is set before the entries, as >{\\bfseries}")?
+        Text("<", _) ->
+          val tokens = group("< needs what is set after the entries, as <{\\%}")?
+          if columns.isEmpty then mistake("a <{…} without a column before it", at)?
+          val last = columns.last
+          columns(columns.length - 1) = last with {after = last.after ++ tokens}
+        Text("*", _) ->
+          val written = sourceText(group("* needs a number and columns, as *{3}{r}")?).trim
+          val repeated = group("* needs a number and columns, as *{3}{r}")?
+          written.toIntOption match
+            Some(count) if count >= 0 -> for _ in 0..<count do read(repeated)?
+            _ -> mistake(s"*{$written}: how many times is a whole number", at)?
+        _ if sign.isBlank -> ()
+        _ -> return Err(TexishError(
+          s"Unknown column specifier '${asWritten([sign])}' in \\$command, $whereabouts",
+          at,
+        ))
+    Ok(())
+
+  private column(entries: Entries)
+    columns += Column(entries, beside.toVector, padBefore, before.toVector)
+    beside.clear()
+    before.clear()
+    padBefore = true
+
+  private width(tokens: Vector[Token], at: Option[Position]) -> Result[real, TexishError]
+    val wide = t.lengthIn(tokens, s"\\$command", at)?
+    if wide > 0.0 then Ok(wide)
+    else mistake(s"a column is wider than nothing, not ${asWritten(tokens)}", at)
+
+  private mistake[A](message: string, at: Option[Position]) -> Result[A, TexishError] =
+    Err(TexishError(s"\\$command: $message, $whereabouts", at))
+
+  private whereabouts -> string = s"column ${columns.length + 1} of {$written}"
+
+// A column specification as it is written, for a message.
+private asWritten(spec: Vector[Token]) -> string = spec.map(match
+  BeginGroup(_) -> "{"
+  EndGroup(_) -> "}"
+  Active(c, _) -> c.toString
+  token -> sourceText([token])).mkString("").trim
+
+// The tokens of `spec`, each character of a text for itself, but for the groups, which stay as they are.
+private signsOf(spec: Vector[Token]) -> Vector[Token]
+  var depth = 0
+  spec.flatMap(token ->
+    depth += token.nesting
+    token match
+      Text(s, at) if depth == 0 -> s.chars.map(c -> Token.Text(c.toString, at)).toVector
+      _ -> [token])
+
+private startsGroup(signs: Vector[Token]) -> bool = signs.headOption is Some(BeginGroup(_))
+
+// Where the group that `signs` begin with ends, or where they do.
+private groupEnd(signs: Vector[Token]) -> int
+  var depth = 0
+  for (sign, i) in signs.zipWithIndex
+    sign match
+      BeginGroup(_) -> depth += 1
+      EndGroup(_) ->
+        depth -= 1
+        if depth == 0 then return i
+      _ -> ()
+  signs.length
