@@ -1,0 +1,275 @@
+module tests.typeset
+
+// The commands that make a line or a shape from a path, round corners, grids, and dashes begun farther on.
+import avin.math
+import avin.math.Pi
+import tests.engine.assertNear
+import texish.lang.Value
+import texish.layout.PictureOp
+
+private shapeMistake(body: string) -> string = errorOf(pictureWith(body)).0
+
+private lengthOfPath(body: string) -> real =
+  run(raw"\set s {\pathlength{" + body + "}}").value("s").number.get
+
+// The points that a command answers.
+private pointsFrom(call: string) -> Vector[
+  (real, real),
+] = run(raw"\set s {" + call + "}").value("s") match
+  Value.Sequence(items) -> items map match
+    Value.Point(x, y) -> (x, y)
+    other -> fail(s"$other is no point")
+  other -> fail(s"$other is no sequence")
+
+// The steps that draw the paths of a picture, those that go before a path that takes their place left out.
+private drawnSteps(body: string) -> Vector[PictureOp]
+  val ops = stepsOf(body)
+  val drawn = Buffer[PictureOp]()
+  for op in ops do if op is PictureOp.NewPath then drawn.clear() else drawn += op
+  drawn.toVector
+
+private assertPlaces(found: Vector[(real, real)], expected: Vector[(real, real)])
+  assertEq(found.length, expected.length)
+  for (a, b) in found zip expected
+    assertNear(a.0, b.0)
+    assertNear(a.1, b.1)
+
+@test("polygon and polyline take a radius for their corners")
+roundPolygons()
+  val round = drawnSteps(raw"\polygon radius:10 {0 0 50 0 50 50 0 50}")
+  assertEq(movesIn(round), [(10.0, 0.0)])
+  assertEq(linesIn(round), [(40.0, 0.0), (50.0, 40.0), (10.0, 50.0), (0.0, 10.0)])
+  assertEq(round.count(_ is PictureOp.CurveTo), 4)
+  assertEq(round.takeRight(2).head, PictureOp.Close)
+  val open = drawnSteps(raw"\polyline radius:10 {0 0 50 0 50 50 0 50}")
+  assertEq(movesIn(open), [(0.0, 0.0)])
+  assertEq(linesIn(open), [(40.0, 0.0), (50.0, 40.0), (0.0, 50.0)])
+  assert(not open.contains(PictureOp.Close))
+
+@test("no radius, and one of 0, draw what they always did")
+sharpCorners()
+  val plain = stepsOf(raw"\polygon{0 0 50 0 50 50}")
+  assertEq(stepsOf(raw"\polygon radius:0 {0 0 50 0 50 50}"), plain)
+  assertEq(linesIn(plain), [(50.0, 0.0), (50.0, 50.0)])
+  assertEq(stepsOf(raw"\polygon radius:4 {}"), [])
+  assertEq(
+    stepsOf(raw"\path radius:0 {\moveto{0 0}\lineto{9 0}\lineto{9 9}}"),
+    stepsOf(raw"\path{\moveto{0 0}\lineto{9 0}\lineto{9 9}}"),
+  )
+
+@test("path takes a radius for the corners between its lines, in the coordinates it stands in")
+roundPath()
+  val body = raw"\moveto{0 0}\lineto{50 0}\lineto{50 50}"
+  val round = drawnSteps(raw"\path radius:10 {" + body + "}")
+  assertEq(movesIn(round), [(0.0, 0.0)])
+  assertEq(linesIn(round), [(40.0, 0.0), (50.0, 50.0)])
+  // the radius is not in the coordinates that the path changes to
+  val scaled = raw"\path radius:10 {\group{\scale{5 5}\moveto{0 0}\lineto{10 0}\lineto{10 10}}}"
+  assertNear(lengthOfPath(scaled), 80.0 + 5.0 * Pi, 0.01)
+  // of the colours set in it nothing is lost
+  val red = drawnSteps(raw"\path radius:10 {\stroke{red}" + body + "}")
+  assertEq(red.last, paintOf(None, Some(tone("red"))))
+
+@test("a path with round corners in another keeps to its own corners, and goes on from it")
+roundPathInPath()
+  val nested = drawnSteps(
+    raw"\path{\moveto{0 0}\lineto{0 50}\path radius:10 {\lineto{50 50}\lineto{50 0}}\lineto{90 0}}"
+  )
+  assertEq(movesIn(nested), [(0.0, 0.0)])
+  assertEq(linesIn(nested), [(0.0, 50.0), (40.0, 50.0), (50.0, 0.0), (90.0, 0.0)])
+  val clip =
+    stepsOf(raw"\clip{\rect{0 0 5 5}\path radius:10 {\moveto{0 0}\lineto{50 0}\lineto{50 50}}}")
+  assert(clip.last is PictureOp.ClipPath)
+  assertEq(clip.count(_ is PictureOp.CurveTo), 1)
+
+@test("subpath draws a part of a path, and is a path where one is taken")
+subpathCommand()
+  val part = drawnSteps(raw"\subpath from:0.25 to:0.75 {\line{0 0 40 0}}")
+  assertPlaces(movesIn(part), [(10.0, 0.0)])
+  assertPlaces(linesIn(part), [(30.0, 0.0)])
+  assertNear(lengthOfPath(raw"\subpath from:0.25 {\line{0 0 40 0}}"), 30.0)
+  assertNear(lengthOfPath(raw"\subpath to:0.25 {\subpath from:0.5 {\line{0 0 40 0}}}"), 5.0)
+  assertNear(lengthOfPath(raw"\subpath{\circle{0 0 10}}"), 20.0 * Pi, 0.02)
+
+@test("a part of a path goes on from an open path by a straight line, and a line goes on from it")
+subpathInPath()
+  val area =
+    drawnSteps(raw"\path{\moveto{0 0}\subpath from:0 to:1 {\line{0 10 40 10}}\lineto{40 0}\close}")
+  assertEq(movesIn(area), [(0.0, 0.0)])
+  assertEq(linesIn(area), [(0.0, 10.0), (40.0, 10.0), (40.0, 0.0)])
+
+@test("offsetpath draws the line beside a path, and its corners as they are asked for")
+offsetCommand()
+  val left = drawnSteps(raw"\offsetpath{3}{\polyline{0 0 40 0 40 40}}")
+  assertEq((movesIn(left), linesIn(left)), ([(0.0, 3.0)], [(37.0, 3.0), (37.0, 40.0)]))
+  assertNear(lengthOfPath(raw"\offsetpath{-3}{\polyline{0 0 40 0 40 40}}"), 86.0)
+  assertNear(
+    lengthOfPath(raw"\offsetpath join:round {-3}{\polyline{0 0 40 0 40 40}}"),
+    80.0 + 1.5 * Pi,
+    0.01,
+  )
+  assertEq(
+    shapeMistake(raw"\offsetpath join:sharp {3}{\line{0 0 9 0}}"),
+    raw"unknown \offsetpath join 'sharp' (expected miter, round, or bevel)",
+  )
+
+@test("wavyline, zigzag and coil go along a path with the turns they are told")
+turnCommands()
+  assertPlaces(
+    linesIn(drawnSteps(raw"\zigzag turns:2 height:6 ends:{4 6} {\line{0 0 30 0}}")),
+    [(4.0, 0.0), (6.5, 3.0), (11.5, -3.0), (16.5, 3.0), (21.5, -3.0), (24.0, 0.0), (30.0, 0.0)],
+  )
+  // four turns of a sine 1 high on each side in 40
+  val axis = raw"{\line{0 0 40 0}}"
+  val waves =
+    pointsFrom(raw"\pmeetpaths" + axis + raw"{\wavyline length:10 height:2 {\line{0 0 40 0}}}")
+  assertEq(waves.length, 9)
+  for ((x, _), i) in waves.zipWithIndex do assertNear(x, 5.0 * real(i), 0.0001)
+  // a coil of three loops comes to its axis at both ends and twice in each loop
+  val coil = pointsFrom(raw"\pmeetpaths" + axis + raw"{\coil turns:3 height:9 {\line{0 0 40 0}}}")
+  assertEq(coil.length, 8)
+
+@test("a turn has a length above 0, their number is whole, and only one of the two is given")
+turnMistakes()
+  for name in ["wavyline", "zigzag", "coil"]
+    assertEq(
+      shapeMistake(s"\\$name length:0 {\\line{0 0 9 0}}"),
+      s"\\$name length: expects more than zero, not '0'",
+    )
+    for count in ["0", "2.5", "-1"]
+      assertEq(
+        shapeMistake(s"\\$name turns:$count {\\line{0 0 9 0}}"),
+        s"\\$name turns: expects a whole number from 1, not '$count'",
+      )
+    assertEq(
+      shapeMistake(s"\\$name turns:3 length:4 {\\line{0 0 9 0}}"),
+      s"\\$name takes only one of length: and turns:",
+    )
+    assertEq(
+      shapeMistake(s"\\$name ends:-2 {\\line{0 0 9 0}}"),
+      s"\\$name ends: expects one length that is not negative or two, not '-2'",
+    )
+
+@test("curlybrace has its point in the middle, or at the fraction it is told")
+braceCommand()
+  val middle = drawnSteps(raw"\curlybrace height:10 {\line{0 0 100 0}}")
+  assertPlaces(linesIn(middle), [(45.0, 5.0), (95.0, 5.0)])
+  val down = drawnSteps(raw"\curlybrace height:-10 at:0.2 {\line{0 0 100 0}}")
+  assertPlaces(linesIn(down), [(15.0, -5.0), (95.0, -5.0)])
+  assertEq(
+    shapeMistake(raw"\curlybrace at:2 {\line{0 0 100 0}}"),
+    raw"\curlybrace at: expects a fraction of the path from 0 to 1, not 2",
+  )
+
+@test("pmeetpaths answers the points where two paths meet, which other commands take")
+pathMeetings()
+  val found = pointsFrom(raw"\pmeetpaths{\line{0 0 100 0}}{\polyline{90 -10 70 10 50 -10}}")
+  assertEq(found.length, 2)
+  assertNear(found(0).0, 60.0)
+  assertNear(found(1).0, 80.0)
+  assertEq(pointsFrom(raw"\pmeetpaths{\line{0 0 100 0}}{}"), [])
+  val ops = stepsOf(raw"\circle{\pmeetpaths{\line{0 0 20 0}}{\line{5 -5 5 5}} 2}")
+  assertEq(arcsIn(ops), [(5.0, 0.0, 2.0)])
+
+@test("a grid has a line at each step from its first corner, and one more where the last step fits")
+grids()
+  val even = drawnSteps(raw"\grid step:10 {0 0 20 10}")
+  assertEq(movesIn(even), [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (0.0, 0.0), (0.0, 10.0)])
+  assertEq(linesIn(even), [(0.0, 10.0), (10.0, 10.0), (20.0, 10.0), (20.0, 0.0), (20.0, 10.0)])
+  assertEq(even.count(isPaint), 1)
+  val uneven = drawnSteps(raw"\grid step:{8 5} {20 10 0 0}")
+  assertEq(
+    movesIn(uneven),
+    [(20.0, 10.0), (12.0, 10.0), (4.0, 10.0), (20.0, 10.0), (20.0, 5.0), (20.0, 0.0)],
+  )
+  // three steps of a tenth, which numbers make a little more than three tenths
+  assertEq(movesIn(drawnSteps(raw"\grid step:0.1 {0 0 0.3 0.3}")).length, 8)
+  assertEq(linesIn(drawnSteps(raw"\grid{0 5 20 5}")), [(20.0, 5.0)])
+  assertEq(stepsOf(raw"\grid{5 5 5 5}"), [])
+
+@test("a step that is not above 0, and one that makes too many lines, are errors")
+gridMistakes()
+  for step in ["0", "-3", "wide"]
+    assertEq(
+      shapeMistake(s"\\grid step:$step {0 0 20 20}"),
+      s"\\grid step: expects one length that is more than zero or two, not '$step'",
+    )
+  assertEq(
+    shapeMistake(raw"\grid step:0.001 {0 0 20 20}"),
+    raw"\grid has more than 10000 lines one way: its step is too small",
+  )
+
+@test("dashes may begin some way into their pattern")
+dashOffset()
+  assertEq(stepsOf(raw"\dash offset:3 {4 2}"), [PictureOp.SetDash([4.0, 2.0], 3.0)])
+  assertEq(stepsOf(raw"\dash{4 2}"), [PictureOp.SetDash([4.0, 2.0], 0.0)])
+
+@test("an option that there is none of, and a radius below 0, are errors")
+shapeMistakes()
+  for (call, known) in [
+    (raw"\path", "radius:, arrow:, head:, size:"),
+    (raw"\polygon", "radius:"),
+    (raw"\polyline", "radius:"),
+    (raw"\dash", "offset:"),
+    (raw"\grid", "step:"),
+    (raw"\subpath", "from:, to:"),
+    (raw"\offsetpath", "join:"),
+    (raw"\coil", "length:, turns:, height:, ends:"),
+    (raw"\curlybrace", "height:, at:"),
+  ]
+    assertEq(
+      shapeMistake(call + " wrong:3 {}"),
+      s"$call: unknown option 'wrong:' (it takes $known)",
+    )
+  for name in ["path", "polygon", "polyline"]
+    assertEq(
+      shapeMistake(s"\\$name radius:-3 {}"),
+      s"\\$name radius: expects a length that is not negative, not '-3'",
+    )
+
+@test("lines made from paths are parts of a clip, and turn with the coordinates")
+shapesInClip()
+  val clip = stepsOf(raw"\clip{\offsetpath{3}{\rect{0 0 40 40}}}")
+  assert(clip.last is PictureOp.ClipPath)
+  assert(not clip.exists(isPaint))
+  assertNear(lengthOfPath(raw"\scale{2 2}\subpath to:0.5 {\line{0 0 40 0}}"), 40.0)
+
+@test("the head at the end of a tight bend points along it, and the line stops inside the head")
+headOnTightBend()
+  val ops = stepsOf(raw"\stroke{black}\path arrow:end head:triangle size:7 {\arc{0 0 5 0 180}}")
+  // half the head's width less half the line's, over what it covers of the path, is what the line may be aside
+  val limit = math.atan2(0.36 * 7.0 - 0.5, 5.0)
+  assert(1.25 * limit < 0.5)
+  val angle = -Pi / 2.0 - 0.5
+  val (x, y) = movesIn(ops).last
+  assertNear(x, -5.0 + 2.0 * math.cos(angle), 0.001)
+  assertNear(y, 2.0 * math.sin(angle), 0.001)
+  // the arc is shorter by 0.6 of the 5 from the back of the head to the end of the path
+  val last = ops.flatMap(op ->
+    op match
+      PictureOp.CurveTo(_, _, _, _, x, y) -> Some((x, y))
+      _ -> None).last
+  assertNear(math.atan2(last.1, last.0), Pi - 3.0 / 5.0, 0.001)
+  assertEq(ops.count(isPaint), 2)
+
+@test("the head at the end of a gentle bend points the way the path goes there")
+headOnGentleBend()
+  val ops = stepsOf(raw"\stroke{black}\path arrow:both head:triangle size:7 {\arc{0 0 30 0 90}}")
+  val heads = movesIn(ops).takeRight(2)
+  val (atEnd, atStart) = (heads(0), heads(1))
+  assertNear(atEnd.0, -2.0)
+  assertNear(atEnd.1, 30.0)
+  assertNear(atStart.0, 30.0)
+  assertNear(atStart.1, -2.0)
+
+@test("a path with an arrow and a fill is filled as a whole, and its line stops in the head")
+headAndFill()
+  val ops = stepsOf(raw"\stroke{black}\fill{red}\path arrow:end size:7 {\arc{0 0 5 0 180}}")
+  assertEq(
+    ops.filter(isPaint),
+    [
+      paintOf(Some(tone("red")), None),
+      paintOf(None, Some(tone("black"))),
+      paintOf(Some(tone("black")), None),
+    ],
+  )

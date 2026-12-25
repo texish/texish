@@ -1,0 +1,181 @@
+module texish.layout
+
+import avin.math
+
+// A point of the plane, or a way from one to another.
+private type Spot = (real, real)
+
+private sumOf(p: Spot, q: Spot) -> Spot = (p.0 + q.0, p.1 + q.1)
+
+// `p` moved so far in the direction `way`, as a multiple of it.
+private onward(p: Spot, way: Spot, by: real) -> Spot = (p.0 + way.0 * by, p.1 + way.1 * by)
+
+private lengthOf(way: Spot) -> real = math.hypot(way.0, way.1)
+private apart(p: Spot, q: Spot) -> real = math.hypot(q.0 - p.0, q.1 - p.1)
+private dot(p: Spot, q: Spot) -> real = p.0 * q.0 + p.1 * q.1
+
+// Above 0.0 where `q` is counter-clockwise from `p`, and 0.0 where they are parallel.
+private cross(p: Spot, q: Spot) -> real = p.0 * q.1 - p.1 * q.0
+
+// `way` turned a quarter counter-clockwise, to its left.
+private leftOf(way: Spot) -> Spot = (-way.1, way.0)
+
+private halfway(p: Spot, q: Spot) -> Spot = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0)
+
+// `way` with the length 1. It is not of no length.
+private unitOf(way: Spot) -> Spot
+  val size = lengthOf(way)
+  (way.0 / size, way.1 / size)
+
+// The straight line from `p` to `q`, gone along evenly.
+private straightCurve(p: Spot, q: Spot) -> PathCurve
+  val (dx, dy) = from(p, q)
+  PathCurve(p, (p.0 + dx / 3.0, p.1 + dy / 3.0), (q.0 - dx / 3.0, q.1 - dy / 3.0), q)
+
+impl PathCurve
+  // Whether this is the straight line between its ends, to well under what can be seen.
+  private isStraight -> bool
+    val way = from(a, d)
+    val size = lengthOf(way)
+    onLine(p: Spot) -> bool
+      val (off, on) = (cross(way, from(a, p)) / size, dot(way, from(a, p)) / size)
+      math.abs(off) <= 0.0000001 * size and -0.0000001 * size <= on <= 1.0000001 * size
+    size > 0.0 and onLine(b) and onLine(c)
+
+  // The two curves that this is as far as `t` and after it.
+  private split(t: real) -> (PathCurve, PathCurve)
+    mix(p: Spot, q: Spot) -> Spot = (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t)
+    val (ab, bc, cd) = (mix(a, b), mix(b, c), mix(c, d))
+    val (abc, bcd) = (mix(ab, bc), mix(bc, cd))
+    val middle = mix(abc, bcd)
+    (PathCurve(a, ab, abc, middle), PathCurve(middle, bcd, cd, d))
+
+  // The part of this between two values of its parameter.
+  private part(low: real, high: real) -> PathCurve
+    val rest = if low <= 0.0 then self else split(low).1
+    if high >= 1.0 then rest else rest.split((high - low) / (1.0 - low)).0
+
+  // The same curve gone along the other way.
+  private reversed -> PathCurve = PathCurve(d, c, b, a)
+
+  private segment -> Segment =
+    if isStraight then LineTo(d.0, d.1) else CurveTo(b.0, b.1, c.0, c.1, d.0, d.1)
+
+  // An upright rectangle that the curve is inside.
+  private reach -> Bounds = Bounds(
+    math.min(math.min(a.0, b.0), math.min(c.0, d.0)),
+    math.min(math.min(a.1, b.1), math.min(c.1, d.1)),
+    math.max(math.max(a.0, b.0), math.max(c.0, d.0)),
+    math.max(math.max(a.1, b.1), math.max(c.1, d.1)),
+  )
+
+// One subpath: where it begins, its edges that have a length, and whether it is joined to its start, the way back there
+// being then among the edges.
+private data Strand(start: Spot, edges: Vector[PathCurve], closed: bool)
+
+impl Strand
+  // Whether the last edge ends where the first begins.
+  private comesBack -> bool =
+    edges.nonEmpty and not hasLength(from(edges.head.a, edges.last.d))
+
+  private measure -> PathMeasure = PathMeasure(edges, Some(start), comesBack)
+
+  private last -> Spot = edges.lastOption.fold(start, _.d)
+
+  private reversed -> Strand = Strand(last, edges.reverse.map(_.reversed), closed)
+
+  // The edges between two steps, the second not before the first.
+  private between(low: PathStep, high: PathStep) -> Vector[PathCurve]
+    val found =
+      if low.edge == high.edge then [edges(low.edge).part(low.t, high.t)]
+      else
+        [edges(low.edge).part(low.t, 1.0)]
+          ++ edges.slice(low.edge + 1, high.edge)
+          ++ [edges(high.edge).part(0.0, high.t)]
+    found.filter(not _.isPoint)
+
+  // The edges between two distances along this, the second not before the first.
+  private stretch(measure: PathMeasure, low: real, high: real) -> Vector[PathCurve] =
+    (measure.stepAt(low), measure.stepAt(high)) match
+      (Some(first), Some(second)) if high > low -> between(first, second)
+      _ -> []
+
+  private segments -> Vector[Segment]
+    // the straight way back to the start is what `Close` draws
+    val drawn = if closed and edges.length > 1 and edges.last.isStraight then edges.init else edges
+    val steps = [Segment.MoveTo(start.0, start.1)] ++ drawn.map(_.segment)
+    if closed then steps :+ Close else steps
+
+// The subpaths of `path`, in order.
+private strandsOf(path: Vector[Segment]) -> Vector[Strand]
+  val strands = Vector.newBuilder[Strand]()
+  val edges = Buffer[PathCurve]()
+  var begun = (0.0, 0.0)
+  var here = begun
+  var open = false
+  finish(closed: bool)
+    if open then strands.addOne(Strand(begun, edges.toVector, closed))
+    edges.clear()
+    open = false
+  add(curve: PathCurve)
+    open = true
+    if not curve.isPoint then edges += curve
+    here = curve.d
+  for segment in path
+    segment match
+      MoveTo(x, y) ->
+        finish(closed = false)
+        begun = (x, y)
+        here = begun
+        open = true
+      LineTo(x, y) -> add(straightCurve(here, (x, y)))
+      CurveTo(x1, y1, x2, y2, x, y) -> add(PathCurve(here, (x1, y1), (x2, y2), (x, y)))
+      Close ->
+        add(straightCurve(here, begun))
+        finish(closed = true)
+        here = begun
+  finish(closed = false)
+  strands.result()
+
+private segmentsOf(strands: Vector[Strand]) -> Vector[Segment] = strands.flatMap(_.segments)
+
+// How large the numbers of these curves are, which what is too small to count is measured against.
+private extentOf(curves: Vector[PathCurve]) -> real
+  var most = 0.0
+  for curve in curves
+    val box = curve.reach
+    most = math.max(
+      most,
+      math.max(
+        math.max(math.abs(box.minX), math.abs(box.maxX)),
+        math.max(math.abs(box.minY), math.abs(box.maxY)),
+      ),
+    )
+  most
+
+// The part of `path` between two fractions of its length, each from 0.0 to 1.0. Where the first is the greater the part
+// is gone along the other way, so that from 1.0 to 0.0 is the path turned round. A subpath that is in it whole stays
+// closed. Between two fractions that are the same it is a point.
+partOfPath(path: Vector[Segment], first: real, second: real) -> Vector[Segment]
+  val strands = strandsOf(path)
+  val (low, high) = (math.min(first, second), math.max(first, second))
+  val measures = strands.map(_.measure)
+  val whole = measures.map(_.length).sum
+  var before = 0.0
+  val found = Vector.newBuilder[Strand]()
+  for (strand, measure) in strands zip measures
+    val from = low * whole - before
+    val to = high * whole - before
+    // what a sum of lengths is rounded by is not a part
+    val slack = 0.000000001 * whole
+    if from <= slack and to >= measure.length - slack and (to > slack or whole == 0.0)
+      if measure.length > 0.0 or whole == 0.0 then found.addOne(strand)
+    elif from < measure.length - slack and to > slack
+      val edges = strand.stretch(measure, math.max(0.0, from), math.min(measure.length, to))
+      if edges.nonEmpty then found.addOne(Strand(edges.head.a, edges, closed = false))
+    before += measure.length
+  val parts = found.result()
+  if parts.isEmpty
+    measured(path).along(low * whole).map(at -> Segment.MoveTo(at.x, at.y)).toVector
+  elif first <= second then segmentsOf(parts)
+  else segmentsOf(parts.reverse.map(_.reversed))
