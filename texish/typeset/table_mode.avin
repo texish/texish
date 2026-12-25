@@ -1,13 +1,16 @@
 module texish.typeset
 
-import texish.engine.{Engine, GrowingList, HorizontalList, HorizontalMode, VerticalMode, glueIn}
+import texish.engine.{
+  Engine, GrowingList, HorizontalList, HorizontalMode, Mode, VerticalMode, glueIn
+}
 
 import texish.lang.{
   Macro, Outcome, Position, Primitive, Processor, TableEntry, TexishError, Token, failure
 }
 
 import texish.lang.{Active, BeginGroup, ControlSeq, EndGroup, EndOfInput, Newline, Space}
-import texish.layout.{Alignment, AlignmentBuilder, Box, Glue, Leading, Target, flex, rule, zeroGlue}
+import texish.layout.{Alignment, AlignmentBuilder, Box, Glue, Leading, Natural, Target}
+import texish.layout.{filGlue, flex, rule, zeroGlue}
 
 // The rules that go across a whole table, between its rows.
 private val tableRules = ["hline", "toprule", "midrule", "bottomrule"]
@@ -56,9 +59,11 @@ private class TableMode(
   // The template of the open cell, or of the column it has reached.
   private var template = bareTemplate
 
-  // The open cell, or the last there was, and how many groups were open where it began.
+  // The open cell, or the last there was, what its entry is built in, which is the cell or something in it, and how
+  // many groups were open where the entry began.
   private var cell: Option[CellMode] = None
-  private var cellDepth = 0
+  private var entryMode: Option[Mode] = None
+  private var entryDepth = 0
 
   // Whether the entry of the open cell has ended, and what its column has after it with it.
   private var entryEnded = false
@@ -82,10 +87,8 @@ private class TableMode(
   // is collected or dropped.
   override endedBy(token: Token) -> Option[Vector[Token]]
     if not mayEnd(token) or t.handler.outputSuppressed or t.handler.capturing then return None
-    if tablePart(t) is not Some(part) or not cell.exists(own -> own === part) then return None
-    template match
-      Tokens(_, after) -> Some(after)
-      Actions -> Some([])
+    if tablePart(t) is not Some(part) or not entryMode.exists(_ == part) then return None
+    Some(template.after)
 
   private mayEnd(token: Token) -> bool = token match
     Active('&', _) | EndOfInput(_) -> true
@@ -122,10 +125,21 @@ private class TableMode(
     startCell()
 
   // `\cr`: ends the row, and begins the next where there is one.
-  endRow() -> Outcome
+  endRow() -> Outcome = closeRow(() -> Ok(0.0))
+
+  // `\\` and `\\[4pt]`: ends a row of a `tabular`, which is as much deeper as the brackets say, so that its vertical
+  // rules run through the space.
+  endSpacedRow() -> Outcome = closeRow(() ->
+    val at = processor.peekToken().position
+    processor.readOptionalArg() match
+      Some(tokens) -> t.lengthIn(tokens, raw"\\[…]", at).mapErr(error ->
+        TexishError(error.message + " (a row that begins with a bracket is written {[})", at))
+      None -> Ok(0.0))
+
+  private closeRow(below: () -> Result[real, TexishError]) -> Outcome
     builder.rowEndColumn?
     endCell()?
-    builder.endRow()?
+    builder.endRow(below()?)?
     startRow()
 
   // `\span`: the cell goes on into the next column, whose template is set around what comes next.
@@ -182,12 +196,9 @@ private class TableMode(
       ControlSeq("multicolumn", place) ->
         processor.nextToken()
         spanColumns("multicolumn", place)?
-        val spec = sourceText(processor.readBareArgument(place)?)
+        val only = oneColumn(t, processor.readBareArgument(place)?, place)?
         val entry = processor.readBareArgument(place)?.dropWhile(_.isBlank)
-        columnTemplates(t, spec, "multicolumn", place)? match
-          [only] ->
-            openCell(only, [BeginGroup(place)] ++ entry ++ [EndGroup(place)])
-          _ -> failure(s"\\multicolumn takes one column, not '${spec.trim}'", place)
+        openCell(only.template(t), [BeginGroup(place)] ++ entry ++ [EndGroup(place)])
       _ -> openCell(preamble.at(builder.column))
 
   // Reads how many columns the cell that has begun spans.
@@ -200,7 +211,6 @@ private class TableMode(
   // Begins a cell whose entry is `opening` and what comes next in the rows.
   private openCell(template: Template, opening: Vector[Token] = []) -> Outcome
     t.handler.enterScope()?
-    cellDepth = engine.params.depth
     val own = CellMode(self, builder, engine.newLine())
     cell = Some(own)
     engine.push(own)
@@ -209,11 +219,10 @@ private class TableMode(
   private startEntry(template: Template, opening: Vector[Token] = []) -> Outcome
     self.template = template
     entryEnded = false
-    template match
-      Tokens(before, _) -> processor.beginEntry(self, before, opening)
-      Actions(setBefore, _) ->
-        setBefore()?
-        processor.beginEntry(self, [], opening)
+    template.opens(self)?
+    entryMode = Some(engine.mode)
+    entryDepth = engine.params.depth
+    processor.beginEntry(self, template.before, opening)
     Ok(())
 
   // Ends the entry, which must have come to its end with what is after it. The groups and the formulas begun
@@ -221,10 +230,10 @@ private class TableMode(
   private endEntry() -> Outcome
     if not entryEnded then return openGroup
     entryEnded = false
+    if entryMode.exists(_ is VerticalMode) then engine.endParagraph()?
     engine.mode match
-      own: CellMode if engine.params.depth == cellDepth -> template match
-        Actions(_, setAfter) -> setAfter()
-        Tokens -> Ok(())
+      own if entryMode.exists(_ == own) and engine.params.depth == entryDepth ->
+        template.closes()
       formula: FormulaMode if formula.begun.isDefined ->
         val sign = if formula.isDisplay then "$$" else "$"
         Err(TexishError(s"the formula in row ${builder.row + 1}, column ${builder.column + 1} of the table is not finished: $sign without a matching close"))
@@ -295,10 +304,15 @@ private class TableMode(
     if alignment.unleaded contains alignment.lines.length then engine.mode.noInterlineSkip()
     else Ok(())
 
+  // How wide the rows are that have been read, with no glue stretched.
+  naturalWidth -> real = builder.naturalWidth
+
   private made() -> Result[Alignment, TexishError]
     val tabskip =
       glueIn(t.processor.quantityOf(t.handler.get("tabskip"))).getOrElse(zeroGlue)
-    builder.finish(tabskip, report, target)
+    // what a table of a given width has to spare goes between its columns, not beside them
+    val between = if tabular and target is not Natural then filGlue else tabskip
+    builder.finish(between, report, target, edgeskip = if tabular then zeroGlue else tabskip)
 
 // A cell being read. Its boxes go to `builder` when it ends.
 //
