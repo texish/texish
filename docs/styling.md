@@ -311,4 +311,4 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
 | | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
 
-`chem`, `er`, `automaton`, `flowchart`, `barcode`, `float` and `typefaces` have no names to change.
+`chemistry`, `er`, `automaton`, `flowchart`, `barcode`, `float` and `typefaces` have no names to change.
