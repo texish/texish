@@ -105,7 +105,7 @@ The rest go to repositories of their own:
 | `diagram` | `diagram`, `flowchart`, `automaton`, `er` |
 | `barcode` | `barcode`, `qrcode`, `datamatrix`, `isbn` |
 | `circuit` | `circuit`, `logic` |
-| one each | `bibliography`, `book`, `box`, `calendar`, `chem`, `chess`, `chords`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `usfm` |
+| one each | `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `usfm` |
 
 A family is one repository because its members are built on one another and are released together.
 
