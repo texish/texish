@@ -7,8 +7,8 @@ import texish.document.OutlineItem
 import texish.layout.{Address, LinkTarget, Within}
 
 // How one gets about in a PDF: its outline, from the first item to the last, each under the nearest one before it
-// of a lesser level, and the landmark that each
-// destination of a link is at. A destination that is not among them is the landmark of its own name.
+// of a lesser level, and the landmark that each destination of a link is at. The destinations are in the PDF under
+// their own names, as [destinationName] writes them, so that a link from outside it can lead to one.
 data PdfNavigation(
     outline: Vector[OutlineItem] = [],
     destinations: Map[string, string] = Map.empty(),
@@ -26,6 +26,15 @@ private class PdfMarks(
     landmarks: Set[string],
 )
   private val placed = mutable.Set[string]()
+
+  // The names each landmark has in the PDF. One that only the outline leads to has a name that is no destination's,
+  // for in those a `%` is followed by two digits.
+  private val names: Map[string, Vector[string]] =
+    val given = navigation.destinations.toVector
+      .filter((destination, _) -> destination.nonEmpty)
+      .groupMap((_, landmark) -> landmark, (destination, _) -> destinationName(destination))
+    val unnamed = navigation.outline.map(_.landmark).filterNot(given.contains)
+    given ++ unnamed.map(landmark -> (landmark, [s"%outline:$landmark"]))
 
   // Makes the rectangle with its top left corner at `(x, y)` lead to `target`.
   link(
@@ -46,13 +55,14 @@ private class PdfMarks(
       context.tagEnd(linkTag)
 
   // Makes the point the landmark called `name`, unless one before it has the name. One above the top of the page
-  // is at its top.
+  // is at its top. A landmark that nothing leads to is not in the PDF.
   landmark(context: cairo.Context, name: string, x: real, y: real)
-    if name.nonEmpty and placed.add(name)
+    if placed.add(name)
       val (across, down) = context.userToDevice(x, y)
       val point = s"x=${decimal(across)} y=${decimal(math.max(0.0, down))}"
-      context.tagBegin(landmarkTag, s"name=${quoted(name)} $point")
-      context.tagEnd(landmarkTag)
+      for destination in names.getOrElse(name, [])
+        context.tagBegin(landmarkTag, s"name=${quoted(destination)} $point")
+        context.tagEnd(landmarkTag)
 
   // Writes the outline. A heading just like the one before it is the same entered twice, and is written once.
   writeOutline()
@@ -62,15 +72,18 @@ private class PdfMarks(
       if landmarks.contains(landmark) and last != Some((level, title))
         while above.nonEmpty and above.last.0 >= level do above.remove(above.length - 1)
         val parent = above.lastOption.map(_.1).getOrElse(cairo.outlineRoot)
-        val item = surface.addOutline(parent, withoutNul(title), s"dest=${quoted(landmark)}")
+        val leadsTo = s"dest=${quoted(names(landmark).head)}"
+        val item = surface.addOutline(parent, withoutNul(title), leadsTo)
         above += (level, item)
         last = Some((level, title))
 
   private attributeOf(target: LinkTarget) -> Option[string] = target match
     Address(uri) -> if uri.isEmpty then None else Some(s"uri=${quoted(asciiUri(uri))}")
     Within(destination) ->
-      val landmark = navigation.destinations.getOrElse(destination, destination)
-      if landmarks contains landmark then Some(s"dest=${quoted(landmark)}") else None
+      navigation.destinations
+        .get(destination)
+        .filter(landmark -> destination.nonEmpty and landmarks.contains(landmark))
+        .map(_ -> s"dest=${quoted(destinationName(destination))}")
 
 private val linkTag = "Link"
 private val landmarkTag = "cairo.dest"
@@ -83,9 +96,17 @@ private quoted(text: string) -> string =
 
 private withoutNul(text: string) -> string = text.replace("\u0000", "")
 
+// The name in a PDF of the destination `name`: the same, but that a control, a character beyond ASCII, a `%` and
+// what a PDF string has to escape are the `%` codes of their bytes. So two destinations never have one name, and
+// the names are in the order of their bytes, by which a viewer looks one up.
+private destinationName(name: string) -> string =
+  escapedBytes(name, c -> ' ' <= c < '\u{7f}' and not "%()\\".contains(c))
+
 // `uri` in ASCII, as a PDF must have it: a space, a control or a character beyond ASCII is the `%` codes of its
 // bytes.
-private asciiUri(uri: string) -> string = uri.chars.map(c ->
-  if ' ' < c < '\u{7f}' then c.toString
-  else c.toString.utf8.map(b -> f"%${int(b)}%02X").mkString("")
+private asciiUri(uri: string) -> string = escapedBytes(uri, c -> ' ' < c < '\u{7f}')
+
+// `text` with each character that is not `kept` as the `%` codes of its bytes.
+private escapedBytes(text: string, kept: char -> bool) -> string = text.chars.map(c ->
+  if kept(c) then c.toString else c.toString.utf8.map(b -> f"%${int(b)}%02X").mkString("")
 ).mkString("")

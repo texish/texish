@@ -8,6 +8,25 @@ impl Processor
   evalArgumentExpr(place: Option[Position]) -> Result[Value, TexishError] =
     evalTokensExpr(readBareArgument(place)?, place)
 
+  // As `evalArgumentExpr`, for a value that is kept and may be set later. Where the argument sets something that is
+  // no text, a box or a space, the value holds it, and gives it where it is used. Read in any other way, a value is
+  // the text of such a thing, and the thing goes nowhere.
+  evalKeptArgument(place: Option[Position]) -> Result[Value, TexishError] =
+    keepingContent(() -> evalArgumentExpr(place))
+
+  // As `evalKeptArgument`, for an argument read as [evalStringArgument] does.
+  evalKeptStringArgument(place: Option[Position]) -> Result[Value, TexishError] =
+    keepingContent(() -> evalStringArgument(place))
+
+  // Runs `body`, which evaluates something once, with what is to be set kept in the value.
+  keepingContent[A](body: () -> A) -> A = withKeeping(true, body)
+
+  private withKeeping[A](keep: bool, body: () -> A) -> A
+    val outer = keeping
+    keeping = keep
+    defer keeping = outer
+    body()
+
   // Reads an argument that is a title, which running heads and contents lists repeat from a heading. A tie
   // in any other value is the character `~`, since the value may be a URL or a file name; in a title it is
   // the tie the heading sets, so a title with one is run as content, and is the text it sets. The value is
@@ -18,8 +37,8 @@ impl Processor
   evalTitleArgument(place: Option[Position]) -> Result[Value, TexishError]
     val tokens = readBareArgument(place)?
     val outer = readingTitle
-    readingTitle = true
-    defer readingTitle = outer
+    handler.readingTitle = true
+    defer handler.readingTitle = outer
     if tokens.exists(_ is Active('~', _)) then rehearse(() -> evalBodyExpr(tokens, place))
     elif tokens.exists(_ is ControlSeq(_, _)) then rehearse(() -> evalTokensExpr(tokens, place))
     else evalTokensExpr(tokens, place)
@@ -45,6 +64,10 @@ impl Processor
   // arguments after it, or else a number, a length, a glue or a text. A text may have variables and
   // commands in it.
   evalTokensExpr(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError]
+    val value = valueOf(tokens, place)?
+    Ok(if keeping then value else value.plain)
+
+  private valueOf(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError]
     // a group that is the whole of it is only an expression in parentheses
     var inner = tokens
     while isWrappingGroup(inner) do inner = inner.slice(1, inner.length - 1)
@@ -97,9 +120,14 @@ impl Processor
             checkNesting()?
             nesting += 1
             defer nesting -= 1
-            clearResult()
-            handler.suppressing(true, () -> primitive.run(self, place))?
-            Ok(takeResult().getOrElse(Undefined))
+            if primitive.givesValue
+              clearResult()
+              withKeeping(false, () ->
+                handler.suppressing(true, () -> primitive.run(self, place)))?
+              Ok(takeResult().getOrElse(Undefined))
+            else
+              val (printed, value) = collect(() -> primitive.run(self, place))?
+              Ok(value.getOrElse(if printed.isEmpty then Undefined else Value.Text(printed)))
       value -> Ok(value)
 
   // The value of a name with more tokens, `rest`, after it; `tokens` is all of them.
@@ -157,12 +185,16 @@ impl Processor
     evalBodyExpr(tokens.result(), place)
 
   // The value of macros without parameters, one or more, and what follows them. Such a macro reads nothing
-  // of what follows, so the value is their text and then that of the rest.
+  // of what follows, so the value is what they give and then what the rest does.
   private evalMacroRun(
       tokens: Vector[Token],
       place: Option[Position],
   ) -> Result[Value, TexishError]
-    val text = StringWriter()
+    val pieces = Buffer[ContentPiece]()
+    add(value: Value) = value match
+      Native(content: SetContent) -> pieces ++= content.pieces
+      Native(host) if host.isSet -> pieces += Thing(host)
+      _ -> pieces += Words(value.toString)
     var rest = tokens
     while (rest is [ControlSeq(name, at), more*]
         and not more.forall(_.isBlank)
@@ -171,16 +203,17 @@ impl Processor
           body,
           _,
         ))
-      text.write(evalMacroExpr([], body, [], at)?.toString)
+      add(evalMacroExpr([], body, [], at)?)
       rest = more
     // a space after the macro is part of the text, and not of a number after it
     while rest.head.isBlank
-      text.write(if rest.head is Space(s, _) then s else "\n")
+      pieces += Words(if rest.head is Space(s, _) then s else "\n")
       rest = rest.tail
     rest match
-      [Text(s, _)] -> text.write(s)
-      _ -> text.write(evalTokensExpr(rest, place)?.toString)
-    Ok(Text(text.text))
+      [Text(s, _)] -> pieces += Words(s)
+      _ -> add(evalTokensExpr(rest, place)?)
+    val content = SetContent(pieces.toVector)
+    Ok(if pieces.exists(_ is Thing(_)) then Native(content) else Text(content.toString))
 
   // The value of text and commands together. Where each command in it is a fixed text or a variable it is
   // read as a text with those in it, so a glue or a colour stays what it is. Where one does something, it
@@ -196,11 +229,13 @@ impl Processor
     val inlined = inlineLiterals(tokens, 0)?
     if inlined.exists(runs) then evalBodyExpr(tokens, place) else Ok(evalText(inlined))
 
-  // Whether a token is a command that does something, a macro or a primitive with no fixed text.
+  // Whether a token is a command that does something, a macro or a primitive with no fixed text, or a variable that
+  // holds what is to be set.
   private runs(token: Token) -> bool = token match
     ControlSeq(name, _) -> handler.get(name) match
       Macro(_, _, _) -> true
       Undefined -> primitives.get(name).exists(_.fixedText.isEmpty)
+      Native(host) -> host.isSet
       _ -> false
     _ -> false
 
@@ -220,7 +255,7 @@ impl Processor
             Some(primitive) -> primitive.fixedText match
               Some(text) -> out.addOne(Text(literalText(text), at))
               None -> out.addOne(token)
-            None -> handler.command(name, at)? match
+            None -> handler.forValue(() -> handler.command(name, at))? match
               Nil | Undefined -> ()
               value -> out.addOne(Text(value.toString, at))
           _ -> out.addOne(token)
@@ -280,13 +315,27 @@ impl Processor
 
   // The value of what `run` does, as [evalBodyExpr] has it.
   private collected(run: () -> Outcome) -> Result[Value, TexishError]
-    clearResult()
-    val printed = handler.suppressing(false, () -> handler.capture(run))?
-    takeResult() match
-      Some(value) if printed == resultText or printed.trim == value.toString.trim -> Ok(value)
+    val (printed, result) = collect(run)?
+    val value = result match
+      Some(value) if printed == resultText or printed.trim == value.toString.trim -> value
       // a sequence or a point writes nothing, and the spaces around the command that gave it are no text
-      Some(value) if resultText.isEmpty and printed.trim.isEmpty -> Ok(value)
-      result -> if printed.nonEmpty then Ok(Text(printed)) else Ok(result.getOrElse(Nil))
+      Some(value) if resultText.isEmpty and printed.trim.isEmpty -> value
+      _ -> if printed.nonEmpty then Text(printed) else result.getOrElse(Nil)
+    Ok(if keeping then value else value.plain)
+
+  // Runs `body` with what it writes collected, and answers the text and the last result given. Where something was
+  // written that is no text, and the value is one to keep, the result is all that was written.
+  private collect(body: () -> Outcome) -> Result[(string, Option[Value]), TexishError]
+    val outer = readingText
+    readingText = not keeping
+    defer readingText = outer
+    clearResult()
+    val (printed, content) = withKeeping(false, () ->
+      handler.suppressing(false, () -> handler.captureContent(body)))?
+    val result = takeResult()
+    content match
+      Some(whole) if keeping -> Ok((printed, Some(Native(whole))))
+      _ -> Ok((printed, result))
 
   // What a command that stands for `text` adds to a value: the text, or its source while a title is read.
   literalText(text: string) -> string = if readingTitle then escapeText(text) else text
