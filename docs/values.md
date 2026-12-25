@@ -74,7 +74,7 @@ image, a bar code. So is what any other command adds.
 A command says which kind it is where it is bound: `registerValue` for one that gives a value, `registerAction` for one that
 acts on the document's names and what is read next, `registerInLine` and `registerChange` for one that is recorded
 (`texish/lang/recording.avin`), with what its arguments are, and `register` for one that sets something. In a formula a value stands
-as one token, the name of a variable that only that place has (`Handler.give`), so `x^\n` with 12 for `\n` has the
+as one token that carries the value (`Held`), so `x^\n` with 12 for `\n` has the
 superscript 12.
 
 ## What passes a material on, and what reads its text

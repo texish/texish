@@ -361,8 +361,10 @@ evaluated each time the body names it. A macro may set a variable of the same na
 trouble. Passed on through several macros, a lone `{\x}` hands on the same argument, so no chain grows.
 
 **Values in token lists.** The value of an `=` parameter is kept today in a variable that lives to the end of the pass,
-one a call. With `=` in common use that would grow without end. A token that carries a value, `Held(value, place)`,
-replaces it. `seq-math` has the same need for the variables in a stored formula.
+one a call. With `=` in common use that would grow without end. A token that carries the variable itself,
+`Held(variable, place)`, replaces it: the variable has no name, and goes when the token does. It is a variable and not a
+bare value because a body may set it, as `\set\n{…}` does where `n=` is a parameter. A command that wants a name, such
+as `\setbox`, is given one for it then. A variable in a stored formula is such a token too.
 
 **Rejected.** Trees kept on the brace token itself: a body made by `\def` inside a macro shares those tokens while its
 contents differ. A cache by the text of the expression: it must build the text and hash it each time, which is work a
@@ -399,7 +401,7 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 
 | Step | Content | Files | Suite |
 |---|---|---|---|
-| 1 | `Code` and spans in place of copied token lists; `Held` tokens in place of `give` | new `code.avin`; `token_source`, `arguments`, `expansion`, `primitives_control`, `primitives_environment` | no page changes, no test changes |
+| 1 | `Code` and spans in place of copied token lists; `Held` tokens in place of `give` | new `code.avin`; `token_source`, `arguments`, `expansion`, `primitives_control`, `primitives_environment` | no page changes; tests change only where they call what was replaced (`give`, a macro made by hand) |
 | 2 | The tree: parser with places, evaluator, functions on values. `\calc` and coordinates use it; the string parser goes | new `expression.avin`, `expression_parser.avin`, `functions.avin`; `math_expr` and `Expression` go; `coordinates`, `connectors`, `named_places` | `math_expr` tests move to the tree |
 | 3 | `\if`, `\while`, `\filter`, `\sortby`, `\transform` and all numbers take expressions; `\set x = {…}`, `\the{…}`, `x=`; calls, `[…]`, `in`, `given` | `primitives_*`, `quantities`, `typeset/arguments` | new tests; old forms still work |
 | 4 | Convert packages/, tests, scripts/ and docs | no engine file | the same pages |
