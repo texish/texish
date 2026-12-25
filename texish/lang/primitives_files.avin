@@ -1,5 +1,6 @@
 module texish.lang
 
+import avin.collections.mutable
 import avin.io.{IoError, NotFound}
 import texish.assets.{Document, Package}
 import texish.usfm
@@ -10,7 +11,9 @@ val includeLimit: int = 500
 // The commands that read another file into the document.
 private registerFiles(processor: Processor)
   processor.register("include", includeCommand)
-  processor.register("use", useCommand)
+  val packages = PackageUses()
+  processor.register("use", (p, place) -> useCommand(p, place, packages))
+  processor.register("whenused", (p, place) -> whenUsedCommand(p, place, packages))
   processor.register("usfm", usfmCommand)
 
 // `\include{file}`: reads a file as if its text stood here. It is found from the document's directory, in an
@@ -33,7 +36,11 @@ private includeCommand(processor: Processor, place: Option[Position]) -> Outcome
 
 // `\use{name}`: loads the package `name`, whose definitions take effect and whose text sets nothing. A
 // package already loaded is not loaded again. One used by a package is looked for beside that one first.
-private useCommand(processor: Processor, place: Option[Position]) -> Outcome
+private useCommand(
+    processor: Processor,
+    place: Option[Position],
+    packages: PackageUses,
+) -> Outcome
   val name = readFileName(processor, place)?
   if name.isEmpty then return failure("\\use requires a module name", place)
   processor.assets.find(Package, name, processor.currentDir) match
@@ -46,8 +53,49 @@ private useCommand(processor: Processor, place: Option[Position]) -> Outcome
     Ok(file) ->
       if not processor.claimModule(file.identity) then return Ok(())
       file.text() match
-        Ok(text) -> processor.loadModule(text, file.directory, Some(file.path))
+        Ok(text) ->
+          processor.loadModule(text, file.directory, Some(file.path))?
+          runInPackage(processor, packages.nowLoaded(packageName(name)))
         Err(error) -> cannotLoad(name, error, place)
+
+// `\whenused{name}{code}`: runs code once the package `name` has been loaded: now, if it has, or else straight after
+// it is, before anything that follows its `\use`. Where it never is, the code is never run. It is run as a package is:
+// its definitions take effect and it sets nothing.
+private whenUsedCommand(
+    processor: Processor,
+    place: Option[Position],
+    packages: PackageUses,
+) -> Outcome
+  val name = readFileName(processor, place)?
+  if name.isEmpty then return failure("\\whenused requires a module name", place)
+  val code = processor.moduleBody(processor.readBareArgument(place)?)
+  if packages.isLoaded(packageName(name)) then runInPackage(processor, code)
+  else
+    packages.await(packageName(name), code)
+    Ok(())
+
+private runInPackage(processor: Processor, code: Vector[Token]) -> Outcome =
+  if code.isEmpty then Ok(())
+  else processor.handler.suppressing(true, () -> processor.processTokenList(code))
+
+// The packages loaded to their end, by name, and the code that waits for others.
+private class PackageUses
+  private val loaded = mutable.Set[string]()
+  private val waiting = mutable.Map[string, Vector[Token]]()
+
+  isLoaded(name: string) -> bool = loaded contains name
+
+  // Keeps `code` until the package `name` has been loaded, behind what waits for it already.
+  await(name: string, code: Vector[Token])
+    waiting(name) = waiting.getOrElse(name, []) ++ code
+
+  // Records that the package `name` has been loaded, and answers the code that waited for it.
+  nowLoaded(name: string) -> Vector[Token]
+    loaded.add(name)
+    waiting.remove(name).getOrElse([])
+
+// The name of a package without the directory or the extension that a document may write with it.
+private packageName(name: string) -> string = name.split("/").last.stripSuffix(".texish")
 
 private cannotLoad(name: string, error: IoError, place: Option[Position]) -> Outcome =
   failure(s"\\use: cannot load module '$name': ${error.kind.description}", place)

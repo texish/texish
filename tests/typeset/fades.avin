@@ -1,0 +1,148 @@
+module tests.typeset
+
+// What `\group`, `\fade` and `\fadebox` say of how a part of a picture, or a box, is put on the page, and what
+// they refuse.
+import texish.layout.{Blend, Layer, Linear, Paint, PictureOp, Radial, Solid, Stop, veil}
+
+private layersIn(ops: Vector[PictureOp]) -> Vector[Layer] = ops flatMap match
+  PictureOp.SaveLayer(layer) -> Some(layer)
+  _ -> None
+
+private layerOf(command: string) -> Layer = layersIn(stepsOf(raw"$command {\circle{0 0 9}}")) match
+  [only] -> only
+  found -> fail(s"${found.length} layers")
+
+private boxLayer(command: string) -> Layer = layersIn(stepsIn(raw"$command {word}")).head
+
+private stopsAt(opacities: Vector[(real, real)]) -> Vector[Stop] =
+  opacities.map((at, opacity) -> Stop(at, veil(opacity)))
+
+private val toClear = stopsAt([(0.0, 1.0), (1.0, 0.0)])
+
+@test("a group with no option is no layer, and one with any is")
+groupLayers()
+  assertEq(layersIn(stepsOf(raw"\group{\circle{0 0 9}}\group {\circle{0 0 9}}")), [])
+  assertEq(layerOf(raw"\group opacity:0.4"), Layer.even(0.4))
+  assertEq(layerOf(raw"\group opacity:1"), Layer.even(1.0))
+  assertEq(layerOf(raw"\group opacity:\calc{1 / 4}"), Layer.even(0.25))
+  assertEq(layerOf(raw"\group blend:multiply"), Layer.even(1.0, Blend.Multiply))
+  assertEq(layerOf(raw"\group blend:Screen opacity:0.5"), Layer.even(0.5, Blend.Screen))
+
+@test("an opacity past 0 or 1 is held to it, as that of \\opacity is")
+groupHeld()
+  assertEq(layerOf(raw"\group opacity:1.5"), Layer.even(1.0))
+  assertEq(layerOf(raw"\group opacity:-1"), Layer.even(0.0))
+
+@test("a group drawn as one ends the changes made in it")
+groupRestores()
+  val ops = stepsOf(raw"\fill{red}\group opacity:0.5 {\fill{blue}\circle{0 0 9}}\circle{0 0 9}")
+  assertEq(
+    ops.filter(isPaint),
+    [
+      paintOf(Some(tone("blue")), None),
+      paintOf(Some(tone("red")), None),
+    ],
+  )
+
+@test("a fade goes from opaque to clear between two points, or out to a circle, in the coordinates before it")
+fadeShapes()
+  assertEq(layerOf(raw"\fade from:{1 2} to:(3,4)").mask, Linear(1.0, 2.0, 3.0, 4.0, toClear))
+  assertEq(
+    layerOf(raw"\fade center:{5 6} radius:7").mask,
+    Radial(5.0, 6.0, 0.0, 5.0, 6.0, 7.0, toClear),
+  )
+  assertEq(
+    layerOf(raw"\fade center:{5 6} radius:7 focus:{3 4}").mask,
+    Radial(3.0, 4.0, 0.0, 5.0, 6.0, 7.0, toClear),
+  )
+
+@test("the opacities of a fade are spread evenly and held to 0 to 1")
+fadeOpacities()
+  assertEq(
+    layerOf(raw"\fade from:{0 0} to:{9 0} opacity:{0 1 0.5}").mask,
+    Linear(0.0, 0.0, 9.0, 0.0, stopsAt([(0.0, 0.0), (0.5, 1.0), (1.0, 0.5)])),
+  )
+  assertEq(
+    layerOf(raw"\fade from:{0 0} to:{9 0} opacity:{2 -1}").mask,
+    Linear(0.0, 0.0, 9.0, 0.0, toClear),
+  )
+
+@test("a \\fadebox has the size of its content, and fades toward the side it is told")
+fadedBoxes()
+  val box = pictureOf(run(raw"\fadebox toward:right {word}"))
+  assert(box.width > 0.0 and box.ascent > 0.0 and box.descent > 0.0)
+  val (w, a, d) = (box.width, box.ascent, box.descent)
+  for (side, x1, y1, x2, y2) in [
+    ("right", 0.0, 0.0, w, 0.0),
+    ("left", w, 0.0, 0.0, 0.0),
+    ("up", 0.0, -d, 0.0, a),
+    ("down", 0.0, a, 0.0, -d),
+  ]
+    assertEq(boxLayer(s"\\fadebox toward:$side").mask, Linear(x1, y1, x2, y2, toClear), side)
+  assertEq(boxLayer(raw"\fadebox opacity:0.3"), Layer.even(0.3))
+  assertEq(boxLayer(raw"\fadebox blend:darken"), Layer.even(1.0, Blend.Darken))
+  assertEq(
+    boxLayer(raw"\fadebox toward:right opacity:{0 1 0}").mask,
+    Linear(0.0, 0.0, w, 0.0, stopsAt([(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)])),
+  )
+
+@test("an empty \\fadebox has nothing to fade")
+emptyBox()
+  val layer = layersIn(stepsIn(raw"x\fadebox toward:right {}")).head
+  assertEq(layer.mask, Solid(veil(1.0)))
+
+@test("a group drawn as one is an error in a path and in a clip, where a plain one is not")
+layersInPaths()
+  for (outer, name) in [("path", "path"), ("clip", "clip")]
+    for (command, called) in [
+      (raw"\group opacity:0.5", raw"\group with an option"),
+      (raw"\fade from:{0 0} to:{1 0}", raw"\fade"),
+    ]
+      val message = errorOf(pictureWith(raw"\$outer{$command {\circle{0 0 9}}}")).0
+      assert(message contains s"$called paints, so it is not allowed inside \\$name", message)
+    assertEq(layersIn(stepsOf(raw"\$outer{\group{\circle{0 0 9}}}")), [])
+
+@test("what a faded group cannot mean is an error that says so")
+fadeErrors()
+  val line = raw"\fade from:{0 0} to:{9 0}"
+  for (body, message) in [
+    (raw"\group opacty:0.5 {}", raw"\group: unknown option 'opacty:' (it takes opacity:, blend:)"),
+    (raw"\group opacity:half {}", raw"\group opacity: expects a number, not 'half'"),
+    (raw"\group blend:mix {}", raw"unknown \group blend 'mix' (normal, multiply, screen, overlay,"),
+    (raw"\fade{}", raw"\fade takes either from: and to:, or center: and radius:"),
+    (
+      raw"\fade from:{0 0} radius:3 {}",
+      raw"\fade takes either from: and to:, or center: and radius:",
+    ),
+    (raw"\fade from:{0 0} {}", raw"\fade needs two points, from: and to:"),
+    (raw"\fade from:{1 1} to:{1 1} {}", raw"\fade from: and to: are the same point"),
+    (raw"\fade center:{0 0} {}", raw"\fade needs a circle, center: and radius:"),
+    (raw"\fade center:{0 0} radius:0 {}", raw"\fade radius: expects more than zero, not '0'"),
+    (raw"\fade center:{0 0} radius:5 focus:{5 0} {}", raw"\fade focus: is not inside the circle"),
+    (raw"\fade form:{0 0} to:{9 0} {}", raw"\fade: unknown option 'form:' (it takes from:, to:,"),
+    (
+      raw"$line opacity:0.5 {}",
+      raw"\fade opacity: expects two numbers or more from 0 to 1, not '0.5'",
+    ),
+    (
+      raw"$line opacity:{1 x} {}",
+      raw"\fade opacity: expects two numbers or more from 0 to 1, not '1 x'",
+    ),
+  ]
+    val said = errorOf(pictureWith(body)).0
+    assert(said contains message, said)
+  for (body, message) in [
+    (
+      raw"\fadebox towards:right {x}",
+      raw"\fadebox: unknown option 'towards:' (it takes opacity:, toward:, blend:)",
+    ),
+    (
+      raw"\fadebox toward:east {x}",
+      raw"\fadebox toward: expects right, left, up or down, not 'east'",
+    ),
+    (raw"\fadebox opacity:{1 0} {x}", raw"\fadebox opacity: expects a number, not '1 0'"),
+    (raw"\group opacity:0.5 {x}", raw"\group is only allowed inside \picture"),
+    (raw"\fade from:{0 0} to:{1 0} {x}", raw"\fade is only allowed inside \picture"),
+  ]
+    val said = errorOf(body).0
+    assert(said contains message, said)

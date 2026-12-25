@@ -4,7 +4,8 @@ import avin.collections.mutable
 import texish.engine.{Engine, HorizontalMode, Mode, VerticalMode, isParameter}
 
 import texish.lang.{
-  EnvironmentStanding, FontUnit, Handler, Outcome, Position, Processor, Source, TexishError, Value
+  EnvironmentStanding, FontUnit, Handler, HostObject, Outcome, Position, Processor, SetContent,
+  Source, TexishError, Value
 }
 
 import texish.lang.asQuantity
@@ -99,13 +100,24 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     if diverted(s) then return Ok(())
     if inFormula or not s.exists(c -> c == ' ' or c == '\n') then return text(s)
     for (word, n) in s.replace("\n", " ").split(' ').zipWithIndex
-      if n > 0 then space()?
+      if n > 0 then wordSpace()?
       if word.nonEmpty then text(word)?
     Ok(())
 
-  override space() -> Outcome
+  // White space in a cell of a table is none after a command that is there for what follows it.
+  override space() -> Outcome = engine.mode match
+    cell: CellMode if cell.passesBlank and not outputSuppressed and not capturing -> Ok(())
+    _ -> wordSpace()
+
+  // A space between two words.
+  private wordSpace() -> Outcome
     if diverted(" ") then return Ok(())
-    if engine.mode is ReadingMode or pause is Over then engine.space(tying) else Ok(())
+    // a line break is a space already, or the end of a paragraph, in the list it was in, and nothing in any other
+    val broken = pause match
+      Over -> false
+      Due(seen) -> seen == engine.mode
+      Ended(seen) -> seen == engine.mode
+    if broken and engine.mode is not ReadingMode then Ok(()) else engine.space(tying)
 
   override tie() -> Outcome
     if diverted(tieText) then return Ok(())
@@ -135,6 +147,7 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     val blank = not lineHasContent
     lineHasContent = false
     engine.mode match
+      _: CellMode -> space()
       reading: ReadingMode -> reading.newline()
       _: VerticalMode ->
         watchBlock(blank)
@@ -214,6 +227,64 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
       tying = outer.3
     suppressing(false, () -> uncaptured(body))
 
+  // Whether what is run now is run for its value or its size alone, and is no part of the document.
+  var isRehearsal: bool = false
+
+  // Whether what is set now has its own place elsewhere, where what is in it besides text belongs.
+  var isReprint: bool = false
+
+  override rehearsing(body: () -> Outcome) -> Outcome
+    val outer = (pause, watch, lineHasContent, tying, isRehearsal)
+    isRehearsal = true
+    defer
+      pause = outer.0
+      watch = outer.1
+      lineHasContent = outer.2
+      tying = outer.3
+      isRehearsal = outer.4
+    engine.rehearse(body)
+
+  // Runs `body`, which sets again what has its own place elsewhere.
+  reprinting[A](body: () -> A) -> A
+    val outer = isReprint
+    isReprint = true
+    defer isReprint = outer
+    body()
+
+  override buildsApart -> bool = engine.mode is not ValueMode
+
+  // What `body` adds goes to a [ValueMode]. A line break or a blank line in it says nothing about the text around it,
+  // which goes on as if `body` had not been read.
+  override forValue[A](body: () -> A) -> A
+    val outer = (pause, watch, lineHasContent, engine.indentNext)
+    defer
+      pause = outer.0
+      watch = outer.1
+      lineHasContent = outer.2
+      engine.indentNext = outer.3
+    engine.within(ValueMode(builtIn(engine), if outputSuppressed then None else sink), body)
+
+  override captureContent(
+      body: () -> Outcome,
+  ) -> Result[(string, Option[SetContent]), TexishError]
+    var content: Option[SetContent] = None
+    val text = capture(() ->
+      val outcome = body()
+      if engine.mode is value: ValueMode then content = value.content
+      outcome)?
+    Ok((text, content))
+
+  // Sets a box that a value holds, one built for it or that of a register, as it would have been set where it was
+  // built.
+  override show(host: HostObject) -> Result[bool, TexishError]
+    host match
+      held: HeldBox ->
+        if held.inLine then engine.leaveVertical()
+        addBox(held.box)?
+      box: Box -> addBox(box)?
+      _ -> return Ok(false)
+    Ok(true)
+
   // Ends a block that is part of the paragraph around it, a list or a listing. Text straight after it goes
   // on with that paragraph and is not indented; after a blank line it is a new one, and is.
   endBlock() -> Outcome
@@ -231,7 +302,7 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
 
   override endParagraph() -> Outcome = engine.endParagraph()
 
-  override inFormula -> bool = engine.mode match
+  override inFormula -> bool = builtIn(engine) match
     reading: ReadingMode -> reading.isFormula
     _ -> false
 
@@ -350,9 +421,12 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     Some(build) -> build(processor, place)
     None -> Ok(false)
 
+  // A symbol of a formula is its character where it is read for its value.
   override command(name: string, place: Option[Position]) -> Result[Value, TexishError]
     val known = engine.mode match
       reading: ReadingMode -> reading.command(name, place)?
+      _: ValueMode if inFormula and outputSuppressed -> Some(Value.Nil)
+      _: ValueMode if inFormula -> symbolText(name).map(text -> Value.Text(text))
       _ -> None
     known.okOrElse(() -> TexishError(s"Unknown command: \\$name", place))
 
@@ -372,7 +446,7 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
 
   override message(text: string)
     val say = tell
-    say(text)
+    if not isRehearsal then say(text)
 
   override warnHere(message: string, place: Option[Position])
     val report = engine.reporter(engine.position)

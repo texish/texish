@@ -4,7 +4,8 @@ import avin.math
 import avin.math.Pi
 
 import texish.lang.{
-  Expression, FontUnit, Outcome, Position, TexishError, Value, evalMath, failure, itemsOf
+  Expression, FontUnit, Outcome, Position, TexishError, Token, Value, evalMath, failure, itemsOf,
+  unknownName
 }
 
 // A place in a picture, right of and above its origin, in points.
@@ -19,7 +20,7 @@ type Coordinate = (real, real)
 // `variable` answers what a name in an expression is worth, and `fontUnits` the size of `em` and `ex`.
 parseCoordinate(
     text: string,
-    variable: string -> Option[real] = _ -> None,
+    variable: string -> Result[real, string] = unknownName,
     fontUnits: FontUnit -> Option[real] = _ -> None,
     named: string -> Option[Coordinate] = _ -> None,
 ) -> Result[Coordinate, string]
@@ -72,13 +73,21 @@ impl Typesetting
   //   holds, or a text that writes any of these pieces. One that is something else is an error.
   //
   // The current point is that of the picture being drawn. Where none is, it is the origin.
-  numbers(name: string, place: Option[Position]) -> Result[Vector[real], TexishError]
+  numbers(name: string, place: Option[Position]) -> Result[Vector[real], TexishError] =
+    numbersOf(processor.readBareArgument(place)?, name, place)
+
+  // As [numbers], of an argument that has been read.
+  private numbersOf(
+      tokens: Vector[Token],
+      name: string,
+      place: Option[Position],
+  ) -> Result[Vector[real], TexishError]
     val read = Vector.newBuilder[real]()
-    for piece in itemsOf(processor.readBareArgument(place)?, parentheses = true)
+    for piece in itemsOf(tokens, parentheses = true)
       if isCoordinate(sourceText(piece).trim)
         val expression = Expression(processor, name, place)
-        expression.read(piece)?
-        val (x, y) = coordinateAt(expression.text.trim, expression.valueOf, place)?
+        val written = writtenCoordinate(piece, expression, place)?
+        val (x, y) = coordinateAt(written, expression.valueOf, place)?
         read.addAll([x, y])
       else
         processor.evalItem(piece, place, amount = true)? match
@@ -88,6 +97,21 @@ impl Typesetting
             Some(numbers) -> read.addAll(numbers)
             None -> return notANumber(name, shownAs(value, piece), place)
     Ok(read.result())
+
+  // The text of the coordinate `piece`, read by `expression`. A command in one that is a name, `(n\i.east)`, stands for
+  // its text, but `(\o)` is the point of the name `o` where there is one.
+  private writtenCoordinate(
+      piece: Vector[Token],
+      expression: Expression,
+      place: Option[Position],
+  ) -> Result[string, TexishError]
+    val isName = nameWritten(sourceText(piece)).isDefined and piece.exists(computes)
+    val read = expression.read(piece)
+    val written = expression.text.trim
+    if not isName or (read.isOk and nameWritten(written).flatMap(namedPoint).isDefined)
+      read?
+      Ok(written)
+    else Ok(processor.evalItem(piece, place)?.toString.trim)
 
   // The numbers that `value` stands for: two for a point, and for a sequence those of all its items, however deep.
   // None where there is something else in it.
@@ -111,7 +135,7 @@ impl Typesetting
   ) -> Outcome
     for word in wordsOf(s)
       if isCoordinate(word)
-        val (x, y) = coordinateAt(word, name -> amount(handler.get(name)), place)?
+        val (x, y) = coordinateAt(word, Expression(processor, name, place).valueOf, place)?
         read.addAll([x, y])
       else
         amount(Value.Text(word)) match
@@ -123,7 +147,7 @@ impl Typesetting
   // the current point.
   private coordinateAt(
       text: string,
-      variable: string -> Option[real],
+      variable: string -> Result[real, string],
       place: Option[Position],
   ) -> Result[Coordinate, TexishError]
     val stays = text.startsWith("+") and not text.startsWith("++")
@@ -154,18 +178,18 @@ impl Typesetting
     if read.isEmpty then failure(s"\\$name expects a point", place)
     else Ok((read.lift(0).getOrElse(0.0), read.lift(1).getOrElse(0.0)))
 
-  private currentPoint -> Coordinate = engine.mode match
+  private currentPoint -> Coordinate = builtIn(engine) match
     drawing: PictureMode -> drawing.builder.currentPoint
     _ -> (0.0, 0.0)
 
-  private setCurrentPoint(x: real, y: real) = engine.mode match
+  private setCurrentPoint(x: real, y: real) = builtIn(engine) match
     drawing: PictureMode -> drawing.builder.setCurrentPoint(x, y)
     _ -> ()
 
   // The coordinate `text`, measured from the current point.
   private fromCurrentPoint(
       text: string,
-      variable: string -> Option[real],
+      variable: string -> Result[real, string],
       place: Option[Position],
   ) -> Result[Coordinate, TexishError]
     val (dx, dy) = coordinateIn(text, variable, place)?
@@ -174,14 +198,13 @@ impl Typesetting
 
   private coordinateIn(
       text: string,
-      variable: string -> Option[real],
+      variable: string -> Result[real, string],
       place: Option[Position],
-  ) -> Result[Coordinate, TexishError] = parseCoordinate(
-    text,
-    variable,
-    handler.fontUnit,
-    namedPoint,
-  ).mapErr(message -> TexishError(message, place))
+  ) -> Result[Coordinate, TexishError]
+    if nameWritten(text) is Some(name) and reference(name, variable, place)? is Some(found)
+      return Ok(found.point)
+    parseCoordinate(text, variable, handler.fontUnit, namedPoint).mapErr(message ->
+      TexishError(message, place))
 
   // The point a name in parentheses stands for: one that `\coordinate` named, or else the value of a variable
   // that is a point or a sequence of two numbers.
@@ -194,6 +217,14 @@ private pointIn(value: Value) -> Option[Coordinate] = value match
     (Some(across), Some(up)) -> Some((across, up))
     _ -> None
   _ -> None
+
+// The name in a coordinate that is one, with what follows it: `a.north 5` of `+(a.north 5)`.
+private nameWritten(text: string) -> Option[string]
+  val written = text.trim.stripPrefix("+").stripPrefix("+").trim
+  if not written.startsWith("(") or not written.endsWith(")") or written.byteLength < 2 then None
+  else
+    val inner = written.slice(1, written.byteLength - 1)
+    if separatorOf(inner).isDefined then None else Some(inner.trim)
 
 // Whether what is written as `text` is a coordinate in parentheses, with `+` or `++` before it or not.
 private isCoordinate(text: string) -> bool =
@@ -281,3 +312,5 @@ private registerCoordinates(t: Typesetting)
     if length == 0.0 then Value.Point(0.0, 0.0) else Value.Point(x / length, y / length))
 
   registerMeetings(t, computed)
+  registerPathMeetings(t, computed)
+  registerPicturePoints(t, computed)

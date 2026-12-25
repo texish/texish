@@ -1,0 +1,213 @@
+module texish.typeset
+
+import avin.math
+import texish.lang.{Position, TexishError, Value, failure}
+import texish.layout.{Anchor, Border, Box, CornerRadii, PictureBuilder}
+
+// The border that content in a picture can have around it.
+private data FrameShape
+  Rectangle
+  Rounded
+  Stadium
+  Disc
+  Oval
+  Diamond
+  Slanted
+  Hexagon
+
+object FrameShape
+  private val names =
+    "rectangle, rounded, stadium, circle, ellipse, diamond, parallelogram, hexagon, or none"
+
+  // The shape a document calls `name`, in any case.
+  private parse(name: string) -> Option[FrameShape] = name.toLower match
+    "rectangle" | "rect" -> Some(Rectangle)
+    "rounded" -> Some(Rounded)
+    "stadium" -> Some(Stadium)
+    "circle" -> Some(Disc)
+    "ellipse" -> Some(Oval)
+    "diamond" -> Some(Diamond)
+    "parallelogram" -> Some(Slanted)
+    "hexagon" -> Some(Hexagon)
+    _ -> None
+
+// How far a parallelogram leans and how deep the points of a hexagon are, as parts of its height.
+private val slant = 0.4
+private val pointDepth = 0.3
+
+impl FrameShape
+  // How wide and high the border is around content `w` wide and `h` high, with room of `across` and `up` between them,
+  // and no smaller than `least`. The room is that at the corners of the content where the border comes near those.
+  private sizeAround(
+      w: real,
+      h: real,
+      across: real,
+      up: real,
+      least: Coordinate,
+  ) -> Coordinate
+    val plain = (w + 2.0 * across, h + 2.0 * up)
+    // how much of the height the content takes
+    share(height: real) -> real = if height > 0.0 then math.min(1.0, h / height) else 0.0
+    val (width, height) = self match
+      Rectangle | Rounded -> plain
+      Disc ->
+        val size = [math.hypot(w, h) + 2.0 * across, least.0, least.1].max
+        (size, size)
+      Oval ->
+        val root = 2.0.sqrt
+        (root * w + 2.0 * across, root * h + 2.0 * up)
+      Diamond -> (2.0 * w + 2.0 * across, 2.0 * h + 2.0 * up)
+      Stadium ->
+        val high = math.max(plain.1, least.1)
+        val r = high / 2.0
+        (plain.0 + 2.0 * (r - math.max(0.0, r * r - h * h / 4.0).sqrt), high)
+      Slanted ->
+        val high = math.max(plain.1, least.1)
+        (plain.0 + slant * high * (1.0 + share(high)), high)
+      Hexagon ->
+        val high = math.max(plain.1, least.1)
+        (plain.0 + 2.0 * pointDepth * high * share(high), high)
+    (math.max(width, least.0), math.max(height, least.1))
+
+  // Draws the border, `width` by `height`, with its middle at `(x, y)`.
+  private draw(
+      drawing: PictureBuilder,
+      x: real,
+      y: real,
+      width: real,
+      height: real,
+      radius: real,
+  )
+    val (w, h) = (width / 2.0, height / 2.0)
+    rounded(r: real) = drawing.roundedRect(x - w, y - h, width, height, CornerRadii(r, r, r, r))
+    self match
+      Rectangle -> drawing.rect(x - w, y - h, width, height)
+      Rounded -> rounded(radius)
+      Stadium -> rounded(h)
+      Disc -> drawing.circle(x, y, w)
+      Oval -> drawing.ellipse(x, y, w, h)
+      Diamond -> drawing polygon [(x, y + h), (x + w, y), (x, y - h), (x - w, y)]
+      Slanted ->
+        val by = math.min(slant * height, width)
+        drawing polygon [(x - w, y - h), (x + w - by, y - h), (x + w, y + h), (x - w + by, y + h)]
+      Hexagon ->
+        val by = math.min(pointDepth * height, w)
+        drawing polygon [
+          (x - w, y),
+          (x - w + by, y - h),
+          (x + w - by, y - h),
+          (x + w, y),
+          (x + w - by, y + h),
+          (x - w + by, y + h),
+        ]
+
+// Content with what is around it: a border of a shape, or room alone, or nothing. Measures are from the middle, that of
+// the content and of the border both.
+//
+// - `border`: the line that the anchors are on and that connectors stop at, drawn or not.
+// - `size`: how wide and high that is.
+// - `baseline`: of the content.
+private data ContentFrame(
+    box: Box,
+    shape: Option[FrameShape],
+    radius: real,
+    size: Coordinate,
+    border: Border,
+    baseline: ContentLine,
+)
+
+impl ContentFrame
+  // Whether there is nothing around the content.
+  private isPlain -> bool = shape.isEmpty and size == (box.width, box.ascent + box.descent)
+
+  // Where an anchor is from the middle.
+  private anchorAt(anchor: Anchor) -> Coordinate = anchor match
+    Anchor.Center -> (0.0, 0.0)
+    Anchor.Baseline -> (baseline.x, baseline.y)
+    Anchor.BaselineCenter -> (baseline.x + baseline.width / 2.0, baseline.y)
+    Anchor.BaselineEast -> (baseline.x + baseline.width, baseline.y)
+    _ -> border toward wayTo(anchor, border.corner).get
+
+impl PictureBuilder
+  // Draws the content and its border, filled and stroked with what is in force.
+  private framed(frame: ContentFrame, middle: Coordinate)
+    val (x, y) = middle
+    if frame.shape is Some(shape)
+      shape.draw(self, x, y, frame.size.0, frame.size.1, frame.radius)
+    place(frame.box, Anchor.Baseline, x + frame.baseline.x, y + frame.baseline.y)
+
+// The options that ask for a frame, and that for a name.
+private val frameOptions: Vector[string] =
+  ["name", "border", "padding", "radius", "minwidth", "minheight"]
+
+// The frame that the options of `command` ask for around `box`:
+//
+// - `border:`: the shape of a line around it;
+// - `padding:`: the room between, one length or two in braces, across and up; 6 where there is a border and 0 where not;
+// - `minwidth:`, `minheight:`: how large the border is at least;
+// - `radius:`: how round the corners of a rounded one are, 5 where it is left out.
+private frameIn(
+    t: Typesetting,
+    command: string,
+    options: Map[string, Value],
+    box: Box,
+    place: Option[Position],
+) -> Result[ContentFrame, TexishError]
+  val asked = options.get("border").fold("", _.toString.trim)
+  val shape = asked match
+    "" | "none" -> None
+    name -> Some(FrameShape.parse(name).okOr(TexishError(
+      s"\\$command border: unknown border '$name' (${FrameShape.names})",
+      place,
+    ))?)
+  size(name: string) -> Result[Option[real], TexishError] =
+    t.amountOption(command, options, name, place)? match
+      Some(length) if length < 0.0 ->
+        failure(
+          s"\\$command $name: expects a length that is not negative, not '${options(name)}'",
+          place,
+        )
+      length -> Ok(length)
+  val radius = size("radius")?
+  if radius.isDefined and shape is not Some(Rounded)
+    return failure(s"\\$command radius: is for border:rounded", place)
+  val (across, up) = paddingIn(t, command, options, place)?.getOrElse(if shape.isDefined
+      then (6.0, 6.0)
+    else (0.0, 0.0))
+  val least = (size("minwidth")?.getOrElse(0.0), size("minheight")?.getOrElse(0.0))
+  val high = box.ascent + box.descent
+  val outline = shape.getOrElse(FrameShape.Rectangle)
+  val (width, height) = outline.sizeAround(box.width, high, across, up, least)
+  val drawn = PictureBuilder(measuring = true)
+  outline.draw(drawn, 0.0, 0.0, width, height, radius.getOrElse(5.0))
+  Ok(ContentFrame(
+    box,
+    shape,
+    radius.getOrElse(5.0),
+    (width, height),
+    Border.around(drawn drawnSince 0).getOrElse(Border([], (0.0, 0.0))),
+    ContentLine(-box.width / 2.0, (box.descent - box.ascent) / 2.0, box.width),
+  ))
+
+// The room that `padding:` asks for, across and up.
+private paddingIn(
+    t: Typesetting,
+    command: string,
+    options: Map[string, Value],
+    place: Option[Position],
+) -> Result[Option[Coordinate], TexishError]
+  if options.get("padding") is not Some(value) then return Ok(None)
+  val parts: Vector[Value] = value match
+    Value.Nil -> []
+    Value.Sequence(items) -> items
+    Value.Text(s) -> s.words.map(Value.Text).toVector
+    _ -> [value]
+  if parts.isEmpty then return Ok(None)
+  val lengths = parts.flatMap(t.amount).filter(_ >= 0.0)
+  lengths match
+    [all] if parts.length == 1 -> Ok(Some((all, all)))
+    [across, up] if parts.length == 2 -> Ok(Some((across, up)))
+    _ -> failure(
+      s"\\$command padding: expects one length that is not negative or two, across and up, not '$value'",
+      place,
+    )
