@@ -1,0 +1,228 @@
+module texish.layout
+
+import avin.math
+import avin.math.Pi
+
+// The line beside `path`, `side` to its left all along, or to its right for a negative one. Each subpath has its own,
+// and a closed one has a closed one.
+//
+// On the outer side of a corner the line turns as `join` says, a miter being cut across where it would be longer than
+// [miterLimit]. On the inner side it turns where its two edges meet, and where the path bends more sharply than `side`
+// the line leaves out the loop it would make.
+//
+// Closed subpaths that bound a shape between them, as the two edges of a ring do, have the border of the shape made
+// smaller or larger: as many closed lines as it falls into parts and has holes, each going the way the shape does, and
+// none where nothing is left. A subpath that crosses itself has one line, with the crossings it makes itself.
+offsetPath(path: Vector[Segment], side: real, join: LineJoin = Miter) -> Vector[Segment] =
+  if side == 0.0 then path
+  else segmentsOf(strandsBeside(strandsOf(path), side, join))
+
+// A piece of the line beside a subpath. One that is not `forward` goes against the path or leads over a gap, and is
+// there only until the loop it is in is left out.
+private data SidePiece(curve: PathCurve, forward: bool)
+
+// A place on the line beside a subpath: the piece, and the parameter on it, as one number.
+private type SidePlace = real
+
+// A loop of that line, from one place to another where it is again, and how long it is.
+private data SideLoop(from: SidePlace, to: SidePlace, length: real)
+
+impl Strand
+  private beside(side: real, join: LineJoin) -> Option[Strand]
+    if edges.isEmpty then return None
+    val extent = math.max(extentOf(edges), math.abs(side))
+    val pieces = withoutLoops(rawBeside(side, join, extent), closed, extent)
+    val kept =
+      if pieces.forall(_.forward) then pieces.map(_.curve) else bridged(pieces, side, extent)
+    if kept.isEmpty then return None
+    val line = withoutSeams(kept, closed)
+    Some(Strand(line(0).a, line, closed))
+
+  // The line with all its loops.
+  private rawBeside(side: real, join: LineJoin, extent: real) -> Vector[SidePiece]
+    val pieces = Buffer[SidePiece]()
+    val moved = edges.map(_.besideCurves(side, 0.000002 * extent))
+    val gap = 0.000000001 * extent
+    for (own, i) in moved.zipWithIndex
+      pieces.addAll(own)
+      if i < edges.length - 1 or closed
+        val next = (i + 1) mod edges.length
+        val (end, begin) = (own.last.curve.d, moved(next).head.curve.a)
+        if apart(end, begin) > gap
+          val (into, out) = (edges(i) way 1.0, edges(next) way 0.0)
+          if cross(into, out) * side > 0.0
+            pieces += SidePiece(straightCurve(end, begin), forward = false)
+          else
+            for curve in joining(edges(i).d, into, out, end, begin, side, join)
+              pieces += SidePiece(curve, forward = true)
+    pieces.toVector
+
+  // The runs that go forward, those that are nearer to the path than `side` left out, and a straight line from each to
+  // the next.
+  private bridged(pieces: Vector[SidePiece], side: real, extent: real) -> Vector[PathCurve]
+    // a closed line is taken from a place where a run begins
+    val first = pieces.indexWhere(not _.forward)
+    val all = if closed then pieces.drop(first) ++ pieces.take(first) else pieces
+    val runs = Buffer[Vector[PathCurve]]()
+    var run = Buffer[PathCurve]()
+    finish()
+      if run.nonEmpty then runs += run.toVector
+      run = Buffer[PathCurve]()
+    for piece in all do if piece.forward then run += piece.curve else finish()
+    finish()
+    val least = math.abs(side) - 0.00001 * extent
+    val kept = runs.toVector.filter(run ->
+      val measure = PathMeasure(run, Some(run.head.a), false)
+      val at = measure.along(measure.length / 2.0).get
+      edges.forall(edge -> not edge.isWithin((at.x, at.y), least)))
+    val line = Buffer[PathCurve]()
+    for run in kept
+      if line.nonEmpty and hasLength(from(line.last.d, run.head.a))
+        line += straightCurve(line.last.d, run.head.a)
+      line.addAll(run)
+    if closed and line.nonEmpty and hasLength(from(line.last.d, line(0).a))
+      line += straightCurve(line.last.d, line(0).a)
+    line.toVector
+
+// `curves` with straight lines that go on one from another as one.
+private withoutSeams(curves: Vector[PathCurve], closed: bool) -> Vector[PathCurve]
+  goesOn(before: PathCurve, after: PathCurve) -> bool = before.isStraight and after.isStraight
+    and dot(before way 1.0, after way 0.0) > 0.0
+    and math.abs(cross(before way 1.0, after way 0.0)) < 0.000000001
+  val joined = Buffer[PathCurve]()
+  for curve in curves
+    if joined.nonEmpty and goesOn(joined.last, curve)
+      joined(joined.length - 1) = straightCurve(joined.last.a, curve.d)
+    else joined += curve
+  // a closed line does not begin in the middle of a side
+  if closed and joined.length > 2 and goesOn(joined.last, joined(0))
+    joined(0) = straightCurve(joined.last.a, joined(0).d)
+    joined.remove(joined.length - 1)
+  joined.toVector
+
+// The way round the outer side of a corner at `at`, from `end` to `begin`.
+private joining(
+    at: Spot,
+    into: Spot,
+    out: Spot,
+    end: Spot,
+    begin: Spot,
+    side: real,
+    join: LineJoin,
+) -> Vector[PathCurve] = join match
+  LineJoin.Round ->
+    val turn = math.atan2(cross(into, out), dot(into, out))
+    // the arc of a path that turns right back goes round the end of it
+    val angle = if turn * side > 0.0 then -turn else turn
+    val arc = arcCurves(end, into, -side, angle)
+    arc.init :+ (arc.last with {d = begin})
+  LineJoin.Miter if 2.0 <= miterLimit * miterLimit * (1.0 + dot(into, out)) ->
+    val tip = onward(at, sumOf(leftOf(into), leftOf(out)), side / (1.0 + dot(into, out)))
+    [straightCurve(end, tip), straightCurve(tip, begin)]
+  _ -> [straightCurve(end, begin)]
+
+impl PathCurve
+  // The curves beside this one, `side` to its left, parted where they turn back.
+  private besideCurves(side: real, tolerance: real) -> Vector[SidePiece]
+    if isStraight
+      val across = leftOf(unitOf(from(a, d)))
+      return [SidePiece(straightCurve(onward(a, across, side), onward(d, across, side)), true)]
+    val stops = [0.0] ++ turningPoints(side) ++ [1.0]
+    stops.zip(stops.tail).toVector.flatMap((low, high) ->
+      val forward = keepsOn((low + high) / 2.0, side) >= 0.0
+      fitted(low, high, tolerance, t -> besideAt(t, side)).map(SidePiece(_, forward)))
+
+  private besideAt(t: real, side: real) -> Moment
+    val v = velocity(t)
+    val speed = lengthOf(v)
+    val place = onward(at(t), leftOf(way(t)), side)
+    val factor =
+      if speed == 0.0 then 0.0 else 1.0 - side * cross(v, acceleration(t)) / (speed * speed * speed)
+    Moment(place, (v.0 * factor, v.1 * factor))
+
+  // Above 0.0 where the line beside this goes the same way as this does, and below it where it goes back.
+  private keepsOn(t: real, side: real) -> real
+    val v = velocity(t)
+    val speed = lengthOf(v)
+    speed * speed * speed - side * cross(v, acceleration(t))
+
+  // The parameters where that changes.
+  private turningPoints(side: real) -> Vector[real]
+    val found = Vector.newBuilder[real]()
+    var before = keepsOn(0.0, side)
+    for i in 1..32
+      val after = keepsOn(real(i) / 32.0, side)
+      if before < 0.0 and after > 0.0 or before > 0.0 and after < 0.0
+        var low = real(i - 1) / 32.0
+        var high = real(i) / 32.0
+        for _ in 1..44
+          val middle = (low + high) / 2.0
+          if (keepsOn(middle, side) > 0.0) == (before > 0.0) then low = middle else high = middle
+        found.addOne((low + high) / 2.0)
+      if after != 0.0 then before = after
+    found.result()
+
+  // Whether some of this is nearer to `place` than `distance`.
+  private isWithin(place: Spot, distance: real) -> bool
+    val box = reach
+    box.minX - distance < place.0 < box.maxX + distance
+      and box.minY - distance < place.1 < box.maxY + distance
+      and nearest(place).1 < distance
+
+// `pieces` without the loops in which the line goes back, the smallest left out first. A loop that a path makes itself
+// has none of that in it, and stays.
+private withoutLoops(pieces: Vector[SidePiece], closed: bool, extent: real) -> Vector[SidePiece]
+  if pieces.forall(_.forward) then return pieces
+  val count = pieces.length
+  val end = real(count)
+  val lengths = pieces.map(piece -> apart(piece.curve.a, piece.curve.d)).scanLeft(0.0, _ + _)
+  along(place: SidePlace) -> real
+    val i = math.min(count - 1, int(place))
+    lengths(i) + (place - real(i)) * (lengths(i + 1) - lengths(i))
+  val left = Buffer[(SidePlace, SidePlace)]()
+  isLeft(place: SidePlace) -> bool = left.exists((from, to) -> from < place < to)
+  // whether something in the loop goes back that is not left out yet; the loop goes on past the end where it ends
+  // before it begins
+  turnsBack(cut: SideLoop) -> bool
+    isIn(i: int) -> bool =
+      if cut.from < cut.to then cut.from < real(i) + 0.5 < cut.to
+      else real(i) + 0.5 > cut.from or real(i) + 0.5 < cut.to
+    (0..<count).exists(i -> not pieces(i).forward and isIn(i) and not isLeft(real(i) + 0.5))
+  val loops = Buffer[SideLoop]()
+  for (from, to) in crossings(pieces, extent)
+    val length = along(to) - along(from)
+    // where a piece ends and the next begins is no loop, nor is where a closed line begins
+    if 0.000000001 * extent < length < lengths.last - 0.000000001 * extent
+      loops += SideLoop(from, to, length)
+      if closed then loops += SideLoop(to, from, lengths.last - length)
+  for cut in loops.sortBy(_.length)
+    if not isLeft(cut.from) and not isLeft(cut.to) and turnsBack(cut)
+      if cut.from < cut.to then left += (cut.from, cut.to)
+      else
+        left += (cut.from, end + 1.0)
+        left += (-1.0, cut.to)
+  val rest = Vector.newBuilder[SidePiece]()
+  for (piece, i) in pieces.zipWithIndex
+    val base = real(i)
+    // what is left of the piece is one part of it or several
+    var low = 0.0
+    val cuts = left.filter((from, to) -> from < base + 1.0 and to > base).sortBy(_.0)
+    for (from, to) in cuts
+      if from - base > low then rest.addOne(piece with {curve = piece.curve.part(low, from - base)})
+      low = math.max(low, to - base)
+    if low <= 0.0 then rest.addOne(piece)
+    elif low < 1.0 then rest.addOne(piece with {curve = piece.curve.part(low, 1.0)})
+  rest.result().filter(not _.curve.isPoint)
+
+// Where the pieces that go forward cross each other, each time the place that comes first and the other.
+private crossings(pieces: Vector[SidePiece], extent: real) -> Vector[(SidePlace, SidePlace)]
+  val found = Vector.newBuilder[(SidePlace, SidePlace)]()
+  val backs = pieces.scanLeft(0, (sum, piece) -> if piece.forward then sum else sum + 1)
+  // a loop goes back somewhere between the two, or somewhere in the rest of the line
+  if backs.last > 0
+    val ahead = pieces.zipWithIndex.filter(_.0.forward)
+    eachMeeting(ahead.map(_.0.curve), extent, (m, n, met) ->
+      for (t, u) in met.points
+        val (p, q) = (real(ahead(m).1) + t, real(ahead(n).1) + u)
+        found.addOne((math.min(p, q), math.max(p, q))))
+  found.result()

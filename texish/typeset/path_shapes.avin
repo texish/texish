@@ -1,0 +1,184 @@
+module texish.typeset
+
+import avin.math
+import texish.lang.{Outcome, Position, TexishError, Value, failure}
+
+import texish.layout.{
+  LineJoin, PathTurn, PathTurns, PictureBuilder, Segment, bracedPath, meetingsOfPaths, offsetPath,
+  partOfPath, roundedCorners, turnedPath
+}
+
+// Lines and shapes made from a path, which is an argument that draws it, as those of the commands that measure a path
+// are. What they draw is painted as any shape is, and in a `\path` or a `\clip`, or where a path is measured, it is a
+// part of the path there. An open line goes on from an open path, joined to it by a straight one, as an `\arc` does.
+private registerPathShapes(t: Typesetting)
+  // Binds a command that draws what `change` makes of the path that is its last argument.
+  shape(
+      name: string,
+      known: Vector[string],
+      read: (Map[string, Value], Option[Position]) -> Result[
+        Vector[Segment] -> Vector[Segment],
+        TexishError,
+      ],
+  ) =
+    t.bindDrawing(name, (drawing, place) ->
+      val change = read(t.onlyOptions(name, known, place)?, place)?
+      Ok(drawing trace change(t.pathSteps(place)?)))
+
+  // `\subpath from:… to:… {path}`: the part of a path between two fractions of its length, from 0 and to 1 where they
+  // are left out. Where `from:` is the greater it is gone along backward.
+  shape("subpath", ["from", "to"], (options, place) ->
+    fraction(name: string, default: real) -> Result[real, TexishError] =
+      t.amountOption("subpath", options, name, place, "a number")? match
+        Some(n) -> heldFraction(n, s"\\subpath $name:", place)
+        None -> Ok(default)
+    val from = fraction("from", 0.0)?
+    val to = fraction("to", 1.0)?
+    Ok(path -> partOfPath(path, from, to)))
+
+  // `\offsetpath join:… {distance}{path}`: the line beside a path, so far to its left all along, or to its right for a
+  // negative distance. Its outer corners are sharp, or as `join:` says.
+  shape("offsetpath", ["join"], (options, place) ->
+    val join = options.get("join").map(_.toString.trim) match
+      None -> LineJoin.Miter
+      Some(name) -> LineJoin.parse(name).okOrElse(() ->
+        TexishError(s"unknown \\offsetpath join '$name' (expected miter, round, or bevel)", place))?
+    val side = t.amountArgument("offsetpath", place, "a dimension")?
+    Ok(path -> offsetPath(path, side, join)))
+
+  // `\wavyline`, `\zigzag` and `\coil`, each with `length:… turns:… height:… ends:… {path}`: a line that goes along a
+  // path in waves, from side to side, or in the loops of a spring.
+  for (name, kind, length, height) in [
+    ("wavyline", PathTurn.Wave, 8.0, 4.0),
+    ("zigzag", PathTurn.Zigzag, 6.0, 6.0),
+    ("coil", PathTurn.Coil, 5.0, 8.0),
+  ]
+    shape(name, ["length", "turns", "height", "ends"], (options, place) ->
+      val turns = pathTurns(t, name, PathTurns(length, height), options, place)?
+      Ok(path -> turnedPath(path, kind, turns)))
+
+  // `\curlybrace height:… at:… {path}`: a brace along a path, on its left with its point away from it, or on its right
+  // for a negative height. The point is at the fraction `at:` of the path, the middle where it is left out.
+  shape("curlybrace", ["height", "at"], (options, place) ->
+    val height = t.amountOption("curlybrace", options, "height", place)?.getOrElse(8.0)
+    val at = t.amountOption("curlybrace", options, "at", place, "a number")? match
+      Some(n) -> heldFraction(n, raw"\curlybrace at:", place)?
+      None -> 0.5
+    Ok(path -> bracedPath(path, height, at)))
+
+  // `\grid step:… {a b}`: lines across and up in the rectangle between two corners, at each step from the first corner:
+  // one step for both or two in braces, across and up. Where a step does not fit a whole number of times the last lines
+  // are short of the second corner.
+  t.bindDrawing("grid", (drawing, place) ->
+    val options = t.onlyOptions("grid", ["step"], place)?
+    val (across, up) = t.lengthsOption("grid", options, "step", place)? match
+      None -> (10.0, 10.0)
+      Some([both]) if both > 0.0 -> (both, both)
+      Some([across, up]) if across > 0.0 and up > 0.0 -> (across, up)
+      Some(_) -> return failure(
+        s"\\grid step: expects one length that is more than zero or two, not '${options("step")}'",
+        place,
+      )
+    val n = t.numbersFor("grid", 4, "two corners, x1 y1 x2 y2", place)?
+    val (a, b) = ((n(0), n(1)), (n(2), n(3)))
+    val columns = gridPlaces(a.0, b.0, across, place)?
+    val rows = gridPlaces(a.1, b.1, up, place)?
+    val lines = Vector.newBuilder[Segment]()
+    if a.1 != b.1
+      for x in columns do lines.addAll([Segment.MoveTo(x, a.1), Segment.LineTo(x, b.1)])
+    if a.0 != b.0
+      for y in rows do lines.addAll([Segment.MoveTo(a.0, y), Segment.LineTo(b.0, y)])
+    Ok(drawing trace lines.result()))
+
+// The most lines that a grid has one way, which are more than can be told apart on a page.
+private val mostGridLines = 10000.0
+
+// The places of the lines of a grid from `from` to `to`.
+private gridPlaces(
+    from: real,
+    to: real,
+    step: real,
+    place: Option[Position],
+) -> Result[Vector[real], TexishError]
+  // a size that is worked out may miss a whole number of steps by what numbers are rounded by
+  val count = math.floor(math.abs(to - from) / step + 0.000001)
+  if count >= mostGridLines
+    return failure(raw"\grid has more than 10000 lines one way: its step is too small", place)
+  val way = if to < from then -step else step
+  Ok((0..int(count)).toVector.map(i -> from + real(i) * way))
+
+// The turns that the options of a command ask for, those of `usual` where they do not say.
+private pathTurns(
+    t: Typesetting,
+    name: string,
+    usual: PathTurns,
+    options: Map[string, Value],
+    place: Option[Position],
+) -> Result[PathTurns, TexishError]
+  val length = t.positiveOption(name, options, "length", place)?
+  val height = t.amountOption(name, options, "height", place)?
+  val count = t.amountOption(name, options, "turns", place, "a whole number")? match
+    None -> None
+    Some(n) if 1.0 <= n <= 100000.0 and n == math.floor(n) -> Some(int(n))
+    Some(_) ->
+      return failure(
+        s"\\$name turns: expects a whole number from 1, not '${options("turns")}'",
+        place,
+      )
+  if count.isDefined and length.isDefined
+    return failure(s"\\$name takes only one of length: and turns:", place)
+  val (before, after) = t.lengthsOption(name, options, "ends", place)? match
+    None -> (0.0, 0.0)
+    Some([both]) if both >= 0.0 -> (both, both)
+    Some([before, after]) if before >= 0.0 and after >= 0.0 -> (before, after)
+    Some(_) -> return failure(
+      s"\\$name ends: expects one length that is not negative or two, not '${options("ends")}'",
+      place,
+    )
+  Ok(PathTurns(
+    length.getOrElse(usual.length),
+    height.getOrElse(usual.height),
+    count,
+    before,
+    after,
+  ))
+
+impl Typesetting
+  // The numbers and lengths of the option `name` among those `given` to `command`; `None` where it is left out. What is
+  // none of these makes it an empty sequence.
+  private lengthsOption(
+      command: string,
+      given: Map[string, Value],
+      name: string,
+      place: Option[Position],
+  ) -> Result[Option[Vector[real]], TexishError]
+    if given.get(name) is not Some(value) then return Ok(None)
+    val parts = value match
+      Value.Sequence(items) -> items
+      Value.Text(s) -> s.split(" ").filter(_.nonEmpty).map(Value.Text)
+      _ -> [value]
+    val read = parts.flatMap(amount)
+    Ok(Some(if read.length == parts.length then read else []))
+
+  // The radius of the corners of a shape, from its option `radius:`; `None` where it is left out.
+  private radiusOption(
+      command: string,
+      given: Map[string, Value],
+      place: Option[Position],
+  ) -> Result[Option[real], TexishError] = amountOption(command, given, "radius", place)? match
+    Some(radius) if radius < 0.0 ->
+      failure(
+        s"\\$command radius: expects a length that is not negative, not '${given("radius")}'",
+        place,
+      )
+    radius -> Ok(radius)
+
+// Binds `\pmeetpaths{path}{path}`, the points where two paths meet, in order along the first. `computed` binds a command
+// whose result is a value.
+private registerPathMeetings(
+  t: Typesetting,
+  computed: (string, Option[Position] -> Result[Value, TexishError]) -> unit,
+) = computed("pmeetpaths", place ->
+  val first = t.pathSteps(place)?
+  val second = t.pathSteps(place)?
+  Ok(Value.Sequence(meetingsOfPaths(first, second).map((x, y) -> Value.Point(x, y)))))

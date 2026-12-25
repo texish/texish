@@ -1,0 +1,274 @@
+module tests.font
+
+// Formulas in the real math font, by its own `MATH` table, where a full tree of fonts is at hand.
+import tests.layout.drawn
+import tests.math.items
+import texish.assets.DirectoryAssets
+import texish.engine.FontChoice
+import texish.font.{DocumentFonts, FontFiles}
+import texish.layout.{Box, Color}
+import texish.math.{MathBuilder, MathFamily, MathFont, MathStyle}
+
+private val hat = '\u{0302}'
+
+// Runs `body` with the fonts of a full tree of them.
+private withFonts(body: DocumentFonts -> unit) = withFontTree(tree ->
+  val files = FontFiles(DirectoryAssets(tree), library)
+  defer files.close()
+  body(DocumentFonts(files))
+)
+
+private mathFont(fonts: DocumentFonts, size: real = 12.0) -> MathFont
+  val font = fonts.font(FontChoice("lmmath", size)).ok.get
+  MathFont.of(font, fonts mathTable font)
+
+// Runs `body` with a way to a builder in the math font at 12 points.
+private withMath(body: (MathStyle -> MathBuilder) -> unit) = withFonts(fonts ->
+  val family = MathFamily.of(mathFont(fonts), factor -> mathFont(fonts, 12.0 * factor))
+  body(style -> MathBuilder(family, style))
+)
+
+private list(math: MathStyle -> MathBuilder, text: string, style: MathStyle) -> Box
+  val builder = math(style)
+  for c in text.chars do builder.addChar(c)
+  builder.result
+
+@test("the bundled math font has a table for math, which is read, and the text fonts have none")
+ownTable()
+  withFonts(fonts ->
+    val table = fonts.mathTable(fonts.font(FontChoice("lmmath", 12.0)).ok.get).get
+    assertEq(table.unitsPerEm, 1000)
+    assertEq(table.constants.axisHeight, 250)
+    assertEq(table.constants.fractionRuleThickness, 40)
+    assertEq(table.constants.radicalKernAfterDegree, -556)
+    assertEq(table.constants.radicalDegreeBottomRaise, 0.6)
+    for name in ["lmroman", "noto"]
+      assert(fonts.mathTable(fonts.font(FontChoice(name, 12.0)).ok.get).isEmpty, name)
+  )
+
+@test("the font's measures grow with its size")
+scaled()
+  withFonts(fonts ->
+    val metrics = mathFont(fonts).metrics
+    assertNear(metrics.axisHeight, 3.0)
+    assertNear(mathFont(fonts, 20.0).metrics.axisHeight, 5.0)
+    assertEq((metrics.scriptScale, metrics.scriptScriptScale), (0.7, 0.5))
+    assertNear(metrics.fraction(false).ruleThickness, 0.48)
+    assertNear(metrics.fraction(true).numShiftUp, 0.677 * 12.0)
+    assertNear(metrics.scripts.supShiftUp, 0.363 * 12.0)
+  )
+
+@test("the characters of formulas have glyphs in the math font")
+characters()
+  withFonts(fonts ->
+    val font = mathFont(fonts).font
+    for c in "\u{1D6FC}\u{1D44E}≤∑\u{0302}√".chars do assert(font.glyphIndex(c) > 0, c.toString)
+  )
+
+@test("a glyph of a formula is as wide as its advance, which is not the width of its ink")
+advances()
+  withMath(math ->
+    val font = math(MathStyle.Text).font
+    for c in "a\u{1D44E}+\u{222B}".chars
+      val extents = font.font.glyphExtents(font.font.glyphIndex(c))
+      assertEq(font.glyphBox(c, Color.black).width, extents.advance)
+    val plus = font.font.glyphExtents(font.font.glyphIndex('+'))
+    assert(plus.advance > plus.inkRight - plus.inkLeft)
+    val a = font.glyphBox('\u{1D44E}', Color.black)
+    assert(a.width > 0.0 and a.ascent > 0.0)
+  )
+
+@test("a formula is laid out from left to right, with space about a relation")
+relation()
+  withMath(math ->
+    val builder = math(MathStyle.Text)
+    builder.addChar('a')
+    assertEq(builder.addCommand("leq"), Ok(()))
+    builder.addChar('b')
+    val box = builder.result
+    // a, a space, the sign, a space, b and its italic correction
+    assertEq(items(box).length, 6)
+    assertNear(items(box).last.width, 0.014 * 12.0)
+    assertNear(
+      box.width,
+      items(box).filter(_.width > 0.0).map(_.width).sum,
+    )
+    assert(box.width > 0.0)
+  )
+
+@test(
+  "a slanted symbol has the italic correction the font gives it, and it shows before what follows"
+)
+italicCorrection()
+  withMath(math ->
+    val font = math(MathStyle.Text).font
+    for (c, units) in [
+      ('\u{222B}', 332.0),
+      ('\u{1D443}', 140.0),
+      ('\u{1D453}', 90.0),
+      ('\u{1D465}', 0.0),
+    ]
+      assertNear(font.italicCorrection(c), units * 0.012)
+    val advances = font.glyphBox('\u{1D443}', Color.black).width
+      + font.glyphBox('(', Color.black).width
+    assertNear(list(math, "P(", MathStyle.Text).width, advances + 0.14 * 12.0)
+  )
+
+@test("a superscript is smaller, and raised as the font says")
+superscript()
+  withMath(math ->
+    val builder = math(MathStyle.Text)
+    val x = builder.font.glyphBox('\u{1D465}', Color.black)
+    builder.addChar('x')
+    assertNear(math(MathStyle.Text.sup).font.size, 8.4)
+    val two = list(math, "2", MathStyle.Text.sup)
+    assertEq(builder.addSuperscript(two), Ok(()))
+    val box = items(builder.result).head
+    assertNear(box.ascent, 0.363 * 12.0 + two.ascent)
+    assertNear(box.width, x.width + two.width + 0.056 * 12.0)
+    assert(box.ascent > x.ascent)
+  )
+
+@test("a fraction straddles the axis, by the font's own shifts")
+fraction()
+  withMath(math ->
+    val num = list(math, "1", MathStyle.Text.num)
+    val denom = list(math, "2", MathStyle.Text.denom)
+    val builder = math(MathStyle.Text)
+    val params = builder.font.metrics.fraction(false)
+    assert(params.ruleThickness > 0.0 and params.numShiftUp > 0.0 and params.denomShiftDown > 0.0)
+    val box = builder.fraction(num, denom)
+    assertNear(box.ascent, 0.394 * 12.0 + num.ascent)
+    assertNear(box.descent, 0.345 * 12.0 + denom.descent)
+    assert(box.ascent > params.axisHeight and box.descent > 0.0)
+  )
+
+@test("the root sign is the form nearest the height asked for, and not one far taller")
+rootSign()
+  withMath(math ->
+    val font = math(MathStyle.Text).font
+    height(wanted: real) -> real = font.radicalSign(wanted, Color.black).height
+    assert(0.0 < height(5.0) <= height(60.0))
+    // forms are about 14.4 and 21.6 high
+    assert(13.0 < height(15.5) < 18.0)
+    // past the last form the sign is built
+    assert(height(300.0) >= 300.0 * 0.99)
+  )
+
+@test("a root has its rule over what is under it, and room for a degree")
+root()
+  withMath(math ->
+    val x = list(math, "x", MathStyle.Text.cramp)
+    val degree = list(math, "3", MathStyle.Text.rootDegree)
+    val builder = math(MathStyle.Text)
+    val plainRoot = builder.radical(x)
+    assert(plainRoot.ascent > x.ascent)
+    assert(plainRoot.width > x.width)
+    val rooted = builder.radical(x, Some(degree))
+    assert(plainRoot.width <= rooted.width < plainRoot.width + degree.width)
+    assert(plainRoot.height <= rooted.height < 2.0 * plainRoot.height)
+  )
+
+@test("a large operator is larger in a display, and higher still with its limits")
+largeOperator()
+  withMath(math ->
+    val font = math(MathStyle.Text).font
+    val inText = font.glyphBox('∑', Color.black).height
+    val inDisplay = font.largeOperator('∑', true, Color.black).height
+    assert(inDisplay > inText)
+    val builder = math(MathStyle.Text)
+    assertEq(builder.addCommand("sum"), Ok(()))
+    assertEq(builder.setLimits(true), Ok(()))
+    assertEq(builder.addSubscript(list(math, "0", MathStyle.Text.sub)), Ok(()))
+    assertEq(builder.addSuperscript(list(math, "n", MathStyle.Text.sup)), Ok(()))
+    assert(items(builder.result).head.height > inDisplay)
+  )
+
+@test("an integral grows in a display with its bounds still beside it")
+integral()
+  withMath(math ->
+    bounded(style: MathStyle) -> Box
+      val builder = math(style)
+      assertEq(builder.addCommand("int"), Ok(()))
+      assertEq(builder.addSubscript(list(math, "0", style.sub)), Ok(()))
+      assertEq(builder.addSuperscript(list(math, "1", style.sup)), Ok(()))
+      items(builder.result).head
+    val inText = bounded(MathStyle.Text)
+    val inDisplay = bounded(MathStyle.Display)
+    assert(inDisplay.height > inText.height)
+    for (box, style) in [(inText, MathStyle.Text), (inDisplay, MathStyle.Display)]
+      val sign = math(style).font.largeOperator('\u{222B}', style.isDisplay, Color.black)
+      assert(box.width > sign.width)
+  )
+
+@test("an accent rises above its letter without widening it, and a wide one spans several")
+accents()
+  withMath(math ->
+    val builder = math(MathStyle.Text)
+    val x = list(math, "x", MathStyle.Text.cramp)
+    val hatted = builder.accent(hat, x)
+    assert(hatted.ascent > x.ascent)
+    assertNear(hatted.width, x.width)
+    val several = list(math, "ABC", MathStyle.Text.cramp)
+    val font = builder.font
+    assert(font.horizontalVariant(hat, several.width, Color.black).width
+      > font.glyphBox(hat, Color.black).width)
+  )
+
+@test("\\big to \\Bigg take the smallest parenthesis that TeX's rule allows, about the axis")
+bigSizes()
+  withMath(math ->
+    val builder = math(MathStyle.Text)
+    val sizes = (1..4).map(step -> builder.bigDelimiter('(', step)).toVector
+    val heights = sizes.map(_.height / 12.0)
+    for (height, full) in heights.zip([1.2, 1.8, 2.4, 3.0])
+      assert(0.901 * full - 0.000000001 <= height < 0.901 * full * 1.25)
+    // as LuaTeX has it in the same font
+    assertNear(heights(0), 1.094, 0.002)
+    assert(sizes(0).height > builder.font.glyphBox('(', Color.black).height)
+    for box in sizes do assertNear(box.ascent - box.descent, 6.0, 0.001)
+  )
+
+@test("the fixed sizes grow with the type, and brackets, bars and braces take the same steps")
+bigSteps()
+  withFonts(fonts ->
+    heights(size: real, c: char) -> Vector[real]
+      val font = mathFont(fonts, size)
+      val builder = MathBuilder(MathFamily(font, font, font))
+      (1..4).map(step -> builder.bigDelimiter(c, step).height / size).toVector
+    for (large, small) in heights(20.0, '(').zip(heights(12.0, '('))
+      assertNear(large, small, 0.01)
+    for c in "[|{".chars
+      val steps = heights(12.0, c)
+      assertEq(steps, steps.distinct.sorted, c.toString)
+  )
+
+@test("a fence grows to what it is asked to span, centred on the axis")
+fences()
+  withMath(math ->
+    val font = math(MathStyle.Text).font
+    val height = 4.0 * font.glyphBox('(', Color.black).height
+    val tall = font.verticalVariant('(', height, Color.black)
+    assert(tall.height >= 0.9 * height)
+    val fence = font.delimiter('(', height, Color.black)
+    assertNear(fence.ascent - fence.descent, 6.0, 0.001)
+
+    // past the last form it is built
+    assert(font.verticalVariant('(', 200.0, Color.black).height >= 199.0)
+  )
+
+@test("the integral of a display leans more than that of a line, and its lower bound goes further in under it")
+integralSlant()
+  withMath(math ->
+    val font = math(MathStyle.Text).font
+    assertNear(font.operatorCorrection('\u{222B}', false), 0.332 * 12.0)
+    assertNear(font.operatorCorrection('\u{222B}', true), 0.591 * 12.0)
+    for (style, units) in [(MathStyle.Text, 0.332), (MathStyle.Display, 0.591)]
+      val builder = math(style)
+      assertEq(builder.addCommand("int"), Ok(()))
+      val zero = list(math, "0", style.sub)
+      assertEq(builder.addSubscript(zero), Ok(()))
+      val sign = font.largeOperator('\u{222B}', style.isDisplay, Color.black).width
+      val lower = drawn(builder.result).glyphs.last
+      assertNear(lower.1, sign - units * 12.0)
+  )

@@ -1,0 +1,263 @@
+module texish.shaping
+
+import avin.unicode.{BidiClass, bidiClass}
+
+// The deepest level that an embedding, an override or an isolate may have. One that would go deeper has no effect.
+private val deepestLevel = 125
+
+// The first character that can have anything to do with text that runs from the right. All before it run from the
+// left, or go the way of what is around them.
+private val firstFromRight = '\u{590}'
+
+// Whether `text` has anything that is not seen in the order it is read in where it stands in text that runs from the
+// left: a letter that runs from the right, an Arabic number, or a character that only says which way to go. The order
+// of any other text is that of its characters.
+needsBidi(text: string) -> bool = text.exists(c -> c >= firstFromRight and turnsText(c))
+
+private turnsText(c: char) -> bool = isBidiControl(c) or (bidiClass(c) match
+  BidiClass.RightToLeft | BidiClass.ArabicLetter | BidiClass.ArabicNumber -> true
+  _ -> false
+)
+
+// Whether `c` draws nothing and only says which way the text around it goes: the marks of direction, and what opens
+// and closes the embeddings, the overrides and the isolates.
+isBidiControl(c: char) -> bool =
+  c == '\u{61c}'
+    or '\u{200e}' <= c <= '\u{200f}'
+    or '\u{202a}' <= c <= '\u{202e}'
+    or '\u{2066}' <= c <= '\u{2069}'
+
+// Whether text of `level` runs from the right. An even level runs from the left, an odd one from the right, and each
+// stands within text of the level below.
+isFromRight(level: int) -> bool = (level & 1) == 1
+
+// A paragraph whose text may run both ways, by the Unicode Bidirectional Algorithm (UAX #9). `chars` are in the order
+// they are read in, and each has its place in `classes`: that of the character, or another where the character stands
+// for something else, as an object in the text does.
+//
+// `base` is the level of the paragraph: 0 where it is read from the left, 1 from the right. Where it is not given it is
+// that of the first letter that runs either way, and 0 where there is none.
+class BidiParagraph(chars: Array[char], classes: Array[BidiClass], direction: Option[int] = None)
+  private val pairs = IsolatePairs(classes)
+
+  val base: int = direction match
+    Some(level) -> level
+    None -> pairs.firstStrongLevel(0, classes.length)
+
+  // The level of each character, before the paragraph is broken into lines. A character that the algorithm passes over
+  // has that of the one before it, or `base` where it is the first.
+  val levels: Array[int] = resolvedLevels(chars, classes, pairs, base)
+
+  // The levels of the characters from `from` up to `until` when they are a line. The spaces at its end, and those
+  // before a tab, have the level of the paragraph, so that they are where the reading of the line ends.
+  lineLevels(from: int, until: int) -> Array[int]
+    val line = levels.slice(from, until)
+    var trailing = true
+    for i in (0..<line.length).reverse
+      classes(from + i) match
+        BidiClass.ParagraphSeparator | BidiClass.SegmentSeparator ->
+          line(i) = base
+          trailing = true
+        BidiClass.WhiteSpace -> if trailing then line(i) = base
+        other -> if trailing then
+          if isIsolateControl(other) or isPassedOver(other) then line(i) = base
+          else trailing = false
+    line
+
+object BidiParagraph
+  // The paragraph of `text`.
+  of(text: string, direction: Option[int] = None) -> BidiParagraph
+    val chars = text.chars.toArray()
+    BidiParagraph(chars, chars.map(c -> bidiClass(c)), direction)
+
+// The order in which things of the given levels are seen from the left: at each place, which of them stands there.
+visualOrder(levels: Array[int]) -> Array[int]
+  val order = Array.tabulate(levels.length, i -> i)
+  val odd = levels.filter(isFromRight)
+  if odd.nonEmpty
+    for level in (odd.min..levels.max).reverse
+      var i = 0
+      while i < levels.length
+        var end = i
+        while end < levels.length and levels(end) >= level do end += 1
+        reversePart(order, i, end)
+        i = end + 1
+  order
+
+// Reverse the elements of `xs` from `from` up to `until`.
+private reversePart(xs: Array[int], from: int, until: int)
+  var low = from
+  var high = until - 1
+  while low < high
+    val x = xs(low)
+    xs(low) = xs(high)
+    xs(high) = x
+    low += 1
+    high -= 1
+
+// Whether the algorithm takes no notice of a character of this class once the embeddings are known.
+private isPassedOver(c: BidiClass) -> bool = c match
+  BidiClass.LeftToRightEmbedding | BidiClass.RightToLeftEmbedding -> true
+  BidiClass.LeftToRightOverride | BidiClass.RightToLeftOverride -> true
+  BidiClass.PopDirectionalFormat | BidiClass.BoundaryNeutral -> true
+  _ -> false
+
+private opensIsolate(c: BidiClass) -> bool = c match
+  BidiClass.LeftToRightIsolate | BidiClass.RightToLeftIsolate | BidiClass.FirstStrongIsolate -> true
+  _ -> false
+
+private isIsolateControl(c: BidiClass) -> bool =
+  opensIsolate(c) or c == BidiClass.PopDirectionalIsolate
+
+private directionOf(level: int) -> BidiClass =
+  if isFromRight(level) then BidiClass.RightToLeft else BidiClass.LeftToRight
+
+// Which characters open an isolate and which close it.
+private class IsolatePairs(classes: Array[BidiClass])
+  // For what opens an isolate, the place of what closes it; for what closes one, the place of what opened it. It is -1
+  // where there is none, and for every other character.
+  private val others = Array.fill(classes.length, -1)
+
+  private val open = Buffer[int]()
+  for i in 0..<classes.length
+    if opensIsolate(classes(i)) then open += i
+    else if classes(i) == BidiClass.PopDirectionalIsolate and open.nonEmpty then
+      val opener = open.remove(open.length - 1)
+      others(opener) = i
+      others(i) = opener
+
+  // What `i` opens or closes with, where it does.
+  other(i: int) -> Option[int] = if others(i) < 0 then None else Some(others(i))
+
+  // The level of the first strong character from `from` up to `until`, not counting what is in an isolate; 0 where
+  // there is none.
+  firstStrongLevel(from: int, until: int) -> int
+    var i = from
+    while i < until
+      classes(i) match
+        BidiClass.LeftToRight -> return 0
+        BidiClass.RightToLeft | BidiClass.ArabicLetter -> return 1
+        c -> i = if opensIsolate(c) then other(i).getOrElse(until) else i + 1
+    0
+
+// An embedding, an override or an isolate that is open. `forced` is the class an override gives what is in it.
+private data OpenLevel(level: int, forced: Option[BidiClass], isolate: bool)
+
+private resolvedLevels(
+    chars: Array[char],
+    classes: Array[BidiClass],
+    pairs: IsolatePairs,
+    base: int,
+) -> Array[int]
+  val types = classes.map(c -> c)
+  val levels = explicitLevels(types, pairs, base)
+  val kept = (0..<classes.length).filter(i -> not isPassedOver(classes(i))).toArray()
+  for run in runSequences(kept, levels, classes, pairs, base)
+    resolveSequence(run, chars, classes, types, levels)
+  var before = base
+  for i in 0..<levels.length
+    if isPassedOver(classes(i)) then levels(i) = before
+    before = levels(i)
+  levels
+
+// The levels that embeddings, overrides and isolates give the characters, rules X1 to X8. What an override forces is
+// put in `types`.
+private explicitLevels(types: Array[BidiClass], pairs: IsolatePairs, base: int) -> Array[int]
+  val levels = Array.fill(types.length, base)
+  val open = Buffer(OpenLevel(base, None, false))
+  // How many are open that would have gone too deep, of isolates and of the others, and how many isolates that did not.
+  var lostIsolates = 0
+  var lostEmbeddings = 0
+  var isolates = 0
+
+  // Set the character at `i` as text of the innermost level.
+  place(i: int)
+    levels(i) = open.last.level
+    open.last.forced foreach (c -> types(i) = c)
+
+  // Open a level that runs from the right or from the left, where that is not too deep.
+  enter(fromRight: bool, forced: Option[BidiClass], isolate: bool)
+    val level = open.last.level + (if isFromRight(open.last.level) == fromRight then 2 else 1)
+    if level <= deepestLevel and lostIsolates == 0 and lostEmbeddings == 0 then
+      if isolate then isolates += 1
+      open += OpenLevel(level, forced, isolate)
+    else if isolate then lostIsolates += 1
+    else if lostIsolates == 0 then lostEmbeddings += 1
+
+  for i in 0..<types.length
+    types(i) match
+      BidiClass.RightToLeftEmbedding -> enter(true, None, false)
+      BidiClass.LeftToRightEmbedding -> enter(false, None, false)
+      BidiClass.RightToLeftOverride -> enter(true, Some(BidiClass.RightToLeft), false)
+      BidiClass.LeftToRightOverride -> enter(false, Some(BidiClass.LeftToRight), false)
+      BidiClass.RightToLeftIsolate ->
+        place(i)
+        enter(true, None, true)
+      BidiClass.LeftToRightIsolate ->
+        place(i)
+        enter(false, None, true)
+      BidiClass.FirstStrongIsolate ->
+        place(i)
+        val end = pairs.other(i).getOrElse(types.length)
+        enter(pairs.firstStrongLevel(i + 1, end) == 1, None, true)
+      BidiClass.PopDirectionalIsolate ->
+        if lostIsolates > 0 then lostIsolates -= 1
+        else if isolates > 0 then
+          lostEmbeddings = 0
+          while not open.last.isolate do open.trimEnd(1)
+          open.trimEnd(1)
+          isolates -= 1
+        place(i)
+      BidiClass.PopDirectionalFormat ->
+        if lostIsolates == 0 then
+          if lostEmbeddings > 0 then lostEmbeddings -= 1
+          else if open.length > 1 and not open.last.isolate then open.trimEnd(1)
+      BidiClass.BoundaryNeutral | BidiClass.ParagraphSeparator -> ()
+      _ -> place(i)
+  levels
+
+// The places of characters that are resolved together: of one level, and read on from one to the next but for the
+// isolates between them. `before` and `after` are the directions of what is around them.
+private data RunSequence(places: Array[int], before: BidiClass, after: BidiClass)
+
+// The characters `kept`, in the sequences they are resolved in, rules X9 and X10.
+private runSequences(
+    kept: Array[int],
+    levels: Array[int],
+    classes: Array[BidiClass],
+    pairs: IsolatePairs,
+    base: int,
+) -> Vector[RunSequence]
+  val sequences = Buffer[Buffer[int]]()
+  // The first and the last place in `kept` of each sequence.
+  val ends = Buffer[(int, int)]()
+  // The sequence that goes on at each place where an isolate is closed.
+  val resumed = Array.fill(classes.length, -1)
+  var from = 0
+  while from < kept.length
+    val level = levels(kept(from))
+    var until = from + 1
+    while until < kept.length and levels(kept(until)) == level do until += 1
+    val goingOn = resumed(kept(from))
+    val at = if goingOn >= 0 then goingOn else sequences.length
+    if goingOn < 0 then
+      sequences += Buffer[int]()
+      ends += (from, until - 1)
+    else ends(at) = (ends(at).0, until - 1)
+    for k in from..<until do sequences(at) += kept(k)
+    val last = kept(until - 1)
+    if opensIsolate(classes(last)) then pairs.other(last) foreach (end -> resumed(end) = at)
+    from = until
+
+  // The direction where a sequence of `level` meets what is at the place `k` in `kept`.
+  meeting(level: int, k: int) -> BidiClass
+    val there = if 0 <= k < kept.length then levels(kept(k)) else base
+    directionOf(if there > level then there else level)
+
+  sequences.zip(ends).map((places, ends) ->
+    val (first, last) = ends
+    val level = levels(places.head)
+    // An isolate that is never closed ends with the paragraph.
+    val next = if opensIsolate(classes(kept(last))) then kept.length else last + 1
+    RunSequence(places.toArray(), meeting(level, first - 1), meeting(level, next))
+  ).toVector
