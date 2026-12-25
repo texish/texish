@@ -1,0 +1,205 @@
+module texish.engine
+
+import avin.unicode.{BidiClass, bidiClass, mirrored}
+import texish.layout.{Box, GlyphRun, Glyphs, HBox, Link, Overline, PlacedGlyph, TextSetter}
+import texish.layout.{Surroundings, Underline, hbox, link, overline, underline}
+import texish.shaping.{BidiParagraph, isBidiControl, isFromRight, needsBidi, visualOrder}
+
+// What stands for a box that is not text among the characters of a paragraph.
+private val objectCharacter = '\u{fffc}'
+
+// Text of one level, or a box that is not text, in a line whose order is worked out.
+private data LinePart(box: Box, level: int)
+
+// The boxes of each line of a paragraph, given in the order they are read in, in the order they are seen in from the
+// left: by the Unicode Bidirectional Algorithm, over the paragraph as a whole. `fromRight` is whether it is read from
+// the right.
+//
+// Text is taken character by character, and set again by `setText` where it runs from the right or only a part of it
+// goes one way. What says which way the text goes is left out. Of the other boxes, a space is a space, and what only
+// marks a point goes with what comes before it. A link, and text with a line over or under it, goes the way of its
+// letters where they all run one way. Any other box, a formula or an `\hbox` among them, is an object, which goes the
+// way of the text around it. The inside of a box stays as it is.
+//
+// The lines are the very ones given where all of the text runs from the left in a paragraph read from the left.
+visualLines(
+    lines: Vector[Vector[Box]],
+    fromRight: bool,
+    setText: TextSetter,
+) -> Vector[Vector[Box]]
+  if not fromRight and not lines.exists(_.exists(hasBidiText)) then return lines
+  val chars = Buffer[char]()
+  val classes = Buffer[BidiClass]()
+  // Where the characters of each line begin.
+  val starts = Buffer[int]()
+  for line in lines
+    starts += chars.length
+    for box in line
+      textIn(box) match
+        Some(text) ->
+          for c in text.chars
+            chars += c
+            classes += bidiClass(c)
+        None ->
+          chars += objectCharacter
+          classes += classOf(box)
+    // The space that the line ended at is gone from it, and still parts the text on either side.
+    chars += ' '
+    classes += BidiClass.WhiteSpace
+  val base = if fromRight then 1 else 0
+  val paragraph = BidiParagraph(chars.toArray(), classes.toArray(), Some(base))
+  lines.zip(starts).map((line, start) ->
+    val length = line.map(box -> textIn(box).map(_.charCount).getOrElse(1)).sum
+    inOrder(line, paragraph.lineLevels(start, start + length), setText)
+  )
+
+// The boxes of a line by itself, whose characters and other boxes have the levels `levels`, in the order they are seen.
+private inOrder(line: Vector[Box], levels: Array[int], setText: TextSetter) -> Vector[Box]
+  val parts = Buffer[LinePart]()
+  var at = 0
+  for box in line
+    textIn(box) match
+      Some(text) ->
+        val cs = text.chars
+        addText(parts, box, cs, levels.slice(at, at + cs.length), setText)
+        at += cs.length
+      None ->
+        val level = levels(at)
+        parts += LinePart(seenInside(box, isFromRight(level), setText), level)
+        at += 1
+  visualOrder(parts.map(_.level).toArray()).map(i -> parts(i).box).toVector
+
+// Adds the text `cs` of `box`, cut where its level changes.
+private addText(
+    parts: Buffer[LinePart],
+    box: Box,
+    cs: Vector[char],
+    levels: Array[int],
+    setText: TextSetter,
+)
+  val whole = levels.forall(_ == levels(0)) and not cs.exists(isBidiControl)
+  if whole and not isFromRight(levels(0)) then parts += LinePart(box, levels(0))
+  else
+    var from = 0
+    while from < cs.length
+      val level = levels(from)
+      var until = from + 1
+      while until < cs.length and levels(until) == level do until += 1
+      val text = cs.slice(from, until).filterNot(isBidiControl)
+      if text.nonEmpty then parts += LinePart(setAt(level, box, text, from, until, setText), level)
+      from = until
+
+// The characters `cs` set as the text of `box` is, the way their level runs.
+private setAt(
+    level: int,
+    box: Box,
+    cs: Vector[char],
+    from: int,
+    until: int,
+    setText: TextSetter,
+) -> Box = box.content match
+  Glyphs(run) ->
+    val surroundings = run.surroundingsOf(from, until)
+    set(text: string) -> Box = setText(run.font, text, run.color, surroundings)
+    val text = cs.mkString("")
+    if isFromRight(level) then
+      laidFromRight(
+        set(cs.map(c -> mirrored(c).getOrElse(c)).mkString("")),
+        text,
+        bearerWidth(run, text, surroundings, setText),
+      )
+    else set(text)
+  _ -> box
+
+// The text `box`, set from the left, laid from the right: its first glyph is the last at the right, and a mark stands
+// to its letter as it did. The glyphs stay in the order of the text, which is `text`: a bracket was set as the one it
+// is seen as. A mark it begins with is on the letter right of it, which is `bearer` wide.
+private laidFromRight(box: Box, text: string, bearer: real) -> Box = box.content match
+  Glyphs(run) ->
+    val glyphs = Vector.newBuilder[PlacedGlyph]()
+    // How far the letter before was moved.
+    var moved = 0.0
+    for (g, i) in run.glyphs.zipWithIndex
+      if i == 0 and run.surroundings.borne then moved = box.width + bearer
+      if not g.attached then
+        val advance = run.fontOf(g).glyphExtents(g.glyph).advance
+        moved = box.width - advance - 2.0 * g.x
+      glyphs.addOne(g with {x = g.x + moved})
+    val laid = run with {glyphs = glyphs.result(), text = text, fromRight = true}
+    Box(box.metrics, Glyphs(laid), box.setting)
+  _ -> box
+
+// How wide the letter is that a mark at the start of `text`, in the surroundings `beside`, is on; 0.0 where there is none.
+private bearerWidth(
+    run: GlyphRun,
+    text: string,
+    beside: Surroundings,
+    setText: TextSetter,
+) -> real =
+  if not beside.borne then 0.0
+  else
+    // the letter is of the form it has beside the text
+    val before = Surroundings(after = text + beside.after)
+    setText(run.font, beside.before, run.color, before).content match
+      Glyphs(set) ->
+        set.glyphs.filterNot(_.attached).lastOption.map(g ->
+          set.fontOf(g).glyphExtents(g.glyph).advance).getOrElse(0.0)
+      _ -> 0.0
+
+// `box`, a link or text with a line over or under it, with its inside in the order it is seen in, where that is a row in
+// the order it is read in. Any other box is as it was.
+private seenInside(box: Box, fromRight: bool, setText: TextSetter) -> Box
+  seen(inner: Box) -> Box = inner.content match
+    HBox(boxes) if inner.setting.isEmpty and boxes.exists(hasBidiText) ->
+      hbox(visualRow(boxes, fromRight, setText), inner.ascent, inner.descent)
+    _ -> seenInside(inner, fromRight, setText)
+  box.content match
+    Link(inner, target) -> link(seen(inner), target)
+    Underline(inner, thickness, color) -> underline(seen(inner), color, thickness)
+    Overline(inner, thickness, gap, color) -> overline(seen(inner), thickness, gap, color)
+    _ -> box
+
+// The text of `box` where it is a run of characters. A glyph chosen by its index has none.
+private textIn(box: Box) -> Option[string] = box.content match
+  Glyphs(run) if run.text.nonEmpty -> Some(run.text)
+  _ -> None
+
+// What `box`, which is not text, is among the characters around it.
+private classOf(box: Box) -> BidiClass =
+  if box.isSpace then BidiClass.WhiteSpace
+  else if box.isControl then BidiClass.BoundaryNeutral
+  else decorated(box).map(strongClasses).getOrElse([]).distinct match
+    [only] -> only
+    _ -> BidiClass.OtherNeutral
+
+// What a link or a line over or under text is put on.
+private decorated(box: Box) -> Option[Box] = box.content match
+  Link(inner, _) -> Some(inner)
+  Overline(inner, _, _, _) -> Some(inner)
+  Underline(inner, _, _) -> Some(inner)
+  _ -> None
+
+// The ways the letters in `box` run.
+private strongClasses(box: Box) -> Vector[BidiClass] = box.content match
+  Glyphs(run) -> run.text.chars.map(c -> bidiClass(c)).filter(isStrong)
+  HBox(boxes) -> boxes.flatMap(strongClasses)
+  _ -> decorated(box).map(strongClasses).getOrElse([])
+
+private isStrong(c: BidiClass) -> bool = c match
+  BidiClass.LeftToRight | BidiClass.RightToLeft | BidiClass.ArabicLetter -> true
+  _ -> false
+
+// The boxes of a row that is no line of a paragraph, given in the order they are read in, in the order they are seen in.
+// Boxes with no text in them that runs from the right are in the order that whoever put them there meant, and stay in it
+// even in text read from the right.
+visualRow(boxes: Vector[Box], fromRight: bool, setText: TextSetter) -> Vector[Box] =
+  if boxes.exists(hasBidiText) then visualLines([boxes], fromRight, setText)(0) else boxes
+
+// Whether there is text in `box`, itself text or decorated, whose order has to be worked out.
+private hasBidiText(box: Box) -> bool = box.content match
+  Glyphs(run) -> needsBidi(run.text)
+  HBox -> false
+  _ -> decorated(box).exists(inner -> inner.content match
+    HBox(boxes) -> boxes.exists(hasBidiText)
+    _ -> hasBidiText(inner)
+  )
