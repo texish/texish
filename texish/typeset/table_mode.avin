@@ -2,8 +2,11 @@ module texish.typeset
 
 import texish.engine.{Engine, GrowingList, HorizontalList, HorizontalMode, VerticalMode, glueIn}
 
-import texish.lang.{Outcome, Position, Processor, TexishError, Token, failure}
-import texish.lang.{BeginGroup, ControlSeq, EndGroup, EndOfInput, Newline, Space}
+import texish.lang.{
+  Macro, Outcome, Position, Primitive, Processor, TableEntry, TexishError, Token, failure
+}
+
+import texish.lang.{Active, BeginGroup, ControlSeq, EndGroup, EndOfInput, Newline, Space}
 import texish.layout.{Alignment, AlignmentBuilder, Box, Glue, Leading, Target, flex, rule, zeroGlue}
 
 // The rules that go across a whole table, between its rows.
@@ -29,8 +32,10 @@ private trait TablePart: ReadingMode
 // to `target` by the glue `tabskip`.
 //
 // A cell is what its column has before an entry, the entry, and what the column has after it, all in one group:
-// what is set in a cell ends with it. Where a cell or a row begins, blanks are passed over and macros expanded,
-// to see whether `\omit`, `\multicolumn`, `\noalign` or a rule comes, which a macro may stand for.
+// what is set in a cell ends with it. The three are read as one text, so a formula, a group or the argument of a
+// command may begin before the entry and end after it. The entry ends at the first `&`, `\cr` or `\span` outside
+// every brace in it, also where a macro stands for one. Where a cell or a row begins, blanks are passed over and
+// macros expanded, to see whether `\omit`, `\multicolumn`, `\noalign` or a rule comes, which a macro may stand for.
 //
 // The rows of a `tabular` one end with `\\` too and touch one another, and its rules are what their names say
 // though the document has defined macros of these names.
@@ -40,7 +45,7 @@ private class TableMode(
     builder: AlignmentBuilder,
     target: Target,
     tabular: bool = false,
-): TablePart
+): TablePart, TableEntry
   private val engine = t.engine
   private val processor = t.processor
   private val report = engine.reporter(engine.position)
@@ -51,16 +56,49 @@ private class TableMode(
   // The template of the open cell, or of the column it has reached.
   private var template = bareTemplate
 
-  // How many groups are open in the open cell's own, and where its entry begins.
+  // The open cell, or the last there was, and how many groups were open where it began.
+  private var cell: Option[CellMode] = None
   private var cellDepth = 0
-  private var entryDepth = 0
+
+  // Whether the entry of the open cell has ended, and what its column has after it with it.
+  private var entryEnded = false
+
+  // What ends an entry. A document may give these other names.
+  private val enders =
+    ([rowEnd, spanner] ++ (if tabular then [backslash] else [])).flatMap(processor.lookupPrimitive)
 
   override table -> TableMode = self
 
   misplacedPlaceholder -> TexishError = builder.misplacedPlaceholder
 
-  // Whether a `\\` met now ends the row.
-  endsAtBackslash -> bool = tabular and engine.params.depth == entryDepth
+  // Whether what is run now is what ended an entry.
+  entryHasEnded -> bool = entryEnded
+
+  // An entry ends in the cell itself or in a formula in it. In a box in the cell nothing ends it, nor where text
+  // is collected or dropped.
+  override endedBy(token: Token) -> Option[Vector[Token]]
+    if not mayEnd(token) or t.handler.outputSuppressed or t.handler.capturing then return None
+    if tablePart(t) is not Some(part) or not cell.exists(own -> own === part) then return None
+    template match
+      Tokens(_, after) -> Some(after)
+      Actions -> Some([])
+
+  private mayEnd(token: Token) -> bool = token match
+    Active('&', _) | EndOfInput(_) -> true
+    ControlSeq(name, _) ->
+      (processor.lookupPrimitive(name).exists(command -> enders.exists(_ === command))
+        and t.handler.get(name) is not Macro)
+    _ -> false
+
+  override entryBegins() = cell.foreach(_.beginEntry())
+
+  // A typed space at the end of an entry sets nothing in a `tabular`, whose cells are written with spaces around
+  // them.
+  override entryEnds()
+    entryEnded = true
+    if cell is Some(own)
+      if tabular then own.dropTypedSpace()
+      own.endEntry()
 
   // Begins to read the rows, which lie above the lowest `floor` sources.
   start(floor: int) -> Outcome
@@ -159,28 +197,37 @@ private class TableMode(
   private openCell(template: Template) -> Outcome
     t.handler.enterScope()?
     cellDepth = engine.params.depth
-    engine.push(CellMode(self, builder, engine.newLine()))
+    val own = CellMode(self, builder, engine.newLine())
+    cell = Some(own)
+    engine.push(own)
     startEntry(template)
 
   private startEntry(template: Template) -> Outcome
     self.template = template
-    val setBefore = template.before
-    setBefore()?
-    if engine.mode is cell: CellMode then cell.beginEntry()
-    entryDepth = engine.params.depth
+    entryEnded = false
+    template match
+      Tokens(before, _) -> processor.beginEntry(self, before)
+      Actions(setBefore, _) ->
+        setBefore()?
+        processor.beginEntry(self, [])
     Ok(())
 
-  // Sets what the template has after the entry. The groups opened since the cell began must have ended. A typed
-  // space at the end of an entry sets nothing in a `tabular`, whose cells are written with spaces around them.
+  // Ends the entry, which must have come to its end with what is after it. The groups and the formulas begun
+  // since the cell did must have ended too.
   private endEntry() -> Outcome
-    if engine.mode is cell: CellMode
-      if tabular then cell.dropTypedSpace()
-      cell.endEntry()
-    val setAfter = template.after
-    setAfter()?
-    if engine.params.depth == cellDepth and engine.mode is CellMode then Ok(())
-    else
-      Err(TexishError(raw"a cell of an \halign ends inside a group its template or entry opened"))
+    if not entryEnded then return openGroup
+    entryEnded = false
+    engine.mode match
+      own: CellMode if engine.params.depth == cellDepth -> template match
+        Actions(_, setAfter) -> setAfter()
+        Tokens -> Ok(())
+      formula: FormulaMode if formula.begun.isDefined ->
+        val sign = if formula.isDisplay then "$$" else "$"
+        Err(TexishError(s"the formula in row ${builder.row + 1}, column ${builder.column + 1} of the table is not finished: $sign without a matching close"))
+      _ -> openGroup
+
+  private openGroup -> Outcome =
+    Err(TexishError(raw"a cell of an \halign ends inside a group its template or entry opened"))
 
   private endCell() -> Outcome
     endEntry()?
