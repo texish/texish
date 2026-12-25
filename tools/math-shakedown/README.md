@@ -1,0 +1,80 @@
+# math-shakedown
+
+Compares how texish sets 944 formulas with how TeX does, glyph by glyph.
+
+    python3 tools/math-shakedown/compare.py --engine PATH --home DIR
+    python3 tools/math-shakedown/compare.py --only '^sqrt' --show
+    python3 tools/math-shakedown/compare.py --formula '\sqrt{b^2-4ac}'
+    python3 tools/math-shakedown/compare.py --self-test
+
+`PATH` is a built texish (without it, the one on `PATH`) and `DIR` its `TEXISHHOME`. `--help` lists the rest. The
+whole corpus takes about five seconds. It needs a Mac with TeX Live, Homebrew's cairo and Apple's command line tools,
+and Python 3 with nothing added.
+
+## What is measured
+
+Each formula is set inline and displayed, at 10pt and at 20pt, by LuaLaTeX with unicode-math and by texish, both in
+Latin Modern Math from the same font file. Displayed means `\displaystyle`. From both come the glyph index, place and
+size of every glyph and the place and size of every rule, from the origin of the formula and its baseline. For each
+formula that differs the report has the largest difference, in points, and the glyph or rule that has it; `FIRST` is
+the leftmost that differs, which is often nearer the cause. `glyph` stands for another glyph or one too many or few.
+`results.json` in the folder `--out` names has it all.
+
+- LuaTeX's come from its node lists (`dump.lua`), exact to 1/65536pt.
+- texish's come from what it hands to cairo (`tracer.py`), to a millionth of a point: a copy of the engine is linked to
+  Homebrew's `libcairo-trace`. A PDF will not do, since cairo leaves out moves under 3/1000 em.
+
+`--self-test` proves that a shift of 0.02pt and a changed glyph are seen, both in the comparison and in what texish
+sets.
+
+`--preamble FILE` reads TeX code before the formulas. Give LuaLaTeX a fault of texish there, and the formulas which that
+fault explains agree; what still differs has another cause.
+
+`--no-script-forms` has LuaLaTeX set scripts without the font's own forms for them (OpenType's `ssty`). An engine that
+does not know them differs in every script, which hides the rest.
+
+## The corpus
+
+A line of `corpus/*.txt` is a name and a formula, and after ` ==> ` the formula for texish where that has to be written
+otherwise. A `##` line begins a subject.
+
+| Appendix G of The TeXbook | Formulas |
+|---|---|
+| 5, 6, 20: classes, `Bin` turned to `Ord`, spaces | 08-spacing: every pair of the classes, in text and in script style |
+| 8: `\vcenter` | 07-arrays |
+| 9, 10: `\overline`, `\underline` | 06-accents, "Lines and braces" |
+| 11: radicals | 01-radicals |
+| 12: accents | 06-accents |
+| 13, 13a: large operators and limits | 04-operators |
+| 14, 17: letters, kerns, italic correction | 09-letters, 02-scripts |
+| 15a to 15e: fractions | 03-fractions |
+| 18a to 18f: scripts | 02-scripts |
+| 19: `\left`, `\right` | 05-delimiters |
+
+Rules 1, 2, 4, 7, 16, 21 and 22 have no formulas made for them: `\nonscript`, `\mathchoice`, line breaks and what TeX
+does at the end of a list. Changes of style (3) occur throughout.
+
+## Where LuaTeX is not the measure
+
+TeX's rules are the measure, and LuaTeX stands for them. It departs from TeX82 in these:
+
+- **Accent over an accent.** LuaTeX hands the attachment point of the letter on to the outer accent; TeX82 centres it.
+- **Width of an operator with `\limits`.** LuaTeX adds the italic correction to an advance that in this font has it
+  already.
+- **Built delimiters.** LuaTeX stretches the overlaps to the height wanted, as OpenType's `MATH` chapter has it; TeX82
+  has fixed pieces.
+- **Italic corrections inside words.** LuaTeX has the correction after every letter of `\log` and `\mathrm{diff}`. TeX82 has
+  it after the last alone (section 752 makes the others text characters, which have none in a font with a space). The
+  font has no kerns.
+- **A rule in a script.** `x^{\overline y}`: the rule is as wide as the script and its `\scriptspace`, by accident, in
+  TeX82 too.
+- `\substack` and `smallmatrix`: where `lualatex-math` is not installed an empty package stands in for it, and amsmath
+  takes their measures from the wrong place.
+- **The fences of `\binom` in a script.** amsmath sets them in text style, so about the axis of the text. TeX82 has them
+  about that of the script (`\atopwithdelims`), 0.75pt lower in a script and 1.25pt in the script of a script.
+- **Rules between columns.** LaTeX has one for each row, and the rule of an `\hline` fills the gap. texish has one over all
+  the rows, which covers the same.
+- **`aligned` of one line** is 10pt wider at the right.
+
+Unicode-math chooses other characters than texish for `\bullet` and `\perp`, which look the same, and for `:`. That one is
+the ratio sign, centred on the axis, and TeX has the colon of the text.
