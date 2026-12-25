@@ -1,7 +1,7 @@
 module texish.math
 
 import avin.math
-import texish.layout.{Box, Color, Glue, Glyphs, Part, hbox, hspace}
+import texish.layout.{Box, Color, Flex, Glue, Glyphs, Part, Penalty, flex, hbox, hspace}
 
 // What opened a list of a formula, and so what may close it.
 data ListOpener
@@ -74,11 +74,30 @@ class MathBuilder(
   // Add a box as an atom of the class `cls`.
   add(box: Box, cls: MathClass = Ordinary) = add(Atom(MathAtom(cls, box)))
 
-  // Add a character, set and classed as [mathChar] has it. White space is nothing in a formula, and `'` is
-  // a prime on what is before it.
+  // Add a character, set and classed as [mathChar] has it. White space is nothing in a formula, `'` and `′` are a
+  // prime on what is before them, and `½` is a fraction.
   addChar(c: char)
-    if c == '\'' then addPrime()
+    val primes = typedPrimes(c)
+    if primes > 0 then for _ in 0..<primes do addPrime()
+    elif typedFractions.get(c) is Some((over, under)) then
+      add(fraction(typedPart(over, current.num), typedPart(under, current.denom)))
     elif not c.isWhitespace then addSymbol(mathChar(c))
+
+  // The box of the characters `text` in `style`.
+  private typedPart(text: string, style: MathStyle) -> Box
+    val part = nested(style)
+    for c in text.chars do part.addChar(c)
+    part.result
+
+  // Add the denial of `symbol`: the character for it, where there is one, and else the symbol with a stroke through it.
+  addNegated(symbol: MathSymbol)
+    negated(symbol.code) match
+      Some(c) -> addSymbol(MathSymbol(c, symbol.cls))
+      None ->
+        val nucleus = font.glyphBox(symbol.code, ink)
+        val stroke =
+          markOn(nucleus, font.topAccentAttachment(symbol.code), '\u{338}', false, 0.0)
+        add(accented(nucleus, stroke), symbol.cls)
 
   // Put a prime on the last atom, or on an empty one where the list is empty or ends in space. Primes are the
   // superscript, or stand before what else is in it. After a superscript with something else in it a prime goes on
@@ -292,14 +311,30 @@ class MathBuilder(
     val params = if side == Over then font.metrics.overbar else font.metrics.underbar
     barred(box, side, params, ink)
 
-  // `box`, set in the `cramp` of the style in force, with a brace over or under it, as high or low as a wide accent of
-  // that width. The brace spans the whole, and so is centred on it though it be one symbol. An operator atom with its
-  // limits stacked puts a script beyond the brace.
-  brace(box: Box, side: VerticalSide) -> Box
-    val (c, lift) = side match
-      Over -> ('\u{23DE}', accentLift(box))
-      Under -> ('\u{23DF}', -box.descent)
+  // `box`, set in the `cramp` of the style in force, with a brace over or under it. An operator atom with its limits
+  // stacked puts a script beyond the brace.
+  brace(box: Box, side: VerticalSide) -> Box =
+    spanned(box, if side == Over then '\u{23DE}' else '\u{23DF}', side)
+
+  // `box` with the brace or arrow `c` over or under it, as high or low as a wide accent of that width. The mark spans
+  // the whole, and so is centred on it though it be one symbol.
+  spanned(box: Box, c: char, side: VerticalSide) -> Box
+    val lift = if side == Over then accentLift(box) else -box.descent
     accented(box, markOn(box, None, c, true, lift))
+
+  // The arrow `c`, as long as the longer of what stands over it and under it, each of which is set in the `sup` of the
+  // style in force and has `before` and `after` math units of its own size beside it.
+  labelledArrow(c: char, over: Box, under: Option[Box], before: real, after: real) -> Box
+    val em = family.at(current.sup).size
+    val room = mu(before + after, em)
+    padded(label: Box) -> Box = hbox([hspace(mu(before, em)), label, hspace(mu(after, em))])
+    val width = room + math.max(over.width, under.fold(0.0, _.width))
+    limits(
+      font.arrowAcross(c, width, ink),
+      Some(padded(over)),
+      under.map(padded),
+      font.metrics.limits,
+    )
 
   // How much further up than it is in the font an accent stands over `nucleus`.
   private accentLift(nucleus: Box) -> real =
@@ -317,11 +352,13 @@ class MathBuilder(
   // those of the second as far as the two parts of a fraction with no rule stand in a script.
   array(rows: Vector[Vector[Box]], pattern: ArrayPattern) -> Box = lines(rows, pattern).box
 
-  // As [MathBuilder.array], with the baseline of each row. `pairSep` is the gap between two equations on a line.
+  // As [MathBuilder.array], with the baseline of each row. `pairSep` is the gap between two equations on a
+  // line, and `wide` has what stands across a row in its place.
   lines(
       rows: Vector[Vector[Box]],
       pattern: ArrayPattern,
       pairSep: real = equationSep,
+      wide: Vector[Option[WideRow]] = [],
   ) -> ArrayBox
     val em = family.text.size
     val count = rows.map(_.length).maxOption.getOrElse(0)
@@ -332,6 +369,7 @@ class MathBuilder(
       Vector.fill(count, 2.0 * columnPad),
       minAscent = strutAscent * em,
       minDescent = strutDescent * em,
+      wide = wide,
     )
     val measured = pattern match
       AllCentered -> layout
@@ -402,10 +440,33 @@ class MathBuilder(
 
   // `box` between fences that cover as much of it as [fenceHeight] says, measured from the axis on the side where it
   // reaches further, by rule 19 of appendix G of the TeXbook. A side with no fence has the room TeX leaves there.
-  delimited(left: Option[char], box: Box, right: Option[char]) -> Box
+  delimited(left: Option[char], box: Box, right: Option[char]) -> Box =
+    fenced(left, box, right, c -> font.fence(c, reachingFence(box), ink))
+
+  // How high a fence around `box` must be.
+  private reachingFence(box: Box) -> real
     val axis = font.metrics.axisHeight
-    val height = fenceHeight(math.max(box.ascent - axis, box.descent + axis))
-    fenced(left, box, right, c -> font.fence(c, height, ink))
+    fenceHeight(math.max(box.ascent - axis, box.descent + axis))
+
+  // The list `inner` between fences, as [MathBuilder.delimited] sets them, and each fence that [MathBuilder.addMiddle]
+  // put in it as high as those two.
+  delimited(left: Option[char], inner: MathBuilder, right: Option[char]) -> Box
+    val height = reachingFence(inner.result)
+    inner.setMiddles(c -> font.fence(c, height, ink))
+    fenced(left, inner.result, right, c -> font.fence(c, height, ink))
+
+  // Add a fence between two parts of what `\left` and `\right` go around, or the room of one that is not there. What
+  // comes before it is spaced as before an opening fence, and what comes after as after one.
+  addMiddle(c: Option[char]) = c match
+    Some(_) -> add(Atom(MathAtom(Open, hbox([]), middle = c)))
+    None -> add(hspace(nullFenceSpace), Open)
+
+  private setMiddles(make: char -> Box)
+    set(node: MathNode) -> MathNode = node match
+      Atom(atom) if atom.middle.isDefined -> Atom(atom with {nucleus = make(atom.middle.get)})
+      _ -> node
+    for i in 0..<nodes.length do nodes(i) = set(nodes(i))
+    split = split.map((bar, over) -> (bar, over.map(set)))
 
   // A fence at a size the document chooses: as the font has it with `step` 0, and at each step up the next
   // larger form the font has.
@@ -458,10 +519,37 @@ class MathBuilder(
       val denom = hbox(setList(resized(nodes.toVector, current.denom), current.denom))
       fraction(num, denom, current, if bar then None else Some(0.0))
 
+  // The list as the boxes of a line of text, with the glue and the penalties of the formula between them, so that the
+  // line stretches its spaces and, with `breaks`, may end in it. No line ends at its glue. A list that is a fraction is
+  // one box.
+  row(breaks: Option[MathBreaks]) -> Vector[Box]
+    if split.isDefined then return [result]
+    val parts = Vector.newBuilder[Box]()
+    val solid = Buffer[Box]()
+    // each stretch without glue is one box, so that none of its glyphs joins the text beside it
+    gather()
+      if solid.nonEmpty then parts.addOne(hbox(solid.toVector))
+      solid.clear()
+    for box in setList(nodes.toVector, current, breaks)
+      box.content match
+        Flex(glue) ->
+          gather()
+          parts.addOne(flex(glue.unbreakable))
+        Penalty ->
+          gather()
+          parts.addOne(box)
+        _ -> solid += box
+    gather()
+    parts.result()
+
   // `items` set as a row in `style`.
-  private setList(items: Vector[MathNode], style: MathStyle) -> Vector[Box]
+  private setList(
+      items: Vector[MathNode],
+      style: MathStyle,
+      breaks: Option[MathBreaks] = None,
+  ) -> Vector[Box]
     val font = family.at(style)
-    translate(items, font.size, style.isScript, atom -> setAtom(atom, font, style))
+    translate(items, font.size, style.isScript, atom -> setAtom(atom, font, style), breaks)
 
   // `items` in the size of `style`. An atom that is one symbol with no script but primes, and no accent, is set again;
   // any other keeps the size it was made at.
