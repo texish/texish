@@ -72,7 +72,8 @@ and `\smash`; the frames, lines, turns and scalings of `framing.avin`; spaces an
 rules; links. So `\set badge {\fbox{\bfseries New}}` is large in a large title and small in the contents. Its arguments
 are settled where it is written, and its content is a material itself. What depends on the font, as a kern of `.5em`, is measured where it
 is used. A change is carried out where it is written as well, for what is held as a box after it, and ends with the value.
-A setting that such commands go by, as `fboxsep`, is recorded where it is set in a value.
+A setting that such commands go by, as `fboxsep`, is recorded where it is set in a value. The space after a change is
+dropped in a value as it is in the text, so `\set new {\bfseries New}` begins with its N.
 
 **A thing with a layout of its own is made where it is written** and held as its box: a `\vbox`, a table, a picture, an
 image, a bar code. So is what any other command adds.
