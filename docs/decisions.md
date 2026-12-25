@@ -198,3 +198,11 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-25 | `\whenused{package}{code}` runs code once a package is loaded, at once or later | a theme can style packages that the document may load after it, or not at all | new |
 | 2026-12-25 | `\usename{name}` runs the command whose name it works out, and nothing where there is none | the elements a document makes, `\newtheorem{lemma}`, have a style of their own, `\lemmastyle`, if one is defined | new |
 | 2026-12-25 | `\partname` is the word for a part, on its page, in the contents and in `\autoref` | it was written into three macros | no |
+| 2026-12-25 | `\citationscheme{numeric}` chooses how works are cited, for `\bibliographystyle`; the brackets are `\citationopen` and `\citationclose` | a name that ends in style says how letters look | no |
+| 2026-12-25 | The headings of `usfm` are in `\headingfont` and its text in `\docfont`; `\usfmfamily` is gone | they are the two settings every package has | where `\headingfont` is set |
+| 2026-12-25 | No page ends in a heading of `usfm`, or below a book title, a major section, its reference line, a chapter label or a title of the introduction | only the smaller headings were kept with their text | yes |
+| 2026-12-25 | The whole of an origin reference in a note of `usfm`, `2:17, 19`, is bold | only what came before its first space was | yes |
+| 2026-12-25 | A note of `usfm` whose caller is `-` has no mark | USFM means that by it; a hyphen was printed | yes |
+| 2026-12-25 | A `\qc` line of `usfm` is in the middle | the glue that fills a last line moved it to a third of the measure | yes |
+| 2026-12-25 | `\lh` and `\lf` are set flush, as `\m` is | the reader knew them and the package did not, so a file with one stopped | yes |
+| 2026-12-25 | A figure of `usfm` without a caption has no space for one | the test for a caption was always true | yes |

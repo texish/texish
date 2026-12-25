@@ -192,7 +192,7 @@ the three: it cannot reach the body of another, does not know what is loaded, an
 Old names are not kept: nothing is released, and two names for one thing are two to learn. The names LaTeX has too are kept
 where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\partname`, `\proofname`), and not otherwise.
 
-**Done: `base`, and the headings of `document` and `book`.**
+**Done: `base`, the headings of `document` and `book`, `bibliography` and `usfm`.**
 
 | Now | Becomes |
 |---|---|
@@ -257,12 +257,20 @@ where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\
 | | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossarytermstyle` |
 | `solutions` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
 | | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout num label`, `\solutionmarkerlayout label`; new `solutionabove`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
-| `bibliography` | `\bibitemskip`, `bibhang` | `bibentryabove`, `bibentryhang` |
+| `bibliography` | `\bibitemskip`, `bibhang` | `bibentryabove`, `bibentryhang`; new `\bibentrystyle`, `bibentryindent`, `\bibentrynumberstyle`, `bibentrynumbersep` |
 | | `\bibannotationskip`, `bibannotationindent`, `\bibannotationstyle` | `bibannotationabove`, and the others the same |
 | | `\bibliographystyle` | `\citationscheme`: it chooses how works are cited, and is no style |
-| | `\bibformatauthors`, `…article`, `…book` and the like | `\bibauthorslayout`, `\bibarticlelayout`, `\bibbooklayout` |
-| `usfm` | fonts written into `\usfms`, `\usfmmt` and the others; `\usfmversestyle` | `\usfmsstyle`, `\usfmmtstyle` and so on, by the marker; `\usfmversestyle` the same |
-| | `\usfmfamily`, `usfmqbase`, `usfmqstep` | `\docfont`, `usfmqindent`, `usfmqlevelindent` |
+| | the brackets written into the citations | `\citationopen`, `\citationclose`; new `\citationstyle` |
+| | `\bibformatauthors`, `…title`, `…year`, `…backref pages`, `…annotation a` | `\bibauthorslayout names`, `\bibtitlelayout title`, `\bibyearlayout year`, `\bibbackreflayout pages`, `\bibannotationlayout text`; new `\bibentrylayout num`, `\bibentrynumberlayout num` |
+| | `\bibformatarticle`, `…book`, `…incollection`, `…thesis`, `…publisher`, `…links` | `\bibarticlelayout`, `\bibbooklayout` and so on, which read the entry from `bibE` |
+| | the faces written into them | `\bibauthorsstyle`, `\bibtitlestyle`, `\bibparttitlestyle`, `\biblinkstyle` |
+| `usfm` | fonts written into `\usfms`, `\usfmmt` and the others; `\usfmversestyle` | `\usfmsstyle`, `\usfmmtstyle` and so on, by the marker, those of words and notes too; `\usfmversestyle` the same |
+| | the spaces written into them | `usfmsabove`, `usfmsbelow` and so on; `usfmsubmt…` for the subtitles, `\mt2` and the rest |
+| | `\usfmfamily`, `usfmqbase`, `usfmqstep` | `\docfont`, and `\headingfont` for titles and headings; `usfmqindent`, `usfmqlevelindent` |
+| | the indents written into `\usfmpi`, `\usfmli` and the others | `usfmpiindent`, `usfmliindent`, `usfmphindent`, `usfmipiindent`, `usfmiliindent`, `usfmioindent`; `usfmpindent` for the first line of a paragraph |
+| | `\usfmchapfig` | `\usfmclayout num`; new `\usfmcstyle`, `usfmcabove`, `usfmclines`, `usfmcsep` |
+| | `\usfmversenum n` | `\usfmverselayout num`; new `usfmverseraise`, `usfmversesep` |
+| | the footnote's font and caller, the look of a figure | `\usfmfootnotestyle`, `\usfmxrefstyle`, `\usfmcallerstyle`; `\usfmfiglayout file width caption`, `\usfmfigcaptionstyle`, `usfmfigcaptionabove` |
 
 **Packages of drawings.** A size goes into the style beside it, an ink ends in `color` and an area in `fill`. Measures of
 the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and may keep their names.
