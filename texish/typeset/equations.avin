@@ -1,8 +1,16 @@
 module texish.typeset
 
-import texish.lang.{Num, Outcome, Position, Processor, TexishError, Token, Value, failure}
+import texish.lang.{
+  FormulaForm, Num, Outcome, Position, Processor, TexishError, Token, Value, failure
+}
+
 import texish.layout.Box
-import texish.math.{Alternating, ArrayBox, ArrayPattern, Gathered, MathBuilder, MathStyle}
+
+import texish.math.{
+  Alternating, ArrayBox, ArrayPattern, Gathered, MathBuilder, MathStyle, equationSep
+}
+
+import texish.engine.{Param, VerticalMode}
 
 // The counter of numbered equations, and what prints it.
 private val equationCounter = "equation"
@@ -123,8 +131,8 @@ private class RowNumbers(t: Typesetting)
     val shown = if bare then text else [Token.Text("(", place)] ++ text ++ [Token.Text(")", place)]
     t.engine.hbox(body = () -> t.setTokens(shown))
 
-// Reads and sets a display. Where text is collected it is collected as it is written, and where it is dropped so
-// is the display.
+// Reads and sets a display. Where output is collected so is the display, to be set where the value is, and where it
+// is dropped the display is too.
 private display(
     t: Typesetting,
     rows: RowNumbers,
@@ -133,16 +141,14 @@ private display(
     place: Option[Position],
 ) -> Result[bool, TexishError]
   if kind.isNumbered and p.definedEnvironments.contains(kind.name) then return Ok(false)
-  if t.engine.mode is FormulaMode
+  if builtIn(t.engine) is FormulaMode
     return failure(
       s"the ${kind.name} environment makes its own display, so it is not allowed in math mode",
       place,
     )
   val body = p.collectEnvBody(kind.name, place)?
-  if t.handler.outputSuppressed then return Ok(true)
-  if t.handler.capturing
-    val source = p.expandToSource(body, place, formula = true)?
-    t.handler.text(s"\\begin{${kind.name}}$source\\end{${kind.name}}")?
+  if t.handler.outputSuppressed or t.handler.capturing
+    p.collectFormula(body, FormulaForm.InEnvironment(kind.name), place)?
     return Ok(true)
 
   t.beginFormula(true, place)?
@@ -186,13 +192,35 @@ private setRows(
     val (marks, rest) = takeMarks(row)
     val boxes = Vector.newBuilder[Box]()
     numbers.addOne(rows.row(numbered, marks, place, () ->
-      for cell in splitCells(rest) do boxes.addOne(formula.part(pattern.cellStyle, cell)?)
+      for (cell, column) in splitCells(rest).zipWithIndex
+        boxes.addOne(arrayCell(formula, pattern, cell, column)?)
       Ok(()))?)
     cells.addOne(boxes.result())
-  val lines = formula.builder.lines(cells.result(), pattern)
+  val builder = formula.builder
+  val beside = numbers.result()
   t.engine.take()?
   t.engine.exitGroup()
-  t.placeLines(lines, numbers.result(), false)
+  val lines = t.spreadLines(builder, cells.result(), beside, pattern)
+  t.placeLines(lines, beside, false)
+
+impl Typesetting
+  // The lines of a display with their equations as far apart as each is from the margin, as amsmath spreads them
+  // over the width of the text, or `equationSep` where there is less. Where the numbers would then be nearer than
+  // [placeLines] lets them, it is what the numbers leave that is shared out. In a line there is nothing to share.
+  private spreadLines(
+      builder: MathBuilder,
+      rows: Vector[Vector[Box]],
+      numbers: Vector[Option[Box]],
+      pattern: ArrayPattern,
+  ) -> ArrayBox
+    val close = builder.lines(rows, pattern)
+    val pairs = (rows.map(_.length).maxOption.getOrElse(0) + 1) / 2
+    if pattern != Alternating or pairs < 2 or engine.mode is not VerticalMode then return close
+    val widest = numbers.flatten.map(_.width).maxOption.getOrElse(0.0)
+    val room = engine.params.number(Param.hsize) - close.box.width + real(pairs - 1) * equationSep
+    val even = room / real(pairs + 1)
+    val shared = if even >= 2.0 * widest then even else (room - widest) / real(pairs + 1)
+    if shared <= equationSep then close else builder.lines(rows, pattern, shared)
 
 // The `\tag`, `\nonumber` and `\notag` of a row, with what they take, and the rest of it.
 private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
@@ -204,7 +232,7 @@ private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
   var inTag = 0
   for token in row
     if inTag > 0
-      inTag += nesting(token)
+      inTag += token.nesting
       marks.addOne(token)
     elif awaited
       marks.addOne(token)
@@ -221,6 +249,6 @@ private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
           marks.addOne(token)
         Token.ControlSeq("nonumber" | "notag", _) if depth == 0 -> marks.addOne(token)
         _ ->
-          depth += nesting(token)
+          depth += token.nesting
           rest.addOne(token)
   (marks.result(), rest.result())

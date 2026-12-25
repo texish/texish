@@ -1,0 +1,203 @@
+module texish.layout
+
+import avin.math
+import avin.math.Pi
+
+// A closed outline, each course beginning where the one before it ends.
+private type Loop = Vector[Course]
+
+// The outline of the line that `pen` draws along `path`: loops that all go round counter-clockwise, so that by the
+// rule `NonZero` what is inside any of them is the line, however often it goes over itself.
+private strokeOutline(path: Vector[Segment], pen: Pen) -> Vector[Loop]
+  if pen.width <= 0.0 then return []
+  val stroker = Stroker(pen, pen.width / 2.0)
+  for trail in trails(path)
+    if pen.dashes.isEmpty then stroker line trail
+    else stroker dashed trail
+  stroker.result
+
+// A part of a line between two corners: a curve that is nowhere bent so sharply that its inner side turns back, or a
+// chord of one that is. `joined` is whether it goes on from the part before it round the bend of one edge.
+private data Stroke(curve: PathCurve, from: real, to: real, joined: bool)
+
+impl Stroke
+  private leaving -> (real, real) = curve way from
+  private arriving -> (real, real) = curve way to
+  private begins -> (real, real) = curve at from
+  private ends -> (real, real) = curve at to
+
+private class Stroker(pen: Pen, half: real)
+  private val loops = Vector.newBuilder[Loop]()
+
+  result -> Vector[Loop] = loops.result()
+
+  // Outlines a line that is not broken.
+  line(trail: Trail)
+    if trail.curves.isEmpty then dot(trail.start, (1.0, 0.0))
+    else
+      val parts = strokesOf(trail)
+      if trail.closed
+        loops.addOne(rightSide(parts) ++ corner(parts.last, parts.head, right = true))
+        loops.addOne(leftSide(parts) ++ corner(parts.last, parts.head, right = false))
+      else
+        val (backX, backY) = parts.head.leaving
+        loops.addOne(rightSide(parts)
+          ++ cap(parts.last.ends, parts.last.arriving)
+          ++ leftSide(parts)
+          ++ cap(parts.head.begins, (-backX, -backY)))
+
+  // Outlines the dashes of a line. On one that is closed, the last goes on into the first where the pattern draws at
+  // both ends.
+  dashed(trail: Trail)
+    if trail.curves.isEmpty
+      line(trail)
+      return ()
+    val measure = PathMeasure(trail.curves, Some(trail.start), trail.closed)
+    val length = measure.length
+    val dashes = spansOf(pen, length)
+    val around = trail.closed
+      and dashes.nonEmpty
+      and dashes.head.0 <= 0.0
+      and dashes.last.1 >= length
+    if around and dashes.length == 1 then line(trail)
+    elif around
+      val (_, end) = dashes.head
+      val (start, _) = dashes.last
+      line(Trail(
+        trail.start,
+        cut(trail.curves, measure, start, length) ++ cut(trail.curves, measure, 0.0, end),
+        false,
+      ))
+      for (from, to) in dashes.slice(1, dashes.length - 1) do dash(trail, measure, from, to)
+    else
+      for (from, to) in dashes do dash(trail, measure, from, to)
+
+  private dash(trail: Trail, measure: PathMeasure, from: real, to: real)
+    val curves = if to > from then cut(trail.curves, measure, from, to) else []
+    if curves.nonEmpty then line(Trail(trail.start, curves, false))
+    elif measure.along(from) is Some(PathPlace(x, y, Some(way))) then dot((x, y), way)
+
+  private cut(
+      curves: Vector[PathCurve],
+      measure: PathMeasure,
+      from: real,
+      to: real,
+  ) -> Vector[PathCurve]
+    val first = measure.stepAt(from).get
+    val last = measure.stepAt(to).get
+    (first.edge..last.edge).map(i ->
+      curves(i).part(
+        if i == first.edge then first.t else 0.0,
+        if i == last.edge then last.t else 1.0,
+      )).filter(not _.isPoint).toVector
+
+  // A line of no length, which only a cap marks the page with.
+  private dot(at: (real, real), way: (real, real)) = pen.cap match
+    Butt -> ()
+    Round -> loops.addOne([Circling(at.0, at.1, half, 0.0, 2.0 * Pi)])
+    Square -> loops.addOne(cap(at, way) ++ cap(at, (-way.0, -way.1)))
+
+  // The end of a line at `p`, from its right side to its left, `way` being the direction out of it.
+  private cap(p: (real, real), way: (real, real)) -> Vector[Course]
+    val (dx, dy) = (way.0 * half, way.1 * half)
+    val right = (p.0 + dy, p.1 - dx)
+    val left = (p.0 - dy, p.1 + dx)
+    pen.cap match
+      Butt -> [straightCourse(right, left)]
+      Round -> [Circling(p.0, p.1, half, math.atan2(-dx, dy), Pi)]
+      Square ->
+        val (farRight, farLeft) = ((right.0 + dx, right.1 + dy), (left.0 + dx, left.1 + dy))
+        [
+          straightCourse(right, farRight),
+          straightCourse(farRight, farLeft),
+          straightCourse(farLeft, left),
+        ]
+
+  // The right side of a line, the way the line goes, without what closes it.
+  private rightSide(parts: Vector[Stroke]) -> Vector[Course] =
+    parts.indices.flatMap(i ->
+      val part = parts(i)
+      val side = Beside(part.curve, -half, part.from, part.to)
+      if i == 0 then [side] else corner(parts(i - 1), part, right = true) :+ side).toVector
+
+  // The left side of it, gone back along.
+  private leftSide(parts: Vector[Stroke]) -> Vector[Course] =
+    parts.indices.reverse.flatMap(i ->
+      val part = parts(i)
+      val side = Beside(part.curve, half, part.to, part.from)
+      if i == 0 then [side] else [side] ++ corner(parts(i - 1), part, right = false)).toVector
+
+  // One side of the corner between two parts, the way that side is gone along. On the outside of the turn it is the
+  // join, and on the inside it goes by the corner itself, which keeps the loop going round the same way.
+  private corner(before: Stroke, after: Stroke, right: bool) -> Vector[Course]
+    val (ax, ay) = before.arriving
+    val (bx, by) = after.leaving
+    val cross = ax * by - ay * bx
+    val dot = ax * bx + ay * by
+    if math.abs(cross) <= 0.000001 and dot > 0.0 then return []
+    val p = after.begins
+    val side = if right then -half else half
+    val a = (p.0 - side * ay, p.1 + side * ax)
+    val b = (p.0 - side * by, p.1 + side * bx)
+    val (from, to) = if right then (a, b) else (b, a)
+    val turnsLeft = cross >= 0.0
+    if turnsLeft != right then return [straightCourse(from, p), straightCourse(p, to)]
+    val turn = if dot < 0.0 and cross == 0.0 then Pi else math.atan2(math.abs(cross), dot)
+    val join = if after.joined then LineJoin.Round else pen.join
+    val pointed = dot > -1.0 + 0.000000000001 and math.sqrt(2.0 / (1.0 + dot)) <= miterLimit
+    join match
+      Round -> [Circling(p.0, p.1, half, math.atan2(from.1 - p.1, from.0 - p.0), turn)]
+      Miter if pointed ->
+        val tip = (
+          p.0 + (a.0 + b.0 - 2.0 * p.0) / (1.0 + dot),
+          p.1 + (a.1 + b.1 - 2.0 * p.1) / (1.0 + dot),
+        )
+        [straightCourse(from, tip), straightCourse(tip, to)]
+      _ -> [straightCourse(from, to)]
+
+  private strokesOf(trail: Trail) -> Vector[Stroke]
+    val found = Buffer[Stroke]()
+    for curve in trail.curves
+      val first = found.length
+      part(curve, 0.0, 1.0, 0, found)
+      if first < found.length then found(first) = found(first) with {joined = false}
+    found.toVector
+
+  // Adds the parts of a curve between two of its parameters.
+  private part(curve: PathCurve, from: real, to: real, depth: int, found: Buffer[Stroke]) -> unit
+    // half the line's width in radii of the bend
+    val tight = (0..4).map(i ->
+      val t = from + (to - from) * real(i) / 4.0
+      val (vx, vy) = curve velocity t
+      half * math.abs(turnRate(curve, t)) / math.max(math.hypot(vx, vy), 0.000000001)).max
+    val (ax, ay) = curve way from
+    val (mx, my) = curve way ((from + to) / 2.0)
+    val (bx, by) = curve way to
+    // the cosine of the greater of the angles it turns by in each half
+    val even = math.min(ax * mx + ay * my, mx * bx + my * by)
+    if tight < 0.9 and even > 0.5 then found += Stroke(curve, from, to, true)
+    elif even > 0.996 or depth >= 12
+      val chord = lineCurve(curve at from, curve at to)
+      if not chord.isPoint then found += Stroke(chord, 0.0, 1.0, true)
+    else
+      val middle = (from + to) / 2.0
+      part(curve, from, middle, depth + 1, found)
+      part(curve, middle, to, depth + 1, found)
+
+private straightCourse(from: (real, real), to: (real, real)) -> Course = Along(lineCurve(from, to))
+
+// Where the dashes of `pen` begin and end on a line `length` long. A dash of no length is there too, as a dot.
+private spansOf(pen: Pen, length: real) -> Vector[(real, real)]
+  val dashes = pen.dashes
+  // a pattern of an odd number of lengths draws the second time what it left out the first
+  val period = dashes.sum * (if dashes.length mod 2 == 1 then 2.0 else 1.0)
+  val spans = Vector.newBuilder[(real, real)]()
+  var at = -(pen.dashOffset - math.floor(pen.dashOffset / period) * period)
+  var i = 0
+  while at < length
+    val end = at + dashes(i mod dashes.length)
+    if i mod 2 == 0 and end >= 0.0 and (end > 0.0 or at == end)
+      spans.addOne((math.max(0.0, at), math.min(length, end)))
+    at = end
+    i += 1
+  spans.result()

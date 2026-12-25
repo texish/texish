@@ -2,13 +2,15 @@ module texish.lang
 
 // The commands that define names and read them back.
 private registerMacros(processor: Processor)
-  processor.register("def", (p, place) -> define(p, place, takeGlobal(p)))
-  processor.register("gdef", (p, place) -> define(p, place, true))
-  processor.register("global", (p, _) ->
+  processor.registerAction("def", (p, place) -> define(p, place, takeGlobal(p)))
+  processor.registerAction("gdef", (p, place) -> define(p, place, true))
+  processor.registerAction("global", (p, _) ->
     p.handler.globalAssign = true
     Ok(()))
-  processor.register("let", letCommand)
-  processor.register("set", setCommand)
+  processor.registerAction("addto", addToCommand)
+  processor.registerAction("let", letCommand)
+  processor.registerAction("usename", useNameCommand)
+  processor.registerAction("set", setCommand)
   processor.registerValue("the", theCommand)
   processor.register("ignorespaces", (p, _) -> p.ignoreSpaces())
   processor.register("codesyntax", codeSyntaxCommand)
@@ -21,8 +23,10 @@ takeGlobal(processor: Processor) -> bool
   global
 
 // Gives a name its meaning, for good or until the group closes.
-assign(processor: Processor, name: string, value: Value, global: bool) -> Outcome =
-  if global then processor.handler.setGlobal(name, value) else processor.handler.set(name, value)
+assign(processor: Processor, name: string, value: Value, global: bool) -> Outcome
+  if global then return processor.handler.setGlobal(name, value)
+  processor.recordSteering(name, value)
+  processor.handler.set(name, value)
 
 // `\def name [param…] {body}`. The body is stored as it is, without its braces: a macro makes no group of
 // its own, so a `\set` in it holds where the macro was called. One that wants a group writes the braces.
@@ -32,6 +36,27 @@ private define(processor: Processor, place: Option[Position], global: bool) -> O
   val params = processor.readMacroParams()
   val body = processor.moduleBody(processor.readBareArgument(place)?)
   assign(processor, name, Macro(params, body, place), global)
+
+// `\addto name {code}`: puts code at the end of what a macro does, which is otherwise as it was. The code may name
+// the parameters of the macro. It holds as a `\def` would, until the group closes, and adding twice adds both.
+private addToCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val global = takeGlobal(processor)
+  val name = processor.readBindingName("addto", place)?
+  val code = processor.moduleBody(processor.readBareArgument(place)?)
+  processor.handler.get(name) match
+    Macro(params, body, defined) ->
+      assign(processor, name, Macro(params, body ++ code, defined), global)
+    Undefined if processor.lookupPrimitive(name).isEmpty ->
+      failure(s"\\addto: there is no macro '$name' to add to", place)
+    _ -> failure(s"\\addto: '$name' is not a macro", place)
+
+// `\usename{name}`: the command whose name the argument is worth, as if it were written here. A name without a
+// meaning does nothing.
+private useNameCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val name = processor.evalStringArgument(place)?.toString.trim
+  if processor.handler.get(name) is not Undefined or processor.lookupPrimitive(name).isDefined
+    processor.pushBack([ControlSeq(name, place)])
+  Ok(())
 
 // `\let new old`: gives a name the meaning another has now, which a later change of the other leaves
 // alone. A macro and a variable are copied like any assignment; a primitive is bound under the name too,
@@ -54,18 +79,26 @@ private setCommand(processor: Processor, place: Option[Position]) -> Outcome
   val name = processor.readBindingName("set", place)?
   val value =
     if name == "currentlabelname" then processor.evalTitleArgument(place)?
-    else processor.evalArgumentExpr(place)?
+    else processor.evalKeptArgument(place)?
   assign(processor, name, value, global)
 
 // `\the\name`: a variable's value, whether or not a primitive has its name. A dimension of a box,
-// `\the\wd a`, is a value too.
+// `\the\wd a`, is a value too. A parameter that is a length has at most five decimals, as TeX prints one: they tell
+// any two lengths of TeX's apart, and leave out what is only the noise of binary fractions.
 private theCommand(processor: Processor, place: Option[Position]) -> Outcome
   val name = processor.readControlSeqName(place)?
   processor.handler.get(name) match
     Undefined -> processor.lookupPrimitive(name) match
       Some(primitive) if isBoxDimension(name) -> primitive.run(processor, place)
       _ -> failure(s"\\the: '$name' is not a variable", place)
-    value -> processor.handler.showVariable(processor, name, value, asked = true)
+    value ->
+      val shown = value match
+        Num(points) if lengthParameters.contains(name) -> Num(asTeXPrints(points))
+        _ -> value
+      processor.handler.showVariable(processor, name, shown)
+
+private asTeXPrints(points: real) -> real =
+  BigDecimal.fromRealShortest(points).round(5).toReal
 
 private codeSyntaxCommand(processor: Processor, place: Option[Position]) -> Outcome
   if not processor.inModuleLoad

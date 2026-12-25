@@ -1,0 +1,381 @@
+module tests.packages.text
+
+// Changing how citations and the list of works look, and the parts of a book of Scripture: each style, setting and
+// layout alone, with everything else left as it was. docs/styling.md says what the names are.
+import tests.engine.assertNear
+import tests.typeset.Run
+
+private val shelf = raw"""
+  @book{sicp, author = {Abelson, Hal and Sussman, Gerald}, title = {WHOLE}, publisher = {PRESS},
+    year = 1985, edition = {2}, annotation = {REMARK}}
+  @article{hoare, author = {Hoare, Tony}, title = {PIECE}, journal = {JOURNAL}, volume = 12, year = 1969,
+    url = {https://example.org/x}}
+  @incollection{milner, author = {Milner, Robin}, title = {CHAPTER}, booktitle = {HANDBOOK}, year = 1990}
+  @phdthesis{shannon, author = {Shannon, Claude}, title = {THESIS}, school = {SCHOOL}, year = 1940}
+  """
+
+private val schemes = ["authoryear", "numeric"]
+
+private setShelf(scheme: string, styling: string) -> Run = once(
+  s"\\use{document}\\use{bibliography}\\bibliographydata{w.bib}\\citationscheme{$scheme}$styling\n"
+    + "SEE \\citet{sicp} and \\citep{hoare} THERE.\n\n\\printbibliography[all annotations backrefs]\n",
+  {"w.bib": shelf},
+  ChosenFonts(),
+)
+
+private setScripture(body: string, styling: string = "") -> Run =
+  once(s"\\use{usfm}\\def includegraphics [o] f {IMAGE}$styling\n$body\n", fonts = ChosenFonts())
+
+private val marked = "\\color{#010203}"
+
+// Every run of text there is, without its spaces, and whether it has the colour that marks what was styled.
+private marksOf(run: Run) -> Vector[(string, bool)] =
+  run.sheets.flatMap(runsWithin)
+    .map(glyphs -> (closed(glyphs.text), glyphs.color.blueByte == 3))
+    .filter(_.0.nonEmpty)
+
+// What is drawn and where, on every sheet.
+private placesOf(run: Run) -> Vector[Vector[(string, real, real)]] = run.sheets.map(marksOn)
+
+// Fails unless the same is drawn in the same places. A run that a colour divides may be several.
+private assertUnmoved(styled: Run, plain: Run)
+  assertEq(textOf(styled), textOf(plain))
+  for (after, before) in placesOf(styled).zip(placesOf(plain))
+    val starts = after.map((_, x, y) -> (x, y)).toSet
+    for (text, x, y) in before do if not starts((x, y)) then fail(s"'$text' is no longer at $x, $y")
+
+// Fails unless the colour added to a style is on `words` alone and nothing has moved.
+private assertStyles(name: string, styled: Run, plain: Run, words: Vector[string])
+  assertUnmoved(styled, plain)
+  assertEq((name, marksOf(styled).filter(_.1).map(_.0).mkString("")), (name, words.mkString("")))
+
+// The place of the first run with `mark` in it, on all the sheets as one long one.
+private spot(run: Run, mark: string) -> (real, real)
+  for (sheet, i) in placesOf(run).zipWithIndex
+    sheet.find(_.0 contains mark) match
+      Some((_, x, y)) -> return (x, y + 10000.0 * real(i))
+      None -> ()
+  fail(s"'$mark' is not set")
+
+private assertMoved(name: string, before: (real, real), after: (real, real), dx: real, dy: real)
+  if (after.0 - before.0 - dx).abs > 0.001 or (after.1 - before.1 - dy).abs > 0.001 then
+    fail(s"$name: from $before to $after, and not by ($dx, $dy)")
+
+private textOf(run: Run) -> string = run.sheets.map(drawnText).mkString("|")
+
+@test("each style of a bibliography is on its own words alone, in both schemes")
+bibliographyStyles()
+  for scheme in schemes
+    val plain = setShelf(scheme, "")
+    for (name, words) in [
+      (
+        "bibauthorsstyle",
+        ["Abelson,Hal,andGeraldSussman", "Hoare,Tony", "Milner,Robin", "Shannon,Claude"],
+      ),
+      ("bibtitlestyle", ["WHOLE", "JOURNAL", "HANDBOOK"]),
+      ("bibparttitlestyle", ["PIECE", "CHAPTER", "THESIS"]),
+      ("biblinkstyle", ["https://example.org/x"]),
+      ("bibannotationstyle", ["REMARK"]),
+      ("bibentrynumberstyle", if scheme == "numeric" then ["[1]", "[2]", "[3]", "[4]"] else []),
+    ]
+      assertStyles(name, setShelf(scheme, s"\\addto $name {$marked}"), plain, words)
+
+@test("the style of a citation is on the whole of it, and that of an entry on the whole of that")
+citationAndEntryStyles()
+  for scheme in schemes
+    val plain = setShelf(scheme, "")
+    val cited = setShelf(scheme, s"\\def citationstyle {$marked}")
+    assertUnmoved(cited, plain)
+    assertEq(
+      marksOf(cited).filter(_.1).map(_.0).mkString(""),
+      if scheme == "numeric" then "AbelsonandSussman[??][??]"
+      else "AbelsonandSussman(1985)(Hoare1969)",
+    )
+    val listed = setShelf(scheme, s"\\def bibentrystyle {$marked}")
+    assertUnmoved(listed, plain)
+    val unmarked = marksOf(listed).filter(not _.1).map(_.0).mkString("")
+    assertHas(unmarked, "THERE.")
+    assertHas(unmarked, "References")
+    for word in ["WHOLE", "REMARK", "HANDBOOK", "Shannon"] do assertLacks(unmarked, word)
+
+@test("the brackets of a citation are what \\citationopen and \\citationclose set")
+citationBrackets()
+  for scheme in schemes
+    val text = textOf(setShelf(scheme, "\\def citationopen {<}\\def citationclose {>}"))
+    assertHas(
+      text,
+      if scheme == "numeric" then "Sussman<??>and<??>THERE" else "Sussman<1985>and<Hoare1969>THERE",
+    )
+    // the numbers in the list have a layout of their own
+    if scheme == "numeric" then assertHas(text, "[1]Abelson")
+
+@test("the spaces and the indents of a list of works are each a setting")
+bibliographySpaces()
+  // the setting, its value 10 more than it is, and how far the first entry, its annotation and the second then move
+  val spaces = [
+    ("authoryear", "\\set bibentryabove {12pt}", (0.0, 10.0), (0.0, 10.0), (0.0, 20.0)),
+    ("authoryear", "\\set bibentryhang {28}", (0.0, 0.0), (10.0, 0.0), (0.0, 0.0)),
+    ("authoryear", "\\set bibannotationabove {12pt}", (0.0, 0.0), (0.0, 10.0), (0.0, 10.0)),
+    ("authoryear", "\\set bibannotationindent {22}", (0.0, 0.0), (10.0, 0.0), (0.0, 0.0)),
+    ("numeric", "\\set bibentryabove {12pt}", (0.0, 10.0), (0.0, 10.0), (0.0, 20.0)),
+    ("numeric", "\\set bibentryindent {32}", (10.0, 0.0), (10.0, 0.0), (10.0, 0.0)),
+    ("numeric", "\\set bibannotationindent {22}", (0.0, 0.0), (10.0, 0.0), (0.0, 0.0)),
+    ("numeric", "\\set bibentrynumbersep {15}", (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
+  ]
+  for (scheme, setting, entry, remark, next) in spaces
+    val (plain, moved) = (setShelf(scheme, ""), setShelf(scheme, setting))
+    for (mark, (dx, dy)) in [("Hal", entry), ("REMARK", remark), ("Tony", next)]
+      assertMoved(s"$setting $mark", spot(plain, mark), spot(moved, mark), dx, dy)
+  val apart = setShelf("numeric", "\\set bibentrynumbersep {15}")
+  assertMoved("number", spot(setShelf("numeric", ""), "[1]"), spot(apart, "[1]"), -10.0, 0.0)
+
+@test("a run-over line of an entry hangs by bibentryhang")
+entryHang()
+  second(setting: string) -> real
+    val run = setShelf("authoryear", s"\\set hsize {150}$setting")
+    val lines = run.sheets.flatMap(marksOn)
+    val start = lines.find(_.0 contains "Hal").get
+    lines.filter((_, _, y) -> y > start.2 + 1.0).map(_.1).head
+  assertNear(second("\\set bibentryhang {48}") - second(""), 30.0)
+
+@test("each layout of an entry replaces its own piece, and the labels of the works stay")
+bibliographyLayouts()
+  // what the layout is defined as, what the list then has, and what it no longer has
+  val layouts = [
+    ("bibauthorslayout names {<\\names>}", "<Hoare,Tony>", "Hoare,Tony."),
+    ("bibtitlelayout title {<\\title>}", "<PIECE>", "“PIECE"),
+    ("bibarticlelayout {<article>}", "<article>", "JOURNAL"),
+    ("bibbooklayout {<book>}", "<book>", "PRESS"),
+    ("bibincollectionlayout {<part>}", "<part>", "HANDBOOK"),
+    ("bibthesislayout {<thesis>}", "<thesis>", "SCHOOL"),
+    ("bibpublisherlayout {<publisher>}", "2nded.<publisher>", "PRESS"),
+    ("biblinkslayout {<links>}", "<links>", "example.org"),
+    ("bibannotationlayout text {\\noindent<\\text>}", "<REMARK>", "nothing"),
+    ("bibentrylayout num {<\\num\\bibE.title>}", "PIECE>", "Tony"),
+  ]
+  for scheme in schemes
+    for (layout, has, lacks) in layouts
+      val document = settled(
+        s"\\use{document}\\use{bibliography}\\bibliographydata{w.bib}\\citationscheme{$scheme}\\def $layout\n"
+          + "SEE \\ref{bib:shannon} THERE.\n\n\\printbibliography[all annotations]\n",
+        {"w.bib": shelf},
+      )
+      val text = sheetTexts(document).mkString("|")
+      assertHas(text, has)
+      assertLacks(text, lacks)
+      assertHas(text, if scheme == "numeric" then "SEE4THERE" else "SEE1940THERE")
+  assertHas(textOf(setShelf("authoryear", "\\def bibyearlayout year {<\\year>}")), "<1985>")
+  assertHas(textOf(setShelf("numeric", "\\def bibentrynumberlayout num {<\\num>}")), "<2>Hoare")
+  val pages = settled(
+    "\\use{document}\\use{bibliography}\\bibliographydata{w.bib}\\def bibbackreflayout pages {<at \\pages>}\n"
+      + "\\cite{hoare}\n\n\\printbibliography[backrefs]\n",
+    {"w.bib": shelf},
+  )
+  assertHas(sheetTexts(pages).mkString(""), "<at1>")
+
+@test("what a layout sets for itself ends with its entry")
+layoutEnds()
+  val run = setShelf("numeric", "\\addto bibentrylayout {\\bfseries LAST}")
+  assertEq(styleOf(run, "LAST"), "bold")
+  assertEq(styleOf(run, "Tony"), "")
+
+@test("a scheme or an order there is not stops the document")
+unknownScheme()
+  val start = "\\use{document}\\use{bibliography}"
+  assertHas(stopped(s"$start\\citationscheme{harvard}"), "citationscheme: unknown scheme 'harvard'")
+  assertHas(
+    stopped(s"$start\\citationscheme[year]{numeric}"),
+    "citationscheme: unknown order 'year'",
+  )
+
+// ---- Scripture --------------------------------------------------------------------
+
+private val spans = [
+  "wj", "nd", "add", "bk", "tl", "qt", "qs", "sc", "em", "it", "bd", "bdit", "k", "rq", "w", "no",
+  "dc", "pn", "png", "pro", "rb", "wg", "wh", "wa", "qac", "lit", "sig", "sls", "ior", "iqt", "sup",
+  "ord", "fv", "tc", "th", "fr", "ft", "fq", "fqa", "fqb", "fk", "fl", "fp", "fw", "fdc", "fm",
+  "xo", "xt", "xq", "xk", "xot", "xnt", "xta",
+]
+
+@test("each kind of words in a book of Scripture has a style of its own")
+spanStyles()
+  val body = spans.map(name -> s"\\usfm$name{X$name}").mkString(" ")
+  val plain = setScripture(body)
+  for name in spans
+    assertStyles(
+      name,
+      setScripture(body, s"\\addto usfm${name}style {$marked}"),
+      plain,
+      [s"X$name"],
+    )
+
+// A heading, by its marker and level, and the space above it and below it.
+private val scriptureHeadings = [
+  ("mt", "\\usfmmt{1}", 12.0, 6.0),
+  ("submt", "\\usfmmt{2}", 6.0, 3.0),
+  ("ms", "\\usfmms{1}", 12.0, 3.0),
+  ("mr", "\\usfmmr{1}", 0.0, 6.0),
+  ("s", "\\usfms{1}", 6.0, 3.0),
+  ("r", "\\usfmr{1}", 0.0, 3.0),
+  ("d", "\\usfmd{1}", 3.0, 3.0),
+  ("sp", "\\usfmsp{1}", 3.0, 3.0),
+  ("qa", "\\usfmqa{1}", 3.0, 3.0),
+  ("cl", "\\usfmcl{1}", 6.0, 3.0),
+  ("imt", "\\usfmimt{1}", 6.0, 3.0),
+  ("is", "\\usfmis{1}", 3.0, 3.0),
+  ("iot", "\\usfmiot{1}", 3.0, 3.0),
+]
+
+@test("each heading in a book of Scripture has a style, a space above and a space below")
+headingParts()
+  for (name, command, above, below) in scriptureHeadings
+    val body = s"\\usfmp{1}UPPER $command{HEAD}\\usfmp{1}LOWER"
+    val plain = setScripture(body)
+    assertStyles(name, setScripture(body, s"\\addto usfm${name}style {$marked}"), plain, ["HEAD"])
+    val up = setScripture(body, s"\\set usfm${name}above {${above + 20.0}pt}")
+    val down = setScripture(body, s"\\set usfm${name}below {${below + 20.0}pt}")
+    assertMoved(s"$name above", spot(plain, "HEAD"), spot(up, "HEAD"), 0.0, 20.0)
+    assertMoved(s"$name above", spot(plain, "LOWER"), spot(up, "LOWER"), 0.0, 20.0)
+    assertMoved(s"$name below", spot(plain, "HEAD"), spot(down, "HEAD"), 0.0, 0.0)
+    assertMoved(s"$name below", spot(plain, "LOWER"), spot(down, "LOWER"), 0.0, 20.0)
+
+@test("no page of Scripture ends below a heading or in one")
+headingsKept()
+  for (name, command, _, _) in scriptureHeadings
+    var overleaf = 0
+    for lines in 1..12
+      val filler = "\\usfmp{1}word ".repeat(lines)
+      val run = setScripture(
+        s"$filler$command{HEAD\\par\\noindent TAIL}\\usfmp{1}LOWER",
+        "\\set vsize {120}\\set hsize {200}",
+      )
+      sheetOf(mark: string) -> int = run.sheets.map(drawnText).indexWhere(_ contains mark)
+      assertEq((name, lines, sheetOf("TAIL")), (name, lines, sheetOf("HEAD")))
+      assertEq((name, lines, sheetOf("LOWER")), (name, lines, sheetOf("HEAD")))
+      if sheetOf("HEAD") > 0 then overleaf += 1
+    assert(0 < overleaf < 12, name)
+
+@test("each indent and each space in a book of Scripture is a setting")
+scriptureMeasures()
+  // what is set, the setting and a value for it, and how far MARK then moves
+  for (body, setting, dx, dy) in [
+    ("\\usfmq{3}MARK", "usfmqindent {28}", 10.0, 0.0),
+    ("\\usfmq{3}MARK", "usfmqlevelindent {28}", 20.0, 0.0),
+    ("\\usfmiq{3}MARK", "usfmqlevelindent {28}", 20.0, 0.0),
+    ("\\usfmp{1}UPPER \\usfmp{1}MARK", "usfmpindent {25}", 10.0, 0.0),
+    ("\\usfmpi{2}MARK", "usfmpiindent {22}", 20.0, 0.0),
+    ("\\usfmph{2}MARK", "usfmphindent {28}", 20.0, 0.0),
+    ("\\usfmli{2}MARK", "usfmliindent {28}", 20.0, 0.0),
+    ("\\usfmili{2}MARK", "usfmiliindent {28}", 20.0, 0.0),
+    ("\\usfmio{2}{MARK}", "usfmioindent {22}", 20.0, 0.0),
+    ("\\usfmimi{1}MARK", "usfmipiindent {28}", 10.0, 0.0),
+    ("\\usfmq{1}UPPER \\usfmb\\usfmq{1}MARK", "usfmbabove {13pt}", 0.0, 10.0),
+    ("\\usfmip{1}UPPER \\usfmib\\usfmip{1}MARK", "usfmbabove {13pt}", 0.0, 10.0),
+    ("\\usfmp{1}UPPER \\usfmc{2}\\usfmp{1}MARK", "usfmcabove {16pt}", 0.0, 10.0),
+    ("\\usfmc{2}\\usfmp{1}MARK", "usfmcsep {15}", 10.0, 0.0),
+    ("\\usfmp{1}\\usfmv{2}MARK", "usfmversesep {11.5}", 10.0, 0.0),
+    ("\\usfmp{1}UPPER \\usfmtable{l}{\\usfmtc{MARK}}", "usfmtableabove {16pt}", 0.0, 10.0),
+    ("\\usfmtable{l}{\\usfmtc{UPPER}}\\usfmp{1}MARK", "usfmtablebelow {16pt}", 0.0, 10.0),
+    ("\\usfmp{1}UPPER \\usfmfig{a}{col}{MARK}", "usfmfigabove {10pt}", 0.0, 10.0),
+    ("\\usfmfig{a}{col}{MARK}", "usfmfigcaptionabove {13pt}", 0.0, 10.0),
+    ("\\usfmfig{a}{col}{Under}\\usfmp{1}MARK", "usfmfigbelow {16pt}", 0.0, 10.0),
+  ]
+    val (plain, moved) = (setScripture(body), setScripture(body, s"\\set $setting"))
+    assertMoved(setting, spot(plain, "MARK"), spot(moved, "MARK"), dx, dy)
+
+@test(
+  "the figure of a chapter and the number of a verse have a style, a layout and their own measures"
+)
+numbersInScripture()
+  val body = "\\usfmc{7}\\usfmp{1}WORDS \\usfmv{8}MORE \\usfmp{1}LAST"
+  val plain = setScripture(body)
+  assertStyles("c", setScripture(body, s"\\addto usfmcstyle {$marked}"), plain, ["7"])
+  assertStyles("verse", setScripture(body, s"\\addto usfmversestyle {$marked}"), plain, ["8"])
+  assertEq(styleOf(plain, "7"), "bold")
+  assertEq(styleOf(plain, "WORDS"), "")
+  assert(runWith(setScripture(body, "\\set usfmclines {3}"), "7").font.size
+    > runWith(plain, "7").font.size + 5.0)
+  val raised = setScripture(body, "\\def usfmverseraise {6pt}")
+  assertMoved("raise", spot(plain, "8"), spot(raised, "8"), 0.0, -3.0)
+  assertHas(textOf(setScripture(body, "\\def usfmclayout num {\\noindent<\\num>}")), "<7>WORDS")
+  assertHas(textOf(setScripture(body, "\\def usfmverselayout num {(\\num)}")), "(8)MORE")
+
+@test("notes, their callers and the caption of a figure have a style, and a figure a layout")
+notesAndFigures()
+  val body = "\\usfmp{1}WORD\\usfmfootnote{+}{NOTE}\\usfmxref{q}{CROSS}"
+  val plain = setScripture(body)
+  val both = setScripture(body, s"\\addto usfmfootnotestyle {$marked}")
+  assertStyles("footnote", both, plain, ["NOTE", "CROSS"])
+  assertStyles("xref", setScripture(body, s"\\addto usfmxrefstyle {$marked}"), plain, ["CROSS"])
+  assertStyles(
+    "caller",
+    setScripture(body, s"\\addto usfmcallerstyle {$marked}"),
+    plain,
+    ["q", "q"],
+  )
+  val figure = "\\usfmfig{a.png}{span}{CAPTION}"
+  assertStyles(
+    "caption",
+    setScripture(figure, s"\\addto usfmfigcaptionstyle {$marked}"),
+    setScripture(figure),
+    ["CAPTION"],
+  )
+  val layout = "\\def usfmfiglayout file width caption {<\\file,\\width,\\caption>}"
+  assertHas(textOf(setScripture(figure, layout)), "<a.png,span,CAPTION>")
+  assertLacks(textOf(setScripture(figure, "\\set usfmfigures {0}")), "CAPTION")
+
+@test("the whole reference a note begins with is bold, and one space follows it")
+noteReference()
+  for (given, name) in [("2:17, 19 ", "fr"), ("2:17, 19", "fr"), ("2:17, 19 ", "xo")]
+    val run = setScripture(s"\\usfmp{1}a\\usfmfootnote{+}{\\usfm$name{$given}\\usfmft{NOTE}}")
+    for mark in ["2:17,", "19"] do assertEq(styleOf(run, mark), "bold")
+    val gap = spot(run, "NOTE").0 - spot(run, "19").0
+    // two characters and a space, each 0.6 of 8
+    assertNear(gap, 14.4)
+
+@test("a note whose caller is a hyphen has no mark, in the text or at the note")
+noMark()
+  val run = setScripture(
+    "\\usfmp{1}WORD\\usfmfootnote{-}{NOTE} \\usfmxref{-}{CROSS}and\\usfmfootnote{+}{LAST}"
+  )
+  val text = textOf(run)
+  assertLacks(text, "-")
+  assertHas(text, "WORDand1")
+  assertHas(text, "NOTECROSS1.LAST")
+
+@test("a centred line of poetry is in the middle, at the head of a chapter's figure or not")
+centredPoetry()
+  val run = setScripture("\\usfmqc{1}AMEN", "\\set hsize {300}")
+  val other = setScripture("\\usfmqc{1}AMEN AMEN", "\\set hsize {300}")
+  // each end moves out by half of what is added, a space and four characters
+  assertNear(spot(run, "AMEN").0 - spot(other, "AMEN").0, 15.0)
+
+@test("the lines that introduce a list and end it are set flush")
+listLines()
+  val run = setScripture("\\usfmlh{1}HEADS \\usfmli{1}ITEM \\usfmlf{1}FOOT")
+  assertNear(spot(run, "HEADS").0, spot(run, "FOOT").0)
+  assertNear(spot(run, "ITEM").0 - spot(run, "HEADS").0, 18.0)
+
+@test("a figure without a caption has no space for one")
+figureAlone()
+  val bare = setScripture("\\usfmfig{a}{col}{}\\usfmp{1}MARK")
+  val wide = setScripture("\\usfmfig{a}{col}{}\\usfmp{1}MARK", "\\set usfmfigcaptionabove {50pt}")
+  assertEq(placesOf(bare), placesOf(wide))
+  assertMoved(
+    "bare",
+    spot(bare, "IMAGE"),
+    spot(bare, "MARK"),
+    spot(bare, "MARK").0 - spot(bare, "IMAGE").0,
+    18.0,
+  )
+
+@test("a cell of scripture is at the right of its column or in the middle, whatever the others are")
+cellsInScripture()
+  val body = "\\usfmtable{ll}{\\usfmtc{A} & \\usfmtc{WIDEST} \\\\ \\usfmtc{B} & CELL{MARK}}"
+  across(cell: string) -> real =
+    spot(setScripture(body.replace("CELL", s"\\$cell")), "MARK").0
+  val left = across("usfmtc")
+  assertNear(across("usfmtcr") - left, 12.0)
+  assertNear(across("usfmtcc") - left, 6.0)
+  assertNear(across("usfmthr") - left, 12.0)
+  assertNear(across("usfmthc") - left, 6.0)

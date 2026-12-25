@@ -2,6 +2,9 @@ module texish.lang
 
 // Reading the arguments of commands and macros, as tokens and as text.
 impl Processor
+  // An argument is missing, and that is an error, where the input ends, where the group it would be in ends, and where
+  // the line ends and no brace opens the next.
+  //
   // Reads one argument that is a value, a number, a name or a style: a braced group, or the next token. The
   // white space after an argument without braces is taken with it, so that `\set x 42 text` sets no space
   // before the text. The group keeps its braces, which make a scope of it when it is processed.
@@ -39,7 +42,24 @@ impl Processor
     peekToken() match
       BeginGroup(_) -> readGroup()
       EndOfInput(_) -> failure("Unexpected end of input while reading argument", place)
+      EndGroup(_) -> failure("Unexpected '}' while reading argument", place)
+      Newline(_) -> failure(
+        "Unexpected end of line while reading argument (one on the next line is written in braces)",
+        place,
+      )
       _ -> Ok(unbraced())
+
+  // Reads a last argument that may be left out where the line, the group or the input ends. It is `None` there, and
+  // the end of the line is taken with it.
+  evalLastArgument(place: Option[Position]) -> Result[Option[Value], TexishError]
+    skipArgumentSpaces()
+    peekToken() match
+      Newline(_) ->
+        nextToken()
+        skipSpaces()
+        Ok(None)
+      EndGroup(_) | EndOfInput(_) -> Ok(None)
+      _ -> evalArgumentExpr(place).map(value -> Some(value))
 
   private readToken() -> Vector[Token]
     val token = nextToken()
@@ -58,8 +78,8 @@ impl Processor
     val group = readWholeGroup()?
     Ok(group.slice(1, group.length - 1))
 
-  // Reads the script of a `^` or `_`: a group, a command, or one character. The rest of a run of text is
-  // left, so `x^2y` has the script 2 and then a y.
+  // Reads the script of a `^` or `_`: a group, a command, or one character, on this line or the next. The rest of a
+  // run of text is left, so `x^2y` has the script 2 and then a y.
   readScriptField(place: Option[Position]) -> Result[Vector[Token], TexishError] =
     readMathField(place, "Expected a superscript or subscript")
 
@@ -72,9 +92,9 @@ impl Processor
       place: Option[Position],
       missing: string,
   ) -> Result[Vector[Token], TexishError]
-    skipSpaces()
+    while peekToken().isBlank do nextToken()
     peekToken() match
-      EndOfInput(_) -> failure(missing, place)
+      EndOfInput(_) | EndGroup(_) -> failure(missing, place)
       BeginGroup(_) -> readArgument(place)
       Text(s, at) ->
         nextToken()
@@ -126,7 +146,7 @@ impl Processor
   ) -> Result[Vector[Token], TexishError]
     val outerResult = lastResult
     val outerText = resultText
-    val value = evalTokensExpr(tokens, place)?
+    val value = keepingContent(() -> evalTokensExpr(tokens, place))?
     lastResult = outerResult
     resultText = outerText
     val at = tokens.headOption.flatMap(_.position).orElse(place)
@@ -167,7 +187,12 @@ impl Processor
     var depth = 0
     while hasMoreTokens()
       val token = take()
-      token match
+      val kept = keepLiteral(token)
+      if kept.nonEmpty
+        tokens.addOne(token)
+        tokens.addAll(kept)
+        depth += kept.map(braceDepth).sum
+      else token match
         Text(s, at) if depth <= 0 and s.contains("]") ->
           val end = s.indexOf(']')
           tokens.addAll(textTokens(s.sliceUntil(end), at))
@@ -200,8 +225,15 @@ impl Processor
     skipSpaces()
     if not hasMoreTokens()
       return failure("Unexpected end of input while reading a verbatim argument", place)
+    // one that was read before stands there as a value
+    if peekToken() is ControlSeq(name, _) and isGivenName(name)
+      if handler.get(name) is Native(verbatim: VerbatimText)
+        nextToken()
+        return Ok(verbatim.text)
     top.readRawGroup() match
-      Some(text) -> Ok(text)
+      Some(text) ->
+        countTaken(top, false)
+        Ok(text)
       None -> recoverRawGroup()? match
         Some(text) -> Ok(text)
         None -> failure(
@@ -228,19 +260,25 @@ impl Processor
     val closes = group.last.position.exists(p -> p.source === start.source and p.offset == end)
     if end > start.offset and closes
       val again = Tokenizer(Source(start.source.slice(start.offset, end + 1)), active)
-      if sameTokens(group, again) then return Ok(Some(start.source.slice(start.offset + 1, end)))
+      if group.exists(_ is Literal(_, _, _)) or sameTokens(group, again) then
+        return Ok(Some(start.source.slice(start.offset + 1, end)))
     pushBack(group)
     Ok(None)
 
   // Takes the group that comes next, and answers its tokens with the braces as they were read.
   private readWholeGroup() -> Result[Vector[Token], TexishError]
-    if top.takeGroup() is Some(group) then return Ok(group)
+    if top.takeGroup() is Some(group)
+      countTaken(top, false)
+      return Ok(group)
     val opened = peekToken().position
     val tokens = Vector.newBuilder[Token]()
     var depth = 0
     while hasMoreTokens()
       val token = take()
       tokens.addOne(token)
+      val kept = keepLiteral(token)
+      tokens.addAll(kept)
+      depth += kept.map(braceDepth).sum
       token match
         BeginGroup(_) -> depth += 1
         EndGroup(_) ->
@@ -248,6 +286,42 @@ impl Processor
           if depth == 0 then return Ok(tokens.result())
         _ -> ()
     failure("Unexpected end of input in group", opened)
+
+  // What the command `token`, taken for a collection of tokens, reads as it is written, with what is before that: the
+  // option of `\code`, the name of an environment. It has to be read now, while it can be, since as tokens it
+  // would lose its comments and might end the collection with a brace of its own. Nothing is taken after any other
+  // token, where a macro has the command's name, or where the source is no text.
+  private keepLiteral(token: Token) -> Vector[Token] = token match
+    ControlSeq("begin", _) -> keepEnvironment()
+    ControlSeq(name, at) if literalForms.contains(name) and handler.get(name) is not Macro ->
+      literalForms(name) match
+        Delimited -> top.keepVerb().toVector
+        Grouped ->
+          val option = readOptionalArg() match
+            Some(tokens) -> textTokens(s"[${sourceText(tokens)}]", at)
+            None -> []
+          option ++ top.keepRawGroup().toVector
+    _ -> []
+
+  private keepEnvironment() -> Vector[Token]
+    val taken = Buffer[Token]()
+    takeIf(expected: (Token) -> bool) -> bool
+      val found = expected(top.peek())
+      if found then taken += take()
+      found
+    if (takeIf(opensGroup)
+        and takeIf(next -> next is Text(name, _) and readsLiterally(name.trim))
+        and takeIf(next -> next is EndGroup(_)))
+      if taken(1) is Text(name, _) then taken ++= top.keepRawUntilEnd(name.trim).toVector
+    taken.toVector
+
+  private braceDepth(token: Token) -> int = token match
+    BeginGroup(_) -> 1
+    EndGroup(_) -> -1
+    _ -> 0
+
+  private readsLiterally(name: string) -> bool =
+    handler.rawEnvironment(name) or literalEnvironments.contains(name)
 
   // Reads an argument in the style of `\verb`: a delimiter, and the text up to its next occurrence. Like
   // every verbatim read but `readRawArgument`, it works only on the input itself.
@@ -259,12 +333,14 @@ impl Processor
       ))
 
   // Reads the body of a verbatim environment, up to its `\end{name}`, which is taken.
-  readRawUntilEnd(name: string, place: Option[Position]) -> Result[string, TexishError] =
-    top.readRawUntilEnd(name).okOrElse(() ->
+  readRawUntilEnd(name: string, place: Option[Position]) -> Result[string, TexishError]
+    val body = top.readRawUntilEnd(name).okOrElse(() ->
       TexishError(
         s"\\begin{$name} without a matching \\end{$name} (a verbatim environment cannot come from a macro)",
         place,
-      ))
+      ))?
+    if openEntry is Some(open) then open.taken(ControlSeq("end", place))
+    Ok(body)
 
   // Reads an optional verbatim `[…]`, like the language of `\code[scala]{…}`; None where none comes next.
   readOptionalRawBracket() -> Option[string] =
@@ -326,7 +402,11 @@ impl Processor
           if inner == name then depth += (if token is ControlSeq("begin", _) then 1 else -1)
           if depth == 0 then return Ok(body.result())
           body.addAll([token, BeginGroup(at), Text(inner, at), EndGroup(at)])
-        _ -> body.addOne(token)
+          if token is ControlSeq("begin", _) and readsLiterally(inner)
+            body.addAll(top.keepRawUntilEnd(inner).toVector)
+        _ ->
+          body.addOne(token)
+          body.addAll(keepLiteral(token))
     failure(s"\\begin{$name} without a matching \\end{$name}", place)
 
   // Reads the name of an environment, `{quote}` or a bare word.
@@ -521,6 +601,7 @@ private withoutPlace(token: Token) -> Token = token match
   Active(c, _) -> Active(c, None)
   Space(s, _) -> Space(s, None)
   Newline(_) -> Newline(None)
+  Literal(text, written, _) -> Literal(text, written, None)
   EndOfInput(_) -> EndOfInput(None)
 
 // `tokens` without the braces around them, where the first token is an opening one and the last a closing

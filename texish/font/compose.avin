@@ -2,30 +2,44 @@ module texish.font
 
 import avin.c.ByteBlock
 import avin.math
-import texish.layout.{Box, Color, Font, GlyphRun, Glyphs, PlacedGlyph, glyphRun}
-import texish.opentype.{Attachment, Sfnt}
+import avin.unicode.combiningClass
+import texish.layout.{Box, Color, Font, GlyphRun, GlyphExtents, Glyphs}
+import texish.layout.{PlacedGlyph, Surroundings, glyphRun}
+import texish.opentype.{Attachment, Sfnt, Shift}
+import texish.shaping.IndicScript
 
 // The characters of a text that are set in one font, by their places in it.
 private data Stretch(places: Vector[int], font: Font)
 
 // Glyphs in their places, from an origin of their own, and the characters each stands for. `width` is how far they
-// move the pen. In a `marked` piece a mark has been put on its letter.
+// move the pen. In a `marked` piece a mark has been put on its letter. `begins` is where the pen is after what a passage has
+// before its start, where that is in the piece.
 private data Piece(
     glyphs: Vector[PlacedGlyph],
     spans: Vector[Span],
     width: real,
     marked: bool = false,
+    begins: real = 0.0,
 )
 
 // How many texts are kept as they have been set. It is more than the words of a large book.
 private val mostKept = 65536
 
 impl DocumentFonts
-  // The box of `text` in `font`, which is a font of `setting`. The characters `font` lacks are set in
-  // others, and all of it is one run.
-  private compose(font: Font, setting: Setting, text: string, color: Color) -> Box
+  // The box of `text` in `font`, which is a font of `setting`, by the text beside it. The characters `font` lacks are
+  // set in others, and all of it is one run.
+  private compose(
+      font: Font,
+      setting: Setting,
+      text: string,
+      color: Color,
+      surroundings: Surroundings,
+  ) -> Box
     if setBefore.size >= mostKept then setBefore.clear()
-    val box = setBefore.getOrElseUpdate((font, text), arranged(font, setting, text))
+    val box = setBefore.getOrElseUpdate(
+      (font, text, surroundings),
+      arranged(font, setting, text, surroundings),
+    )
     box.content match
       Glyphs(run) if run.color != color ->
         Box(box.metrics, Glyphs(run with {color = color}), box.setting)
@@ -35,29 +49,57 @@ impl DocumentFonts
   // to one. Each glyph stands after the one before it by its advance and the kern its font gives the two, and a mark
   // is put on its letter; nothing is kerned across a change of font. In a typewriter face what comes from another
   // font, and what is wide, takes whole cells, so that columns of text stay in line.
-  private arranged(font: Font, setting: Setting, text: string) -> Box
-    val typed = text.chars
-    val lowered = lowersCapitals(Passage(typed), setting)
-    val cs = if lowered then typed.map(_.toLower) else typed
+  //
+  // Where the text begins with a mark on a letter of another run, that letter is set too, for the mark to be put on it,
+  // and is then left out: the mark is drawn left of the origin, over the end of that run.
+  private arranged(font: Font, setting: Setting, text: string, surroundings: Surroundings) -> Box
+    val bearer = if surroundings.borne then surroundings.before.chars else []
+    val typed = bearer ++ text.chars
+    val asTyped = Passage(typed)
+    val lowered = lowersCapitals(asTyped, setting)
+    val cased = if lowered then typed.map(_.toLower) else typed
+    val small =
+      if setting.syntheticSmallCaps and not asTyped.isShaped then
+        asTyped substitutionOf setting.tables
+      else None
+    // what is typed, by its places, in each character that is set
+    val letters = spelled(cased, font, setting, small, bearer.length)
+    val cs = letters.map(_.map(_.c)).getOrElse(cased)
+    val start =
+      letters.map(_.count(_.from.first < bearer.length)).getOrElse(bearer.length)
     val passage = Passage(
       cs,
       if font.monospace then Set.empty() else Ligatures.keptApart(cs, setting.ligatures),
+      surroundings,
+      start,
     )
     val cellular = font.monospace and font.space > 0.0
     val pieces = stretches(cs, font, setting).flatMap(stretch ->
       if cellular and (stretch.font != font or stretch.places.exists(at -> isWide(cs(at)))) then
-        clusters(cs, stretch.places).map(cluster ->
+        clusters(passage, stretch.places).map(cluster ->
           inCells(passage, cluster, stretch.font, font, real(cells(cluster.map(cs))) * font.space))
       else [laid(passage, stretch.places, stretch.font, kerned = true)]
     )
     val glyphs = Vector.newBuilder[PlacedGlyph]()
+    val spans = Vector.newBuilder[Span]()
     var pen = 0.0
     for piece in pieces
-      for g in piece.glyphs
-        glyphs.addOne(g with {x = pen + g.x, font = if g.font == Some(font) then None else g.font})
+      if start > 0 and piece.spans.exists(_.first < start) then
+        // a font that makes one glyph of the letter and its mark cannot draw them apart
+        if piece.spans.exists(span -> span.first < start <= span.last) then
+          return arranged(font, setting, text, surroundings with {borne = false})
+        // what comes before the start is left of the origin
+        pen = -piece.begins
+      for (g, span) in piece.glyphs.zip(piece.spans)
+        if span.first >= start then
+          glyphs.addOne(g with {
+            x = pen + g.x,
+            font = if g.font == Some(font) then None else g.font,
+          })
+          spans.addOne(typedSpan(letters, span, bearer.length))
       pen += piece.width
-    val parts = partsOf(pieces.flatMap(_.spans), cs.length)
-    glyphRun(GlyphRun(font, glyphs.result(), Color.black, text, parts), pen)
+    val parts = partsOf(spans.result(), typed.length - bearer.length)
+    glyphRun(GlyphRun(font, glyphs.result(), Color.black, text, parts, surroundings), pen)
 
   // Whether `passage` is set as small capitals from the lower case throughout: in a face of small capitals, whose
   // lower-case letters they are, and in a font that makes them of nothing else. What the font lacks for the small
@@ -158,7 +200,11 @@ impl DocumentFonts
       Some((left, right)) if not rigid and not fitted.marked and right - left <= width + 0.001 ->
         math.max(math.min(centred, width - right), -left)
       _ -> centred
-    fitted with {glyphs = fitted.glyphs.map(g -> g with {x = g.x + shift}), width = width}
+    fitted with {
+      glyphs = fitted.glyphs.map(g -> g with {x = g.x + shift}),
+      width = width,
+      begins = width,
+    }
 
   private smaller(font: Font, factor: real) -> Font =
     settingOf(font).flatMap(setting -> self.font(setting.choice scaled factor).ok).getOrElse(font)
@@ -168,17 +214,21 @@ impl DocumentFonts
   //
   // A mark is put on its letter where the font says, and does not move the pen. Where it says nothing, a mark is over
   // the letter before it by its own design if it is drawn to the left of the pen; and one that is not, being made to
-  // be placed by the font's tables, is put over the middle of the letter.
+  // be placed by the font's tables, is put over the middle of the letter, and clear of its top.
   private laid(passage: Passage, places: Vector[int], font: Font, kerned: bool = false) -> Piece
     val setting = settingOf(font)
     val tables = setting.map(_.tables).getOrElse(Sfnt(ByteBlock(0)))
+    val usage = FeatureUse(
+      setting.exists(_.syntheticSmallCaps),
+      setting.exists(_.allSmallCaps),
+      font.monospace,
+      setting.fold(Set.empty(), _.choice.features),
+    )
     val run = passage.glyphs(
       places,
       tables,
       font.glyphIndex,
-      setting.exists(_.syntheticSmallCaps),
-      setting.exists(_.allSmallCaps),
-      font.monospace,
+      usage,
     )
     // Whether the glyph at `at` is not the first of those its character was taken apart into.
     follows(at: int) -> bool = at > 0 and run.source(at) == run.source(at - 1)
@@ -186,23 +236,32 @@ impl DocumentFonts
       if passage.hasMarks or (0..<run.length).exists(follows) then
         tables.markPositioning.map(_ attachments run.glyphs).getOrElse([])
       else []
-    val kerning = if kerned then tables.pairKerning else None
+    val kerns = kerned and usage.has("kern")
+    val shifts = passage.shifts(run, tables, kerns)
+    val kerning = if kerns then tables.pairKerning else None
     val point = font.size / real(tables.unitsPerEm)
     val glyphs = Buffer[PlacedGlyph]()
     var pen = 0.0
-    var middle: Option[real] = None
+    // The letter that marks go on: where its middle is, and how high it reaches.
+    var bearer: Option[(real, real)] = None
     var marked = false
     // The glyph before, where it is kerned with the next; -1 where it is not.
     var left = -1
+    var begins: Option[real] = None
     for at in 0..<run.length
       val c = passage.chars(run source at)
+      if begins.isEmpty and passage.isPastStart(run source at) then
+        begins = Some(pen)
+        // this and the letter before are not of one run
+        if passage.start > 0 then left = -1
       val index = run glyph at
       val e = font glyphExtents index
       val follower = follows(at)
+      val Shift(along, up, further) = shifts.lift(at).getOrElse(Shift(0, 0, 0))
       attachments.lift(at).flatten match
         Some(Attachment(to, dx, dy)) ->
           val base = glyphs(to)
-          val (x, y) = (base.x + real(dx) * point, base.y - real(dy) * point)
+          val (x, y) = (base.x + real(dx + along) * point, base.y - real(dy + up) * point)
           glyphs += PlacedGlyph(index, x, y, Some(font), attached = true)
           marked = true
           // a letter in pieces is kerned as one that is whole
@@ -216,20 +275,50 @@ impl DocumentFonts
               pen += real(kern.first) * point
               advance += real(kern.second) * point
             )
-          val over = middle match
-            Some(centre) if isMark(c) and e.advance == 0.0 and e.inkLeft >= 0.0 and e.hasInk ->
-              Some(centre - (e.inkLeft + e.inkRight) / 2.0)
+          val over = bearer match
+            Some((middle, top)) if isMark(c) and isUnplaced(c, e) ->
+              Some((middle - (e.inkLeft + e.inkRight) / 2.0, -raised(c, e, top, font.size)))
             _ -> None
           if over.isDefined then marked = true
+          val (x, y) = over.getOrElse((pen, 0.0))
           val still = e.advance == 0.0 and at > 0
-          glyphs += PlacedGlyph(index, over.getOrElse(pen), 0.0, Some(font), still)
-          if not joinsPrevious(c) and not follower then middle = Some(pen + e.advance / 2.0)
+          val (across, down) = (x + real(along) * point, y - real(up) * point)
+          glyphs += PlacedGlyph(index, across, down, Some(font), still)
+          advance += real(further) * point
+          if not joinsPrevious(c) and not follower then
+            bearer = Some((pen + e.advance / 2.0, e.ascent))
           pen += advance
           if not (still and follower) then left = right
     val spans = (0..<run.length).map(at ->
       val sources = run sources at
-      Span(sources.min, sources.max))
-    Piece(glyphs.toVector, spans.toVector, pen, marked)
+      Span(sources.map(i -> passage.whole(i).first).min, sources.map(i -> passage.whole(i).last).max))
+    Piece(glyphs.toVector, spans.toVector, pen, marked, begins.getOrElse(pen))
+
+// Whether the mark `c`, with these measures, is made to be placed by the tables of its font: it has no advance, and is not
+// drawn back over what is before it, but from the pen on, or on both sides of it alike. A sign of an Indic script that is
+// drawn on both sides of the pen belongs there, where a letter ends.
+private isUnplaced(c: char, e: GlyphExtents) -> bool =
+  e.advance == 0.0 and e.hasInk
+    and (e.inkLeft >= 0.0
+      or IndicScript.of(c).isEmpty and e.inkLeft + e.inkRight >= (e.inkLeft - e.inkRight) / 4.0)
+
+// How far up the mark `c` is moved to be clear of a letter that reaches to `top`, where it goes above the letter and is
+// drawn for a lower one.
+private raised(c: char, e: GlyphExtents, top: real, size: real) -> real
+  val bottom = -e.descent
+  if combiningClass(c) == aboveClass and 0.0 < bottom < top then top - bottom + size / 25.0 else 0.0
+
+// The combining class of the marks that go above a letter.
+private val aboveClass = 230
+
+// The first and the last of the typed characters that `span`, of the characters set, stands for, counted from the one at
+// `from`. `letters` has what each is typed as, where that is not itself.
+private typedSpan(letters: Option[Vector[Spelt]], span: Span, from: int) -> Span = letters match
+  None if from == 0 -> span
+  None -> Span(span.first - from, span.last - from)
+  Some(spelt) ->
+    val typed = spanOf(spelt.slice(span.first, span.last + 1).map(_.from))
+    Span(typed.first - from, typed.last - from)
 
 impl Font
   private hasGlyph(c: char) -> bool = glyphIndex(c) != 0

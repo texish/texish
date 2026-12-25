@@ -27,12 +27,12 @@ private registerImages(t: Typesetting)
     placeImage(t, image, size))
 
   // `\defbitmap{name}{width}{height}{depth}{data}`: an image in black that the document has in it. Each pixel is `depth`
-  // bits that say how opaque it is, and the bits are in base64, the rows from the top without a break between them.
+  // bits that say how opaque it is, 1, 2, 4 or 8 of them, and the bits are in base64, the rows from the top without a break between them.
   // `\usebitmap width:length height:length {name}` sets it. Where images cannot be shown neither does anything, and the
   // variable `imagessupported` is 0.
   p.register("defbitmap", (_, place) -> defineBitmap(t, place))
   p.register("usebitmap", (_, place) ->
-    val given = t.callOptions("usebitmap", place)?
+    val given = t.onlyOptions("usebitmap", ["width", "height"], place)?
     val name = t.textArgument(place)?
     t.handler.get(name) match
       Value.Native(bitmap: Bitmap) ->
@@ -41,7 +41,8 @@ private registerImages(t: Typesetting)
           t.amountOption("usebitmap", given, "height", place)?,
         )
         placeImage(t, bitmap.image, size)
-      _ -> Ok(()))
+      _ if not t.images.supported -> Ok(())
+      _ -> failure(s"\\usebitmap: there is no bitmap '$name'", place))
 
 // An image a document has defined.
 private class Bitmap(val image: Image): HostObject
@@ -112,12 +113,14 @@ private defineBitmap(t: Typesetting, place: Option[Position]) -> Outcome
   val (width, height, depth) = (whole()?, whole()?, whole()?)
   val data = t.processor.readRawArgument(place)?
   if not t.images.supported then return Ok(())
-  if not (1 <= width <= longestSide and 1 <= height <= longestSide and 1 <= depth <= 8)
+  if not (1 <= width <= longestSide and 1 <= height <= longestSide and [1, 2, 4, 8].contains(depth))
     return failure(
-      raw"\defbitmap expects a width and a height of 1 to 32767 pixels and a depth of 1 to 8 bits",
+      raw"\defbitmap expects a width and a height of 1 to 32767 pixels and a depth of 1, 2, 4 or 8 bits",
       place,
     )
-  val opacity = unpackOpacity(decodeBase64(data), width, height, depth)
+  val bits = decodeBase64(data).mapErr(message ->
+    TexishError(raw"\defbitmap: the data " + message, place))?
+  val opacity = unpackOpacity(bits, width, height, depth)
   val image = t.images.stencil(width, height, opacity).mapErr(message ->
     TexishError(raw"\defbitmap: the image " + message, place))?
   t.handler.set(name, Value.Native(Bitmap(image)))
@@ -125,14 +128,16 @@ private defineBitmap(t: Typesetting, place: Option[Position]) -> Outcome
 // The most pixels a side of an image has.
 private val longestSide = 32767
 
-// The bytes `text` stands for in base64, in the standard alphabet or in the one for URLs. White space and padding
-// are passed over, and so is what is no digit of either.
-decodeBase64(text: string) -> Array[byte]
-  val digits = text.replace("+", "-").replace("/", "_").filter(isBase64Digit)
-
+// The bytes `text` stands for in base64, in the standard alphabet or in the one for URLs. White space is passed over,
+// and the padding at the end may be left out. An `Err` says what is wrong with a text that stands for none.
+decodeBase64(text: string) -> Result[Array[byte], string]
+  val written = text.filter(c -> not c.isWhitespace)
+  val digits = written.reverse.dropWhile(_ == '=').reverse.replace("+", "-").replace("/", "_")
+  if digits.chars.find(c -> not isBase64Digit(c)) is Some(c)
+    return Err(s"has '$c' in it, which is no digit of base64")
   // one digit left over is six bits, which are no byte
-  val whole = if digits.byteLength rem 4 == 1 then digits.dropRight(1) else digits
-  fromBase64Url(whole).ok.map(_.toArray()).getOrElse([])
+  if digits.byteLength rem 4 == 1 then return Err("ends inside a byte")
+  fromBase64Url(digits).map(_.toArray()).mapErr(_ -> "is not base64")
 
 private isBase64Digit(c: char) -> bool =
   'a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '_'

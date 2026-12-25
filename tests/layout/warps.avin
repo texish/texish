@@ -1,0 +1,596 @@
+module tests.layout
+
+// Where the maps that are no matrix take points, how near to that the curves are that stand for a mapped path, and
+// what area a mapped line covers.
+import avin.math
+import avin.math.Pi
+
+import texish.layout.{
+  Anchor,
+  Bounds,
+  Box,
+  Close,
+  Color,
+  Content,
+  CurveTo,
+  Hatch,
+  HatchKind,
+  Hatched,
+  LineCap,
+  LineJoin,
+  LineTo,
+  Linear,
+  LinkTarget,
+  Metrics,
+  MoveTo,
+  Paint,
+  Pen,
+  Picture,
+  PictureBuilder,
+  PictureOp,
+  Radial,
+  Segment,
+  Solid,
+  Stop,
+  Warp,
+  Layer,
+  bend as bendAlong,
+  link,
+  measured,
+  perspective,
+  warped,
+  warpedPath,
+}
+
+private val everyScale: (real, real) -> real = (_, _) -> 0.01
+
+private assertAt(warp: Warp, x: real, y: real, px: real, py: real, off: real = 0.000001)
+  val at = warp.place(x, y, x).ok.get
+  assert(math.hypot(at.x - px, at.y - py) <= off, s"($x, $y) goes to (${at.x}, ${at.y})")
+
+private box(x: real, y: real, width: real, height: real) -> Vector[Segment] = [
+  MoveTo(x, y),
+  LineTo(x + width, y),
+  LineTo(x + width, y + height),
+  LineTo(x, y + height),
+  Close,
+]
+
+// A path that goes clockwise over the top half of a circle of radius `r` about the origin, from its left.
+private over(r: real) -> Vector[Segment]
+  val builder = PictureBuilder(measuring = true)
+  builder.track(builder.arc(0.0, 0.0, r, Pi, 0.0, negative = true))
+  builder.picture.openPath
+
+// The whole circle, clockwise from its left.
+private around(r: real) -> Vector[Segment]
+  val builder = PictureBuilder(measuring = true)
+  builder.track(builder.arc(0.0, 0.0, r, Pi, -Pi, negative = true))
+  builder.picture.openPath :+ Close
+
+private bent(path: Vector[Segment], origin: real = 0.0) -> Warp =
+  bendAlong(measured(path), origin).ok.get
+
+// The points at a hundred places along a path.
+private samples(path: Vector[Segment]) -> Vector[(real, real)]
+  val measure = measured(path)
+  (0..100).map(i ->
+    val at = measure.along(measure.length * real(i) / 100.0).get
+    (at.x, at.y)).toVector
+
+private trapezoid() -> Warp =
+  perspective(0.0, 0.0, 10.0, 10.0, [(0.0, 0.0), (40.0, 0.0), (30.0, 20.0), (10.0, 20.0)]).ok.get
+
+@test("a perspective takes corners to corners, and the crossing of the diagonals to that of the diagonals")
+perspectiveCorners()
+  val warp = trapezoid()
+  assertAt(warp, 0.0, 0.0, 0.0, 0.0)
+  assertAt(warp, 10.0, 0.0, 40.0, 0.0)
+  assertAt(warp, 10.0, 10.0, 30.0, 20.0)
+  assertAt(warp, 0.0, 10.0, 10.0, 20.0)
+  // from (0, 0) to (30, 20) and from (40, 0) to (10, 20)
+  assertAt(warp, 5.0, 5.0, 20.0, 40.0 / 3.0)
+
+@test("the rectangle may be anywhere, of any size, and the corners go round either way")
+perspectiveElsewhere()
+  val corners = [(5.0, 5.0), (3.0, 30.0), (28.0, 25.0), (20.0, 2.0)]
+  val warp = perspective(-7.0, 12.0, 30.0, -4.0, corners).ok.get
+  for ((x, y), (px, py)) in [(-7.0, 12.0), (23.0, 12.0), (23.0, 8.0), (-7.0, 8.0)] zip corners
+    assertAt(warp, x, y, px, py)
+
+@test("to a parallelogram a perspective is the matrix that gives it")
+perspectiveOfParallelogram()
+  val corners = [(1.0, 2.0), (21.0, 7.0), (26.0, 17.0), (6.0, 12.0)]
+  val warp = perspective(0.0, 0.0, 10.0, 10.0, corners).ok.get
+  for (x, y) in [(5.0, 5.0), (2.0, 9.0), (-30.0, 40.0)]
+    assertAt(warp, x, y, 1.0 + 2.0 * x + 0.5 * y, 2.0 + 0.5 * x + y)
+
+@test("a perspective keeps a straight line one straight line")
+perspectiveLines()
+  val mapped = warpedPath(box(1.0, 1.0, 8.0, 8.0), trapezoid(), everyScale).ok.get
+  assertEq(mapped.count(_ is LineTo), 4)
+  assertEq(mapped.count(_ is CurveTo), 0)
+
+@test("the velocity a map gives is the difference between places a little apart")
+velocities()
+  for warp in [trapezoid(), bent(over(50.0))]
+    for (x, y) in [(3.0, 4.0), (8.0, -2.0)]
+      for (vx, vy) in [(1.0, 0.0), (0.0, 1.0), (3.0, -2.0)]
+        val (ux, uy) = warp.velocity(x, y, vx, vy, x).ok.get
+        val h = 0.00001
+        val a = warp.place(x - h * vx, y - h * vy, x).ok.get
+        val b = warp.place(x + h * vx, y + h * vy, x).ok.get
+        assert(math.abs((b.x - a.x) / (2.0 * h) - ux) < 0.0001)
+        assert(math.abs((b.y - a.y) / (2.0 * h) - uy) < 0.0001)
+
+@test("corners in one line, and corners that make no convex figure, are errors, and so is an empty rectangle")
+perspectiveMistakes()
+  made(corners: Vector[(real, real)], width: real = 1.0) -> string =
+    perspective(0.0, 0.0, width, 1.0, corners).err.get
+  assertEq(
+    made([(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (5.0, 10.0)]),
+    "three of the four corners are in one line",
+  )
+  assertEq(
+    made([(0.0, 0.0), (10.0, 0.0), (10.0, 0.0), (0.0, 10.0)]),
+    "three of the four corners are in one line",
+  )
+  for corners in [
+    [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)],
+    [(0.0, 0.0), (10.0, 0.0), (2.0, 2.0), (0.0, 10.0)],
+  ]
+    assertEq(
+      made(corners),
+      "the four corners do not go round a figure whose corners all point outward",
+    )
+  assertEq(
+    made([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], width = 0.0),
+    "the rectangle has no area",
+  )
+
+@test("a point behind the viewer is an error, and one however far ahead has its place")
+behindViewer()
+  // the sides of the trapezoid meet at (20, 40), which upright lines come nearer to for ever: y goes to
+  // 40 y / (y + 10), and the viewer is over y = -10
+  val warp = trapezoid()
+  assertAt(warp, 5.0, 90.0, 20.0, 36.0)
+  assertAt(warp, 5.0, 3990.0, 20.0, 39.9)
+  for y in [-10.0, -12.0]
+    val message = warpedPath(box(0.0, y, 10.0, 5.0 - y), warp, everyScale).err.get
+    assertEq(
+      message,
+      s"the point (0, ${y.toInt}) is behind the viewer, and has no place in the view",
+    )
+
+@test("bent along a straight line a drawing is only moved and turned")
+straightBend()
+  val level = bent([MoveTo(0.0, 0.0), LineTo(100.0, 0.0)])
+  val same = warpedPath(box(10.0, 5.0, 20.0, 8.0), level, everyScale).ok.get
+  assertEq(same.count(_ is CurveTo), 0)
+  assertEq(same.count(_ is LineTo), 4)
+  assertAt(level, 10.0, 5.0, 10.0, 5.0)
+  // 3-4-5: along (0.6, 0.8), up is (-0.8, 0.6)
+  val slope = bent([MoveTo(7.0, 1.0), LineTo(37.0, 41.0)])
+  assertAt(slope, 10.0, 5.0, 7.0 + 6.0 - 4.0, 1.0 + 8.0 + 3.0)
+
+@test("along a circle's arc, x is the length of the arc and y the distance from it")
+arcBend()
+  val warp = bent(over(100.0))
+  // an arc drawn with Bézier curves is 0.03 off the circle at this size
+  assertAt(warp, 0.0, 0.0, -100.0, 0.0, off = 0.03)
+  assertAt(warp, 50.0 * Pi, 0.0, 0.0, 100.0, off = 0.03)
+  assertAt(warp, 50.0 * Pi, 10.0, 0.0, 110.0, off = 0.03)
+  assertAt(warp, 50.0 * Pi, -10.0, 0.0, 90.0, off = 0.03)
+  val half = math.sqrt(0.5)
+  assertAt(warp, 25.0 * Pi, 20.0, -120.0 * half, 120.0 * half, off = 0.06)
+  assertAt(warp, 100.0 * Pi, 0.0, 100.0, 0.0, off = 0.05)
+
+@test("past the ends of a path it goes straight on")
+bendBeyond()
+  val warp = bent(over(100.0))
+  assertAt(warp, -30.0, 5.0, -105.0, -30.0, off = 0.001)
+  assertAt(warp, 100.0 * Pi + 30.0, 5.0, 105.0, -30.0, off = 0.05)
+
+@test("a closed path is gone round again, from either side of where it begins")
+bendAround()
+  val warp = bent(around(50.0))
+  val length = measured(around(50.0)).length
+  assertAt(warp, length, 4.0, -54.0, 0.0, off = 0.0001)
+  for x in [10.0, 100.0]
+    val here = warp.place(x, 3.0, x).ok.get
+    assertAt(warp, x + length, 3.0, here.x, here.y)
+    assertAt(warp, x - length, 3.0, here.x, here.y)
+  // one that lies over the start is in one piece
+  val mapped = warpedPath(box(-20.0, 0.0, 40.0, 5.0), warp, everyScale).ok.get
+  assertEq(mapped.count(_ is MoveTo), 1)
+
+@test("the origin of a bend may be anywhere on the path")
+bendOrigin() = assertAt(bent(over(100.0), origin = 0.5), 0.0, 10.0, 0.0, 110.0, off = 0.03)
+
+@test("what is mapped is no further from its place than is allowed, however little that is, with few curves")
+bendTolerance()
+  val warp = bent(over(100.0), origin = 0.5)
+  for (most, curves) in [(0.1, 2), (0.01, 4), (0.0001, 12)]
+    val mapped =
+      warpedPath([MoveTo(-120.0, 30.0), LineTo(120.0, 30.0)], warp, (_, _) -> most).ok.get
+    assert(mapped.count(_ is CurveTo) <= curves, s"$most: ${mapped.length}")
+    for (x, y) in samples(mapped)
+      val off = math.abs(math.hypot(x, y) - 130.0)
+      // the arc itself is made of curves that are up to 0.0273 outside the circle
+      assert(off <= most + 0.0276, s"$most: $off at ($x, $y)")
+
+@test("a line across a bend stays straight and square to the path")
+bendAcross()
+  val mapped =
+    warpedPath([MoveTo(0.0, -10.0), LineTo(0.0, 25.0)], bent(over(80.0), 0.5), everyScale).ok.get
+  assertEq(mapped.length, 2)
+  assert(mapped(1) is LineTo)
+
+@test("a path made of a line and an arc bends what lies over the place where they meet")
+bendOverJoint()
+  // level to (50, 0), then a quarter turn to the left about (50, 40), and up
+  val builder = PictureBuilder(measuring = true)
+  drawn()
+    builder.moveTo(0.0, 0.0)
+    builder.lineTo(50.0, 0.0)
+    builder.arc(50.0, 40.0, 40.0, -Pi / 2.0, 0.0)
+    builder.lineTo(90.0, 100.0)
+  builder.track(drawn())
+  val warp = bent(builder.picture.openPath)
+  val mapped = warpedPath([MoveTo(20.0, 10.0), LineTo(130.0, 10.0)], warp, everyScale).ok.get
+  assertAt(warp, 50.0 + 20.0 * Pi, 10.0, 80.0, 40.0, off = 0.02)
+  for (x, y) in samples(mapped)
+    val off =
+      if x <= 50.0 then math.abs(y - 10.0)
+      else if y >= 40.0 then math.abs(x - 80.0)
+      else math.abs(math.hypot(x - 50.0, y - 40.0) - 30.0)
+    assert(off <= 0.022, s"$off at ($x, $y)")
+  assert(mapped.length <= 7, s"${mapped.length}")
+
+@test(
+  "a corner of the path tears what lies over it, which is an error, and what ends there is whole"
+)
+bendCorner()
+  val warp = bent([MoveTo(0.0, 0.0), LineTo(50.0, 0.0), LineTo(50.0, 50.0)])
+  val message = warpedPath(box(40.0, 0.0, 20.0, 5.0), warp, everyScale).err.get
+  assert(message.startsWith("the path has a corner at x = 50, "), message)
+  // the path itself is not torn
+  assert(warpedPath([MoveTo(40.0, 0.0), LineTo(60.0, 0.0)], warp, everyScale).ok.isDefined)
+  val before = warpedPath(box(30.0, 0.0, 20.0, 5.0), warp, everyScale).ok.get
+  assertEq(before.count(_ is LineTo), 4)
+  val after = warpedPath(box(50.0, 0.0, 20.0, 5.0), warp, everyScale).ok.get
+  assertEq(after.count(_ is LineTo), 4)
+  val reach = Picture([PictureOp.MoveTo(0.0, 0.0)] ++ after.flatMap(asOp)
+    :+ PictureOp.PaintPath(Some(Solid(Color.black)), None)).ink().get
+  assertReach(reach, 45.0, 0.0, 50.0, 20.0, 0.0001)
+
+private asOp(segment: Segment) -> Option[PictureOp] = segment match
+  LineTo(x, y) -> Some(PictureOp.LineTo(x, y))
+  MoveTo(x, y) -> Some(PictureOp.MoveTo(x, y))
+  CurveTo(a, b, c, d, x, y) -> Some(PictureOp.CurveTo(a, b, c, d, x, y))
+  Close -> Some(PictureOp.Close)
+
+private assertReach(
+    found: Bounds,
+    minX: real,
+    minY: real,
+    maxX: real,
+    maxY: real,
+    off: real,
+)
+  for (a, b) in [
+    (found.minX, minX),
+    (found.minY, minY),
+    (found.maxX, maxX),
+    (found.maxY, maxY),
+  ]
+    assert(math.abs(a - b) <= off, s"$found")
+
+@test(
+  "what is further on the inside of a bend than its radius would be turned over, and is an error"
+)
+bendTooTight()
+  val warp = bent(over(20.0))
+  assert(warpedPath(box(10.0, -19.0, 30.0, 10.0), warp, everyScale).ok.isDefined)
+  val message = warpedPath(box(10.0, -25.0, 30.0, 10.0), warp, everyScale).err.get
+  assert(message.contains("too sharply for what is 25 to its right"), message)
+
+@test("a path of no length has nothing to bend along")
+bendNowhere()
+  val paths: Vector[Vector[Segment]] =
+    [[], [MoveTo(3.0, 4.0)], [MoveTo(3.0, 4.0), LineTo(3.0, 4.0)]]
+  for path in paths
+    assertEq(bendAlong(measured(path)).err, Some("the path has no length to bend along"))
+
+// What a picture that `draw` makes marks once `warp` has mapped it.
+private warpedInk(warp: Warp, draw: PictureBuilder -> unit) -> Bounds
+  val builder = PictureBuilder()
+  draw(builder)
+  Picture(warped(builder.picture, warp, everyScale).ok.get).ink().get
+
+private val plain = bent([MoveTo(0.0, 0.0), LineTo(1.0, 0.0)])
+
+@test("the area a line covers is that of its pen, with its caps and its corners")
+strokeAreas()
+  val cases: Vector[(LineCap, LineJoin, Bounds)] = [
+    (LineCap.Butt, LineJoin.Miter, Bounds(0.0, -2.0, 32.0, 30.0)),
+    (LineCap.Square, LineJoin.Miter, Bounds(-2.0, -2.0, 32.0, 32.0)),
+    (LineCap.Round, LineJoin.Round, Bounds(-2.0, -2.0, 32.0, 32.0)),
+    (LineCap.Butt, LineJoin.Bevel, Bounds(0.0, -2.0, 32.0, 30.0)),
+  ]
+  for (cap, join, expected) in cases
+    val found = warpedInk(plain, builder ->
+      builder setLineWidth 4.0
+      builder setLineCap cap
+      builder setLineJoin join
+      builder.polyline([(0.0, 0.0), (30.0, 0.0), (30.0, 30.0)]))
+    assertReach(found, expected.minX, expected.minY, expected.maxX, expected.maxY, 0.01)
+
+// How often the loops of a filled path go round a point, by the crossings of a line to its right. The curves are taken
+// at many places.
+private winding(ops: Vector[PictureOp], px: real, py: real) -> int
+  var count = 0
+  var start = (0.0, 0.0)
+  var here = start
+  step(to: (real, real))
+    if (here.1 <= py) != (to.1 <= py)
+      val x = here.0 + (to.0 - here.0) * (py - here.1) / (to.1 - here.1)
+      if x > px then count += if to.1 > here.1 then 1 else -1
+    here = to
+  for op in ops
+    op match
+      PictureOp.MoveTo(x, y) ->
+        start = (x, y)
+        here = start
+      PictureOp.LineTo(x, y) -> step((x, y))
+      PictureOp.CurveTo(x1, y1, x2, y2, x, y) ->
+        val (x0, y0) = here
+        for i in 1..20
+          val t = real(i) / 20.0
+          val s = 1.0 - t
+          mix(a: real, b: real, c: real, d: real) -> real =
+            s * s * s * a + 3.0 * s * s * t * b + 3.0 * s * t * t * c + t * t * t * d
+          step((mix(x0, x1, x2, x), mix(y0, y1, y2, y)))
+      PictureOp.Close -> step(start)
+      _ -> ()
+  count
+
+private strokeOf(draw: PictureBuilder -> unit) -> Vector[PictureOp]
+  val builder = PictureBuilder()
+  draw(builder)
+  warped(builder.picture, plain, everyScale).ok.get
+
+@test(
+  "a line has no hole where it crosses itself, turns back or is bent more sharply than it is wide"
+)
+strokeWithoutHoles()
+  val crossing = strokeOf(builder ->
+    builder setLineWidth 6.0
+    builder.polyline([(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (20.0, 40.0), (20.0, -20.0)]))
+  assert(winding(crossing, 20.0, 0.0) > 0)
+  assert(winding(crossing, 38.0, 1.0) > 0)
+  assertEq(winding(crossing, 30.0, 20.0), 0)
+  // a loop whose bend is narrower than half the line
+  val tight = strokeOf(builder ->
+    builder setLineWidth 20.0
+    builder.newPath()
+    builder.moveTo(0.0, 0.0)
+    builder.curveTo(60.0, 0.0, 60.0, 8.0, 0.0, 8.0)
+    builder.paint())
+  for (x, y) in [
+    (10.0, 4.0),
+    (30.0, 4.0),
+    (40.0, 4.0),
+    (44.0, 4.0),
+    (48.0, 4.0),
+    (50.0, 0.0),
+    (50.0, 8.0),
+    (30.0, -8.0),
+    (30.0, 16.0),
+  ]
+    assert(winding(tight, x, y) > 0, s"($x, $y)")
+  assertEq(winding(tight, 30.0, 20.0), 0)
+  assertEq(winding(tight, 58.0, 4.0), 0)
+  // one that turns right back on itself, with a round join
+  val back = strokeOf(builder ->
+    builder setLineWidth 6.0
+    builder setLineJoin LineJoin.Round
+    builder.polyline([(0.0, 0.0), (40.0, 0.0), (10.0, 0.0)]))
+  assert(winding(back, 42.0, 0.0) > 0)
+  assert(winding(back, 5.0, 2.0) > 0)
+
+@test("a closed line leaves what it goes round clear, whichever way it goes")
+closedStroke()
+  for corners in [
+    [(0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (0.0, 30.0)],
+    [(0.0, 0.0), (0.0, 30.0), (30.0, 30.0), (30.0, 0.0)],
+  ]
+    val ops = strokeOf(builder ->
+      builder setLineWidth 4.0
+      builder polygon corners)
+    assertEq(winding(ops, 15.0, 15.0), 0)
+    for (x, y) in [(-1.5, -1.5), (31.0, 15.0), (29.0, 15.0), (15.0, 1.0)]
+      assert(winding(ops, x, y) > 0, s"($x, $y)")
+    assertEq(winding(ops, 26.0, 26.0), 0)
+
+@test("dashes begin and end where the pattern has them along the line, round its corners too")
+strokeDashes()
+  val ops = strokeOf(builder ->
+    builder setLineWidth 2.0
+    builder.setDash([10.0, 5.0], 0.0)
+    builder.polyline([(0.0, 0.0), (20.0, 0.0), (20.0, 20.0)]))
+  assertEq(ops.count(_ is PictureOp.MoveTo), 3)
+  for (x, y, drawn) in [
+    (9.9, 0.0, true),
+    (10.1, 0.0, false),
+    (14.9, 0.0, false),
+    (15.1, 0.0, true),
+    // 15 to 25 goes round the corner, 30 to 40 is up the side
+    (20.0, 4.9, true),
+    (20.0, 5.1, false),
+    (20.0, 9.9, false),
+    (20.0, 10.1, true),
+  ]
+    assertEq(winding(ops, x, y) > 0, drawn, s"($x, $y)")
+
+@test("a dash of no length is a dot with round ends and nothing with none, and an offset moves the pattern")
+strokeDots()
+  dots(cap: LineCap, offset: real) -> int =
+    strokeOf(builder ->
+      builder setLineWidth 2.0
+      builder setLineCap cap
+      builder.setDash([0.0, 5.0], offset)
+      builder.line(0.0, 0.0, 19.0, 0.0)).count(_ is PictureOp.MoveTo)
+  assertEq(dots(LineCap.Round, 0.0), 4)
+  assertEq(dots(LineCap.Square, 1.5), 4)
+  assertEq(dots(LineCap.Butt, 0.0), 0)
+
+@test("on a closed line the last dash goes on into the first")
+closedDashes()
+  val ops = strokeOf(builder ->
+    builder setLineWidth 2.0
+    // 40 round, so that 0 to 6, 12 to 18, 24 to 30 and 36 to 40 are drawn
+    builder.setDash([6.0, 6.0], 0.0)
+    builder.rect(0.0, 0.0, 10.0, 10.0))
+  assertEq(ops.count(_ is PictureOp.MoveTo), 3)
+  // the corner between them is mitred
+  assert(winding(ops, -0.9, -0.9) > 0)
+
+@test("a line is narrower where the map makes things smaller")
+strokeInPerspective()
+  val width = [0.0, 10.0].map(y ->
+    val ink = warpedInk(trapezoid(), builder ->
+      builder setLineWidth 0.2
+      builder.line(5.0, y - 0.0001, 5.0, y))
+    ink.width)
+  // the bottom is 40 wide and the top 20, of 10
+  assert(math.abs(width(0) - 0.8) < 0.001, s"$width")
+  assert(math.abs(width(1) - 0.4) < 0.001, s"$width")
+
+@test("a clip is mapped, and brackets what is drawn in it")
+warpedClip()
+  val found = warpedInk(trapezoid(), builder ->
+    builder setFill Color.black
+    clipped()
+      builder.clip(builder.rect(0.0, 0.0, 10.0, 10.0))
+      builder.rect(-5.0, -5.0, 20.0, 20.0)
+    builder.group(clipped()))
+  assertReach(found, 0.0, 0.0, 40.0, 20.0, 0.0001)
+
+@test("a hatching is its lines, mapped and kept to the shape")
+warpedHatch()
+  // lines at 2, 4, 6 and 8 and, on the edges, halves of those at 0 and 10
+  val hatch = Hatch(HatchKind.Lines, 0.0, 2.0, 0.5, Color.black)
+  val builder = PictureBuilder()
+  builder setFill Hatched(hatch)
+  builder.rect(0.0, 0.0, 10.0, 10.0)
+  val ops = warped(builder.picture, trapezoid(), everyScale).ok.get
+  assertEq(ops.count(_ is PictureOp.ClipPath), 1)
+  val marks = ops.dropWhile(_ is not PictureOp.ClipPath)
+  assertEq(marks.count(_ is PictureOp.MoveTo), 6)
+  // y = 5 goes to 40 / 3, between two lines, and y = 4 to 80 / 7
+  assertEq(winding(marks, 20.0, 40.0 / 3.0), 0)
+  assert(winding(marks, 20.0, 80.0 / 7.0) > 0)
+  assertReach(Picture(ops).ink().get, 0.0, 0.0, 40.0, 20.0, 0.0001)
+
+@test("dots of a hatching are mapped each by itself")
+warpedDots()
+  val builder = PictureBuilder()
+  builder setFill Hatched(Hatch(HatchKind.Dots, 0.0, 5.0, 1.0, Color.black, Color.white))
+  builder.rect(1.0, 1.0, 13.0, 8.0)
+  val ops = warped(builder.picture, plain, everyScale).ok.get
+  // the background, and the dots at 5 and 10 across, 5 up
+  assertEq(ops.count(isPaint), 2)
+  assertEq(ops.dropWhile(not isPaint(_)).count(_ is PictureOp.MoveTo), 2)
+
+@test("a gradient is bands of one colour each, from its first colour to its last")
+warpedGradients()
+  val stops = [Stop(0.0, Color.black), Stop(1.0, Color.white)]
+  for paint in [
+    Linear(0.0, 0.0, 10.0, 0.0, stops),
+    Radial(5.0, 5.0, 0.0, 5.0, 5.0, 5.0, stops),
+  ]
+    val builder = PictureBuilder()
+    builder setFill paint
+    builder.rect(0.0, 0.0, 10.0, 10.0)
+    val ops = warped(builder.picture, trapezoid(), everyScale).ok.get
+    val colors = ops flatMap match
+      PictureOp.PaintPath(Some(Solid(color)), None) -> Some(color.red)
+      _ -> None
+    assert(colors.length >= 128, s"${colors.length}")
+    val order = if paint is Linear then colors else colors.reverse
+    assertEq(order.head < 0.01, true)
+    assertEq(order.last > 0.99, true)
+    for (a, b) in order zip order.drop(1) do assert(a <= b)
+  // half-way along a linear one, at x = 5, is the middle of every level line
+  val builder = PictureBuilder()
+  builder setFill Linear(0.0, 0.0, 10.0, 0.0, stops)
+  builder.rect(0.0, 0.0, 10.0, 10.0)
+  val ops = warped(builder.picture, trapezoid(), everyScale).ok.get
+  grayAt(px: real, py: real) -> real
+    var gray = -1.0
+    val shape = Buffer[PictureOp]()
+    for op in ops
+      op match
+        PictureOp.NewPath -> shape.clear()
+        PictureOp.PaintPath(Some(Solid(color)), None) ->
+          if winding(shape.toVector, px, py) != 0 then gray = color.red
+        _ -> shape += op
+    gray
+  for y in [1.0, 10.0, 19.0]
+    assert(math.abs(grayAt(20.0, y) - 0.5) < 0.01, s"${grayAt(20.0, y)}")
+  // (2.5, 0) is a quarter along, at 10 of 40
+  assert(math.abs(grayAt(10.0, 0.01) - 0.25) < 0.01)
+
+@test("a gradient or a hatching that can be seen through is one layer of its opacity")
+seeThrough()
+  val half = Color.black faded 0.5
+  val fills: Vector[Paint] = [
+    Linear(0.0, 0.0, 10.0, 0.0, [Stop(0.0, half), Stop(1.0, half)]),
+    Hatched(Hatch(HatchKind.Lines, 0.0, 2.0, 0.5, Color.black, Color.white, 0.5)),
+  ]
+  for paint in fills
+    val ops = warped(filledSquare(paint), plain, everyScale).get
+    assertEq(ops.filter(_ is PictureOp.SaveLayer(_)), [PictureOp.SaveLayer(Layer.even(0.5))])
+    val shades = ops flatMap match
+      PictureOp.PaintPath(Some(Solid(color)), _) -> Some(color.alpha)
+      _ -> None
+    assert(shades.nonEmpty and shades.forall(_ == 1.0), s"$shades")
+
+@test("a group keeps an opacity that is even, and is an error with one that is not")
+warpedLayers()
+  drawn(layer: Layer) -> Result[Vector[PictureOp], string]
+    val builder = PictureBuilder()
+    builder.layered(layer, builder.rect(0.0, 0.0, 10.0, 10.0))
+    warped(builder.picture, plain, everyScale)
+  val even = Layer.even(0.25)
+  assertEq(drawn(even).get.filter(_ is PictureOp.SaveLayer(_)), [PictureOp.SaveLayer(even)])
+  val stops = [Stop(0.0, Color.black), Stop(1.0, Color.transparent)]
+  val mask = Linear(0.0, 0.0, 10.0, 0.0, stops)
+  assertEq(drawn(Layer(mask)).err.get, "a group that fades from place to place cannot be bent")
+  assertEq(
+    warped(filledSquare(mask), plain, everyScale).err.get,
+    "a gradient that is clearer in one place than in another cannot be bent",
+  )
+
+private filledSquare(paint: Paint) -> Picture
+  val builder = PictureBuilder()
+  builder setFill paint
+  builder.rect(0.0, 0.0, 10.0, 10.0)
+  builder.picture
+
+@test("a link goes with what it is on, and has the rectangle around it")
+warpedLink()
+  val room = Box(Metrics(10.0, 10.0, 0.0), Content.HBox([]))
+  val builder = PictureBuilder()
+  builder.place(link(room, LinkTarget.Address("x")), Anchor.Baseline, 0.0, 0.0)
+  val ops = warped(builder.picture, trapezoid(), everyScale).ok.get
+  ops.find(_ is PictureOp.Place) match
+    Some(PictureOp.Place(box, Anchor.Baseline, x, y)) ->
+      assert(math.hypot(x, y) < 0.0001)
+      assert(math.abs(box.width - 40.0) < 0.0001 and math.abs(box.ascent - 20.0) < 0.0001)
+      assertEq(
+        box.content,
+        Content.Link(Box(box.metrics, Content.HBox([])), LinkTarget.Address("x")),
+      )
+    _ -> fail("a link")

@@ -8,18 +8,61 @@ impl Processor
   // Reads the options of a command, `name:value` pairs before its arguments: `\hbox to:100 {…}`. The value
   // is what follows the colon in the same token, or else the next argument, `to:\hsize` or `to:{…}`.
   // Reading ends at the first token that is no such pair.
-  readOptionalParams(place: Option[Position]) -> Result[Map[string, Value], TexishError]
+  //
+  // Reading ends at a name that `takes` does not hold of, which is left where it is: for a command that no argument
+  // comes after, so that a word of the text with a colon in it is no option.
+  //
+  // Those in `known` may be on the lines below too, as far as an empty line. A pair there with another name is taken
+  // where a number is written to it, as in `margn:1in`, which is a slip and no text. Whoever asks reports it.
+  //
+  // Those in `lengths` are lengths that have to say their unit: a number alone, other than 0, is an error.
+  //
+  // Where a command takes lengths alone and stands in the text, `endsAtUnit` says so: what is written after the unit of
+  // a length is text.
+  readOptionalParams(
+      place: Option[Position],
+      takes: string -> bool = _ -> true,
+      known: Vector[string] = [],
+      lengths: Vector[string] = [],
+      endsAtUnit: bool = false,
+  ) -> Result[Map[string, Value], TexishError]
     var params = Map.empty[string, Value]()
     loop
       skipSpaces()
+      if peekToken() is Newline(_) and not known.isEmpty then toOptionBelow(known)
       if peekToken() is not Text(s, _) then return Ok(params)
-      if s.splitOnce(":") is not Some((name, rest)) or not isName(name) then return Ok(params)
+      if s.splitOnce(":") is not Some((name, written)) or not isName(name) or not takes(name)
+        return Ok(params)
       nextToken()
+      val (rest, after) =
+        (if endsAtUnit then lengthAndRest(written) else None).getOrElse((written, ""))
+      if after.nonEmpty then pushBack([Text(after, place)])
+      if lengths.contains(name)
+        if rest.isEmpty then skipSpaces()
+        val number = if rest.nonEmpty then rest else peekToken() match
+          Text(next, _) -> next
+          _ -> ""
+        if isNumber(number) and number.toReal != 0.0
+          return failure(
+            s"$name:$number has no unit; write $name:${number}pt, or mm, cm or in",
+            place,
+          )
       val value =
         if rest.isEmpty then evalSignedArgumentExpr(place)?
         elif isSignRun(rest) then applySigns(rest, evalSignedArgumentExpr(place)?, place)?
         else applyFactor([Text(rest, place)], parseScalar(rest, handler.fontUnit), place)?
       params = params.updated(name, value)
+
+  // Goes on to the next line where it begins with an option, one of `known` or a slip for one.
+  private toOptionBelow(known: Vector[string])
+    val passed = Buffer[Token](nextToken())
+    while peekToken() is Space(_, _) do passed += nextToken()
+    val begins = peekToken() match
+      Text(s, _) -> s.splitOnce(":") match
+        Some((name, rest)) -> known.contains(name) or (isName(name) and writesNumber(rest))
+        None -> false
+      _ -> false
+    if not begins then pushBack(passed.toVector)
 
   // Reads the `plus` and `minus` parts that may follow a length, `\vskip 12pt plus 2pt minus 1fil`, and
   // answers the glue they make of it, or the length where there is neither. Spaces passed over while
@@ -37,16 +80,39 @@ impl Processor
       place: Option[Position],
   ) -> Result[Option[(real, int)], TexishError]
     val skipped = takeSpaces()
-    if peekToken() is not Text(word, _) or word != keyword
+    if not takeKeyword(keyword)
       pushBack(skipped)
       return Ok(None)
-    nextToken()
-    skipSpaces()
     nextToken() match
       Text(s, at) -> parseFlex(s, handler.fontUnit) match
         Some(flex) -> Ok(Some(flex))
         None -> failure(s"expected a dimension or fil/fill amount after '$keyword', got '$s'", at)
       _ -> failure(s"expected a dimension or fil/fill amount after '$keyword'", place)
+
+  // Takes `keyword`, `plus` or `minus`, where it comes next, with the amount after it parted from what follows that.
+  private takeKeyword(keyword: string) -> bool
+    peekToken() match
+      Text(word, _) if word == keyword -> nextToken()
+      Text(word, at) if word.startsWith(keyword) and startsAmount(word.stripPrefix(keyword)) ->
+        nextToken()
+        pushBack([Text(word.stripPrefix(keyword), at)])
+      _ -> return false
+    skipSpaces()
+    partAfter(flexAndRest)
+    true
+
+  // Where the run of characters that comes next begins with a quantity, as `parted` has it, parts it from what is written
+  // after it, which is no part of it: `-1ptY` is a length and then a Y.
+  private partAfter(parted: string -> Option[(string, string)])
+    if peekToken() is Text(s, at) and parted(s) is Some((quantity, rest))
+      nextToken()
+      pushBack([Text(quantity, at), Text(rest, at)])
+
+  // As `readBareArgument`, for an argument that is a number or a length. A length without braces ends with its unit.
+  readBareQuantity(place: Option[Position]) -> Result[Vector[Token], TexishError]
+    skipSpaces()
+    partAfter(lengthAndRest)
+    readBareArgument(place)
 
   private takeSpaces() -> Vector[Token]
     val spaces = Vector.newBuilder[Token]()
@@ -54,7 +120,8 @@ impl Processor
     spaces.result()
 
   // Reads an argument that is a quantity. Signs may stand before it, in braces and out of them, an odd
-  // number of minus signs negating it: `\kern-\w`. A macro whose text is a quantity stands for it. With
+  // number of minus signs negating it: `\kern-\w`. A length without braces ends with its unit, as in TeX: `\kern-1ptY`
+  // is a kern and then a Y. A macro whose text is a quantity stands for it. With
   // `factor`, a number directly before a length is that multiple of it (see `applyFactor`). With `equals`, an
   // `=` may come first, as in `\hsize=300pt`.
   evalSignedArgumentExpr(
@@ -67,6 +134,8 @@ impl Processor
     loop
       // what has ended is dropped, so that this is the depth of the source the argument is in
       hasMoreTokens()
+      skipSpaces()
+      partAfter(lengthAndRest)
       val depth = sources.length
       val read = readArgument(place)?
       val argument = read match
@@ -180,8 +249,13 @@ impl Processor
   // value is itself.
   quantityOf(value: Value) -> Value = asQuantity(value, handler.fontUnit)
 
+// Whether `text` begins as a number does.
+private writesNumber(text: string) -> bool
+  val digits = text.stripPrefix("-").stripPrefix(".")
+  digits.headOption.exists(c -> '0' <= c <= '9')
+
 // `value` as the quantity it writes, where it is a text that writes one, with white space around it or not.
-asQuantity(value: Value, fontUnits: FontUnits) -> Value = value match
+asQuantity(value: Value, fontUnits: FontUnits) -> Value = value.plain match
   Text(s) -> parseScalar(s.trim, fontUnits) match
     Text(_) -> parseGlue(s, fontUnits).getOrElse(value)
     quantity -> quantity
@@ -217,6 +291,10 @@ private isBoxDimension(name: string) -> bool = name == "wd" or name == "ht" or n
 private val numberPattern = Regex(raw"[+-]?(?:\d++\.?+\d*+|\.\d++)")
 
 private isNumber(s: string) -> bool = numberPattern.matches(s)
+
+// Whether `s` begins as a number does.
+private startsAmount(s: string) -> bool =
+  s.stripPrefix("-").stripPrefix(".").headOption.exists(c -> '0' <= c <= '9')
 
 private isSignRun(s: string) -> bool = s.nonEmpty and s.forall(c -> c == '-' or c == '+')
 

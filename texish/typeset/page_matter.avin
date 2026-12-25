@@ -1,10 +1,10 @@
 module texish.typeset
 
 import avin.math
-import texish.engine.{PageMode, Param}
-import texish.lang.{Outcome, Position, TexishError, Token, Value}
+import texish.engine.{PageMode, Param, pageStyle}
+import texish.lang.{Outcome, Position, TexishError, Token, Value, failure, formatPoints}
 import texish.layout.{Box, Glue, Here, PageFoot, PageTop, Placement, float}
-import texish.layout.{insert, marginal, mark, shift, zeroGlue}
+import texish.layout.{enlargement, filGlue, insert, marginal, mark, shift, zeroGlue}
 import texish.pages.levelColumns
 
 // What belongs to a page rather than to the text: marks, footnotes, floats, notes in the margin, columns, and
@@ -16,25 +16,85 @@ private registerPageMatter(t: Typesetting)
   p.register("mark", (_, place) -> addMark(t, place, sub = false))
   p.register("submark", (_, place) -> addMark(t, place, sub = true))
 
-  p.register("footnote", (_, place) -> setFootnote(t, place))
-  p.register("marginalnote", (_, place) -> setMarginalNote(t, place))
-  p.register("columns", (_, place) -> setColumns(t, place))
+  // `\reprint{…}`: content that has its own place elsewhere, as the title of a book has on its title page. It is
+  // set, without its footnotes and notes in the margin, its labels, marks and bookmarks, and its lines in lists,
+  // which are where that place is.
+  p.register("reprint", (_, place) ->
+    val body = t.contentArgument(place)?
+    t.handler.reprinting(() -> p.processTokenList(body)))
 
-  // Each floats to the top or the foot of a page. `\midinsert` stays where it is if there is room.
-  p.register("topinsert", (_, place) -> setFloat(t, place, [PageTop]))
-  p.register("midinsert", (_, place) -> setFloat(t, place, [Here, PageTop]))
-  p.register("botinsert", (_, place) -> setFloat(t, place, [PageFoot]))
-
-  // `\shipout{…}`: content that is a page of its own, from the corner of the paper, without head, foot or
-  // number. What is on the page being filled waits.
-  p.register("shipout", (_, place) ->
-    val body = p.readBareArgument(place)?
-    val box = t.engine.hbox(body = () -> t.setTokens(body))?
-    t.pages.shipWhole(box)
+  // `\notefont`: the footnotes of what follows in the group go by the font of the text as it is here, so that one
+  // in a heading is not set as large and as bold as that.
+  t.bindChange("notefont", () ->
+    t.engine.keepNoteFont()
     Ok(()))
 
+  p.register("footnote", (_, place) -> t.handler.besideText(() -> setFootnote(t, place)))
+  p.register("marginalnote", (_, place) ->
+    t.handler.besideText(() -> setMarginalNote(t, place)))
+  p.register("columns", (_, place) -> setColumns(t, place))
+
+  // `\columnbreak` ends a column of `\columns`, and the text goes on at the top of the next.
+  p.register("columnbreak", (_, place) ->
+    // in what is read for its value it is one more break, wherever that is used
+    if not t.inColumns and t.engine.mode is not ValueMode
+      failure(raw"\columnbreak ends a column of \columns, and there are none here", place)
+    else endColumn(t))
+
+  // `\enlargethispage{lines}` or `{length}`: the page this is on is that much higher, or lower where it is
+  // negative, with its head and its foot where they are.
+  p.register("enlargethispage", (_, place) ->
+    val by = p.quantityOf(p.evalArgumentExpr(place)?) match
+      Value.Num(lines) -> lines * t.engine.params.glue(Param.baselineSkip).natural
+      Value.Dimen(points) -> points
+      Value.Glue(natural, _, _, _, _) -> natural
+      other ->
+        return failure(
+          raw"\enlargethispage takes a number of lines or a length, " + s"not '$other'",
+          place,
+        )
+    val whole = t.engine.params.number(Param.vsize)
+    if math.abs(by) >= whole
+      return failure(
+        raw"\enlargethispage: "
+          + s"${formatPoints(by)}pt is more than a page; a bare number is a number of lines",
+        place,
+      )
+    t.addPoint(enlargement(by)))
+
+  // Each floats to the top or the foot of a page. `\midinsert` stays where it is if there is room.
+  for (name, usual) in [
+    ("topinsert", [PageTop]),
+    ("midinsert", [Here, PageTop]),
+    ("botinsert", [PageFoot]),
+  ]
+    p.register(name, (_, place) -> setFloat(t, name, place, usual))
+
+  // `\suppressfloats[t]`: no float that comes after this goes to the top of this page, nor without the `[t]` to its
+  // foot. Those that may not be here wait for the next.
+  p.register("suppressfloats", (_, place) ->
+    p.readOptionalArg().map(sourceText).getOrElse("").trim match
+      // what is read for its value is on no page
+      "" | "t" if t.engine.mode is ValueMode -> Ok(())
+      "" -> t.engine.page.suppressFloats(true)
+      "t" -> t.engine.page.suppressFloats(false)
+      other -> failure(raw"\suppressfloats: " + s"'$other' is not t, for the top of the page", place))
+
+  // `\shipout{…}`: content that is a page of its own, from the corner of the paper, without head, foot or
+  // number. What is on the page being filled waits. A footnote in it is not set, and is warned of.
+  p.register("shipout", (_, place) ->
+    val body = t.contentArgument(place)?
+    val box = t.engine.hbox(body = () -> t.setTokens(body))?
+    // read for its value it is no page
+    if t.engine.mode is ValueMode then t.engine.add(box)
+    else
+      if box.holdsNotes
+        t.handler.warning(raw"\shipout: a footnote is not set on a page without a foot", place)
+      t.pages.shipWhole(box)
+      Ok(()))
+
 private addMark(t: Typesetting, place: Option[Position], sub: bool) -> Outcome =
-  t.engine.add(mark(t.processor.evalTitleArgument(place)?.toString, sub))
+  t.addPoint(mark(t.titleArgument(place)?.source, sub))
 
 // The size of the text as a part of which a footnote's number is raised.
 private val markerRise = 1.0 / 3.0
@@ -42,13 +102,20 @@ private val markerRise = 1.0 / 3.0
 // `\footnote[marker]{…}`: a raised marker here, and the note at the foot of the page it lands on. Without a
 // marker of its own the note is numbered, by the parameter `footnoteno`.
 //
-// The note begins with its marker. It is set in the text's font, smaller by `footnotescale`, its baselines
-// `footnoteleading` times that size apart, and otherwise takes nothing from the text it is written in: neither
-// its indents and margins, nor its colour.
+// A note in a box goes to the foot of the page the box is set on, and nowhere where the box is not set, though it has
+// had its number then.
+//
+// The note begins with its marker and a space, or with its text where the marker is empty.
+//
+// It is set in the text's font, or the one that `\notefont` kept, smaller by
+// `footnotescale`, its baselines `footnoteleading` times that size apart, and otherwise takes nothing from the text it
+// is written in: neither its indents and margins, nor its colour. Where only the text around it is wanted, as for a
+// line of contents, there is no note, and none is counted.
 private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
   val (engine, params) = (t.engine, t.engine.params)
   val given = t.processor.readOptionalArg()
-  val body = t.processor.readBareArgument(place)?
+  val body = t.contentArgument(place)?
+  if t.processor.readingText or t.isRepeated then return Ok(())
   val number =
     if given.isDefined then ""
     else
@@ -57,8 +124,10 @@ private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
       next.toString
 
   val size = engine.font.size
-  val noteSize = size * params.number(Param.footnoteScale)
-  val choice = engine.fontChoice with {size = noteSize}
+  val scale = params.number(Param.footnoteScale)
+  val markChoice = engine.fontChoice with {size = size * scale}
+  val noteSize = engine.noteFont.size * scale
+  val choice = engine.noteFont with {size = noteSize}
   val leading = noteSize * params.number(Param.footnoteLeading)
 
   // `after` is what stands after a number.
@@ -67,10 +136,10 @@ private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
     None -> engine.add(engine.textBox(number + after))
 
   val marker = engine.hbox(body = () ->
-    engine.selectFont(choice)?
+    engine.selectFont(markChoice)?
     setMarker(""))?
   engine.leaveVertical()
-  engine.add(shift(marker, -size * markerRise))?
+  engine.addBeside(shift(marker, -size * markerRise))?
 
   val note = engine.vbox(body = () ->
     engine.selectFont(choice)?
@@ -80,11 +149,12 @@ private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
     params.set(Param.lineSkipLimit, -1000000.0)
     params.set(Param.leftSkip, zeroGlue)
     params.set(Param.rightSkip, zeroGlue)
+    params.set(Param.parFillSkip, filGlue)
     params.set(Param.parIndent, 0.0)
     params.set(Param.hangIndent, 0.0)
     engine.noIndent()
     setMarker(".")?
-    engine.glue(params.glue(Param.spaceSkip))?
+    if marker.width > 0.0 then engine.glue(params.glue(Param.spaceSkip))?
     // whatever the note begins with, its first baseline is as far down as the others are apart
     engine.add(engine.strut)?
     t.setTokens(body))?
@@ -94,11 +164,12 @@ private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
 // `\marginalnote rise:length {offset}{width}{…}`: a note beside the text, `offset` right of its left edge. Its
 // top is just below the line it is written in, or `rise` higher.
 private setMarginalNote(t: Typesetting, place: Option[Position]) -> Outcome
-  val given = t.processor.readOptionalParams(place)?
+  val given = t.optionsOf("marginalnote", ["rise"], place)?
   val rise = t.amountOption("marginalnote", given, "rise", place)?
   val offset = t.amountArgument("marginalnote", place, "a dimension")?
   val width = t.amountArgument("marginalnote", place, "a dimension")?
-  val body = t.processor.readBareArgument(place)?
+  val body = t.contentArgument(place)?
+  if t.isRepeated then return Ok(())
   val note = detachedBox(t, body, Some(width))?
   t.engine.add(marginal(note, offset, rise.getOrElse(0.0)))
 
@@ -106,16 +177,23 @@ private setMarginalNote(t: Typesetting, place: Option[Position]) -> Outcome
 // for the top of a page and `b` for its foot, and `usual` where there are none.
 private setFloat(
     t: Typesetting,
+    name: string,
     place: Option[Position],
     usual: Vector[Placement],
 ) -> Outcome
-  val asked = t.processor.readOptionalArg().map(sourceText).getOrElse("").chars.flatMap(match
-    'h' -> Some(Here)
-    't' -> Some(PageTop)
-    'b' -> Some(PageFoot)
-    _ -> None
-  )
-  val body = t.processor.readBareArgument(place)?
+  val letters = t.processor.readOptionalArg().map(sourceText).getOrElse("")
+  val asked = Buffer[Placement]()
+  for c in letters.chars
+    c match
+      'h' -> asked += Here
+      't' -> asked += PageTop
+      'b' -> asked += PageFoot
+      _ if c.isWhitespace -> ()
+      _ -> return failure(
+        s"\\$name: '$c' is no place for a float (h is here, t the top of a page and b its foot)",
+        place,
+      )
+  val body = t.contentArgument(place)?
   val box = detachedBox(t, body, None)?
   t.engine.add(float(box, if asked.isEmpty then usual else asked.toVector))
 
@@ -132,21 +210,32 @@ private detachedBox(
     width.foreach(w -> t.engine.params.set(Param.hsize, w))
     t.setTokens(body))
 
-// `\columns gap:length {n}{…}`: content in `n` columns side by side, `gap` apart, or an em. On a page they are
-// filled to its foot and go on on the next, and the last of them are made level. In a box they are level.
+// `\columns gap:length balance:off {n}{…}`: content in `n` columns side by side, `gap` apart, or an em. On a page they
+// are filled to its foot and go on on the next, and the last of them are made level, or with `balance:off` each is
+// filled before the next is begun. In a box they are level.
+// In text read from the right the first column is at the right.
 private setColumns(t: Typesetting, place: Option[Position]) -> Outcome
   val (engine, params) = (t.engine, t.engine.params)
-  val given = t.processor.readOptionalParams(place)?
+  val given = t.optionsOf("columns", ["gap", "balance"], place)?
   val gap = t.amountOption("columns", given, "gap", place)?.getOrElse(engine.font.size)
+  val level = given.get("balance").map(_.toString.trim) match
+    None | Some("on") -> true
+    Some("off") -> false
+    Some(other) -> return failure(raw"\columns: balance: is on or off, " + s"not '$other'", place)
   val count = math.max(1, t.amountArgument("columns", place)?.toInt)
-  val body = t.processor.readBareArgument(place)?
+  val body = t.contentArgument(place)?
   engine.endParagraph()?
+  val fromRight = params.isOn(Param.parDir)
   val width = (params.number(Param.hsize) - real(count - 1) * gap) / real(count)
+  val outer = t.inColumns
+  t.inColumns = true
+  defer t.inColumns = outer
   val whole = engine.vbox(body = () ->
     params.set(Param.hsize, width)
     t.setTokens(body))?
   engine.mode match
-    _: PageMode -> engine.page.addColumns(boxesIn(whole), count, gap)
+    _: PageMode -> engine.page.addColumns(boxesIn(whole), count, gap, level, fromRight)
     _ ->
-      for item in levelColumns(boxesIn(whole), count, gap) do engine.add(item)?
+      val style = pageStyle(params, engine.documentColor)
+      for item in levelColumns(boxesIn(whole), count, gap, style, fromRight) do engine.add(item)?
       Ok(())
