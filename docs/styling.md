@@ -295,8 +295,12 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordgridrule`, `chordnutrule` |
 | `circuit`, `logic` | `ckstyle` | `ckstandard`: it is ansi or iec |
 | | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
-| `diagram` and its family | `dgfont`; `\dglabelface`, `dglabelfont`; `dglabelgap` | `\dgnodestyle`; `\dglabelstyle`; `dglabelsep` |
+| `diagram` and its family | `\dgface`, `dgfont`; `\dglabelface`, `dglabelfont`; `dglabelgap` | `\dgnodestyle`; `\dglabelstyle`; `dglabelsep` |
 | | `dgfill`, `dglinecolor` | the same |
+| | `\edgehv`, `\edgevh`, `\cedge[30]{a}{b}{x}`, `\loop{a}{x}`, `\dgentry{a}{west}{24}` | options and ends of `\edge`: `route:hv`, `route:vh`, `bend:30 [x]{a}{b}` (in degrees), `[x]{a}{a}`, `{(a.west 24)}{a}`; new `\node double:` |
+| | the shapes `box`, `round`, `subroutine` | `rectangle`, `rounded`; `\subroutine` of `flowchart` alone |
+| | `dgslant`, `dgdiamondsx`, `dgdiamondsy`, `dghexcut`, `dgbend`; `dgsubbar` | gone, as the engine has the borders; `flowbarsep` |
+| `automaton` | `\curvedtrans[30]{a}{b}{x}`, `\loopabove{a}{x}` | `\trans bend:30 [x]{a}{b}`, `\trans[x]{a}{a}`; new `autoentry`, `\initial from:north` |
 | `isbn`, `qrcode`, `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcolor`, `dmcolor`; `isbnfill`, `qrfill`, `dmfill` |
 | | `\isbndigitstyle`, `\isbnlinestyle` | the same |
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
@@ -311,4 +315,4 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
 | | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
 
-`chemistry`, `er`, `automaton`, `flowchart`, `barcode`, `float` and `typefaces` have no names to change.
+`chemistry`, `barcode`, `float` and `typefaces` have no names to change.
