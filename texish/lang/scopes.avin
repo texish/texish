@@ -5,10 +5,10 @@ import avin.collections.mutable
 // The variables a document sets, in nested groups. A variable set in a group has its earlier value back
 // when the group closes; one set globally keeps its value past every group.
 //
-// Each name has one binding, so reading a variable is one lookup however deep the groups are, and opening
+// Each name has one variable of its own, so reading a variable is one lookup however deep the groups are, and opening
 // or closing a group costs only the variables set in it.
 class Scopes
-  private val bindings = mutable.Map[string, Binding]()
+  private val bindings = mutable.Map[string, Variable]()
 
   // What closing each open group puts back, in the order it was changed.
   private val replaced = Buffer[Replaced]()
@@ -17,44 +17,41 @@ class Scopes
   private val opened = Buffer[int]()
 
   // While [Scopes.restoring] runs, each variable changed since it began, as it was then.
-  private var before: Option[mutable.Map[string, (Value, int)]] = None
+  private var before: Option[Buffer[Replaced]] = None
 
-  // The values that macros were given for parameters, in the order they were given.
-  private val given = Buffer[Value]()
+  // How many times that has begun.
+  private var restorings = 0
+
+  // How many variables without a name have been given one.
+  private var named = 0
 
   // The variable's value, `Undefined` where it has none.
-  get(name: string) -> Value = bindings.get(name) match
-    Some(binding) -> binding.value
-    None -> if given.isEmpty then Undefined else givenAs(name)
+  get(name: string) -> Value = bindings.get(name).fold(Undefined, _.value)
 
-  // Keeps the value given for the parameter `name` of a macro, and answers the name of a variable of its own
-  // that holds it: letters only, so it reads as a command does, with one among them that no document types.
-  // It belongs to no group and lasts as long as the variables do, since a macro that the body defines may
-  // name the parameter long after the call.
-  give(name: string, value: Value) -> string
-    given.addOne(value)
-    s"$name$givenMark${lettersOf(given.length - 1)}"
-
-  private givenAs(name: string) -> Value = name.after(givenMark) match
-    Some(code) if 0 < code.byteLength <= 6 and code.forall(c -> 'a' <= c <= 'z') ->
-      given
-        .lift(code.chars.foldLeft(0, (n, c) -> n * 26 + (int(c) - int('a'))))
-        .getOrElse(Undefined)
-    _ -> Undefined
+  // The name of a variable that only tokens refer to, for a command that goes by names. Once it has been asked for,
+  // the variable is found by it: the name it was made for and letters that count these, with a sign between them that no
+  // document types.
+  nameOf(variable: Variable) -> string
+    if not variable.isNamed
+      variable.key = s"${variable.name}$ownMark${lettersOf(named)}"
+      variable.isNamed = true
+      named += 1
+      bindings(variable.key) = variable
+    variable.key
 
   // Sets a variable until the innermost group closes.
   set(name: string, value: Value)
-    val binding = changing(name)
-    if binding.depth != opened.length
-      replaced.addOne(Replaced(binding, binding.value, binding.depth))
-      binding.depth = opened.length
-    binding.value = value
+    val variable = changing(name)
+    if variable.depth != opened.length
+      replaced.addOne(Replaced(variable, variable.value, variable.depth))
+      variable.depth = opened.length
+    variable.value = value
 
   // Sets a variable in every open group, so that it is visible now and still set when all have closed.
   setGlobal(name: string, value: Value)
-    val binding = changing(name)
-    binding.value = value
-    binding.depth = 0
+    val variable = changing(name)
+    variable.value = value
+    variable.depth = 0
 
   // How many groups are open.
   depth -> int = opened.length
@@ -69,49 +66,61 @@ class Scopes
     val kept = opened.remove(opened.length - 1)
     while replaced.length > kept
       val last = replaced.remove(replaced.length - 1)
-      // a binding made global since is not put back
-      if last.binding.depth != 0
-        last.binding.value = last.value
-        last.binding.depth = last.depth
+      // a variable made global since is not put back
+      if last.variable.depth != 0
+        last.variable.value = last.value
+        last.variable.depth = last.depth
 
   // Runs `body`, and gives every variable the value it had before it, those that `body` sets globally too. It
   // closes the groups it opens, and no other.
   restoring[A](body: () -> A) -> A
     val outer = before
-    val changed = mutable.Map[string, (Value, int)]()
+    val changed = Buffer[Replaced]()
+    restorings += 1
     before = Some(changed)
     defer
       before = outer
-      for (name, (value, depth)) in changed
-        val binding = bindingOf(name)
-        binding.value = value
-        binding.depth = depth
+      // a variable that something inside put back may be here twice, and the earlier is what it was
+      while changed.nonEmpty
+        val last = changed.remove(changed.length - 1)
+        last.variable.value = last.value
+        last.variable.depth = last.depth
+      restorings += 1
     body()
 
-  // The binding of a variable that is about to change.
-  private changing(name: string) -> Binding
-    val binding = bindingOf(name)
-    if before is Some(changed) and not changed.contains(name)
-      changed(name) = (binding.value, binding.depth)
-    binding
+  // The variable `name`, which is about to change.
+  private changing(name: string) -> Variable
+    val variable = variableOf(name)
+    if before is Some(changed) and variable.noted != restorings
+      variable.noted = restorings
+      changed.addOne(Replaced(variable, variable.value, variable.depth))
+    variable
 
-  private bindingOf(name: string) -> Binding = bindings.get(name) match
-    Some(binding) -> binding
+  // The variable `name`, which there is one of as long as the document is read, whatever is set.
+  variableOf(name: string) -> Variable = bindings.get(name) match
+    Some(variable) -> variable
     None ->
-      val binding = Binding(get(name), 0)
-      bindings(name) = binding
-      binding
+      val variable = Variable(name)
+      bindings(name) = variable
+      variable
 
-// A variable's value now, and how many groups were open where it was set; 0 is outside every group.
-private class Binding(var value: Value, var depth: int)
+// A variable. One that `Scopes` has is found by its name; the value of an argument that a macro takes is one that only
+// the tokens have that stand for it, and goes with them.
+class Variable(val name: string, var value: Value = Undefined)
+  // How many groups were open where it was set; 0 is outside every group.
+  private var depth: int = 0
 
-private data Replaced(binding: Binding, value: Value, depth: int)
+  // When its value was last kept to be put back.
+  private var noted: int = 0
 
-// What parts the name of a parameter from the letters that number the value given for it.
-private val givenMark: string = "ꟷ"
+  // The name it is found by, where it is.
+  private var key: string = name
+  private var isNamed: bool = false
 
-// Whether `name` is that of a value given for a parameter.
-private isGivenName(name: string) -> bool = name.contains(givenMark)
+private data Replaced(variable: Variable, value: Value, depth: int)
+
+// What parts the name of a parameter from the letters that tell its variable from others.
+private val ownMark: string = "ꟷ"
 
 // A number written in base 26, with the letters from `a` for its digits.
 private lettersOf(n: int) -> string

@@ -9,16 +9,17 @@ impl Processor
     keepingContent(() -> readLoopItems(place))
 
   private readLoopItems(place: Option[Position]) -> Result[Vector[Value], TexishError]
-    val written = readBareArgument(place)?
+    val written = readBareSpan(place)?
     val items = itemsOf(written)
+    val leading = items.headOption.filter(item -> items.length > 1 and item.tokens.length == 1)
     items match
       [item] ->
         val values = writtenItems(self, items, place)?
         // in braces of its own it is an item, whatever it is worth
-        Ok(if values.length == 1 and not isWrappingGroup(item) then heldBy(values.head) else values)
-      [[ControlSeq(name, at)], _, _*] if readsArguments(name) ->
-        val (value, rest) = evalLeadingCall(name, at, written.dropWhile(_.isBlank).tail)?
-        val after = itemsOf(rest)
+        Ok(if values.length == 1 and not item.isGroup then heldBy(values.head) else values)
+      _ if leading.exists(item -> readsArguments(item.first)) ->
+        val (value, rest) = evalLeadingCall(written, place)?
+        val after = itemsOf(Code(rest).whole())
         if after.isEmpty then Ok(heldBy(value))
         elif rest.head.isBlank then Ok(value +: writtenItems(self, after, place)?)
         else
@@ -31,17 +32,19 @@ impl Processor
       _ -> writtenItems(self, items, place)
 
   // Whether `name` is a command that may read arguments: a macro with parameters, or a primitive that does something.
-  private readsArguments(name: string) -> bool = handler.get(name) match
+  private readsArguments(token: Token) -> bool = meaningOf(token) match
     Macro(params, _, _) -> params.nonEmpty
-    Undefined -> not isConditional(name) and primitives.get(name).exists(_.fixedText.isEmpty)
+    Undefined ->
+      (token is ControlSeq(name, _)
+        and not isConditional(name)
+        and primitives.get(name).exists(_.fixedText.isEmpty))
     _ -> false
 
-  // The value of the command `name`, which takes its arguments from `tokens` as it does from a document, over the
-  // spaces between them, `\mapget m {key}`; and the tokens that it leaves.
+  // The value of the command that `written` begins with, which takes its arguments from what comes after it as it does
+  // from a document, over the spaces between them, `\mapget m {key}`; and the tokens that it leaves.
   private evalLeadingCall(
-      name: string,
-      at: Option[Position],
-      tokens: Vector[Token],
+      written: Span,
+      place: Option[Position],
   ) -> Result[(Value, Vector[Token]), TexishError]
     val below = sources.length
     val (outerWall, outerFloor) = (wall, floor)
@@ -52,14 +55,18 @@ impl Processor
       wall = outerWall
       floor = outerFloor
       dropSourcesAbove(below)
-    pushSource(ListSource(tokens))
-    val value = handler.get(name) match
+    pushSource(SpanSource(written))
+    while peekToken().isBlank do nextToken()
+    val head = nextToken()
+    val at = head.position.orElse(place)
+    val value = meaningOf(head) match
       Macro(params, body, _) ->
         val arguments = readMacroArgs(params, at)?
-        evalSource(expansionOf(body, arguments))?
-      _ -> primitives.get(name) match
-        Some(primitive) -> collected(() -> runPrimitive(name, primitive, at))?
-        None -> Value.Undefined
+        evalSource(SpanSource(body.whole(arguments)))?
+      _ -> head match
+        ControlSeq(name, _) if primitives.get(name) is Some(primitive) ->
+          collected(() -> runPrimitive(name, primitive, at))?
+        _ -> Value.Undefined
     val rest = Vector.newBuilder[Token]()
     while hasMoreTokens() do rest.addOne(take())
     Ok((value, rest.result()))

@@ -6,7 +6,7 @@ import avin.math
 impl Processor
   // Reads an argument and answers the value of what it holds.
   evalArgumentExpr(place: Option[Position]) -> Result[Value, TexishError] =
-    evalTokensExpr(readBareArgument(place)?, place)
+    evalSpan(readBareSpan(place)?, place)
 
   // As `evalArgumentExpr`, for a value that is kept and may be set later. Where the argument sets something that is
   // no text, a box or a space, the value holds it, and gives it where it is used. Read in any other way, a value is
@@ -40,8 +40,9 @@ impl Processor
     handler.readingTitle = true
     defer handler.readingTitle = outer
     keepingContent(() ->
-      if tokens.exists(_ is Active('~', _)) then rehearse(() -> evalBodyExpr(tokens, place))
-      elif tokens.exists(_ is ControlSeq(_, _)) then rehearse(() -> evalTokensExpr(tokens, place))
+      if tokens.exists(_ is Active('~', _))
+        rehearse(() -> evalBodyExpr(Code(tokens).whole(), place))
+      elif tokens.exists(_.isNamed) then rehearse(() -> evalTokensExpr(tokens, place))
       else evalTokensExpr(tokens, place))
 
   // Runs `body` for what it answers alone: it adds nothing to the document, and every variable and counter is
@@ -56,61 +57,63 @@ impl Processor
 
   // Reads an argument of a string function, where characters written out are those characters and not the
   // number they would read as: `\upcase{007}` is 007. Anything else is a value as everywhere.
-  evalStringArgument(place: Option[Position]) -> Result[Value, TexishError] =
-    readBareArgument(place)? match
+  evalStringArgument(place: Option[Position]) -> Result[Value, TexishError]
+    val span = readBareSpan(place)?
+    span.tokens match
       [Text(s, _)] -> Ok(Text(s))
-      tokens -> evalTokensExpr(tokens, place)
+      _ -> evalSpan(span, place)
 
   // The value of a run of tokens: a variable's, a field's of a map, what a command or a macro gives for the
   // arguments after it, or else a number, a length, a glue or a text. A text may have variables and
   // commands in it.
-  evalTokensExpr(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError]
-    val value = valueOf(tokens, place)?
+  evalTokensExpr(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError] =
+    evalSpan(Code(tokens).whole(), place)
+
+  // As `evalTokensExpr`, for a part of a code.
+  evalSpan(span: Span, place: Option[Position]) -> Result[Value, TexishError]
+    val value = valueOf(span, place)?
     Ok(if keeping then value else value.plain)
 
-  private valueOf(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError]
+  private valueOf(span: Span, place: Option[Position]) -> Result[Value, TexishError]
     // a group that is the whole of it is only an expression in parentheses
-    var inner = tokens
-    while isWrappingGroup(inner) do inner = inner.slice(1, inner.length - 1)
-    inner match
+    val inner = span.bare.settled.bare
+    inner.tokens match
       [] -> Ok(Nil)
       [ControlSeq(name, at)] -> evalName(name, at)
-      [ControlSeq(name, _), Text(s, _)] if s.startsWith(".") -> Ok(fieldOf(name, s))
-      [ControlSeq(name, _), Text(s, _), after*] if after.forall(_.isBlank) and isField(name, s) ->
-        Ok(fieldOf(name, s))
-      [ControlSeq(name, at), rest*] -> evalCall(name, at, rest, inner, place)
-      _ if inner.head.isBlank or inner.last.isBlank -> evalSpaced(inner, place)
+      [Held(variable, at)] -> evalHeld(variable, at)
+      [head, Text(s, _)] if head.isNamed and s.startsWith(".") -> Ok(fieldOf(head, s))
+      [head, Text(s, _), after*] if after.forall(_.isBlank) and isField(head, s) ->
+        Ok(fieldOf(head, s))
+      [head, _*] if head.isNamed -> evalCall(head, inner, place)
+      tokens if tokens.head.isBlank or tokens.last.isBlank -> evalSpaced(inner, place)
       _ -> evalMixedTokens(inner, place)
 
-  // Whether `written` after `name` is a field of a map, and not a full stop after a text.
-  private isField(name: string, written: string) -> bool =
-    written.startsWith(".") and handler.get(name) is Mapping(_)
+  // Whether `written` after `variable` is a field of a map, and not a full stop after a text.
+  private isField(variable: Token, written: string) -> bool =
+    written.startsWith(".") and meaningOf(variable) is Mapping(_)
 
-  // The value under the key that `written`, `.key`, begins with in the map `name`; `Undefined` where there is none.
-  private fieldOf(name: string, written: string) -> Value = handler.get(name) match
+  // The value under the key that `written`, `.key`, begins with in the map `variable`; `Undefined` where there is none.
+  private fieldOf(variable: Token, written: string) -> Value = meaningOf(variable) match
     Mapping(entries) -> entries.getOrElse(splitField(written).0, Undefined)
     _ -> Undefined
 
   // The value of tokens with white space at an end. It is part of a text, and around anything else means nothing.
-  private evalSpaced(
-      tokens: Vector[Token],
-      place: Option[Position],
-  ) -> Result[Value, TexishError]
-    var core = trimBlanks(tokens)
+  private evalSpaced(span: Span, place: Option[Position]) -> Result[Value, TexishError]
+    var core = trimBlanks(span.tokens)
     while isWrappingGroup(core) do core = trimBlanks(core.slice(1, core.length - 1))
     val alone = core match
       [Text(_, _)] -> evalText(core)
-      [ControlSeq(name, _)] -> handler.get(name)
-      [ControlSeq(name, _), Text(s, _)] if s.startsWith(".") -> fieldOf(name, s)
+      [head] -> meaningOf(head)
+      [head, Text(s, _)] if s.startsWith(".") -> fieldOf(head, s)
       _ -> Undefined
     alone match
-      Text(_) | Material(_, _) | Macro(_, _, _) | Nil | Undefined -> evalMixedTokens(tokens, place)
+      Text(_) | Material(_, _) | Macro(_, _, _) | Nil | Undefined -> evalMixedTokens(span, place)
       value -> Ok(value)
 
   // The value of a name that stands alone.
   private evalName(name: string, place: Option[Position]) -> Result[Value, TexishError] =
     handler.get(name) match
-      Macro(params, body, _) -> evalMacroExpr(params, body, [], place)
+      Macro(params, body, _) -> evalMacroExpr(params, body, Code([]).whole(), place)
       Undefined -> primitives.get(name) match
         None -> Ok(handler.symbol(name, place).getOrElse(Undefined))
         Some(primitive) -> primitive.fixedText match
@@ -133,42 +136,54 @@ impl Processor
               Ok(value.getOrElse(if printed.isEmpty then Undefined else Value.Text(printed)))
       value -> Ok(value)
 
-  // The value of a name with more tokens, `rest`, after it; `tokens` is all of them.
+  // The value of a held value that stands alone.
+  private evalHeld(variable: Variable, place: Option[Position]) -> Result[Value, TexishError] =
+    variable.value match
+      Macro(params, body, _) -> evalMacroExpr(params, body, Code([]).whole(), place)
+      value -> Ok(value)
+
+  // The value of `span`, in which more comes after the name or the held value `head`.
   private evalCall(
-      name: string,
-      at: Option[Position],
-      rest: Vector[Token],
-      tokens: Vector[Token],
+      head: Token,
+      span: Span,
       place: Option[Position],
-  ) -> Result[Value, TexishError] = handler.get(name) match
-    Macro([], _, _) if not rest.forall(_.isBlank) -> evalMacroRun(tokens, place)
-    Macro(params, body, _) -> evalMacroExpr(params, body, rest, at)
-    value -> primitives.get(name) match
+  ) -> Result[Value, TexishError] = meaningOf(head) match
+    Macro([], _, _) if not isLast(span) -> evalMacroRun(span, place)
+    Macro(params, body, _) -> evalMacroExpr(params, body, span.rest, head.position)
+    value -> commandNamed(head) match
       Some(primitive) if primitive.fixedText.isEmpty ->
         // Run as content, since a command may steer what follows it: `\if` leaves the branch it chose to
         // be processed next.
-        evalBodyExpr(tokens, at)
-      None if value is not Undefined and rest.forall(_.isBlank) -> Ok(value)
-      _ -> evalMixedTokens(tokens, place)
+        evalBodyExpr(span, head.position)
+      None if value is not Undefined and isLast(span) -> Ok(value)
+      _ -> evalMixedTokens(span, place)
+
+  // Whether only white space comes after the first token.
+  private isLast(span: Span) -> bool = span.tokens.tail.forall(_.isBlank)
+
+  private commandNamed(token: Token) -> Option[Primitive] = token match
+    ControlSeq(name, _) -> primitives.get(name)
+    _ -> None
 
   // The value of one item of a list whose items white space parts, as a `\seq` or the points of a line. A command
   // in it takes its arguments from the item alone, so one that is parted from its braces is an error, and takes
   // nothing from what comes after the list. An item that is an `amount` is evaluated as [evalAmount] does.
   evalItem(
-      item: Vector[Token],
+      item: Span,
       place: Option[Position],
       amount: bool = false,
   ) -> Result[Value, TexishError]
-    if not item.exists(_ is ControlSeq(_, _)) then return evalTokensExpr(item, place)
-    if item is [ControlSeq(name, _)]
-      val value = handler.get(name)
+    val tokens = item.tokens
+    if not tokens.exists(_.isNamed) then return evalSpan(item, place)
+    if tokens is [head]
+      val value = meaningOf(head)
       if value is not Undefined and value is not Macro(_, _, _) then return Ok(value)
-    walled(() -> if amount then evalAmount(item, place) else evalTokensExpr(item, place))
+    walled(() -> if amount then evalAmount(item, place) else evalSpan(item, place))
 
   // Takes the rest of a conditional whose name has been read as an argument without braces, up to its `\fi`, and
   // answers the value of the branch it chooses: `\linewidth\if{\x}2\else 1\fi`.
   private evalConditional(name: string, place: Option[Position]) -> Result[Value, TexishError] =
-    evalBodyExpr(readConditional(name, place)?, place)
+    evalBodyExpr(Code(readConditional(name, place)?).whole(), place)
 
   // The tokens of a conditional whose name has been read, up to its `\fi`.
   private readConditional(
@@ -187,43 +202,32 @@ impl Processor
 
   // The value of macros without parameters, one or more, and what follows them. Such a macro reads nothing
   // of what follows, so the value is what they give and then what the rest does.
-  private evalMacroRun(
-      tokens: Vector[Token],
-      place: Option[Position],
-  ) -> Result[Value, TexishError]
+  private evalMacroRun(span: Span, place: Option[Position]) -> Result[Value, TexishError]
     val given = Collector()
-    var rest = tokens
-    while (rest is [ControlSeq(name, at), more*]
-        and not more.forall(_.isBlank)
-        and handler.get(name) is Macro(
-          [],
-          body,
-          _,
-        ))
-      given.addValue(evalMacroExpr([], body, [], at)?)
-      rest = more
+    var rest = span
+    while meaningOf(rest.first) is Macro([], body, _) and not isLast(rest)
+      given.addValue(evalSource(SpanSource(body.whole()))?)
+      rest = rest.rest.settled
     // a space after the macro is part of the text, and not of a number after it
-    while rest.head.isBlank
-      given.write(if rest.head is Space(s, _) then s else "\n")
-      rest = rest.tail
-    rest match
+    while rest.first.isBlank
+      given.write(if rest.first is Space(s, _) then s else "\n")
+      rest = rest.rest.settled
+    rest.tokens match
       [Text(s, _)] -> given.write(s)
-      _ -> given.addValue(evalTokensExpr(rest, place)?)
+      _ -> given.addValue(evalSpan(rest, place)?)
     Ok(given.textOrMaterial)
 
   // The value of text and commands together. Where each command in it is a fixed text or a variable it is
   // read as a text with those in it, so a glue or a colour stays what it is. Where one does something, or is a
   // material or a map, they are run as content, and the value is what they set.
-  private evalMixedTokens(
-      tokens: Vector[Token],
-      place: Option[Position],
-  ) -> Result[Value, TexishError]
+  private evalMixedTokens(span: Span, place: Option[Position]) -> Result[Value, TexishError]
+    val tokens = span.tokens
     // A closed formula is content too, which a handler collects as one, where a symbol like `\pi` would be
     // looked up as a command here. A `$` alone is the character.
     val dollars = tokens.count(_ is Active('$', _))
-    if dollars > 0 and dollars rem 2 == 0 then return evalBodyExpr(tokens, place)
+    if dollars > 0 and dollars rem 2 == 0 then return evalBodyExpr(span, place)
     val inlined = inlineLiterals(tokens, 0)
-    if inlined.exists(runs) then evalBodyExpr(tokens, place) else Ok(evalText(inlined))
+    if inlined.exists(runs) then evalBodyExpr(span, place) else Ok(evalText(inlined))
 
   // Whether a token is worth more than the text of a value: a command that does something, a macro or a primitive
   // with no fixed text, a name that nothing defines yet, a variable that holds what is to be set, or a map, which may
@@ -235,6 +239,10 @@ impl Processor
       Native(host) if host.isSet -> true
       // in content a command that does something comes before a variable of its name
       _ -> isCommand(name) and primitives.get(name).exists(_.fixedText.isEmpty)
+    Held(variable, _) -> variable.value match
+      Macro(_, _, _) | Material(_, _) | Mapping(_) -> true
+      Native(host) -> host.isSet
+      _ -> false
     _ -> false
 
   // The tokens with every command that stands for a fixed text, and every macro without parameters whose
@@ -247,8 +255,8 @@ impl Processor
       if token is ControlSeq(name, at)
         handler.get(name) match
           Macro([], body, _) if depth < inlineLimit ->
-            val inlined = inlineLiterals(body, depth + 1)
-            if inlined.exists(_ is ControlSeq(_, _)) then out.addOne(token) else out.addAll(inlined)
+            val inlined = inlineLiterals(body.tokens, depth + 1)
+            if inlined.exists(_.isNamed) then out.addOne(token) else out.addAll(inlined)
           Undefined -> primitives.get(name) match
             Some(primitive) -> primitive.fixedText match
               Some(text) -> out.addOne(Text(text, at))
@@ -263,7 +271,7 @@ impl Processor
   // A variable is its value as shown, and a name with none is nothing.
   evalText(tokens: Vector[Token]) -> Value = stripOuterBraces(tokens) match
     [Text(s, _)] -> parseScalar(s, handler.fontUnit)
-    [ControlSeq(name, _)] -> handler.get(name)
+    [token] if token.isNamed -> meaningOf(token)
     parts ->
       val out = StringWriter()
       for part in parts
@@ -273,7 +281,7 @@ impl Processor
           Newline(_) -> out.write("\n")
           Active(c, _) -> out.writeChar(c)
           ControlSeq(" " | "\n" | "\r" | "\t", _) -> out.write(" ")
-          ControlSeq(name, _) -> handler.get(name) match
+          ControlSeq(_, _) | Held(_, _) -> meaningOf(part) match
             Undefined | Nil | Macro(_, _, _) -> ()
             value -> value.display(out, FormatSpec())
           _ -> ()
@@ -283,19 +291,19 @@ impl Processor
   // The value of a macro that takes its arguments from `rest`.
   private evalMacroExpr(
       params: Vector[MacroParam],
-      body: Vector[Token],
-      rest: Vector[Token],
+      body: Code,
+      rest: Span,
       place: Option[Position],
   ) -> Result[Value, TexishError]
-    if params.isEmpty then return evalSource(ListSource(body))
+    if params.isEmpty then return evalSource(SpanSource(body.whole()))
     val below = sources.length
-    val source = ListSource(rest)
-    if rest.nonEmpty then pushSource(source)
+    val source = SpanSource(rest)
+    if not rest.isEmpty then pushSource(source)
     val arguments = readMacroArgs(params, place)
     // what the macro left of `rest`, some of it put back perhaps, is no part of the document
     if below < sources.length and sources(below) === source
       dropSourcesAbove(below)
-    evalSource(expansionOf(body, arguments?))
+    evalSource(SpanSource(body.whole(arguments?)))
 
   // The value of tokens that may be more than one statement, `\set a {2}\calc{a * 3}`. They are run as
   // content, with what they write collected instead of set. The value is the last result given where
@@ -303,8 +311,8 @@ impl Processor
   // was written, or a formula, the value is all of it, as `Item \the\n` is its whole sentence.
   //
   // Output is collected even while it is suppressed around this, as it is when a package loads.
-  evalBodyExpr(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError] =
-    evalSource(ListSource(tokens)).mapErr(_.at(place))
+  evalBodyExpr(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
+    evalSource(SpanSource(span)).mapErr(_.at(place))
 
   private evalSource(source: TokenSource) -> Result[Value, TexishError] =
     collected(() -> processSource(source))
@@ -333,19 +341,19 @@ impl Processor
 
 // The items of an argument whose items white space parts. It parts none inside braces, or between an `\if` and its
 // `\fi`, or, where `parentheses` are to hold together too, as those of a point do, inside those.
-itemsOf(tokens: Vector[Token], parentheses: bool = false) -> Vector[Vector[Token]]
-  val items = Vector.newBuilder[Vector[Token]]()
-  var item = Vector.newBuilder[Token]()
-  var pending = false
+itemsOf(span: Span, parentheses: bool = false) -> Vector[Span]
+  val items = Vector.newBuilder[Span]()
+  // where the item begins that is being read, or -1
+  var start = -1
+  endItem(end: int) =
+    if start >= 0 then items.addAll(settledItems(span.part(start, end), parentheses))
+    start = -1
   var braces = 0
   var conditionals = 0
   var round = 0
-  for token in tokens
-    if token.isBlank and braces == 0 and conditionals == 0 and round == 0
-      if pending
-        items.addOne(item.result())
-        item = Vector.newBuilder[Token]()
-        pending = false
+  for i in span.from..<span.until
+    val token = span.code.tokens(i)
+    if token.isBlank and braces == 0 and conditionals == 0 and round == 0 then endItem(i)
     else
       token match
         BeginGroup(_) -> braces += 1
@@ -354,10 +362,14 @@ itemsOf(tokens: Vector[Token], parentheses: bool = false) -> Vector[Vector[Token
           conditionals = math.max(0, conditionals + conditionalStep(token))
         Text(s, _) if parentheses and braces == 0 -> round += s.count("(") - s.count(")")
         _ -> ()
-      item.addOne(token)
-      pending = true
-  if pending then items.addOne(item.result())
+      if start < 0 then start = i
+  endItem(span.until)
   items.result()
+
+// The items that `item` is, written as one with the names of parameters in it: an argument may be several.
+private settledItems(item: Span, parentheses: bool) -> Vector[Span] =
+  if not item.namesParameter or item.arguments.forall(_.isOneItem) then [item]
+  else itemsOf(Code(item.tokens).whole(), parentheses)
 
 // Whether `name` is a command that begins a conditional.
 isConditional(name: string) -> bool = name == "if" or name == "ifx"

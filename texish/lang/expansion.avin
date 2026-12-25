@@ -16,7 +16,7 @@ impl Processor
     val outerText = resultText
     floor = below
     val outerExpansions = expansions
-    val source = ListSource(tokens)
+    val source = SpanSource(Code(tokens).whole())
     pushSource(source)
     defer
       floor = outerFloor
@@ -40,13 +40,19 @@ impl Processor
           Undefined ->
             expandPrimitive(name, at, out)?
           value ->
-            if value is Mapping(entries) and takeField(peekTokenAbove(below)) is Some((field, rest))
-              if entries.get(field) is Some(entry) then out.write(entry.toString)
-              out.write(rest)
-            else out.write(value.toString)
+            expandVariable(value, below, out)
+        Held(variable, at) -> variable.value match
+          Macro(params, body, _) -> expandMacro(variable.name, params, body, at)?
+          value -> expandVariable(value, below, out)
         token ->
           out.writeToken(token)
     Ok(())
+
+  private expandVariable(value: Value, below: int, out: SourceWriter)
+    if value is Mapping(entries) and takeField(peekTokenAbove(below)) is Some((field, rest))
+      if entries.get(field) is Some(entry) then out.write(entry.toString)
+      out.write(rest)
+    else out.write(value.toString)
 
   private expandPrimitive(
       name: string,
@@ -88,6 +94,9 @@ impl Processor
   // Takes a token for the formula that is being collected.
   private record(token: Token, formula: FormulaRecorder) -> Outcome = token match
     ControlSeq(name, place) -> recordCommand(name, place, token, formula)
+    Held(variable, place) -> variable.value match
+      Macro(params, body, _) -> expandMacro(variable.name, params, body, place)
+      value -> recordVariable(variable.name, value, place, formula, Some(token))
     BeginGroup(_) | EndGroup(_) | EndOfInput(_) -> perform(token)
     _ -> Ok(formula.add(token))
 
@@ -110,29 +119,37 @@ impl Processor
       Some(_) -> Ok(formula.add(token))
       None -> value match
         Undefined -> Ok(formula.add(token))
-        Mapping(entries) -> takeField(peekTokenAbove(floor)) match
-          Some((field, rest)) ->
-            recordValue(name, entries.getOrElse(field, Undefined), place, formula)
-            if rest.nonEmpty then formula.add(Token.Text(rest, place))
-            Ok(())
-          None -> Ok(recordValue(name, value, place, formula))
-        _ -> Ok(recordValue(name, value, place, formula))
+        // a parameter that is a length keeps being one by itself
+        Num(points) if formula.measures and lengthParameters.contains(name) ->
+          Ok(recordValue(name, Dimen(points), place, formula))
+        _ -> recordVariable(name, value, place, formula, None)
 
-  // Takes a value for the formula, as one token: the name of a variable that only this place has.
+  // Takes the value of a variable for the formula, or that of the field of it which is named next. `token` is one that
+  // holds the value already.
+  private recordVariable(
+      name: string,
+      value: Value,
+      place: Option[Position],
+      formula: FormulaRecorder,
+      token: Option[Token],
+  ) -> Outcome
+    if value is Mapping(entries) and takeField(peekTokenAbove(floor)) is Some((field, rest))
+      recordValue(name, entries.getOrElse(field, Undefined), place, formula)
+      if rest.nonEmpty then formula.add(Token.Text(rest, place))
+    else recordValue(name, value, place, formula, token)
+    Ok(())
+
+  // Takes a value for the formula, as one token.
   private recordValue(
       name: string,
       value: Value,
       place: Option[Position],
       formula: FormulaRecorder,
+      token: Option[Token] = None,
   ) = value match
     Nil -> ()
     Undefined -> formula.add(Token.Text(value.toString, place))
-    // a parameter that is a length keeps being one under another name
-    Num(points) if formula.measures and lengthParameters.contains(name) ->
-      formula.addValue(value, ControlSeq(handler.give(name, Dimen(points)), place))
-    _ ->
-      val own = if isGivenName(name) then name else handler.give(name, value)
-      formula.addValue(value, ControlSeq(own, place))
+    _ -> formula.addValue(value, token.getOrElse(Held(Variable(name, value), place)))
 
   // The body of a macro or an environment as it is stored. Outside a package it is as written.
   //
@@ -192,6 +209,7 @@ private class SourceWriter
       // its first character may be a letter that ends no name, as a delimiter is
       afterWord = false
       write(written)
+    Held(variable, _) -> write(variable.value.toString)
     EndOfInput(_) -> ()
 
 // Tokens as the source they are written as, nothing in them expanded.
