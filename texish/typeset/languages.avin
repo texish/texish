@@ -2,8 +2,13 @@ module texish.typeset
 
 import avin.collections.mutable
 import avin.io.IoError
+import avin.unicode.generalCategory
 import texish.assets.{Document, Patterns}
-import texish.hyphenation.{Hyphenator, PatternSource, defaultLanguage, noLanguage, read}
+
+import texish.hyphenation.{
+  Hyphenator, PatternSource, defaultLanguage, noLanguage, parseException, read
+}
+
 import texish.lang.{Outcome, Position, TexishError, Value, failure}
 
 // The language of the text, which decides where its words may be parted.
@@ -17,6 +22,24 @@ private registerLanguages(t: Typesetting)
     val expected = raw"\usehyphenation expects a language tag, e.g. \usehyphenation{en-us}"
     val tag = languageArgument(t, expected, place)?
     t.useLanguage("usehyphenation", tag, place))
+
+  // `\hyphenation{boat-swain texish}`: where these words of the language in force are parted, one without a hyphen
+  // nowhere, for all of the document from here on, whatever the patterns say.
+  p.register("hyphenation", (_, place) ->
+    val expected = raw"\hyphenation expects words with their hyphens, e.g. \hyphenation{boat-swain texish}"
+    val words = languageArgument(t, expected, place)?.normalize(Nfc).splitWhitespace
+    if words.isEmpty then return failure(expected, place)
+    engine.language match
+      None -> failure(
+        raw"\hyphenation: the text is in no language, so no word of it is parted",
+        place,
+      )
+      Some(tag) ->
+        for word in words
+          if not isHyphenated(word)
+            return failure(s"\\hyphenation: '$word' is not a word with hyphens in it", place)
+        t.languages.except(tag, words.map(parseException).toMap)
+        Ok(()))
 
   // `\foreign{tag}{…}`: a phrase in another language than the text around it.
   p.register("foreign", (_, place) ->
@@ -92,6 +115,12 @@ private bundledLanguages(wanted: string, tags: Vector[string]) -> string
   val some = ["en-us", "es", "fr", "it", "pt"].filter(tags.contains)
   s"it bundles ${tags.length} languages, among them ${some.mkString(", ")}"
 
+// Whether `word` is letters with the marks on them and apostrophes, and hyphens between them.
+private isHyphenated(word: string) -> bool =
+  word.split('-').forall(part ->
+    part.exists(_.isLetter)
+      and part.chars.forall(c -> c.isLetter or "'’ʼ".contains(c) or generalCategory(c).isMark))
+
 private languageArgument(
     t: Typesetting,
     expected: string,
@@ -112,16 +141,35 @@ private unreadable(
 class Languages(patterns: string -> Option[Hyphenator])
   private val taken = mutable.Map[string, Hyphenator]()
 
+  // The words that are parted as the document says, by the language they are in, and the hyphenators that do so.
+  private val exceptions = mutable.Map[string, Map[string, Vector[int]]]()
+  private val excepting = mutable.Map[string, Hyphenator]()
+
   // What has been read, by the file it is in.
   private val files = mutable.Map[string, Hyphenator]()
 
-  hyphenator(tag: string) -> Option[Hyphenator] = taken.get(tag) match
+  // How the words of the language `tag` are parted, those the document speaks of as it says.
+  hyphenator(tag: string) -> Option[Hyphenator] = exceptions.get(tag) match
+    None -> given(tag)
+    Some(words) ->
+      Some(excepting.getOrElseUpdate(
+        tag,
+        given(tag).getOrElse(Hyphenator.empty()).withExceptions(words),
+      ))
+
+  // Has each of `words`, in the language `tag`, be parted at the points given with it.
+  except(tag: string, words: Map[string, Vector[int]])
+    exceptions(tag) = exceptions.getOrElse(tag, Map.empty()) ++ words
+    excepting.remove(tag)
+
+  // How the words of a language are parted by its patterns alone.
+  private given(tag: string) -> Option[Hyphenator] = taken.get(tag) match
     Some(own) -> Some(own)
     None ->
       val find = patterns
       find(tag)
 
-  knows(tag: string) -> bool = hyphenator(tag).isDefined
+  knows(tag: string) -> bool = given(tag).isDefined
 
   // Makes the patterns of the file `identity` those of `tag`. They are read with `open` if they have not been.
   take(
@@ -134,4 +182,5 @@ class Languages(patterns: string -> Option[Hyphenator])
       None -> open()?
     files(identity) = patterns
     taken(tag) = patterns
+    excepting.remove(tag)
     Ok(())
