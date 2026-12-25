@@ -413,3 +413,4 @@ ewtheorem*` has the same | new |
 | 2026-12-25 | `\autoref` to an appendix says "Appendix A", with the word of `\appendixname` | LaTeX's `hyperref` | "Section A", "Chapter A" |
 | 2026-12-25 | `\section[Short]{Long}`, and `\part`, `\chapter`, `\subsection`, `\subsubsection` and `\caption`, give the contents, the running head and the bookmark the short title; so does `\nameref` | LaTeX | the brackets were the title |
 | 2026-12-25 | A `\label` in an entry of `enumerate` has the entry's number, with those of the lists around it, `2a`, and `\autoref` says "item 2a" | LaTeX | it had the number of the section |
+| 2026-12-25 | Notes in the margin are moved, not printed over each other: down by `marginparabove`, and at the foot of the page up. LaTeX only moves them down. Notes that have no room are warned of | a note off the page is no better than one over another | they were printed over each other |

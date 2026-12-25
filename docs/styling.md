@@ -235,7 +235,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\labelitemi` to `iv`, `\labelenumi` to `iv` | `\itemizelabeli` to `iv`, `\enumeratelabeli` to `iv` |
 | `abovecaptionskip` | `captionabove`; new `captionbelow` |
 | `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
-| `marginparwidth`, `marginparsep`, `\marginparstyle` | the same |
+| `marginparwidth`, `marginparsep`, `\marginparstyle` | the same; new `marginparabove`, the least space between two notes |
 | `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages`; new `\indexentrystyle` |
 | `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove` |
 
