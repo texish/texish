@@ -1,0 +1,104 @@
+# Values: what a variable holds
+
+A variable, an item of a sequence, an entry of a map and the value of a macro's `name=` parameter all hold a `Value`
+(`texish/lang/value.avin`). Most are data: a number, a length, a glue, a point, a sequence, a map, a box. Two are what a
+document writes:
+
+- **`Text`** is characters and nothing more. A `$` in one is a dollar sign.
+- **`Material`** is what a document wrote that is more than characters: a formula, a command, a box. It has a `text`, for
+  whatever reads text, and a `content`, which is what is set.
+
+## How a value comes about
+
+An argument that is a value, as that of `\set`, an item of `\seq` or the entry of a `\map`, is evaluated by
+`Processor.evalTokensExpr`. A lone variable gives its own value, whole. An argument that is only characters is read as a
+number, a length or a glue where it is written as one, and is else a `Text`.
+
+An argument with commands or a formula in it is run, once, by `evalBodyExpr`. While it runs, a `Collector`
+(`texish/lang/collector.avin`) takes what it writes in place of the page. So an assignment in it is made once, and a random
+number is drawn once. What is collected is a `Text` where only characters were written, and else a `Material`. An argument
+that is read for its text alone, as a condition is, keeps no more than that.
+
+A formula is known by where it came from: the handler gives it to the collector when it meets the `$` or the
+`\begin{equation}` of one. No text is searched for dollar signs, so `\cat{\chr{36}}{x\chr{36}}` is the text `$x$` and is
+printed so.
+
+## What a material is made of
+
+`content` is a list of nodes of the type `Content`:
+
+| Node | Holds | Is set as |
+|---|---|---|
+| `Words` | characters | a text value is: word by word, so that lines break between the words |
+| `Formula` | its tokens, its form (`$…$`, `$$…$$` or the environment it is), its source, where it was written | the same formula typed there |
+| `Recorded` | a command that is a part of a line, its arguments settled, and what a reader sees of it | the same command written there |
+| `Group` | nodes, a change of the font or the colour the first of them | they are, in a group, with which the change ends |
+| `Symbol` | the name of a symbol, `\alpha` or `\sum`, in a value written in a formula, `$\set k {\alpha}…$`, and its character | the symbol, and outside a formula a formula with it |
+| `AsSource` | a text that is source, which `\indexterm` gives | its characters |
+| `Held` | an object of the host's, a box | that box, as it is |
+
+The `text` of a material is that of its nodes, one after another: a formula's is its source with the signs around it,
+`$n=2$`, and a command's or a box's what is read in it.
+
+A formula in a material that is used inside a formula becomes a part of that one, without its signs.
+
+## Which names are looked up when
+
+**Everything with a meaning of its own in the language is settled where the material is written**, in a formula as in the
+words around it:
+
+- a variable, a field of a map, and a command that gives a value, as `\calc`, `\nth`, `\value` or `\randomint`, are
+  replaced by the value they have then;
+- a macro is replaced by its body, with its arguments;
+- `\if` leaves the branch it chooses, and `\for` and `\while` the bodies they ran;
+- an assignment, `\set`, `\def` or a step of a counter, is made then. In a formula one that is not global ends with the
+  formula, or with the braces it is in.
+
+So `$n=\n$` stored in a loop keeps the number of its step, and a later `\def` or `\set` changes nothing in what is stored.
+
+**What sets something is settled where the material is used**: a symbol, `\frac`, `\sqrt`, `\mathbf`, `\color`, `\text`,
+`\label` or a matrix in a formula. The fonts, the size and the colour are those in force there, so a stored formula is
+large in a heading and small in a footnote.
+
+**A command that is a part of a line is recorded**, outside a formula too, and carried out where the material is used:
+changes of the font, its features, the size and the colour; `\hbox`, `\mbox`, `\makebox`, `\raise`, `\lower`, `\phantom`
+and `\smash`; the frames, lines, turns and scalings of `framing.avin`; spaces and kerns, `\vrule`, leaders of dots and
+rules; links. So `\set badge {\fbox{\bfseries New}}` is large in a large title and small in the contents. Its arguments
+are settled where it is written, and its content is a material itself. What depends on the font, as a kern of `.5em`, is measured where it
+is used. A change is carried out where it is written as well, for what is held as a box after it, and ends with the value.
+A setting that such commands go by, as `fboxsep`, is recorded where it is set in a value.
+
+**A thing with a layout of its own is made where it is written** and held as its box: a `\vbox`, a table, a picture, an
+image, a bar code. So is what any other command adds.
+
+A command says which kind it is where it is bound: `registerValue` for one that gives a value, `registerAction` for one that
+acts on the document's names and what is read next, `registerInLine` and `registerChange` for one that is recorded
+(`texish/lang/recording.avin`), with what its arguments are, and `register` for one that sets something. In a formula a value stands
+as one token, the name of a variable that only that place has (`Handler.give`), so `x^\n` with 12 for `\n` has the
+superscript 12.
+
+## What passes a material on, and what reads its text
+
+Passed on whole: `\set`, `\let`, `\the`, `\seq`, `\map`, `\mapset`, `\mapget` and `\m.key`, `\nth`, `\head`, `\last`,
+`\slice`, `\append`, `\prepend`, `\put`, `\concat`, `\reverse`, `\sort`, `\filter`, `\transform`, `\for` over a sequence, a
+`name=` parameter, a macro's argument. An argument that is content, as that of `\section`, `\caption` or a picture's `\at`,
+sets it like anything else written there.
+
+These read its `text`, as they would a `Text` with the same characters:
+
+- comparison: `\=`, `\ifx`, `\<` and `\>`, `\contains`, `\indexof`, and the order of `\sort`;
+- the string functions, `\cat`, `\join`, `\size`, and a loop, `\nth` or `\slice` over the material itself, which go by its
+  characters;
+- keys of maps, names of labels, files and fonts, `\message`, `\warning` and `\error`.
+
+A material is a number, or true, where its text is.
+
+## Titles
+
+A title is run for what names it elsewhere with every variable and counter put back, since it acts where its heading is
+set. `currentlabelname` holds it as a value like any other. The contents, the page marks and the names of labels are read in
+another pass over the document or from its pages, so they have it as source, which `Processor.sourceOf` writes: a formula
+with its signs, a recorded command with its settled arguments, and every character that is syntax escaped, so that no text
+is read back as a formula. A coloured word is so coloured in the contents and the running heads too. A box that is held has
+no source, and is its text there. The outline of a PDF has plain text: of a formula its characters, and of a command what is
+read in it.

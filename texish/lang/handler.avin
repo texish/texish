@@ -8,8 +8,11 @@ type Outcome = Result[unit, TexishError]
 //
 // A handler raises an error without a position; the processor adds that of the token it is handling.
 trait Handler
-  // Where text goes while it is being collected instead of set, as a value made of what a macro writes is.
-  var sink: Option[StringWriter] = None
+  // Where output goes while it is being collected instead of set, as a value made of what a macro writes is.
+  var sink: Option[Collector] = None
+
+  // Whether what is collected is a value that is written in a formula, which itself is being collected.
+  var valueInFormula: bool = false
 
   // Whether output is dropped, as it is while an expression is evaluated or a package loads.
   var outputSuppressed: bool = false
@@ -42,19 +45,41 @@ trait Handler
     sink.foreach(_.write(s))
     true
 
-  // Runs `body` with its output collected, and answers the text. Captures nest, and the one in progress
-  // is resumed however `body` ends. The variables are the document's own.
-  capture(body: () -> Outcome) -> Result[string, TexishError]
-    val collected = StringWriter()
-    val outer = sink
-    sink = Some(collected)
-    defer sink = outer
-    forValue(body)?
-    Ok(collected.text)
+  // The formula whose parts are being collected, None where output goes elsewhere.
+  recorder -> Option[FormulaRecorder] =
+    if outputSuppressed then None
+    else
+      sink match
+        Some(collector) -> collector.recorder
+        None -> None
 
-  // As [capture], and also what was collected as content to be set, where it is more than the text.
-  captureContent(body: () -> Outcome) -> Result[(string, Option[SetContent]), TexishError] =
-    capture(body).map(text -> (text, None))
+  // Runs `body` with its output collected, and answers the text.
+  capture(body: () -> Outcome) -> Result[string, TexishError] = Ok(collect(body)?.text)
+
+  // Runs `body` with its output collected, and answers what it wrote. Captures nest, and the one in progress
+  // is resumed however `body` ends. The variables are the document's own.
+  collect(body: () -> Outcome) -> Result[Collector, TexishError]
+    val collected = Collector()
+    val (outer, outerFormula) = (sink, valueInFormula)
+    valueInFormula = recorder.isDefined or valueInFormula
+    sink = Some(collected)
+    defer
+      sink = outer
+      valueInFormula = outerFormula
+      collected.end()
+    forValue(body)?
+    Ok(collected)
+
+  // Whether a command that is a part of a line is recorded now and not carried out. A handler that sets things does so
+  // where it collects a value.
+  records -> bool = false
+
+  // Whether the variable `name` steers how the line it is set in is set, as the thickness of a frame does.
+  steers(name: string) -> bool = false
+
+  // What puts the font, the colour and whatever else a command changes for the rest of a group back to what they are
+  // now.
+  rememberLook() -> () -> unit = () -> ()
 
   // Runs `body` with any capture in progress suspended. Content built into a box is not text a capture
   // collects, so what builds a box runs under this.
@@ -81,6 +106,17 @@ trait Handler
   // The text of a value: a variable, or what a string function gives. The tokenizer has not split it at
   // its spaces as it has a text that was typed, so a typesetting handler does.
   valueText(s: string) -> Outcome = text(s)
+
+  // Sets a material, `text` being all of it as text. A handler that sets formulas and boxes sets the parts.
+  material(processor: Processor, text: string, content: Vector[Content]) -> Outcome =
+    if collects(content) then Ok(()) else valueText(text)
+
+  // As [diverted], for a material.
+  collects(content: Vector[Content]) -> bool
+    if outputSuppressed then return true
+    if not capturing then return false
+    sink.foreach(_.add(content))
+    true
 
   // Sets an object of the host's that a value holds. False where it is only shown as its text.
   show(host: HostObject) -> Result[bool, TexishError] = Ok(false)
@@ -133,9 +169,9 @@ trait Handler
   // Whether a formula is being set.
   inFormula -> bool = false
 
-  // Writes a variable's value and makes it the current result. `asked` tells `\the\name` from a plain
-  // `\name`. A handler that records headings sets a title as its heading did.
-  showVariable(processor: Processor, name: string, value: Value, asked: bool) -> Outcome =
+  // Writes a variable's value for `\the\name` and makes it the current result. A handler that has titles in some of its
+  // own sets those as their headings did.
+  showVariable(processor: Processor, name: string, value: Value) -> Outcome =
     processor.outputValue(value)
 
   // Whether `\begin{name}` opens an environment whose body is read verbatim and given to
@@ -156,6 +192,12 @@ trait Handler
 
   // Whether the handler has an environment of the name, and what a document's definition of one does then.
   standingOf(name: string) -> EnvironmentStanding = if rawEnvironment(name) then Fixed else Free
+
+  // Whether what is read is written in a formula, one that is set or one that is being collected.
+  readsFormula -> bool = inFormula or valueInFormula or recorder.isDefined
+
+  // The symbol that `name` is in a formula, as a value, where one is read there.
+  symbol(name: string, place: Option[Position]) -> Option[Value] = None
 
   // Runs a command that is no macro, primitive or variable, and answers its value, `Nil` where it has
   // none.
