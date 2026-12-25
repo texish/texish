@@ -75,24 +75,32 @@ private spanOf(item: Item) -> Span = item match
   Cost -> Span()
   Choice(_, _, noBreak, _) -> Span(widthOf(noBreak))
 
-// The best way to come to a break: the item broken at, how many lines that makes, what they cost, the
-// class of the last, and the break before. The next line begins at item `start`, with material
-// `opening` wide before it.
+// The best way to come to a break: the item broken at, how many lines that makes, what they cost, how uneven they
+// are, the class of the last, and the break before. The next line begins at item `start`, with material `opening`
+// wide before it.
 private data Break(
     at: int,
     lines: int,
     demerits: real,
+    unevenness: real,
     fitness: int,
     start: int,
     opening: real,
     previous: Option[Break],
 )
 
+impl Break
+  // Whether this is to be taken rather than `other`: it costs less, or as much and has lines at least as even.
+  private isAsGoodAs(other: Break) -> bool =
+    demerits < other.demerits
+      or demerits == other.demerits and unevenness <= other.unevenness + slack
+
 private settledFrom(measures: Vector[real]) -> int =
   measures.lastIndexWhere(_ != measures.last) + 1
 
 // Finds the breaks of least cost through `items`, line `n` having the room `measures(n)`. There is a
-// measure for each item and one more.
+// measure for each item and one more. Of ways that cost the same it takes the one with the most even lines, where
+// all lines stretch without limit, and otherwise the one with the fuller earlier lines.
 private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vector[real])
   private val count = items.length
 
@@ -111,6 +119,15 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
   private val margins =
     spanOf(style.leftSkip).plus(spanOf(style.rightSkip)) with {width = 0.0}
 
+  // Whether every line stretches without limit, as centred and ragged ones do, so that none is loose and all are as
+  // good as each other.
+  private val ragged = margins.endlessStretch > 0.0
+
+  // Whether the last line of a paragraph, and one before a forced break, may be as short as it comes. Where it
+  // may not, as in a centred title, it is a line like the others.
+  private val endsShort = style.parFillSkip.stretchOrder != Finite
+    and style.parFillSkip.stretch > 0.0
+
   // The items to break at, the last being the end, or `None` if every breaking has a line outside the
   // tolerance. Each line may stretch by `emergency` more than its glue does.
   //
@@ -120,7 +137,7 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
   // kept. So the list is no longer than the places in one line, however long the paragraph is.
   solve(emergency: real) -> Option[Vector[int]]
     val give = margins with {stretch = margins.stretch + emergency}
-    var active = Buffer(Break(-1, 0, 0.0, 1, 0, 0.0, None))
+    var active = Buffer(Break(-1, 0, 0.0, 0.0, 1, 0, 0.0, None))
     for i in 0..<count
       if active.nonEmpty and mayBreak(i)
         val (extra, penalty) = items(i) match
@@ -141,9 +158,19 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
           if badness <= style.tolerance or forced
             val fitness = line fitness change
             val demerits = from.demerits + cost(badness, penalty) + jump(from.fitness, fitness)
+            val unevenness = from.unevenness + missing(change, forced)
             keepBest(
               found,
-              Break(i, from.lines + 1, demerits, fitness, resume(i + 1), opening, Some(from)),
+              Break(
+                i,
+                from.lines + 1,
+                demerits,
+                unevenness,
+                fitness,
+                resume(i + 1),
+                opening,
+                Some(from),
+              ),
             )
         if forced then active = found
         else
@@ -154,18 +181,36 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
   // The breaks of the cheapest way to the end from one of `active`. The last line may be as bad as
   // can be, short of overfull.
   private finish(active: Buffer[Break], give: Span) -> Option[Vector[int]]
-    val ends = active.flatMap(from ->
+    val ends = Buffer[Break]()
+    for from in active
       val line = lineTo(count, from, give)
       val change = measures(from.lines) - line.width
       val badness = line badness change
-      if badness >= hopeless then None
-      else
-        val demerits = cost(math.min(badness, style.tolerance), 0.0)
-        Some((from, from.demerits + demerits + jump(from.fitness, line fitness change)))
-    )
-    // Of ways that cost the same, the one whose last line begins latest.
-    ends.reverse.minByOption((_, demerits) -> demerits).map((last, _) -> placesTo(last) :+ count)
+      if badness < hopeless
+        val fitness = line fitness change
+        val demerits = cost(math.min(badness, style.tolerance), 0.0) + jump(from.fitness, fitness)
+        keepBest(
+          ends,
+          Break(
+            count,
+            from.lines + 1,
+            from.demerits + demerits,
+            from.unevenness + missing(change, true),
+            fitness,
+            count,
+            0.0,
+            Some(from),
+          ),
+        )
+    ends.reduceOption((best, next) -> if next isAsGoodAs best then next else best).map(placesTo)
 
+  // How much a line that is `change` short of its room adds to the unevenness of its paragraph: the square, so that
+  // of ways to leave the same room the least is had where every line leaves as much. Only ragged lines count, and
+  // the one that ends a paragraph, or is `last` before a forced break, only where it may not be short.
+  private missing(change: real, last: bool) -> real =
+    if ragged and not (last and endsShort) then change * change else 0.0
+
+  // The items broken at on the way to `last`, which is the last of them.
   private placesTo(last: Break) -> Vector[int]
     val places = Buffer[int]()
     var at = last
@@ -198,14 +243,14 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
   private jump(from: int, to: int) -> real =
     if math.abs(from - to) > 1 then style.adjDemerits else 0.0
 
-  // Add `to` to the breaks at its place, unless one with the same future costs less, taking out one
-  // that does not. So of ways that cost the same, the one whose last line begins latest is kept,
-  // which fills the lines before it.
+  // Add `to` to the breaks at its place, unless one with the same future is better, taking out one that is not. So
+  // of ways that cost the same and are as even, the one whose last line begins latest is kept, which fills the
+  // lines before it.
   private keepBest(breaks: Buffer[Break], to: Break)
     val lines = math.min(to.lines, settled)
     val i = breaks.indexWhere(b -> b.fitness == to.fitness and math.min(b.lines, settled) == lines)
     if i < 0 then breaks += to
-    else if to.demerits <= breaks(i).demerits then breaks(i) = to
+    else if to isAsGoodAs breaks(i) then breaks(i) = to
 
 impl LineBreaker
   // `boxes` broken into the lines of least cost, or `None` where no breaking keeps every line within
