@@ -1,0 +1,242 @@
+module tests.render
+
+// JPEG images opened, drawn on an image and in a PDF, whose drawing another program then checks where there is one.
+import avin.fs
+import avin.process.Command
+import dev.avinlang.cairo
+import texish.layout.{Color, Image, imageBox}
+import texish.render.{CairoImages, Photographs, drawImage, pdf}
+
+private val photographs = CairoImages()
+
+private sample(name: string) -> Array[byte] = bytesOf(s"tests/images/$name.jpg")
+
+private photograph(bytes: Array[byte]) -> Image = photographs.open(bytes) match
+  Ok(image) -> image
+  Err(message) -> fail(message)
+
+private spliced(parts: Vector[Array[byte]]) -> Array[byte]
+  val out = Buffer[byte]()
+  for part in parts do out.addAll(part)
+  out.toArray()
+
+// `bytes`, a JPEG file, with an Exif segment that gives it an orientation.
+private oriented(bytes: Array[byte], orientation: int) -> Array[byte]
+  val segment: Array[byte] = [
+    0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01,
+    0x12, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+  ]
+  segment(29) = byte(orientation)
+  spliced([bytes.slice(0, 2), segment, bytes.slice(2, bytes.length)])
+
+private holds(bytes: Array[byte], part: Array[byte]) -> bool = indexOf(bytes, part, 0) >= 0
+
+// A page with `image` 10 from the left and 10 from the bottom, two points to a pixel.
+private photographPage(image: Image) -> texish.layout.Box
+  val box = imageBox(image, real(image.pixelWidth) * 2.0, real(image.pixelHeight) * 2.0)
+  imagePage([(box, 10.0, 90.0)])
+
+private photographPdf(image: Image) -> Array[byte] = made(pdf([photographPage(image)]))
+
+// The first page of a PDF as poppler draws it, a point to the pixel.
+private byReader(file: Array[byte]) -> Option[Drawn]
+  var drawn: Option[Drawn] = None
+  inDirectory(dir ->
+    fs.writeBytes(s"$dir/page.pdf", file).ok.get
+    val ran =
+      Command("pdftoppm", "-r", "72", "-png", "-singlefile", s"$dir/page.pdf", s"$dir/page").run()
+    if ran.isErr then eprintln("skipped: there is no pdftoppm to draw a PDF with")
+    else
+      val surface = cairo.imageSurfaceFromPng(bytesOf(s"$dir/page.png")).ok.get
+      drawn = Some(Drawn(surface.width(), surface.stride(), surface.pixels().get.copy()))
+      surface.close())
+  drawn
+
+private assertColor(
+    actual: (int, int, int),
+    expected: (int, int, int),
+    tolerance: int,
+    what: string,
+)
+  val (r, g, b) = actual
+  val (er, eg, eb) = expected
+  if (r - er).abs > tolerance or (g - eg).abs > tolerance or (b - eb).abs > tolerance then
+    fail(s"$what: $actual, not $expected")
+
+private onImage(image: Image) -> (int, int) -> (int, int, int)
+  val sheet = made(drawImage(photographPage(image)))
+  level(part: real) -> int = int(part * 255.0 + 0.5)
+  (x, y) ->
+    val color = sheet.pixel(x, y)
+    (level(color.red), level(color.green), level(color.blue))
+
+// The four quarters of `quarters.jpg`, 32 by 16 pixels: red and green over blue and white.
+private val redPart = (255, 0, 0)
+private val greenPart = (0, 255, 0)
+private val bluePart = (0, 0, 255)
+private val whitePart = (255, 255, 255)
+
+// The quarters as each orientation from 1 shows them, from the top left across and then down.
+private val turnedParts = [
+  [redPart, greenPart, bluePart, whitePart],
+  [greenPart, redPart, whitePart, bluePart],
+  [whitePart, bluePart, greenPart, redPart],
+  [bluePart, whitePart, redPart, greenPart],
+  [redPart, bluePart, greenPart, whitePart],
+  [bluePart, redPart, whitePart, greenPart],
+  [whitePart, greenPart, bluePart, redPart],
+  [greenPart, whitePart, redPart, bluePart],
+]
+
+@test(
+  "a photograph is shown upright in each orientation, on an image and in a PDF that has its file"
+)
+orientations()
+  for orientation in 1..8
+    val file = oriented(sample("quarters"), orientation)
+    val image = photograph(file)
+    val (width, height) = if orientation >= 5 then (16, 32) else (32, 16)
+    assertEq((image.pixelWidth, image.pixelHeight), (width, height), s"orientation $orientation")
+
+    check(at: (int, int) -> (int, int, int), where: string)
+      val top = 90 - height * 2
+      val corners = [(12, top + 2), (7 + width * 2, top + 2), (12, 87), (7 + width * 2, 87)]
+      for ((x, y), color) in corners.zip(turnedParts(orientation - 1))
+        assertColor(at(x, y), color, 6, s"orientation $orientation $where at ($x, $y)")
+      for (x, y) in [(7, 80), (12 + width * 2, 80), (20, top - 3), (20, 92)]
+        assertColor(
+          at(x, y),
+          whitePart,
+          0,
+          s"orientation $orientation $where beside it at ($x, $y)",
+        )
+
+    check(onImage(image), "on an image")
+    val written = photographPdf(image)
+    assert(holds(written, file), s"orientation $orientation")
+    byReader(written).foreach(page -> check((x, y) ->
+      val (red, green, blue, _) = page.at(x, y)
+      (red, green, blue), "in a PDF"))
+
+@test("an orientation that is none leaves a photograph as it is stored")
+strangeOrientation()
+  for orientation in [0, 9]
+    val image = photograph(oriented(sample("quarters"), orientation))
+    assertEq((image.pixelWidth, image.pixelHeight), (32, 16))
+    assertColor(onImage(image)(12, 60), redPart, 6, s"orientation $orientation")
+
+@test(
+  "a PDF has the file of a photograph in it as it is, but for one of red, green and blue or of inks"
+)
+embedded()
+  for name in ["quarters", "gray", "progressive"]
+    val file = sample(name)
+    val written = photographPdf(photograph(file))
+    assert(holds(written, file), name)
+    assertEq(bodyOf(written).split("/DCTDecode").length - 1, 1, name)
+  for name in ["rgb", "cmyk", "ycck444"]
+    val file = sample(name)
+    val written = photographPdf(photograph(file))
+    assert(not holds(written, file), name)
+    val body = bodyOf(written)
+    assert(not (body contains "/DCTDecode"), name)
+    assert(body contains "/Subtype /Image", name)
+
+@test("gray, progressive, four-ink and plain RGB photographs have the same colours in a PDF as on an image")
+colors()
+  for (name, tolerance) in [
+    ("gray", 6),
+    ("progressive", 12),
+    ("rgb", 6),
+    ("cmyk", 6),
+    ("ycck444", 6),
+  ]
+    val image = photograph(sample(name))
+    assertEq((image.pixelWidth, image.pixelHeight), (35, 27), name)
+    val at = onImage(image)
+    byReader(photographPdf(image)).foreach(page ->
+      for (x, y) in [(15, 41), (34, 60), (70, 40), (66, 72), (76, 86)]
+        val (red, green, blue, _) = page.at(x, y)
+        assertColor((red, green, blue), at(x, y), tolerance, s"$name at ($x, $y)"))
+
+@test("a gray photograph is gray, and one of four inks is not a negative")
+inks()
+  val (red, green, blue) = onImage(photograph(sample("gray")))(14, 40)
+  assertEq((red, green), (green, blue))
+  assertColor(onImage(photograph(sample("ycck444")))(14, 40), (232, 65, 51), 10, "four inks")
+
+@test("a photograph has a size of one pixel for each of its own, whatever its density says")
+densities()
+  val file = sample("quarters")
+  assertEq(string.fromUtf8Lossy(file.slice(6, 10)), "JFIF")
+  for (per, across, down) in [
+    (0, 1, 1),
+    (0, 0, 0),
+    (0, 2, 1),
+    (1, 300, 300),
+    (1, 0, 0),
+    (2, 118, 118),
+  ]
+    val changed = file.copy()
+    for (at, value) in [
+      (13, per),
+      (14, across div 256),
+      (15, across rem 256),
+      (16, down div 256),
+      (17, down rem 256),
+    ]
+      changed(at) = byte(value)
+    val image = photograph(changed)
+    assertEq((image.pixelWidth, image.pixelHeight), (32, 16), s"$across by $down, unit $per")
+
+@test("what begins as a JPEG image and is broken is not opened, and the error says why")
+brokenPhotographs()
+  val whole = sample("quarters")
+  for bytes in [whole.slice(0, 2), whole.slice(0, 100), whole.slice(0, whole.length - 100)]
+    val message = photographs.open(bytes).err.get
+    assert(message.startsWith("could not be read as a JPEG image: "), message)
+    assert(message contains "at byte", message)
+  val text = "plain text".utf8.toArray()
+  assertEq(photographs.open(text).err, Some("could not be read as a PNG or JPEG image"))
+
+@test("a photograph used often is in a PDF once")
+photographOnce()
+  val image = photograph(sample("quarters"))
+  val written = made(pdf([photographPage(image), photographPage(image)]))
+  assertEq(bodyOf(written).split("/DCTDecode").length - 1, 1)
+
+@test("a photograph enlarged does not fade at its edges")
+photographEdges()
+  val at = onImage(photograph(sample("quarters")))
+  assertColor(at(10, 58), redPart, 6, "the top left corner")
+  assertColor(at(73, 58), greenPart, 6, "the top right corner")
+  assertColor(at(9, 58), whitePart, 0, "beside it")
+
+@test(
+  "photographs are kept by what is in their files, up to a limit, the longest unused let go first"
+)
+keptPhotographs()
+  val (first, second, third) =
+    (sample("quarters"), oriented(sample("quarters"), 6), oriented(sample("quarters"), 3))
+  val size: long = 32 * 16 * 4
+  val kept = Photographs(size * 2)
+  open(bytes: Array[byte]) -> Image = CairoImages(kept).open(bytes).ok.get
+  _ = open(first)
+  _ = open(second)
+  _ = open(first)
+  assertEq(kept.length, 2)
+  _ = open(third)
+  assertEq((kept.has(first), kept.has(second), kept.has(third)), (true, false, true))
+  assertColor(onImage(open(first))(12, 60), redPart, 6, "one that was kept")
+  val turned = open(third)
+  assertColor(onImage(turned)(12, 60), whitePart, 6, "one that was kept, turned")
+  assert(holds(photographPdf(turned), third))
+  assert(CairoImages(kept).open(first.slice(0, 100)).isErr)
+  assertEq(kept.length, 2)
+
+@test("a photograph larger than the limit is opened and not kept")
+unkeptPhotographs()
+  for limit in [0, 100]
+    val kept = Photographs(long(limit))
+    _ = CairoImages(kept).open(sample("quarters")).ok.get
+    assertEq(kept.length, 0)

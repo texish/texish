@@ -208,3 +208,11 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-24 | A combining mark goes where its font's anchors put it, and is over the middle of the letter only where there are none | as before, now that anchors are read | no |
 | 2026-12-24 | A font that puts a glyph it does not have in the place of another is set, for that text, as one that substitutes nothing | the text can still be read | new |
 | 2026-12-24 | A word whose letters belong to two parts keeps them apart with a comma or a bracket beside it too | only the end of what was typed was looked at, so `selfish,` had an ﬁ. `fish` and `fly` by themselves are words of one part, and are not kept apart. The earlier engine does the same in both | yes, there |
+| 2026-12-25 | A photograph's own JPEG file is put into a PDF | its pixels were compressed again without loss, which made a PDF several times larger | yes, in the size of the file |
+| 2026-12-25 | A JPEG file of plain red, green and blue goes into a PDF as pixels | a reader takes three components for luminance and colour differences unless an Adobe segment says otherwise, and not every such file has one | no |
+| 2026-12-25 | A photograph is shown upright, as the orientation in its Exif data says | it was shown as its file stores it, so one taken with the camera turned lay on its side | yes, for a turned photograph |
+| 2026-12-25 | A JPEG file of four inks can be shown, and goes into a PDF as pixels of red, green and blue | it was an error. Most such files have their inks inverted, and Cairo 1.18 puts the file in without saying so, which every reader then shows as a negative | new |
+| 2026-12-25 | The density in an image file is not used: a pixel is `imageScaling` points | as before, and as for PNG; cameras and programs write 72 or 0 without meaning anything by it | no |
+| 2026-12-25 | What an image file is, is told by its first bytes | a JPEG file named `.png` was an error | yes, where a name is wrong |
+| 2026-12-25 | A JPEG file cut short or broken inside is an error | as before; half a photograph should not be printed unnoticed | no |
+| 2026-12-25 | The window keeps decoded photographs, up to 256 MB, from one typesetting to the next | decoding a large one takes longer than setting the document; it is known by its contents, so a changed file is decoded anew | new |
