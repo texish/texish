@@ -48,3 +48,8 @@ tools/strip-shaping.py <fonts> <out>
 Copies the fonts without their kerning, shaping and MATH tables, so that pages of two engines can be
 compared for everything else. The reference engine uses the fonts beside its own program before those of
 `TEXISHHOME`, so its program has to be copied into the tree with the stripped fonts.
+
+## Compare formulas with TeX
+
+`tools/math-shakedown/compare.py` sets 944 formulas with texish and with LuaLaTeX and reports where glyphs and rules
+stand differently, to 0.01pt; see its [README](math-shakedown/README.md).
