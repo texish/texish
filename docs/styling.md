@@ -182,6 +182,8 @@ the three: it cannot reach the body of another, does not know what is loaded, an
   text it has set, and does not keep the size apart.
 - Set the element in a group. In an environment run the style first.
 - Build a heading from `\headinglabel`, `\headingset`, `\headingend` of `document`, which hold the promises above.
+- Set a title once. Measure it with `\widthof`, give what names it elsewhere `\currentlabelname`, and print it a second time
+  in `\reprint`: a footnote, a label or an index entry in it is then there once.
 - Names used only inside the package must not look like these. `box` has a `\boxopen` that begins every box and has to give
   the name up.
 - Test each part alone: that it changes what it says and that numbers, contents, bookmarks and marks stay.
