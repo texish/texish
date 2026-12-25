@@ -17,12 +17,13 @@ module texish.text
 //     character inside braces is literal too.
 //
 // A term's pages are listed in the order they were printed, each folio once. A folio written both
-// plainly and through an encapsulator keeps the encapsulator. Consecutive folios with the same
+// plainly and through an encapsulator keeps the encapsulator. Where it is asked for, consecutive folios with the same
 // encapsulator merge into a range: the same prefix and a number one higher (`4-1`, `4-2`, `4-3`
 // become `4-1–4-3`), or the next roman numeral, so a run never merges across a change of prefix.
 // Pages printed inside an explicit range are absorbed by it.
 
 import avin.collections.mutable.{LinkedMap, LinkedSet}
+import avin.unicode.foldCase
 
 // Where a page reference stands: a plain or encapsulated page, either end of an explicit range, or a
 // cross-reference, which names no page. A `command` of "" sets the folio as it is.
@@ -41,8 +42,20 @@ data ParsedEntry(levels: Vector[Level], encap: Encap)
 // `number` the section number the first of a term's references gives its line.
 data Ref(encap: Encap, folio: string, number: string, order: int)
 
-// One term or subterm of the finished index. Only a main entry, at level 1, has a letter group.
-data IndexLine(level: int, number: string, display: string, pages: string, group: Option[string])
+// One term or subterm of the finished index. Only a main entry, at level 1, has a letter group. `entry` is the order
+// of the first reference to the term or to one below it, and `parent` whether there are subterms, which come next.
+data IndexLine(
+    level: int,
+    number: string,
+    display: string,
+    pages: string,
+    group: Option[string],
+    entry: int,
+    parent: bool = false,
+)
+
+// What is wrong with the entry whose reference has the place `order`.
+data IndexFault(order: int, message: string)
 
 // The dash between the two folios of a range.
 val rangeDash = "–"
@@ -243,8 +256,10 @@ private renderItem(item: PageItem, link: Option[int -> string]) -> string
 
 // The page list of one term: its pages and ranges, comma-separated, followed by its
 // cross-references. With `link`, each folio is set as a `\hyperlink` to the destination `link` names
-// for the reference's `order`, and a range links each end to its own page.
-pageList(refs: Seq[Ref], link: Option[int -> string] = None) -> string
+// for the reference's `order`, and a range links each end to its own page. Pages one after another are a range where
+// they are to `merge`, and otherwise only where the entries make them one: `1, 2, 3` says that a term is mentioned on
+// each of three pages, and `1–3` that it is spoken of from the first to the last.
+pageList(refs: Seq[Ref], link: Option[int -> string] = None, merge: bool = true) -> string
   val singles = Buffer[(int, string, string)]() // order, folio, command
   val ranges = Buffer[PageItem]() // the explicit ones
   val crossRefs = LinkedSet[(string, string)]()
@@ -283,7 +298,7 @@ pageList(refs: Seq[Ref], link: Option[int -> string] = None) -> string
   // a range never closed was added last, so the folios are put back in the order printed
   for (folio, (order, command)) in byFolio.toVector.sortBy((_, placed) -> placed.0)
     items.lastOption match
-      Some(last) if last.command == command and follows(last.last, folio) ->
+      Some(last) if merge and last.command == command and follows(last.last, folio) ->
         items(items.length - 1) := PageItem(last.order, last.first, folio, command, order)
       _ -> items += PageItem(order, folio, folio, command, order)
 
@@ -305,18 +320,46 @@ private class Term(val key: string)
     val ordered = spellings.sortBy((order, _) -> order).map((_, display) -> display)
     Level(key, ordered.find(d -> d != key).getOrElse(key))
 
-private addLines(out: Buffer[IndexLine], term: Term, depth: int, link: Option[int -> string])
+  // The order of the first reference to the term or to one below it.
+  first -> int = (refs.map(_.order) ++ children.values.map(_.first)).min
+
+private addLines(
+    out: Buffer[IndexLine],
+    term: Term,
+    depth: int,
+    link: Option[int -> string],
+    merge: bool,
+)
   val children = term.children.values.toVector.map(c -> (c, c.level()))
   for (child, level) in children.sortBy((_, l) -> sortKey(l))
     val number = child.refs.sortBy(r -> r.order).headOption.map(r -> r.number).getOrElse("")
     val group = if depth == 1 then Some(letterGroup(child.key)) else None
-    out += IndexLine(depth, number, level.display, pageList(child.refs, link), group)
-    addLines(out, child, depth + 1, link)
+    out += IndexLine(
+      depth,
+      number,
+      level.display,
+      pageList(child.refs, link, merge),
+      group,
+      child.first,
+      child.children.nonEmpty,
+    )
+    addLines(out, child, depth + 1, link, merge)
 
 // The index of `entries`, each its text and a reference to the page it was printed on: every term in
 // order, each followed by its subterms, a term that only has subterms having no pages. The entry's
-// encapsulator replaces the reference's. With `link`, every folio links to its mark (see `pageList`).
-indexLines(entries: Seq[(string, Ref)], link: Option[int -> string] = None) -> Vector[IndexLine]
+// encapsulator replaces the reference's. With `link`, every folio links to its mark, and successive pages `merge` (see
+// `pageList`).
+indexLines(
+    entries: Seq[(string, Ref)],
+    link: Option[int -> string] = None,
+    merge: bool = true,
+) -> Vector[IndexLine]
+  val out = Buffer[IndexLine]()
+  addLines(out, termsOf(entries), 1, link, merge)
+  out.toVector
+
+// The terms of `entries`, under one that stands for the whole index.
+private termsOf(entries: Seq[(string, Ref)]) -> Term
   val root = Term("")
   for (raw, ref) in entries
     val parsed = parseEntry(raw)
@@ -325,7 +368,50 @@ indexLines(entries: Seq[(string, Ref)], link: Option[int -> string] = None) -> V
       term = term.children.getOrElseUpdate(l.key, Term(l.key))
       term.spellings += (ref.order, l.display)
     term.refs += Ref(parsed.encap, ref.folio, ref.number, ref.order)
+  root
 
-  val out = Buffer[IndexLine]()
-  addLines(out, root, 1, link)
-  out.toVector
+// What an indexer would mend in `entries`, in the order they were printed: a range that is opened and not closed, or
+// closed and not opened, and a cross-reference to a term that is not there. What a cross-reference names is a main
+// term, or one and those below it with commas between them, and several with semicolons between them. Capitals and
+// markup make no difference. One in italics describes entries, as in "see also the names of the planets", and is not
+// looked for.
+indexFaults(entries: Seq[(string, Ref)]) -> Vector[IndexFault]
+  val root = termsOf(entries)
+  val named = Set.newBuilder[string]()
+  val faults = Buffer[IndexFault]()
+
+  look(term: Term, above: string)
+    var open: Option[int] = None
+    for ref in term.refs.sortBy(_.order)
+      ref.encap match
+        OpenRange ->
+          open foreach (order -> faults += unclosed(order, term))
+          open = Some(ref.order)
+        CloseRange ->
+          if open.isEmpty
+            faults += IndexFault(
+              ref.order,
+              s"the range of '${term.key}' ends here with |) and begins nowhere",
+            )
+          open = None
+        _ -> ()
+    open foreach (order -> faults += unclosed(order, term))
+    for child in term.children.values
+      val path = above + foldCase(child.key)
+      named.addOne(path)
+      look(child, path + ", ")
+
+  look(root, "")
+  val names = named.result()
+  for (raw, ref) in entries
+    if parseEntry(raw).encap is CrossRef(command, target) and not isDescription(target)
+      for one in target.split(';').map(_.trim).filter(_.nonEmpty)
+        if not (names contains foldCase(plainText(one)))
+          faults += IndexFault(ref.order, s"'$command' leads to '$one', which is not in the index")
+  faults.toVector.sortBy(_.order)
+
+private unclosed(order: int, term: Term) -> IndexFault =
+  IndexFault(order, s"the range of '${term.key}' begins here with |( and ends nowhere")
+
+private isDescription(target: string) -> bool =
+  ["\\italic", "\\emph", "\\textit"].exists(command -> target.trim startsWith command)
