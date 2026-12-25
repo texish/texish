@@ -66,7 +66,7 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | A cell may span columns, by TeX's rules | tables without it are poor | new |
 | 2026-12-23 | `\cline` takes no room | as in LaTeX | yes |
 | 2026-12-23 | `\tabular` leaves the line spacing inside its cells alone | a paragraph box in a cell had its lines run together | yes |
-| 2026-12-23 | A typed space at the end of a `\tabular` cell sets nothing; in `\halign` it counts | as LaTeX and TeX have it; it pushed centred cells to the left | yes, slightly |
+| 2026-12-23 | A typed space at the end of a `\tabular` cell sets nothing | as LaTeX has it; it pushed centred cells to the left | yes, slightly |
 | 2026-12-23 | A document whose references never settle gets a warning | its page numbers may be wrong, and nothing said so | message |
 | 2026-12-23 | `\message` prints from the last pass only | each pass repeated it | messages |
 | 2026-12-23 | A contents title breaks between its words | a long title could not break; one inside a link is still one box | yes, for long titles |
@@ -92,7 +92,6 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-23 | A point worked out by `\padd`, `\point` and the like leaves the current point alone | it moved the point, against its own description | yes |
 | 2026-12-23 | `\arrow heads:` with a value it does not know is an error | the arrow had no head, and nothing said so | message |
 | 2026-12-23 | `\glyph` and `\fontglyph` refuse a number that is no character | nothing was drawn | message |
-| 2026-12-23 | After a line break in a table cell, only material brings the space back, not glue or a kern | the space came at the start of the new line | yes, slightly |
 | 2026-12-23 | `\centerline` gives a warning for what is wider than the measure, by `\hbox within:` | asked for by a book: a word stood out over both edges of the paper, and nothing said so | message |
 | 2026-12-23 | A mistake a bundled package finds (an unknown citation or glossary entry, a chess move it cannot read, data too long for a symbol) is a warning | it was an ordinary message, with no line and lost among the document's own | message |
 | 2026-12-23 | A line that no breaking keeps within the tolerance may end after a slash of an address | the address went whole to the next line and left the one before it stretched | line breaks |
@@ -208,3 +207,20 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-24 | A combining mark goes where its font's anchors put it, and is over the middle of the letter only where there are none | as before, now that anchors are read | no |
 | 2026-12-24 | A font that puts a glyph it does not have in the place of another is set, for that text, as one that substitutes nothing | the text can still be read | new |
 | 2026-12-24 | A word whose letters belong to two parts keeps them apart with a comma or a bracket beside it too | only the end of what was typed was looked at, so `selfish,` had an ﬁ. `fish` and `fly` by themselves are words of one part, and are not kept apart. The earlier engine does the same in both | yes, there |
+| 2026-12-25 | A command whose text is empty, between two typed spaces, leaves one space: `\set e {} a \the\e b` | nothing is set there, so the words are one space apart. The earlier engine set two, as TeX does | yes |
+| 2026-12-25 | Typed spaces in `\halign` count as in TeX: all of them in the template and in the entry but those the entry begins with and the one after a command word. A line break is a space | the widths of columns agree with TeX's. `\copyright` and other commands that write a character keep the space after them, as everywhere in texish | yes, slightly |
+| 2026-12-25 | In an entry or a template the space after a colour or font declaration, `{\ttfamily #}` or `\color{red} #`, sets nothing | in TeX it is no space, or belongs to the command; it widened the column by a space | no |
+| 2026-12-25 | A footnote in a box goes to the foot of the page its box is set on, at whatever depth: `\hbox`, `\parbox`, `\fbox`, minipages, tables, pictures and floats. Its number is that of the place it is written at | its mark was set and the note was lost, in silence | yes |
+| 2026-12-25 | A box that is only measured gives no note, though the number is used; a box that is on a page twice, by `\copy`, has its note there once, and on each page it is on | the note belongs with a mark that can be seen | new |
+| 2026-12-25 | The notes of a page are in the order they are read, those in boxes and those beside them in the text | the numbers at the foot go up | new |
+| 2026-12-25 | A footnote in what `\shipout`, `\headline` or `\footline` sets is not set, and is warned of | such a page or line has no foot | warning |
+| 2026-12-25 | The depth of a `\vbox` is that of its last box though a penalty, a mark, a note or a float comes after it | TeX's rule; a note at the end of a box would have moved its baseline | yes |
+| 2026-12-25 | The rule above the footnotes is in the ink of the document | black on a page made black is not seen | no |
+| 2026-12-25 | An option a command does not have is an error that lists those it has, for boxes, tables, pictures, arrows, `\usebitmap`, `\frac`, `\fence`, `\vsplit`, `\columns` and the like. After `\hrule` and `\vrule`, which no argument follows, a word with a colon that is no option of theirs is text | a misspelt option was passed over in silence | message |
+| 2026-12-25 | `\usebitmap` of a name that has no bitmap is an error, as are a `\defbitmap` whose depth is not 1, 2, 4 or 8 and data that is not base64 | nothing was set, or another picture, and nothing said so | message |
+| 2026-12-25 | An odd count of numbers for `\polygon` or `\polyline`, and a letter for the place of a float that is not `h`, `t` or `b`, are errors | the last number or the letter was dropped in silence | message |
+| 2026-12-25 | What is no delimiter after `\left`, `\right`, `\big` and `\fence`, or in `left:` and `right:` of `\frac`, is an error, and so are a `style:` and a `class:` of no such name. A macro may stand for a delimiter | it set none, in silence | message |
+| 2026-12-25 | An argument that is missing before a `}` or at the end of a line is an error. One on the next line is written in braces. The style of `\font` and `\fontscale` may be left out there, and is `regular`. `\par` and `&` are arguments still, as are those of TeX's long macros | the brace or the line break was taken for it, and the group was closed in the wrong place | message |
+| 2026-12-25 | `\newtheorem` with a counter that does not exist is an error; `\counterexists{name}` is 1 for one that does and 0 for any other | as in LaTeX; the theorems were numbered on in silence | message |
+| 2026-12-25 | `plot` and `music` name the command the document gave: `\lineplot` for numbers that make no whole points, `\xrange` for a range of one number, `\score` for one that is empty. An unknown `plotmarkshape` is an error | the messages spoke of what the package uses inside | message |
+| 2026-12-25 | `\usehyphenation` of a language that is not bundled names the tags that begin alike, or else how many there are and the usual ones | `de` is not found, and `de-1996` is | message |
