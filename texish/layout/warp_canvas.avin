@@ -1,0 +1,309 @@
+module texish.layout
+
+import avin.math
+import avin.math.Pi
+
+// The steps that draw `picture` as `warp` maps it: everything in it as filled shapes and clips, with no curve further
+// than `allowed` says from where it should be, at the place it goes to.
+//
+// A line is mapped as the area that its pen covers, as a [Matrix] maps it, so that it is narrower where the map makes
+// things smaller; dashes, caps and corners are a part of that area. Text is mapped as the outlines of its glyphs. A
+// gradient is made of bands, each of one colour. `Err` says why something in the picture cannot be mapped.
+warped(
+    picture: Picture,
+    warp: Warp,
+    allowed: (real, real) -> real,
+) -> Result[Vector[PictureOp], string]
+  val canvas = WarpCanvas(warp, allowed)
+  picture.draw(canvas, Matrix.identity)
+  canvas.result
+
+// The segments of `path` as `warp` maps them. A subpath that is open stays so.
+warpedPath(
+    path: Vector[Segment],
+    warp: Warp,
+    allowed: (real, real) -> real,
+) -> Result[Vector[Segment], string]
+  val tracing = Tracing(warp, Matrix.identity, allowed)
+  for strand in strands(path) do tracing.add(strand.courses, strand.closed)?
+  Ok(tracing.result)
+
+private class WarpCanvas(warp: Warp, allowed: (real, real) -> real): Canvas
+  private val ops = Buffer[PictureOp]()
+  private var matrix = Matrix.identity
+  private var rule = NonZero
+  private val saved = Buffer[(Matrix, FillRule)]()
+  private var refused: Option[string] = None
+
+  result -> Result[Vector[PictureOp], string] = refused match
+    Some(message) -> Err(message)
+    None -> Ok(ops.toVector)
+
+  private refuse(message: string)
+    refused = refused orElse Some(message)
+
+  override save()
+    saved += (matrix, rule)
+    ops += SaveState
+
+  override restore()
+    val (outer, outerRule) = saved.remove(saved.length - 1)
+    matrix = outer
+    rule = outerRule
+    ops += RestoreState
+
+  override transform(by: Matrix)
+    matrix = matrix times by
+
+  // Makes the shape inside `loops` the path. Answers whether there is one.
+  private outline(loops: Vector[Vector[Course]], by: FillRule) -> bool
+    if refused.isDefined then return false
+    val tracing = Tracing(warp, matrix, allowed)
+    for loop_ in loops
+      if tracing.add(loop_, closed = true) is Err(message)
+        refuse(message)
+        return false
+    if by != rule
+      rule = by
+      ops += SetFillRule(by)
+    ops += NewPath
+    val segments = tracing.result
+    for segment in segments
+      ops += segment match
+        Segment.MoveTo(x, y) -> PictureOp.MoveTo(x, y)
+        Segment.LineTo(x, y) -> PictureOp.LineTo(x, y)
+        Segment.CurveTo(x1, y1, x2, y2, x, y) -> PictureOp.CurveTo(x1, y1, x2, y2, x, y)
+        Segment.Close -> PictureOp.Close
+    segments.nonEmpty
+
+  private paint(loops: Vector[Vector[Course]], by: FillRule, color: Color) =
+    if outline(loops, by) then ops += PaintPath(Some(Solid(color)), None)
+
+  private shapes(path: Vector[Segment]) -> Vector[Vector[Course]] =
+    strands(path).map(_.shut.courses)
+
+  override fillRect(x: real, y: real, width: real, height: real, color: Color) = paint(
+    [polygonLoop([(x, y), (x + width, y), (x + width, y + height), (x, y + height)])],
+    NonZero,
+    color,
+  )
+
+  override drawLine(
+      x1: real,
+      y1: real,
+      x2: real,
+      y2: real,
+      thickness: real,
+      color: Color,
+  ) = strokePath([MoveTo(x1, y1), LineTo(x2, y2)], Pen(thickness), color)
+
+  override drawGlyphs(run: GlyphRun, x: real, y: real) =
+    glyphOutlines(run, x, y, Matrix.identity) match
+      Ok(contours) -> paint(contours.map(contour -> strandOf(contour).courses), NonZero, run.color)
+      Err(message) -> refuse(message)
+
+  override drawImage(image: Image, x: real, y: real, width: real, height: real) =
+    refuse("an image is made of pixels, which cannot be bent")
+
+  override strokePath(path: Vector[Segment], pen: Pen, color: Color) =
+    paint(strokeOutline(path, pen), NonZero, color)
+
+  override clipPath(path: Vector[Segment], by: FillRule)
+    outline(shapes(path), by)
+    ops += ClipPath
+
+  override fillPath(path: Vector[Segment], by: FillRule, paint: Paint) = paint match
+    Solid(color) -> self.paint(shapes(path), by, color)
+    _ ->
+      val area = outlineReach(path, Matrix.identity)
+      if not area.isNothing
+        save()
+        clipPath(path, by)
+        paint match
+          Hatched(hatch) -> hatched(hatch, path, area)
+          Linear(x1, y1, x2, y2, stops) ->
+            val (dx, dy) = (x2 - x1, y2 - y1)
+            val square = dx * dx + dy * dy
+            // the part of the area whose place along the gradient is at least `least`
+            banded(stops, area, rising = true, band = least ->
+              cutBy(area.corners, (x, y) -> ((x - x1) * dx + (y - y1) * dy) / square - least))
+          Radial(x1, y1, r1, x2, y2, r2, stops) ->
+            if math.hypot(x2 - x1, y2 - y1) > r2 - r1
+              refuse("a gradient between circles that are not one inside the other cannot be bent")
+            else
+              // the part of the area inside the circle that is at the place `most`
+              banded(stops, area, rising = false, band = most ->
+                within(area, circlePolygon(
+                    x1 + (x2 - x1) * most,
+                    y1 + (y2 - y1) * most,
+                    r1 + (r2 - r1) * most,
+                )))
+          Solid(_) -> ()
+        restore()
+
+  // Paints the gradient of `stops` over `area` in bands, one over another. `band` answers what of the area is on the
+  // far side of a place along it: beyond that place where the bands are painted `rising`, and else before it.
+  private banded(
+      stops: Vector[Stop],
+      area: Bounds,
+      rising: bool,
+      band: real -> Vector[(real, real)],
+  )
+    if stops.isEmpty then return ()
+    if stops.exists(_.color.alpha < 1.0)
+      refuse("a gradient that can be seen through cannot be bent")
+      return ()
+    fill(corners: Vector[(real, real)], color: Color) =
+      if corners.length > 2 then paint([polygonLoop(corners)], NonZero, color)
+    val steps = Buffer[(real, Color)]()
+    for (a, b) in stops zip stops.drop(1)
+      val count = shadesBetween(a.color, b.color)
+      for i in 0..<count
+        val share = (real(i) + 0.5) / real(count)
+        val at = if rising then real(i) else real(i + 1)
+        steps += (
+          a.offset + (b.offset - a.offset) * at / real(count),
+          mixed(a.color, b.color, share),
+        )
+    if rising
+      fill(area.corners, stops.head.color)
+      for (at, color) in steps do fill(band(at), color)
+      fill(band(stops.last.offset), stops.last.color)
+    else
+      fill(area.corners, stops.last.color)
+      for (at, color) in steps.toVector.reverse do fill(band(at), color)
+      if stops.head.offset > 0.0 then fill(band(stops.head.offset), stops.head.color)
+
+  // Paints the marks of `hatch` in the part of them that is in `area`, which is that of the path in force as a clip.
+  private hatched(hatch: Hatch, path: Vector[Segment], area: Bounds)
+    val see = hatch.opacity < 1.0
+    if see and hatch.background.alpha > 0.0
+      refuse("a hatching with a background that can be seen through cannot be bent")
+      return ()
+    val whole = [polygonLoop(area.corners)]
+    if hatch.background.alpha > 0.0 then paint(whole, NonZero, hatch.background)
+    localMatrix((area.minX + area.maxX) / 2.0, (area.minY + area.maxY) / 2.0) match
+      Err(message) -> refuse(message)
+      Ok(local) -> hatch.tint(local, 10.0 * allowed(local.dx, local.dy)) match
+        Some(even) -> paint(whole, NonZero, even faded hatch.opacity)
+        None ->
+          val ends = hatch.marks(path, everywhere) flatMap match
+            Segment.MoveTo(x, y) -> Some((x, y))
+            Segment.LineTo(x, y) -> Some((x, y))
+            _ -> None
+          val marks = Vector.newBuilder[Vector[Course]]()
+          val half = hatch.width / 2.0
+          for i in (0..<ends.length).filter(_ mod 2 == 0)
+            val ((x1, y1), (x2, y2)) = (ends(i), ends(i + 1))
+            val length = math.hypot(x2 - x1, y2 - y1)
+            if length > 0.0
+              val (ux, uy) = ((x2 - x1) / length, (y2 - y1) / length)
+              if hatch.kind is Dots
+                for n in 0..int(math.round(length / hatch.spacing))
+                  val along = real(n) * hatch.spacing
+                  val (x, y) = (x1 + ux * along, y1 + uy * along)
+                  if area.surrounds(x, y, half)
+                    marks.addOne([Circling(x, y, half, 0.0, 2.0 * Pi)])
+                  else
+                    val part = within(area, circlePolygon(x, y, half))
+                    if part.length > 2 then marks.addOne(polygonLoop(part))
+              else
+                val (nx, ny) = (-uy * half, ux * half)
+                val bar = within(
+                  area,
+                  [
+                    (x1 - nx, y1 - ny),
+                    (x2 - nx, y2 - ny),
+                    (x2 + nx, y2 + ny),
+                    (x1 + nx, y1 + ny),
+                  ],
+                )
+                if bar.length > 2 then marks.addOne(polygonLoop(bar))
+          paint(marks.result(), NonZero, hatch.color faded hatch.opacity)
+
+  // The matrix that is nearest to the map as a whole at a point: that of a drawing small enough not to be bent.
+  private localMatrix(x: real, y: real) -> Result[Matrix, string]
+    val (px, py) = matrix.map(x, y)
+    val at = warp.place(px, py, px)?
+    val (xx, yx) = warp.velocity(px, py, matrix.xx, matrix.yx, px)?
+    val (xy, yy) = warp.velocity(px, py, matrix.xy, matrix.yy, px)?
+    Ok(Matrix(xx, xy, yx, yy, at.x, at.y))
+
+  // A link has the upright rectangle around the place that its own goes to.
+  override link(target: LinkTarget, x: real, y: real, width: real, height: real)
+    if refused.isDefined then return ()
+    val tracing = Tracing(warp, matrix, allowed)
+    val corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+    if tracing.add(polygonLoop(corners), closed = true) is Err(message) then refuse(message)
+    else
+      val around = outlineReach(tracing.result, Matrix.identity)
+      if not around.isNothing
+        val room = Box(Metrics(around.width, around.height, 0.0), HBox([]))
+        ops += Place(Box(room.metrics, Link(room, target)), Baseline, around.minX, around.minY)
+
+  override landmark(name: string, x: real, y: real)
+    val (px, py) = matrix.map(x, y)
+    warp.place(px, py, px) match
+      Ok(at) ->
+        ops += Place(
+          Box(Metrics(0.0, 0.0, 0.0), Landmark(name)),
+          Baseline,
+          at.x,
+          at.y - landmarkRise,
+        )
+      Err(message) -> refuse(message)
+
+private polygonLoop(corners: Vector[(real, real)]) -> Vector[Course] =
+  corners.indices.map(i -> straightCourse(corners(i), corners((i + 1) mod corners.length))).toVector
+
+impl Bounds
+  // The corners of this rectangle, counter-clockwise.
+  private corners -> Vector[(real, real)] =
+    [(minX, minY), (maxX, minY), (maxX, maxY), (minX, maxY)]
+
+  // Whether all of the circle of radius `r` about `(x, y)` is in here.
+  private surrounds(x: real, y: real, r: real) -> bool =
+    minX + r <= x <= maxX - r and minY + r <= y <= maxY - r
+
+// The part of the convex polygon `corners` where `side`, which is linear, is not negative.
+private cutBy(
+    corners: Vector[(real, real)],
+    side: (real, real) -> real,
+) -> Vector[(real, real)] =
+  corners.indices.flatMap(i ->
+    val (px, py) = corners(i)
+    val (qx, qy) = corners((i + 1) mod corners.length)
+    val p = side(px, py)
+    val q = side(qx, qy)
+    val own: Vector[(real, real)] = if p >= 0.0 then [(px, py)] else []
+    if (p > 0.0 and q < 0.0) or (p < 0.0 and q > 0.0)
+      val t = p / (p - q)
+      own :+ (px + (qx - px) * t, py + (qy - py) * t)
+    else own).toVector
+
+// The part of the convex polygon `corners` that is in `area`.
+private within(area: Bounds, corners: Vector[(real, real)]) -> Vector[(real, real)] =
+  [
+    (x: real, y: real) -> x - area.minX,
+    (x: real, y: real) -> area.maxX - x,
+    (x: real, y: real) -> y - area.minY,
+    (x: real, y: real) -> area.maxY - y,
+  ].foldLeft(corners, (left, side) -> if left.isEmpty then left else cutBy(left, side))
+
+// A circle as a polygon that no eye tells from it.
+private circlePolygon(x: real, y: real, r: real) -> Vector[(real, real)]
+  if r <= 0.0 then return []
+  // a chord is this far inside the circle at most
+  val count = int(math.ceil(Pi / math.sqrt(2.0 * math.min(0.5, 0.005 / r))))
+  Vector.tabulate(math.max(12, count), i ->
+    val angle = 2.0 * Pi * real(i) / real(math.max(12, count))
+    (x + r * math.cos(angle), y + r * math.sin(angle)))
+
+// How many colours are painted between two for the steps not to show.
+private shadesBetween(a: Color, b: Color) -> int
+  val most = [a.red - b.red, a.green - b.green, a.blue - b.blue].map(d -> math.abs(d)).max
+  math.max(1, int(math.ceil(most * 128.0)))
+
+private mixed(a: Color, b: Color, share: real) -> Color
+  mix(p: real, q: real) -> real = p + (q - p) * share
+  Color(mix(a.red, b.red), mix(a.green, b.green), mix(a.blue, b.blue), 1.0)
