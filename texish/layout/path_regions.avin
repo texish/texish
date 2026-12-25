@@ -1,0 +1,330 @@
+module texish.layout
+
+import avin.math
+import avin.math.Pi
+
+// A curve that goes only up or only down, the part from `low` to `high` of the one that is `of`th of some vector.
+private data LevelPart(curve: PathCurve, of: int, low: real, high: real)
+
+impl LevelPart
+  // The value of the parameter of the whole curve at `t` of this part of it.
+  private whole(t: real) -> real = low + (high - low) * t
+
+impl PathCurve
+  // The parameters where the curve turns from going up to going down or back, in order.
+  private levelPlaces -> Vector[real]
+    val (first, second, third) = (b.1 - a.1, c.1 - b.1, d.1 - c.1)
+    val (p, q) = (first - 2.0 * second + third, second - first)
+    // the roots of p·t² + 2q·t + first
+    val under = q * q - p * first
+    if under <= 0.0 then return []
+    val far = if q >= 0.0 then -q - math.sqrt(under) else -q + math.sqrt(under)
+    val roots = Buffer[real]()
+    if p != 0.0 then roots += far / p
+    if far != 0.0 then roots += first / far
+    roots.filter(t -> 0.000000001 < t < 0.999999999).toVector.sorted
+
+private levelParts(curves: Vector[PathCurve]) -> Vector[LevelPart] =
+  curves.zipWithIndex.flatMap((curve, i) ->
+    val stops = [0.0] ++ curve.levelPlaces ++ [1.0]
+    stops.zip(stops.tail).map((low, high) -> LevelPart(curve.part(low, high), i, low, high)))
+
+// How many times these curves, which are closed lines together, go round `place` counter-clockwise.
+private turnsAround(parts: Vector[LevelPart], place: Spot) -> int
+  var turns = 0
+  for part in parts
+    val curve = part.curve
+    val rises = curve.a.1 <= place.1
+    // what crosses the line that goes to the right from the place
+    if rises != (curve.d.1 <= place.1) and isLeftOf(place, curve)
+      turns += if rises then 1 else -1
+  turns
+
+// Whether `place` is to the left of where `curve`, which goes only up or only down, is as high as it.
+private isLeftOf(place: Spot, curve: PathCurve) -> bool
+  val box = curve.reach
+  if place.0 < box.minX then return true
+  if place.0 >= box.maxX then return false
+  val rises = curve.a.1 <= place.1
+  var (low, high) = (0.0, 1.0)
+  for _ in 1..50
+    val middle = (low + high) / 2.0
+    if ((curve at middle).1 <= place.1) == rises then low = middle else high = middle
+  place.0 < (curve at low).0
+
+// The parts of `parts` between the places where they meet each other, one of two that lie on each other left out. Of two
+// that lie on each other and go opposite ways both are, where `opposed` says so: there is nothing between them.
+private partedWhereTheyMeet(
+    parts: Vector[LevelPart],
+    extent: real,
+    opposed: bool,
+) -> Vector[LevelPart]
+  val cuts = parts.map(_ -> Buffer[real]())
+  val doubled = parts.map(_ -> Buffer[(real, real)]())
+  eachMeeting(parts.map(_.curve), extent, (i, j, met) ->
+    for (t, u) in met.points
+      cuts(i) += t
+      cuts(j) += u
+    if met.shared is Some((from, to))
+      cuts(i).addAll([from.t, to.t])
+      cuts(j).addAll([from.u, to.u])
+      val opposite = (to.t - from.t) * (to.u - from.u) < 0.0
+      if opposed or not opposite
+        doubled(j) += (math.min(from.u, to.u), math.max(from.u, to.u))
+      if opposed and opposite
+        doubled(i) += (math.min(from.t, to.t), math.max(from.t, to.t)))
+  val found = Vector.newBuilder[LevelPart]()
+  for (part, i) in parts.zipWithIndex
+    var low = 0.0
+    for high in cuts(i).toVector.sorted :+ 1.0
+      if apart(part.curve at low, part.curve at high) > joinedWithin * extent
+        val middle = (low + high) / 2.0
+        if not doubled(i).exists((from, to) -> from < middle < to)
+          found.addOne(LevelPart(
+            part.curve.part(low, high),
+            part.of,
+            part whole low,
+            part whole high,
+          ))
+        low = high
+  found.result()
+
+// How near the end of one part and the start of another are where they are one place, as a part of the largest number in
+// hand.
+private val joinedWithin = 0.0000001
+
+// Calls `found` for each two of `curves` that come near each other, with their places in the vector, the lesser first,
+// and where they meet.
+private eachMeeting(
+    curves: Vector[PathCurve],
+    extent: real,
+    found: (int, int, CurveMeetings) -> unit,
+) -> unit
+  val order = curves.zipWithIndex.map((curve, i) -> (curve.reach, i)).sortBy(_.0.minX)
+  val slack = touching * extent
+  for ((box, i), n) in order.zipWithIndex
+    var m = n + 1
+    while m < order.length and order(m).0.minX <= box.maxX + slack
+      val (reach, j) = order(m)
+      if isNear(box, reach, slack)
+        val (first, second) = (math.min(i, j), math.max(i, j))
+        found(first, second, meetingsOfCurves(curves(first), curves(second), extent))
+      m += 1
+
+// Closed subpaths that bound one shape between them: at every place of them there is as much on the left of the way they
+// go, `left` turns around it, and one turn less on the right.
+private data Outline(strands: Vector[Strand], left: int)
+
+// `strands` as an outline, where they are one. A subpath that crosses itself or another is none, nor is a ring whose two
+// edges go round the same way.
+private outlineOf(strands: Vector[Strand]) -> Option[Outline]
+  val edges = strands.flatMap(_.edges)
+  if edges.isEmpty then return None
+  val extent = extentOf(edges)
+  val parts = levelParts(edges)
+  var left: Option[int] = None
+  var isBorder = false
+  for part in partedWhereTheyMeet(parts, extent, opposed = false)
+    val across = leftOf(part.curve way 0.5)
+    val middle = part.curve at 0.5
+    val here = turnsAround(parts, onward(middle, across, joinedWithin * extent))
+    val there = turnsAround(parts, onward(middle, across, -joinedWithin * extent))
+    if left.exists(_ != here) or not 0 <= here - there <= 1 then return None
+    left = Some(here)
+    if there < here then isBorder = true
+  if isBorder then left.map(Outline(strands, _)) else None
+
+// An edge of a shape, or a part of one, and whether the line beside it is cut short at its corners, so that a place whose
+// way to the edge ends there may be outside that line though it is nearer.
+private data Wall(curve: PathCurve, box: Bounds, cutBefore: bool, cutAfter: bool)
+
+// The line beside a corner: the curves that lead round it, the figure between them and the corner where that has straight
+// sides, and whether it is cut short there.
+private data SideCorner(curves: Vector[PathCurve], figure: Vector[Spot], cut: bool)
+
+// The lines `side` to the left of the edges of `outline`. All that is nearer to an edge than that, on that side of it, is
+// taken from the shape, or for a negative `side` added to it, and so is what the joins at its outer corners take in. The
+// lines are the border of what is left, however many parts it falls into and whatever holes it has.
+private class OutlineBeside(outline: Outline, side: real, join: LineJoin)
+  private val edges = outline.strands.flatMap(_.edges)
+  private val own = levelParts(edges)
+  private val distance = math.abs(side)
+  private val extent = math.max(extentOf(edges), distance)
+  // how much nearer than `side` counts as nearer
+  private val slack = math.min(0.00001 * extent, 0.05 * distance)
+  private val size =
+    val boxes = edges.map(_.reach)
+    math.max(
+      boxes.map(_.maxX).max - boxes.map(_.minX).min,
+      boxes.map(_.maxY).max - boxes.map(_.minY).min,
+    )
+
+  private val pieces = Buffer[PathCurve]()
+  private val walls = Buffer[Wall]()
+  private val figures = Buffer[Vector[Spot]]()
+  // for each subpath how many pieces there are up to its end
+  private val ends = Buffer[int]()
+  for strand in outline.strands
+    follow(strand)
+    ends += pieces.length
+
+  // The closed lines, each with the subpath of the outline that it begins beside.
+  lines -> Vector[(int, Strand)]
+    val kept = partedWhereTheyMeet(levelParts(pieces.toVector), extent, opposed = true)
+      .filter(part -> isBorder(part.curve at 0.5))
+    joinedLines(kept).filter(line -> not isSliver(line)).map(line ->
+      (ends.indexWhere(line.head.of < _), strandOf(line)))
+
+  // Adds the lines beside a subpath, those left out where they go back, and what is needed to tell which are kept.
+  private follow(strand: Strand) -> unit
+    val moved = strand.edges.map(_.besideCurves(side, slack / 5.0))
+    val count = strand.edges.length
+    val corners = Vector.tabulate(count, i ->
+      val next = (i + 1) mod count
+      cornerBetween(
+        strand.edges(i),
+        strand.edges(next),
+        moved(i).last.curve.d,
+        moved(next).head.curve.a,
+      ))
+    for (edge, i) in strand.edges.zipWithIndex
+      pieces.addAll(moved(i).filter(_.forward).map(_.curve))
+      pieces.addAll(corners(i).curves)
+      if corners(i).figure.nonEmpty then figures += corners(i).figure
+      val parts = levelParts([edge])
+      for (part, n) in parts.zipWithIndex
+        walls += Wall(
+          part.curve,
+          part.curve.reach,
+          n == 0 and corners((i + count - 1) mod count).cut,
+          n == parts.length - 1 and corners(i).cut,
+        )
+
+  private cornerBetween(
+      before: PathCurve,
+      after: PathCurve,
+      end: Spot,
+      begin: Spot,
+  ) -> SideCorner
+    if apart(end, begin) <= 0.000000001 * extent then return SideCorner([], [], false)
+    val at = before.d
+    val (into, out) = (before way 1.0, after way 0.0)
+    if cross(into, out) * side > 0.0
+      SideCorner([straightCurve(end, at), straightCurve(at, begin)], [], true)
+    else
+      val curves = joining(at, into, out, end, begin, side, join)
+      if join is LineJoin.Round then SideCorner(curves, [], false)
+      else SideCorner(curves, [at, end] ++ curves.map(_.d), curves.length == 1)
+
+  // Whether `place`, which is on one of the lines, is on the border of what is left.
+  private isBorder(place: Spot) -> bool =
+    not walls.exists(isBehind(_, place)) and not figures.exists(isInside(_, place))
+      and turnsAround(own, place) == (if side > 0.0 then outline.left else outline.left - 1)
+
+  // Whether `place` is nearer to the wall than the line beside it.
+  private isBehind(wall: Wall, place: Spot) -> bool
+    val least = distance - slack
+    val box = wall.box
+    if not (box.minX - least < place.0 < box.maxX + least
+        and box.minY - least < place.1 < box.maxY + least)
+      return false
+    val (t, far) = wall.curve nearest place
+    far < least and not (wall.cutBefore and t < 0.000001) and not (wall.cutAfter and t > 0.999999)
+
+  // Whether `place` is in a figure with no hollow corners, and not just at its edge.
+  private isInside(figure: Vector[Spot], place: Spot) -> bool
+    val sides = figure.zip(figure.tail :+ figure.head).filter((p, q) -> hasLength(from(p, q)))
+    sides.length > 2 and sides.forall((p, q) ->
+      -cross(unitOf(from(p, q)), from(p, place)) * side > slack * distance)
+
+  // The parts one after another in closed lines, each of the parts in one.
+  private joinedLines(parts: Vector[LevelPart]) -> Vector[Vector[LevelPart]]
+    val lines = Vector.newBuilder[Vector[LevelPart]]()
+    val used = parts.map(_ -> false).toBuffer()
+    for (first, i) in parts.zipWithIndex
+      if not used(i)
+        used(i) = true
+        val line = Buffer[LevelPart](first)
+        var next = following(first, i, parts, used)
+        while next.exists(_ != i)
+          used(next.get) = true
+          line += parts(next.get)
+          next = following(line.last, i, parts, used)
+        if next.isDefined then lines.addOne(line.toVector)
+    lines.result()
+
+  // Which part goes on from `part` in a line that began with the part `first`. Where several do it is the one that turns
+  // most to the left, so that parts of a shape that touch at a place have a line each. `None` where none is near.
+  private following(
+      part: LevelPart,
+      first: int,
+      parts: Vector[LevelPart],
+      used: Buffer[bool],
+  ) -> Option[int]
+    val end = part.curve.d
+    val free = parts.indices.toVector
+      .filter(i -> not used(i) or i == first)
+      .map(i -> (i, apart(end, parts(i).curve.a)))
+    val here = free.filter(_.1 <= 2.0 * joinedWithin * extent)
+    if here.nonEmpty
+      val way = part.curve way 1.0
+      Some(here.maxBy((i, _) -> leftTurn(way, parts(i).curve way 0.0)).0)
+    else free.minByOption(_.1).filter(_.1 <= distance).map(_.0)
+
+  // The angle from one way to another, more than -π and at most π. One that goes right back counts as to the left.
+  private leftTurn(way: Spot, next: Spot) -> real
+    val angle = math.atan2(cross(way, next), dot(way, next))
+    if angle < 0.000001 - Pi then Pi else angle
+
+  // Whether there is next to nothing between the sides of a closed line.
+  private isSliver(line: Vector[LevelPart]) -> bool
+    val places = line.flatMap(part ->
+      if part.curve.isStraight then [part.curve.a]
+      else (0..<8).toVector.map(i -> part.curve at real(i) / 8.0))
+    val sides = places zip (places.tail :+ places.head)
+    val area = sides.map((p, q) -> cross(from(places.head, p), from(places.head, q))).sum
+    math.abs(area) <= 0.0001 * size * sides.map((p, q) -> apart(p, q)).sum
+
+  // The line with the parts of one piece together again.
+  private strandOf(line: Vector[LevelPart]) -> Strand
+    val whole = Buffer[LevelPart]()
+    goesOn(before: LevelPart, after: LevelPart) -> bool =
+      before.of == after.of and math.abs(after.low - before.high) < 0.000000001
+    for part in line
+      if whole.nonEmpty and goesOn(whole.last, part)
+        whole(whole.length - 1) = whole.last with {high = part.high}
+      else whole += part
+    if whole.length > 1 and goesOn(whole.last, whole.head)
+      whole(0) = whole.head with {low = whole.last.low}
+      whole.remove(whole.length - 1)
+    val curves = whole.map(part -> pieces(part.of).part(part.low, part.high)).toVector
+    // each begins just where the one before it ends
+    val begins = curves.map(_.a)
+    val drawn = Buffer[PathCurve]()
+    for (curve, end) in curves zip (begins.tail :+ begins.head)
+      if apart(curve.d, end) <= 10.0 * joinedWithin * extent
+        drawn += if curve.isStraight then straightCurve(curve.a, end) else curve with {d = end}
+      else
+        drawn += curve
+        drawn += straightCurve(curve.d, end)
+    val edges = withoutSeams(drawn.toVector, closed = true)
+    Strand(edges(0).a, edges, closed = true)
+
+// The lines `side` to the left of `strands`, in their order. Closed ones that bound a shape together are one shape, and
+// else each that is an outline by itself is.
+private strandsBeside(strands: Vector[Strand], side: real, join: LineJoin) -> Vector[Strand]
+  val closed = strands.filter(_.closed)
+  outlineOf(closed) match
+    Some(all) ->
+      val lines = OutlineBeside(all, side, join).lines
+      var count = -1
+      strands.flatMap(strand ->
+        if strand.closed
+          count += 1
+          lines.filter(_.0 == count).map(_.1)
+        else strand.beside(side, join).toVector)
+    None -> strands.flatMap(strand ->
+      val alone = if strand.closed then outlineOf([strand]) else None
+      alone match
+        Some(outline) -> OutlineBeside(outline, side, join).lines.map(_.1)
+        None -> strand.beside(side, join).toVector)

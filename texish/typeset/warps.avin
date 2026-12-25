@@ -1,0 +1,157 @@
+module texish.typeset
+
+import avin.collections.mutable.Map as MutableMap
+import avin.math
+import texish.lang.{MacroParam, Outcome, ParamKind, Position, TexishError, Token, Value, failure}
+import texish.layout.{Landing, Matrix, Warp, bend, perspective, warped, warpedPath}
+
+// Transforms of a part of a drawing that no matrix can give. Each takes a body, as `\group` does, whose coordinates it
+// maps to those in force. All that is drawn in the body goes with them: shapes, lines with their width, dashes and
+// arrowheads, text placed by `\at`, and clips. In a `\path` or a `\clip` the body adds a part to the path there.
+//
+// Text is drawn as the outlines of its letters. What has none, as an image, is an error.
+private registerWarps(t: Typesetting)
+  // `\perspective{x y width height}{x1 y1 x2 y2 x3 y3 x4 y4}{…}`: the rectangle, written as `\rect` takes one, goes to
+  // the four corners: its bottom left, bottom right, top right and top left, in turn.
+  t.bindDrawing("perspective", (_, place) ->
+    val name = "perspective"
+    t.noOptions(name, place)?
+    val from = t.numbersFor(name, 4, "a rectangle, x y width height", place)?
+    val to = t.numbersFor(name, 8, "the four corners it goes to", place)?
+    val corners = (0..<4).map(i -> (to(2 * i), to(2 * i + 1))).toVector
+    val warp = perspective(from(0), from(1), from(2), from(3), corners).mapErr(message ->
+      TexishError(s"\\$name: $message", place))?
+    drawWarped(t, name, warp, () -> None, place))
+
+  // `\bend origin:… {path}{…}`: the x axis goes along the path, by its length, and the y axis stays square to it, to
+  // the left of the way the path goes. The origin goes to the fraction `origin:` of the path, which is its start
+  // where it is not given. Past the ends of the path it goes straight on, and one that is closed is gone round again.
+  t.bindDrawing("bend", (_, place) ->
+    val name = "bend"
+    val options = t.onlyOptions(name, ["origin"], place)?
+    val origin = t.amountOption(name, options, "origin", place, "a number")?.getOrElse(0.0)
+    val at = heldFraction(origin, s"\\$name origin:", place)?
+    val path = pathArgument(t, place)?
+    val warp = bend(path, at).mapErr(message -> TexishError(s"\\$name: $message", place))?
+    drawWarped(t, name, warp, () -> None, place))
+
+  // `\warp{\macro}{…}`: the map is a macro of the document. It is given a point and gives the point where that goes:
+  // `\def wave p {…}` is given a point, and `\def wave x y {…}` its two numbers. The map is to be without tears.
+  t.bindDrawing("warp", (_, place) ->
+    val name = "warp"
+    t.noOptions(name, place)?
+    val call = t.processor.readBareArgument(place)?
+    if not call.exists(_ is Token.ControlSeq)
+      return failure(s"\\$name expects a macro that is given a point and gives one", place)
+    val warp = MacroWarp(t, call, place)
+    drawWarped(t, name, warp, () -> warp.mistake, place))
+
+impl Typesetting
+  // Fails where there are options before the arguments of the command `name`, which takes none.
+  private noOptions(name: string, place: Option[Position]) -> Outcome =
+    callOptions(name, place)?.keys.headOption match
+      Some(option) -> failure(s"\\$name: unknown option '$option:' (it takes none)", place)
+      None -> Ok(())
+
+// How far on the page a curve may be from where the map has it, in points: too little for any printer.
+private val warpTolerance = 0.01
+
+// Reads the body of the command `name` and draws it as `warp` maps it. `mistake` answers what went wrong in the map
+// itself, if anything did.
+private drawWarped(
+    t: Typesetting,
+    name: string,
+    warp: Warp,
+    mistake: () -> Option[TexishError],
+    place: Option[Position],
+) -> Outcome
+  val drawing = t.drawing(name, place)?
+  val body = t.processor.readArgument(place)?
+
+  // how much larger than in the body things are on the page
+  growth(x: real, y: real) -> real
+    stretch() -> Result[real, string]
+      val at = warp.place(x, y, x)?
+      val (ax, ay) = warp.velocity(x, y, 1.0, 0.0, x)?
+      val (bx, by) = warp.velocity(x, y, 0.0, 1.0, x)?
+      Ok(math.sqrt(ax * ax + ay * ay + bx * bx + by * by) * drawing.growthAt(at.x, at.y))
+    stretch().ok.getOrElse(1.0)
+  allowed(x: real, y: real) -> real = warpTolerance / drawing.growthAt(x, y)
+
+  val part = drawing mappedPart growth
+  val mode = PictureMode(part, None, None, 0.0, _ -> ())
+  t.engine.run(mode, () -> t.processor.processTokenList(body))?
+  wrong(message: string) -> TexishError =
+    mistake().getOrElse(TexishError(s"\\$name: $message", place))
+  if drawing.inPath
+    val segments = warpedPath(part.picture.openPath, warp, allowed).mapErr(wrong)?
+    drawing.group(drawing append segments)
+  else drawing append warped(part.picture, warp, allowed).mapErr(wrong)?
+  Ok(())
+
+// The map that a macro of the document makes. `call` is the macro, with arguments that come before the point perhaps.
+// The place of a point is worked out once.
+private class MacroWarp(t: Typesetting, call: Vector[Token], place: Option[Position]): Warp
+  private val known = MutableMap.empty[(real, real), (real, real)]()
+
+  // The first error of the macro.
+  var mistake: Option[TexishError] = None
+
+  // Whether the macro has a parameter for each of the two numbers of a point.
+  private val apart: bool = call match
+    [Token.ControlSeq(name, _)] -> t.handler.get(name) match
+      Value.Macro(params, _, _) -> params.count(_.kind is ParamKind.Mandatory) == 2
+      _ -> false
+    _ -> false
+
+  private image(x: real, y: real) -> Result[(real, real), string] = known.get((x, y)) match
+    Some(found) -> Ok(found)
+    None -> asked(x, y) match
+      Ok(found) ->
+        known((x, y)) = found
+        Ok(found)
+      Err(e) ->
+        mistake = mistake orElse Some(e)
+        Err(e.message)
+
+  private asked(x: real, y: real) -> Result[(real, real), TexishError]
+    argument(text: string) -> Vector[Token] =
+      [Token.BeginGroup(place), Token.Text(text, place), Token.EndGroup(place)]
+    val given =
+      if apart then argument(written(x)) ++ argument(written(y))
+      else argument(s"(${written(x)}, ${written(y)})")
+    val value = t.processor.evalTokensExpr(call ++ given, place)?
+    val read = value match
+      Value.Text(s) ->
+        val numbers = Vector.newBuilder[real]()
+        t.addWritten("warp", s, numbers, place)?
+        numbers.result()
+      _ -> t.numbersIn(value).getOrElse([])
+    read match
+      [px, py] if px.isFinite and py.isFinite -> Ok((px, py))
+      _ -> failure(s"\\warp expects a point from its macro for ($x, $y), not '$value'", place)
+
+  override place(x: real, y: real, lean: real) -> Result[Landing, string]
+    val (px, py) = image(x, y)?
+    Ok(Landing(px, py))
+
+  // The difference between two places a little apart, one on either side.
+  override velocity(
+      x: real,
+      y: real,
+      vx: real,
+      vy: real,
+      lean: real,
+  ) -> Result[(real, real), string]
+    val pace = math.hypot(vx, vy)
+    if pace == 0.0 then return Ok((0.0, 0.0))
+    val (dx, dy) = (vx / pace * nearby, vy / pace * nearby)
+    val (ax, ay) = image(x - dx, y - dy)?
+    val (bx, by) = image(x + dx, y + dy)?
+    val scale = pace / (2.0 * nearby)
+    Ok(((bx - ax) * scale, (by - ay) * scale))
+
+private val nearby = 0.01
+
+// A number as an expression may have it, which has no exponent. What it leaves out is far less than shows.
+private written(n: real) -> string = f"$n%.10f"

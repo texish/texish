@@ -71,6 +71,10 @@ private class TableMode(
 
   misplacedPlaceholder -> TexishError = builder.misplacedPlaceholder
 
+  // How far the processor has read, and where the command is that white space read now follows.
+  readSoFar -> int = processor.readSoFar
+  wordBeforeBlank -> int = processor.wordBeforeBlank
+
   // Whether what is run now is what ended an entry.
   entryHasEnded -> bool = entryEnded
 
@@ -90,15 +94,16 @@ private class TableMode(
         and t.handler.get(name) is not Macro)
     _ -> false
 
-  override entryBegins() = cell.foreach(_.beginEntry())
+  // White space in the entry is a space of its own, next to one of the template too.
+  override entryBegins() = cell.foreach(_.keepTypedSpace())
 
-  // A typed space at the end of an entry sets nothing in a `tabular`, whose cells are written with spaces around
-  // them.
+  // White space at the end of an entry is a space, as in TeX, but in a `tabular`, whose cells are written with
+  // spaces around them.
   override entryEnds()
     entryEnded = true
     if cell is Some(own)
       if tabular then own.dropTypedSpace()
-      own.endEntry()
+      own.keepTypedSpace()
 
   // Begins to read the rows, which lie above the lowest `floor` sources.
   start(floor: int) -> Outcome
@@ -178,12 +183,10 @@ private class TableMode(
         processor.nextToken()
         spanColumns("multicolumn", place)?
         val spec = sourceText(processor.readBareArgument(place)?)
-        val entry = processor.readBareArgument(place)?
+        val entry = processor.readBareArgument(place)?.dropWhile(_.isBlank)
         columnTemplates(t, spec, "multicolumn", place)? match
           [only] ->
-            openCell(only)?
-            processor.pushBack([BeginGroup(place)] ++ entry ++ [EndGroup(place)])
-            Ok(())
+            openCell(only, [BeginGroup(place)] ++ entry ++ [EndGroup(place)])
           _ -> failure(s"\\multicolumn takes one column, not '${spec.trim}'", place)
       _ -> openCell(templates(builder.column))
 
@@ -194,22 +197,23 @@ private class TableMode(
     for _ in 1..<count do builder.spanOn()?
     Ok(())
 
-  private openCell(template: Template) -> Outcome
+  // Begins a cell whose entry is `opening` and what comes next in the rows.
+  private openCell(template: Template, opening: Vector[Token] = []) -> Outcome
     t.handler.enterScope()?
     cellDepth = engine.params.depth
     val own = CellMode(self, builder, engine.newLine())
     cell = Some(own)
     engine.push(own)
-    startEntry(template)
+    startEntry(template, opening)
 
-  private startEntry(template: Template) -> Outcome
+  private startEntry(template: Template, opening: Vector[Token] = []) -> Outcome
     self.template = template
     entryEnded = false
     template match
-      Tokens(before, _) -> processor.beginEntry(self, before)
+      Tokens(before, _) -> processor.beginEntry(self, before, opening)
       Actions(setBefore, _) ->
         setBefore()?
-        processor.beginEntry(self, [])
+        processor.beginEntry(self, [], opening)
     Ok(())
 
   // Ends the entry, which must have come to its end with what is after it. The groups and the formulas begun
@@ -297,6 +301,10 @@ private class TableMode(
     builder.finish(tabskip, report, target)
 
 // A cell being read. Its boxes go to `builder` when it ends.
+//
+// White space in it is what TeX makes of it, in the entry and in the template: a line break is a space, one at the end
+// of the entry too, and what stands after a command that sets nothing, a declaration or a glue, is none. One of the
+// template and one of the entry are two. After a command that writes text a space is a space, as everywhere here.
 private class CellMode(
     owner: TableMode,
     builder: AlignmentBuilder,
@@ -304,34 +312,25 @@ private class CellMode(
 ): HorizontalMode(list), TablePart
   override table -> TableMode = owner
 
-  // Where among the boxes the entry begins, while it is read.
-  private var entry: Option[int] = None
+  // How much had been read when something as wide as text was last set.
+  private var textAt = 0
 
-  // Whether a line has ended since the last thing in the entry, which is a space where more follows it.
-  private var lineEnded = false
+  // How much had been read when a declaration was made that takes the white space after its argument.
+  private var declaredAt = -1
 
-  beginEntry() = entry = Some(items.length)
+  // Whether white space read now is none.
+  passesBlank -> bool =
+    owner.wordBeforeBlank > textAt or owner.readSoFar == declaredAt
 
-  endEntry()
-    entry = None
-    lineEnded = false
-
-  override newline() -> Outcome
-    lineEnded = true
-    Ok(())
+  // Has the white space that comes next be none.
+  passBlanks() = declaredAt = owner.readSoFar
 
   override add(box: Box) -> Outcome
-    if lineEnded and box.isMaterial and items.nonEmpty then space(tied = false, asked = false)?
+    if box.isMaterial and box.width != 0.0 then textAt = owner.readSoFar
     super.add(box)
 
-  // A typed space sets nothing before the first thing in the entry: it stands after a command, or is layout.
-  override space(tied: bool, asked: bool) -> Outcome
-    lineEnded = false
-    val leading = entry.exists(from -> items.drop(from).forall(box -> not box.isMaterial))
-    if leading and not asked then Ok(()) else super.space(tied, asked)
-
   override box() -> Result[Option[Box], TexishError]
-    for item in items do builder.add(item)?
+    for item in inOrderSeen do builder.add(item)?
     Ok(None)
 
 // Material between two rows of a table, being read: a vertical list, in which text begins a paragraph.
