@@ -1,0 +1,196 @@
+module texish.opentype
+
+import avin.binary
+import avin.binary.BinaryReader
+
+// How much more the pen moves after each of two glyphs that stand side by side, in the font's units: after
+// the first, which is what kerning mostly is, and after the second.
+data PairKern(first: int, second: int)
+
+private val unkerned = PairKern(0, 0)
+
+// How the kerns of a pair are stored: the bytes of both, and where in them the advance of each is, -1
+// where it is not.
+private data PairShape(size: int, first: int, second: int)
+
+// Some of a font's kerned pairs.
+private data PairTable
+  // Pairs by the second of each, in a set for each first glyph.
+  ByGlyph(coverage: Coverage, sets: Vector[BinaryReader], shape: PairShape)
+
+  // A kern for each class of first glyphs and each of the `columns` classes of second ones, row by row.
+  ByClass(
+      coverage: Coverage,
+      first: ClassDef,
+      second: ClassDef,
+      rows: int,
+      columns: int,
+      kerns: BinaryReader,
+      shape: PairShape,
+  )
+
+  // Kerns by the number `pairKey` gives a pair.
+  ByPair(kerns: Map[long, int])
+
+// The kerning of a font: what its `kern` feature says of pairs of glyphs, or its `kern` table where it has
+// no such feature. Only how far the pen moves is changed.
+//
+// Text asks for the same few pairs over and over, so the last answers are kept, each in a place its pair
+// decides.
+class PairKerning private (lookups: Vector[Vector[PairTable]], val unitsPerEm: int)
+  private val pairs = Array.fill(keptPairs, long(-1))
+  private val kerns = Array.fill(keptPairs, unkerned)
+
+  // The kern of `left` with `right` after it. In each lookup the first table that has the pair decides, be
+  // it that there is none; what the lookups say is added.
+  pair(left: int, right: int) -> PairKern
+    val key = pairKey(left, right)
+    val place = (left * 61 + right) & (keptPairs - 1)
+    if pairs(place) != key then
+      kerns(place) = found(left, right)
+      pairs(place) = key
+    kerns(place)
+
+  private found(left: int, right: int) -> PairKern
+    var first = 0
+    var second = 0
+    for tables in lookups
+      tables.iterator().flatMap(_.kern(left, right)).headOption foreach (kern ->
+        first += kern.first
+        second += kern.second
+      )
+    if first == 0 and second == 0 then unkerned else PairKern(first, second)
+
+// A power of two.
+private val keptPairs = 4096
+
+private pairKey(left: int, right: int) -> long = long(left) * 65536 + long(right)
+
+object PairKerning
+  // The kerning in a font's `GPOS` and `kern` tables; `None` where neither has any that can be read.
+  from(gpos: Option[Array[byte]], kern: Option[Array[byte]], unitsPerEm: int) -> Option[PairKerning]
+    readFrom(table: Option[Array[byte]], parse: BinaryReader -> Vector[Vector[PairTable]]) =
+      table.flatMap(bytes -> binary.read(bytes, parse).ok).filter(_.nonEmpty)
+    readFrom(gpos, featureLookups).orElse(readFrom(kern, tableLookups))
+      .map(lookups -> PairKerning(lookups, unitsPerEm))
+
+private val pairAdjustment = 2
+private val positioningExtension = 9
+
+private featureLookups(r: BinaryReader) -> Vector[Vector[PairTable]] =
+  LayoutTable(r, positioningExtension).of("kern")
+    .filter(_.kind == pairAdjustment)
+    .map(_.subtables.flatMap(pairTable))
+    .filter(_.nonEmpty)
+
+// The bits of a value's format that say it has a move along the line, one across it, and an advance.
+private val placementBits = 0x3
+private val advanceBit = 0x4
+private val valueBits = 0xff
+
+private pairShape(first: int, second: int) -> PairShape
+  size(format: int) -> int = (format & valueBits).bitCount * 2
+  advance(format: int, from: int) -> int =
+    if (format & advanceBit) == 0 then -1 else from + size(format & placementBits)
+  PairShape(size(first) + size(second), advance(first, 0), advance(second, size(first)))
+
+// The table at the start of `r`, all of whose parts are found to be there; `None` where it is of a format
+// there is none of.
+private pairTable(r: BinaryReader) -> Option[PairTable]
+  val format = r.u16()
+  val coverage = Coverage.read(r section r.u16())
+  val shape = pairShape(r.u16(), r.u16())
+  format match
+    1 ->
+      val sets = r.u16s(r.u16()).toVector.map(at ->
+        val set = r section at
+        set nextSection set.u16() * (2 + shape.size)
+      )
+      Some(ByGlyph(coverage, sets, shape))
+    2 ->
+      val first = ClassDef.read(r section r.u16())
+      val second = ClassDef.read(r section r.u16())
+      val (rows, columns) = (r.u16(), r.u16())
+      val kerns = r nextSection long(rows) * long(columns) * long(shape.size)
+      Some(ByClass(coverage, first, second, rows, columns, kerns, shape))
+    _ -> None
+
+impl PairTable
+  // What the table says of a pair: `None` where it says nothing, which leaves the pair to the next.
+  private kern(left: int, right: int) -> Option[PairKern] = self match
+    ByPair(kerns) -> kerns.get(pairKey(left, right)).map(kern -> PairKern(kern, 0))
+    ByGlyph(coverage, sets, shape) ->
+      val index = coverage indexOf left
+      if 0 <= index < sets.length then kernInSet(sets(index), right, shape) else None
+    ByClass(coverage, first, second, rows, columns, kerns, shape) ->
+      if not coverage.contains(left) then return None
+      val row = first classOf left
+      val column = second classOf right
+      if row >= rows or column >= columns then None
+      else Some(kernAt(kerns, (row * columns + column) * shape.size, shape))
+
+// The kern of a pair with the second glyph `right`, in a set that has them in the order of that glyph.
+private kernInSet(set: BinaryReader, right: int, shape: PairShape) -> Option[PairKern]
+  val step = 2 + shape.size
+  var low = 0
+  var high = set.length / step - 1
+  while low <= high do
+    val middle = (low + high) / 2
+    val glyph = set u16At middle * step
+    if right < glyph then high = middle - 1
+    else if right > glyph then low = middle + 1
+    else return Some(kernAt(set, middle * step + 2, shape))
+  None
+
+private kernAt(r: BinaryReader, at: int, shape: PairShape) -> PairKern
+  advance(from: int) -> int = if from < 0 then 0 else r i16At at + from
+  PairKern(advance(shape.first), advance(shape.second))
+
+// The lookups of a `kern` table, each of its subtables being one. It has two layouts: Microsoft's, and
+// Apple's, whose version is 1.0. What kerns columns, or across the line, or gives least values, is no
+// kerning of a line's advances.
+private tableLookups(r: BinaryReader) -> Vector[Vector[PairTable]] = r.u16() match
+  0 -> subtables(r, long(r.u16()), 6, microsoftHeader)
+  1 ->
+    r skip 2
+    subtables(r, r.u32(), 8, appleHeader)
+  _ -> []
+
+// The first `count` subtables at `r`, those of kerns along the line, each with a header `size` long.
+private subtables(
+    r: BinaryReader,
+    count: long,
+    size: int,
+    header: BinaryReader -> (long, bool),
+) -> Vector[Vector[PairTable]]
+  val found = Buffer[Vector[PairTable]]()
+  var at = long(r.position)
+  var left = count
+  while left > 0 and at + long(size) <= long(r.length) do
+    val table = r section at
+    val (length, kerned) = header(table)
+    if kerned then found += [ByPair(pairsOf(table))]
+    at += length max 1
+    left -= 1
+  found.toVector
+
+// The length of the subtable `table` begins with and whether it is of pairs kerned along the line, the
+// reader left at the pairs.
+private microsoftHeader(table: BinaryReader) -> (long, bool)
+  table skip 2
+  val length = long(table.u16())
+  val coverage = table.u16()
+  (length, coverage >> 8 == 0 and (coverage & 0x7) == 1)
+
+private appleHeader(table: BinaryReader) -> (long, bool)
+  val length = table.u32()
+  val coverage = table.u16()
+  table skip 2
+  (length, (coverage & 0xe0ff) == 0)
+
+// The pairs at `r`, after their count. A table of more than 64K bytes cannot say its length, so the count
+// is what is gone by, and the pairs that are not there are left out.
+private pairsOf(r: BinaryReader) -> Map[long, int]
+  val count = r.u16()
+  r skip 6
+  Vector.fill(count min r.remaining / 6, (r.u32(), r.i16())).toMap
