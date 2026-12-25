@@ -225,7 +225,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\lofformat`, `\lotformat` | `\loflayout`, `\lotlayout`, `num title page`, each with `…style`, `…above`, `…indent` and `…numbersep`. `\lofformat` and `\lotformat` stay as what the engine calls |
 | `\tableofcontentstitle`, `\listoffigurestitle`, `\listoftablestitle` | `\contentsname`, `\listoffiguresname`, `\listoftablesname` |
 | `\indextitle`, `\glossarytitle`, `\bibname` | `\indexname`, `\glossaryname`, `\bibliographyname` |
-| the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
+| the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, new `\appendixname` and `\itemname`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
 | `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle`, `dropcaplines`, `dropcapsep` |
 | `listtopsep`, `sublisttopsep` | `listabove`, `listbelow`, `sublistabove`, `sublistbelow` |
 | `listitemsep`, `sublistitemsep` | `itemsep`, `subitemsep` |
