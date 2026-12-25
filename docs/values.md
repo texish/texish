@@ -60,6 +60,12 @@ So `$n=\n$` stored in a loop keeps the number of its step, and a later `\def` or
 `\label` or a matrix in a formula. The fonts, the size and the colour are those in force there, so a stored formula is
 large in a heading and small in a footnote.
 
+**A built-in command that is left in a value stays that command.** A later `\def` or `\set` of its name does not reach
+it, and neither does the value's own: `\set alpha {$\alpha + 1$}` is the letter and 1, and `\def fbox a {…}` leaves a badge
+made with `\fbox` as it is. It is the same for a title in the contents, the running heads, an index and references. Where the
+value is set, `Processor.processSettled` reads those names past the document's variables and macros
+(`Handler.builtInNames`). A name that meant nothing where it was written is looked up where the value is used.
+
 **A command that is a part of a line is recorded**, outside a formula too, and carried out where the material is used:
 changes of the font, its features, the size and the colour; `\hbox`, `\mbox`, `\makebox`, `\raise`, `\lower`, `\phantom`
 and `\smash`; the frames, lines, turns and scalings of `framing.avin`; spaces and kerns, `\vrule`, leaders of dots and
