@@ -21,11 +21,15 @@ private data BuilderState(
     fillOpacity: real = 1.0,
     strokeOpacity: real = 1.0,
     fillRule: FillRule = NonZero,
-    lineWidth: real = 1.0,
+    line: Pen = Pen(),
     x: real = 0.0,
     y: real = 0.0,
     matrix: Matrix = Matrix.identity,
 )
+
+// What a part of a drawing is drawn on that is mapped before it is put in the drawing. No matrix takes a place on one
+// to a place on another.
+class Sheet
 
 // Builds a picture step by step, in coordinates with the y axis pointing up.
 //
@@ -40,10 +44,15 @@ private data BuilderState(
 //
 // One that is `measuring` draws a path only for its measures to be taken, and nothing of it is shown. Its coordinates
 // begin as those in force where the path is wanted, which `around` maps to those of the picture there.
+//
+// `growth` says how much larger than in the coordinates of the picture things are on the page near a place in it. It
+// is 1.0 everywhere but in a part of another picture that is drawn there by a map, which has a `sheet` of its own.
 class PictureBuilder(
     var ink: Color = Color.black,
     val measuring: bool = false,
     around: Matrix = Matrix.identity,
+    growth: (real, real) -> real = (_, _) -> 1.0,
+    val sheet: Option[Sheet] = None,
 )
   private val kept = Buffer[PictureOp]()
   private var state = BuilderState()
@@ -153,18 +162,64 @@ class PictureBuilder(
     state = state with {fillRule = rule}
     kept += SetFillRule(rule)
 
-  lineWidth -> real = state.lineWidth
+  lineWidth -> real = state.line.width
 
   setLineWidth(width: real)
-    state = state with {lineWidth = width}
+    state = state with {line.width = width}
     kept += SetLineWidth(width)
 
   // Draw lines broken: `pattern` holds the lengths drawn and left out in turn, begun `offset` into them.
   // With none they are solid.
-  setDash(pattern: Vector[real], offset: real = 0.0) = kept += SetDash(pattern, offset)
+  setDash(pattern: Vector[real], offset: real = 0.0)
+    state = state with {line.dashes = pattern, line.dashOffset = offset}
+    kept += SetDash(pattern, offset)
 
-  setLineCap(cap: LineCap) = kept += SetLineCap(cap)
-  setLineJoin(join: LineJoin) = kept += SetLineJoin(join)
+  setLineCap(cap: LineCap)
+    state = state with {line.cap = cap}
+    kept += SetLineCap(cap)
+
+  setLineJoin(join: LineJoin)
+    state = state with {line.join = join}
+    kept += SetLineJoin(join)
+
+  // How much larger than in the coordinates in force things are on the page near `(x, y)`: the most by which a length
+  // may be stretched, or more.
+  growthAt(x: real, y: real) -> real
+    val m = state.matrix
+    val (px, py) = toPicture(x, y)
+    growth(px, py) * math.sqrt(m.xx * m.xx + m.xy * m.xy + m.yx * m.yx + m.yy * m.yy)
+
+  // A builder for a part of this drawing that is to be mapped before it is drawn here. It has the colours and the pen
+  // in force, and coordinates and a current point of its own. `growth` is as the constructor takes it. In a path its
+  // shapes are a part of a path too.
+  mappedPart(growth: (real, real) -> real) -> PictureBuilder
+    val part = PictureBuilder(ink, measuring, growth = growth, sheet = Some(Sheet()))
+    part.clipping = clipping
+    part.tracking = tracking
+    part.setFillRule(fillRule)
+    part.setLineWidth(state.line.width)
+    part.setLineCap(state.line.cap)
+    part.setLineJoin(state.line.join)
+    part.setDash(state.line.dashes, state.line.dashOffset)
+    part.state = state with {x = 0.0, y = 0.0, matrix = Matrix.identity}
+    part
+
+  // Carry out `steps`, which draw in the coordinates in force and leave the state as they find it.
+  append(steps: Vector[PictureOp])
+    kept += SaveState
+    kept ++= steps
+    kept += RestoreState
+    forgetPath()
+
+  // Add the lines and curves of `segments` to the path that shapes are a part of. The current point stays where it is
+  // but for a path that goes on from its end.
+  append(segments: Vector[Segment])
+    for segment in segments
+      segment match
+        Segment.MoveTo(x, y) -> moveTo(x, y)
+        Segment.LineTo(x, y) -> lineTo(x, y)
+        Segment.CurveTo(x1, y1, x2, y2, x, y) -> curveTo(x1, y1, x2, y2, x, y)
+        Segment.Close -> close()
 
   // Draw what follows in coordinates that `matrix` maps to those in force. A path so far stays where it is,
   // and the current point with it.
