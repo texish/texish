@@ -3,14 +3,15 @@ module texish.typeset
 import texish.engine.Engine
 
 import texish.lang.{
-  Outcome, Position, Primitive, Processor, TexishError, Token, Value, failure, stripOuterBraces
+  Outcome, Position, Primitive, Processor, TexishError, Token, Value, failure, isWrappingGroup,
+  stripOuterBraces
 }
 
 import texish.layout.{Box, Flex, Float, Glue, HSpace, Insert, Landmark, Mark, Penalty, VSpace}
 
 import texish.math.{
-  Inert, ListOpener, MathAlphabet, MathBuilder, MathClass, MathStyle, MathSymbol, Op, OperatorName,
-  Space, Spaced, Symbol, alphabetChar, mathChar, mathCommand,
+  Atom, Inert, ListOpener, MathAlphabet, MathAtom, MathBuilder, MathClass, MathStyle, MathSymbol,
+  Op, OperatorName, Space, Spaced, Symbol, alphabetChar, mathChar, mathCommand,
 }
 
 // A formula being read, or a part of one that is a list of its own.
@@ -55,6 +56,17 @@ class FormulaMode(
   put(box: Box, cls: MathClass)
     if not t.handler.outputSuppressed then list.add(box, cls)
 
+  // Adds an atom.
+  put(atom: MathAtom)
+    if not t.handler.outputSuppressed then list.add(Atom(atom))
+
+  // A list of a `{…}` is one atom of the formula it is in.
+  override finish(engine: Engine) -> Outcome = engine.mode match
+    outer: FormulaMode ->
+      outer.put(list.atom())
+      Ok(())
+    _ -> engine.add(list.result)
+
   // A `{` begins a list of its own, which is one atom of this one.
   override group() -> Option[ReadingMode] = Some(FormulaMode(t, builder.group, alphabet = alphabet))
 
@@ -67,11 +79,8 @@ class FormulaMode(
       '$' -> endsAt(processor, place)?
       '^' ->
         val field = processor.readScriptField(place)?
-        primesIn(field) match
-          Some(count) -> for _ in 0..<count do builder.addPrime()
-          None ->
-            val script = part(builder.style.sup, field)?
-            located(builder.addSuperscript(script), place)?
+        val script = read(builder.superscript, field)?
+        located(builder.addSuperscript(script.result), place)?
       '_' ->
         val script = part(builder.style.sub, processor.readScriptField(place)?)?
         located(builder.addSubscript(script), place)?
@@ -108,26 +117,30 @@ class FormulaMode(
     cls.exists(c -> c == MathClass.Bin or c == MathClass.Rel)
 
   // The box of a part of this formula, set in `style`.
-  part(style: MathStyle, tokens: Vector[Token]) -> Result[Box, TexishError]
-    val inner = FormulaMode(t, builder.nested(style), alphabet = alphabet)
-    t.engine.push(inner)
-    t.processor.processTokenList(tokens)?
-    if t.engine.mode != inner
-      return Err(TexishError("a part of a formula ended in a different mode than it began in"))
-    Ok(t.engine.take()?.get)
+  part(style: MathStyle, tokens: Vector[Token]) -> Result[Box, TexishError] =
+    read(builder.nested(style), tokens).map(_.result)
 
   // Reads an argument that is a part of this formula.
   argument(style: MathStyle, place: Option[Position]) -> Result[Box, TexishError] =
-    part(style, t.processor.readMathArgument(place)?)
+    argumentList(style, place).map(_.result)
 
-// How many primes a superscript is, where it is nothing else.
-private primesIn(field: Vector[Token]) -> Option[int]
-  val marks = stripOuterBraces(field).filterNot(_.isBlank)
-  val count = marks.map(match
-    Token.ControlSeq("prime", _) -> 1
-    Token.Text(s, _) if s.forall(c -> c == '\'') -> s.byteLength
-    _ -> 0)
-  Option.when(marks.nonEmpty and count.forall(_ > 0), count.sum)
+  // Reads an argument that is a part of this formula, for a command that asks what is in it.
+  argumentList(style: MathStyle, place: Option[Position]) -> Result[MathBuilder, TexishError] =
+    read(builder.nested(style), t.processor.readMathArgument(place)?)
+
+  // Reads `tokens` into `inner`, a builder for a part of this formula. Braces around them all say where the part
+  // begins and ends, and are no list in it: what they hold is the part, in a group of its own.
+  private read(inner: MathBuilder, tokens: Vector[Token]) -> Result[MathBuilder, TexishError]
+    val mode = FormulaMode(t, inner, alphabet = alphabet)
+    val braced = isWrappingGroup(tokens)
+    if braced then t.engine.enterGroup()
+    t.engine.push(mode)
+    t.processor.processTokenList(if braced then stripOuterBraces(tokens) else tokens)?
+    if t.engine.mode != mode
+      return Err(TexishError("a part of a formula ended in a different mode than it began in"))
+    t.engine.take()?
+    if braced then t.engine.exitGroup()
+    Ok(inner)
 
 // What building a formula answers, with where in the document it went wrong.
 private located(result: Result[unit, string], place: Option[Position]) -> Outcome =
