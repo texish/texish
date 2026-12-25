@@ -1,0 +1,222 @@
+module tests.typeset
+
+// Tables that go on over several pages.
+import tests.layout.{Filled, assertNear}
+
+private rows(from: int, to: int) -> string = (from..to).map(i -> s"r$i&x\\\\").mkString("\n")
+
+// A table with a head and rules. A page 100 high has eight lines.
+private table(body: string, spec: string = "ll") -> string =
+  s"\\begin{longtable}{$spec}\\toprule H&K\\\\ \\midrule\n$body\\bottomrule\\end{longtable}"
+
+private def low -> string = "\\set vsize 100\n\\set raggedbottom 1\n"
+
+// The first words of the rows on each page.
+private rowsOn(run: Run) -> Vector[Vector[string]] =
+  run.pageWords.map(_.filter(word -> word.startsWith("r") or word == "H"))
+
+private assertFits(run: Run) = assertEq(run.warnings, [])
+
+@test("the head of a long table is on every page, and its rows are there once and in order")
+headRepeated()
+  val done = typeset(low + table(rows(1, 20)))
+  val pages = rowsOn(done)
+  assertEq(pages.map(_.headOption), pages.map(_ -> Some("H")))
+  assertEq(pages.flatMap(_.drop(1)), (1..20).map(i -> s"r$i").toVector)
+  assertEq(pages.length, 4)
+  assertFits(done)
+
+@test("each page that a long table leaves is closed by the rule at its end")
+closedPages()
+  val done = typeset(low + table(rows(1, 20)))
+  for sheet in done.drawn
+    val rules = sheet.ops.collect(match
+      Filled(_, _, _, h, _) if h < 1.0 -> h)
+    assertEq(rules.map(h -> f"$h%.2f"), ["0.80", "0.50", "0.80"])
+
+@test("a table that fits on the page is as a tabular is, with no line about others")
+shortTable()
+  val macros = raw"\def longtabletobecontinued {More}\def longtablecontinued {Again}"
+  val done = typeset(macros + table(rows(1, 3)))
+  assertEq(done.pageWords, [["H", "K", "r1", "x", "r2", "x", "r3", "x"]])
+
+@test("no row is alone on a page where that can be helped, neither with the head nor at the end")
+noLoneRow()
+  for lines in 0..12, count in 3..16
+    val above = (0..<lines).map(i -> s"t$i").mkString("\n\n")
+    val done = typeset(low + above + "\n\n" + table(rows(1, count)))
+    for page in rowsOn(done)
+      assert(page.length != 1 and page.length != 2, s"$lines $count $page")
+    assertEq(rowsOn(done).flatten.filter(_ != "H").length, count)
+    assertFits(done)
+
+@test("two rows that have no page together are parted")
+partedPair()
+  val tall = raw"r1&\vrule height:50 width:1\\ r2&\vrule height:50 width:1\\"
+  assertEq(rowsOn(typeset(low + table(tall))), [["H", "r1"], ["H", "r2"]])
+
+@test("no page ends after \\\\* or \\nobreak, and one does at \\newpage")
+breaksAsked()
+  val whole = rowsOn(typeset(low + table(rows(1, 9))))
+  assertEq(whole, [["H", "r1", "r2", "r3", "r4", "r5"], ["H", "r6", "r7", "r8", "r9"]])
+  val held = [["H", "r1", "r2", "r3", "r4"], ["H", "r5", "r6", "r7", "r8", "r9"]]
+  assertEq(rowsOn(typeset(low + table(rows(1, 4) + raw"r5&x\\*" + rows(6, 9)))), held)
+  assertEq(rowsOn(typeset(low + table(rows(1, 5) + raw"\nobreak " + rows(6, 9)))), held)
+  assertEq(
+    rowsOn(typeset(low + table(rows(1, 3) + raw"\newpage " + rows(4, 6)))),
+    [["H", "r1", "r2", "r3"], ["H", "r4", "r5", "r6"]],
+  )
+
+@test("a \\\\*[4pt] is a \\\\[4pt], and in a tabular a \\\\* is a \\\\")
+starredRowEnd()
+  assertEq(tableRows(raw"\tabular[t]{l}{a\\*[4pt]b\\*c}").map(_.height), [16.0, 12.0, 12.0])
+  assertEq(tableRows(raw"\tabular[t]{l}{a\\*b}").length, 2)
+  assertEq(words(tableRows(raw"\tabular[t]{l}{a\\ *b}")(1)), ["*b"])
+
+@test("an entry over rows is not cut")
+overRowsWhole()
+  val body = rows(1, 4) + raw"\multirow{3}{*}{r5}&x\\&r6\\&r7\\" + rows(8, 9)
+  val pages = rowsOn(typeset(low + table(body)))
+  assertEq(
+    pages.map(_.toSet),
+    [
+      Set("H", "r1", "r2", "r3", "r4"),
+      Set("H", "r5", "r6", "r7", "r8", "r9"),
+    ],
+  )
+
+@test("other heads and feet stand on the first page, the last and those between")
+ownHeadsAndFeet()
+  val marked =
+    raw"\begin{longtable}{l}F\\ \endfirsthead H\\ \endhead f\\ \endfoot L\\ \endlastfoot "
+  val done =
+    typeset(low + marked + (1..15).map(i -> s"r$i\\\\").mkString("") + raw"\end{longtable}")
+  val pages = done.pageWords
+  assertEq(pages.map(_.head), ["F", "H", "H"])
+  assertEq(pages.map(_.last), ["f", "f", "L"])
+  val foot = raw"\begin{longtable}{l}H\\ \endhead f\\ \endfoot a\\b\\\end{longtable}"
+  assertEq(typeset(foot).pageWords, [["H", "a", "b", "f"]])
+
+@test("\\endhead at the start has no head repeated")
+noHead()
+  val source = raw"\begin{longtable}{l}\hline\endhead " + (1..15).map(i ->
+    s"r$i\\\\ \\hline ").mkString("") + raw"\end{longtable}"
+  val done = typeset(low + source)
+  assertEq(rowsOn(done).flatten.length, 15)
+  // each page has a rule above its rows, one after each and none twice
+  for (page, sheet) in done.pageWords.zip(done.drawn)
+    assertEq(sheet.ops.count(_ is Filled(_, _, _, _, _)), page.length + 1)
+
+@test("a longtable with no rule in it repeats nothing")
+plainRows()
+  val source = raw"\begin{longtable}{ll}" + rows(1, 15) + raw"\end{longtable}"
+  assertEq(rowsOn(typeset(low + source)).flatten, (1..15).map(i -> s"r$i").toVector)
+
+@test("the columns are as wide on every page as the widest entry of all")
+evenColumns()
+  val done = typeset(low + table(rows(1, 14) + raw"r15&wwwwwwwwwwww\\"))
+  val lefts = done.drawn.flatMap(sheet ->
+    sheet.texts.filter((s, _, _) -> s == "K" or s == "x").map((_, x, _) -> x)).distinct
+  assertEq(lefts.length, 1)
+
+@test("a longtable stands in the middle of the line, or where its place says")
+whereItStands()
+  left(where: string) -> real =
+    val source = s"\\begin{longtable}$where{@{}l@{}}wwww\\\\\\end{longtable}"
+    typeset("\\geometry width:200 height:200 left:50 top:50\n" + source).drawn(0).texts(0).1
+  assertNear(left(""), 50.0 + 88.0)
+  assertNear(left("[l]"), 50.0)
+  assertNear(left("[r]"), 50.0 + 176.0)
+  assertEq(
+    errorOf(raw"\begin{longtable}[t]{l}a\end{longtable}").0,
+    raw"\longtable pos: is l, c or r, not 't'",
+  )
+
+@test("a column X has what is left of the line where no width is given")
+fillsTheLine()
+  val source = raw"\begin{longtable}{lX}a&b\\\hline\end{longtable}"
+  val rule = typeset("\\set hsize 200\n" + source).drawn(0).ops.collect(match
+    Filled(_, _, w, _, _) -> w)
+  assertEq(rule, [200.0])
+
+@test("a footnote in a cell is at the foot of the page its row is on")
+notesOfRows()
+  val note = raw"r5\footnote{n5}&x\\"
+  val done = typeset(low
+    + table(rows(1, 4) + note + rows(6, 12) + raw"r13\footnote{n13}&x\\" + rows(14, 16)))
+  for name in ["5", "13"]
+    assertEq(pageOf(done.pageWords, "r" + name), pageOf(done.pageWords, "n" + name))
+  assertFits(done)
+
+@test("a footnote in the head is at the foot of every page that has the head")
+notesOfTheHead()
+  val source = raw"\begin{longtable}{l}H\footnote{note}\\ \endhead " + (1..12).map(i ->
+    s"r$i\\\\").mkString("") + raw"\end{longtable}"
+  val done = typeset(low + source)
+  assert(done.pages.length > 1)
+  for page in done.pageWords do assertEq(page.count(_ == "note"), 1)
+
+@test("the rows go on being shaded by turns, and the seams between two of one colour are covered")
+shadesGoOn()
+  val body = "\\rowcolors{red}{}" + rows(1, 12)
+  val shaded = typeset(low + table(body)).drawn.map(_.ops.count(match
+    Filled(_, _, _, h, _) -> h > 5.0
+    _ -> false)).sum
+  assertEq(shaded, 6)
+  val same = typeset(table(raw"\rowcolor{red}" + raw"a&b\\ \rowcolor{red}c&d\\")).drawn(0)
+  assertEq(same.ops.count(match
+    Filled(_, _, _, 1.0, _) -> true
+    _ -> false), 1)
+
+@test("a row taller than a page is cut between its lines, two at least on each side")
+tallRow()
+  val words = (1..30).map(i -> s"w$i").mkString(" ")
+  val done = typeset(low + table(s"r1&$words\\\\", "lp{20pt}"))
+  val pages = done.pageWords.map(_.filter(_.startsWith("w")))
+  assertEq(pages.flatten, (1..30).map(i -> s"w$i").toVector)
+  for page in done.pageWords do assertEq(page.head, "H")
+  for page in pages do assert(page.length >= 2)
+  assertFits(done)
+
+@test("lines that are not level are cut one by one, and none is over the head")
+unevenLines()
+  val words = (1..30).map(i -> s"w$i").mkString(" ")
+  val done = typeset(low + table(s"\\vrule height:20 width:1 $words&$words\\\\", "p{20pt}p{20pt}"))
+  for sheet in done.drawn
+    val head = sheet.texts.find((s, _, _) -> s == "H").get.2
+    for (s, _, y) in sheet.texts do assert(s == "H" or s == "K" or y >= head + 10.0, s)
+  assertEq(done.pageWords.flatten.count(_.startsWith("w")), 60)
+  assertFits(done)
+
+@test("a long table goes on from column to column")
+inColumns()
+  val done = typeset(low + "\\set hsize 200\n\\columns 2 {" + table(rows(1, 20)) + "}")
+  assertEq(rowsOn(done).flatten.filter(_ != "H"), (1..20).map(i -> s"r$i").toVector)
+  assertEq(rowsOn(done).flatten.count(_ == "H"), 4)
+  assertFits(done)
+
+@test("in a box a long table is whole")
+inBox()
+  val done = run(low + raw"\setbox v \vbox{" + table(rows(1, 20)) + raw"}\box v ")
+  assertEq(done.lines.flatMap(words).count(_ == "H"), 1)
+
+@test("the commands of a long table are mistakes anywhere else")
+misplaced()
+  assertEq(
+    errorOf(raw"\endhead").0,
+    raw"\endhead must come at the start of a row of a longtable",
+  )
+  assertEq(
+    errorOf(raw"\begin{longtable}{l}a\\ \endhead b\\ \endhead\end{longtable}").0,
+    raw"\endhead stands twice in the longtable",
+  )
+  assertEq(
+    errorOf(raw"\begin{longtable}{l}\multirow{2}{*}{a}\\ \endhead b\\\end{longtable}").0,
+    "an entry of a longtable goes over the end of a head or a foot",
+  )
+
+@test("a longtable wider than the line is told of once")
+widerThanTheLine()
+  val wide = typeset("\\set hsize 50\n" + raw"\begin{longtable}{l}wwwwwwwwwwww\\a\\\end{longtable}")
+  assertEq(wide.warnings.length, 1)
+  assert(wide.warnings(0) contains "overfull longtable (34.00pt too wide)")

@@ -1,7 +1,7 @@
 module texish.typeset
 
 import texish.engine.{
-  Engine, GrowingList, HorizontalList, HorizontalMode, Mode, VerticalMode, glueIn
+  Engine, GrowingList, HorizontalList, HorizontalMode, Mode, PageMode, Param, VerticalMode, glueIn
 }
 
 import texish.lang.{
@@ -51,17 +51,25 @@ private trait TablePart: ReadingMode
 // macros expanded, to see whether `\omit`, `\multicolumn`, `\noalign` or a rule comes, which a macro may stand for.
 //
 // The rows of a `tabular` one end with `\\` too and touch one another, and its rules are what their names say
-// though the document has defined macros of these names.
+// though the document has defined macros of these names. In one set `overPages` the commands of a longtable stand at the start of
+// a row too, and its rows go to the list around it as it says.
+//
+// The columns of a table in text that is read from the right are read from there too: the first is at the right, and
+// in every column what stands before an entry is at the right of it.
 private class TableMode(
     t: Typesetting,
     preamble: Preamble,
     builder: AlignmentBuilder,
     target: Target,
     tabular: bool = false,
+    overPages: Option[LongTable] = None,
 ): TablePart, TableEntry
   private val engine = t.engine
   private val processor = t.processor
   private val report = engine.reporter(engine.position)
+
+  // Whether the text around the table is read from the right.
+  val fromRight = engine.params.isOn(Param.parDir)
 
   // How many sources lie under the table's own text, which looking ahead does not read past.
   private var floor = 0
@@ -147,13 +155,22 @@ private class TableMode(
   endRow() -> Outcome = closeRow(() -> Ok(0.0))
 
   // `\\` and `\\[4pt]`: ends a row of a `tabular`, which is as much deeper as the brackets say, so that its vertical
-  // rules run through the space.
+  // rules run through the space. No page ends after one that ends with `\\*`, which is a `\\` where no page would.
   endSpacedRow() -> Outcome = closeRow(() ->
+    if takeStar() then overPages.foreach(_.hold(builder.length + 1))
     val at = processor.peekToken().position
     processor.readOptionalArg() match
       Some(tokens) -> t.lengthIn(tokens, raw"\\[…]", at).mapErr(error ->
         TexishError(error.message + " (a row that begins with a bracket is written {[})", at))
       None -> Ok(0.0))
+
+  // The `*` of `\\*`, after which no page ends, where one stands there with no space before it.
+  private takeStar() -> bool = processor.peekToken() match
+    Token.Text(s, at) if s.startsWith("*") ->
+      processor.nextToken()
+      if s != "*" then processor.pushBack([Token.Text(s.stripPrefix("*"), at)])
+      true
+    _ -> false
 
   private closeRow(below: () -> Result[real, TexishError]) -> Outcome
     builder.rowEndColumn?
@@ -175,8 +192,12 @@ private class TableMode(
     loop
       processor.peekTokenAbove(floor) match
         Space(_, _) | Newline(_) -> processor.nextToken()
-        token @ ControlSeq(name, _) if tabular and tableRules contains name -> return Ok(token)
+        token @ ControlSeq(name, _) if tabular and isOwn(name) -> return Ok(token)
         token -> if not processor.expandNextMacro(floor)? then return Ok(token)
+
+  // Whether `name` is a command of the table's own where a row begins, whatever macro has the name.
+  private isOwn(name: string) -> bool =
+    tableRules.contains(name) or overPages.isDefined and longCommands.contains(name)
 
   // Whether `next`, which comes next, is the command `name`; it is taken then.
   private takes(next: Token, name: string) -> bool
@@ -216,6 +237,9 @@ private class TableMode(
           processor.nextToken()
           val (first, last) = columnRange("cline", place)?
           builder.ruleUnder(first, last, ruleThickness, engine.color)?
+        ControlSeq(name, place) if overPages.isDefined and longCommands.contains(name) ->
+          processor.nextToken()
+          overPages.get.run(name, builder.length, builder.row, place)?
         ControlSeq(name, _) if tableRules contains name ->
           processor.nextToken()
           ruleAcross(name)?
@@ -379,9 +403,12 @@ private class TableMode(
   // The lines go to the list one by one, so that it spaces them, and breaks pages between them, as any others.
   override finish(engine: Engine) -> Outcome
     val alignment = made()?
+    if overPages is Some(table) then return table.place(alignment)
     for (line, i) in alignment.lines.zipWithIndex
       if tabular or alignment.unleaded contains i then engine.mode.noInterlineSkip()?
-      engine.add(line)?
+      engine.mode match
+        page: PageMode -> page.addLineOfTable(line, alignment.width)?
+        _ -> engine.add(line)?
     if alignment.unleaded contains alignment.lines.length then engine.mode.noInterlineSkip()
     else Ok(())
 
@@ -398,7 +425,8 @@ private class TableMode(
       report,
       target,
       edgeskip = if tabular then zeroGlue else tabskip,
-      joined = tabular,
+      joined = tabular and overPages.isEmpty,
+      fromRight = fromRight,
     )
 
 // A cell being read. Its boxes go to `builder` when it ends.
@@ -431,7 +459,7 @@ private class CellMode(
     super.add(box)
 
   override box() -> Result[Option[Box], TexishError]
-    for item in inOrderSeen do builder.add(item)?
+    for item in (if owner.fromRight then inOrderOfLine else inOrderSeen) do builder.add(item)?
     Ok(None)
 
 // Material between two rows of a table, being read: a vertical list, in which text begins a paragraph.

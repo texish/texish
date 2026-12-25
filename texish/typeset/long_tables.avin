@@ -1,0 +1,314 @@
+module texish.typeset
+
+import avin.collections.mutable
+import avin.math
+import texish.engine.Param
+import texish.lang.{BeginGroup, ControlSeq, EndGroup, Macro, Outcome, Position, Space, Newline}
+import texish.lang.{TexishError, Token, failure}
+
+import texish.layout.{
+  Aligned, Alignment, AlignmentPart, Box, Rule, Slice, aligned, filGlue, flex, forceBreak, kept,
+  lonelyRow, seam, slicesOf, withoutPoints,
+}
+
+// `\begin{longtable}{columns} … \end{longtable}`: a table that stands between paragraphs and goes on over as many pages as
+// it needs. It is written as a `tabular` is, with the same columns, whose widths are measured over all of its rows.
+//
+// Its head, the rows down to the first rule across the table, is set again on each page, and the rule or the
+// rules at its end close each page it leaves. `\endhead` says in place of the rule where the head ends, and what stands
+// before `\endfirsthead`, `\endfoot` and `\endlastfoot` is another head for the first page, and the foot of each page and of
+// the last. `\caption{…}\label{…}` stands before the rows or after them.
+//
+// A page ends between two rows, but not after `\\*` or `\nobreak`, nor where an entry goes over both, nor, if it may end
+// anywhere else, where one row would be alone on it with the head. `\newpage` ends one. A row taller than a page
+// with the head and the foot is cut between its lines.
+//
+// Where the document defines them, the macros `longtableopen` and `longtableclose` are run in the group of the table
+// before it and after it, and what `longtablecontinued` and `longtabletobecontinued` set stands over the head of every page
+// but the first and under the foot of every one but the last. The former is not asked where there is no caption.
+private registerLongTables(t: Typesetting)
+  val p = t.processor
+  t.handler.registerEnvironment(longTable, (_, place) ->
+    val head = tableHead(t, longTable, ["l", "c", "r"], place)?
+    val body = p.collectEnvBody(longTable, place)?
+    t.engine.endParagraph()?
+    t.handler.enterScope()?
+    runHook(t, "longtableopen")?
+    setLongTable(t, head, body, place)?
+    runHook(t, "longtableclose")?
+    t.engine.endParagraph()?
+    t.handler.exitScope()?
+    Ok(true))
+  for name in sectionEnds
+    p.register(name, (_, place) ->
+      failure(s"\\$name must come at the start of a row of a longtable", place))
+
+private val longTable = "longtable"
+
+// The commands that end the rows of a head or a foot.
+private val sectionEnds = ["endfirsthead", "endhead", "endfoot", "endlastfoot"]
+
+// The commands that stand at the start of a row of a long table only.
+private val longCommands = sectionEnds ++ ["caption", "nobreak", "newpage"]
+
+private setLongTable(
+    t: Typesetting,
+    head: TabularHead,
+    body: Vector[Token],
+    place: Option[Position],
+) -> Outcome
+  val params = t.engine.params
+  val left = params.glue(Param.leftSkip).natural
+  val measure = params.number(Param.hsize) - left - params.glue(Param.rightSkip).natural
+  // paragraphs that share what is left share the line, where no width is given
+  val needsWidth = head.width.isEmpty and head.columns.exists(_.share > 0.0)
+  val sized = if needsWidth then head with {width = Some(measure)} else head
+  table() -> LongTable = LongTable(t, head.where, left, measure)
+  val oneShare = shareUnit(t, sized, body, longTable, place, () -> Some(table()))?
+  setTable(t, tabularMode(t, sized, oneShare, Some(table()))?, body)
+
+// Runs the macro `name`, if the document has one.
+private runHook(t: Typesetting, name: string) -> Outcome =
+  if t.handler.get(name) is Macro then t.setTokens([ControlSeq(name, None)]) else Ok(())
+
+// What the rows of a long table are besides rows, as it is read, and how it is set: between margins `left` from the
+// edge of the text and `measure` apart, at the left, in the middle or at the right as `where`, one of `l`, `c` and `r`, says.
+// The parts of the table are counted as `AlignmentPart` has them.
+private class LongTable(t: Typesetting, where: string, left: real, measure: real)
+  private val engine = t.engine
+
+  // The caption, and whether it was met before any row.
+  private var caption: Option[Box] = None
+  private var captionFirst = true
+
+  // The ends of the heads and feet that are marked, and how many parts there were at each.
+  private val ends = Buffer[(string, int)]()
+
+  // Where no page may end, and where one must, by how many parts there were.
+  private val held = mutable.Set[int]()
+  private val parted = mutable.Set[int]()
+
+  // Has no page end after the row that has just been read, the last of `count` parts.
+  hold(count: int) = held += count
+
+  // Runs the command `name`, one of `longCommands`, where `count` parts and `rows` rows have been read.
+  run(name: string, count: int, rows: int, place: Option[Position]) -> Outcome
+    name match
+      "nobreak" -> held += count
+      "newpage" -> parted += count
+      "caption" -> readCaption(rows, place)?
+      _ ->
+        if ends.exists(_.0 == name) then
+          return failure(s"\\$name stands twice in the longtable", place)
+        ends += (name, count)
+    Ok(())
+
+  // Reads the caption, a `\label` for it and the `\\` that may end it, and sets them between the margins.
+  private readCaption(rows: int, place: Option[Position]) -> Outcome
+    if caption.isDefined then return failure("a longtable has one caption", place)
+    val p = t.processor
+    val content = Buffer[Token]()
+    argumentOf(name: string, at: Option[Position]) -> Outcome
+      content ++= [ControlSeq(name, at), BeginGroup(at)]
+      content ++= p.readBareArgument(at)?
+      content += EndGroup(at)
+      Ok(())
+    argumentOf("caption", place)?
+    var reading = true
+    while reading
+      p.peekToken() match
+        Space(_, _) | Newline(_) -> p.nextToken()
+        ControlSeq("label", at) ->
+          p.nextToken()
+          argumentOf("label", at)?
+        ControlSeq(name, _) ->
+          if name == backslash then p.nextToken()
+          reading = false
+        _ -> reading = false
+    caption = boxOf(content.toVector)?
+    captionFirst = rows == 0
+    Ok(())
+
+  // What `tokens` set between the margins, if that is anything.
+  private boxOf(tokens: Vector[Token]) -> Result[Option[Box], TexishError]
+    val set = engine.vbox(body = () -> t.handler.setApart(() ->
+      t.plainParagraphs(measure)
+      t.setTokens(tokens)))?
+    val lines = boxesIn(set)
+    Ok(if lines.exists(_.isMaterial) then Some(aligned(kept(lines), left)) else None)
+
+  // What the macro `name` sets, if the document has one and it sets something.
+  private lineOf(name: string) -> Result[Option[Box], TexishError] =
+    if t.handler.get(name) is Macro then boxOf([ControlSeq(name, None)]) else Ok(None)
+
+  // Sets the rows of `alignment` on the list around the table.
+  place(alignment: Alignment) -> Outcome
+    if t.handler.isRehearsal then return Ok(())
+    val beyond = alignment.width - measure
+    if beyond > 0.1 then
+      engine.reporter(engine.position)(f"overfull longtable (${beyond}%.2fpt too wide)")
+    val spare = math.max(0.0, beyond * -1.0)
+    val shift = left + (where match
+      "l" -> 0.0
+      "r" -> spare
+      _ -> spare / 2.0)
+    val sections = sectionsOf(alignment.parts)?
+    linesOf(parts: Vector[AlignmentPart]) -> Vector[Box] =
+      parts.zipWithIndex.flatMap((part, i) ->
+        val next = parts.lift(i + 1)
+        val bridge = if next.exists(_.isRow) then part.bridge.toVector else []
+        (part.lines ++ bridge).map(line -> aligned(line, shift)))
+
+    val continued = if caption.isDefined then lineOf("longtablecontinued")? else None
+    val toBeContinued = lineOf("longtabletobecontinued")?
+    val again = continued.toVector ++ linesOf(sections.head).map(withoutPoints)
+    val closing = linesOf(sections.foot).map(withoutPoints) ++ toBeContinued.toVector
+    group(lines: Vector[Box]) -> Vector[Box] = if lines.isEmpty then [] else [kept(lines)]
+    val layout = PageParts(above = group(closing) :+ flex(filGlue), below = group(again))
+
+    val opening = (if captionFirst then caption.toVector else []) ++ linesOf(sections.firstHead)
+    val ending = linesOf(sections.lastFoot) ++ (if captionFirst then [] else caption.toVector)
+    val list = rowsApart(sections, layout, opening, ending, shift)
+    for (item, i) in list.zipWithIndex
+      // a caption stands from the text above as a line of it does, and the table touches what is above it
+      if i > 0 or not captionFirst or caption.isEmpty then engine.mode.noInterlineSkip()?
+      engine.add(item)?
+    Ok(())
+
+  // The body as a list of groups of lines that no page parts, with a seam between each two. The first begins with
+  // `opening`, and the last ends with `ending`.
+  private rowsApart(
+      sections: LongSections,
+      layout: PageParts,
+      opening: Vector[Box],
+      ending: Vector[Box],
+      shift: real,
+  ) -> Vector[Box]
+    val strut = engine.strut
+    val room = engine.params.number(Param.vsize) - layout.height
+    val body = sections.body
+    val count = body.count((part, _) -> part.isRow)
+    val list = Buffer[Box]()
+    val current = Buffer.from(opening)
+
+    // What has come since the last row, which goes where a page ends there, and whether that place has been settled.
+    val between = Buffer[Box]()
+    var settled = true
+    var done = 0
+    var last = 0
+    var goesOn = false
+    var bridge: Option[Box] = None
+    placed(lines: Vector[Box]) -> Vector[Box] = lines.map(line -> aligned(line, shift))
+    cut(unbroken: Vector[Box], cost: int, room: Vector[Box] = [])
+      list += kept(current.toVector)
+      list += seam(layout.above, layout.below ++ room, unbroken, cost)
+      current.clear()
+    // Parts what comes next, the part `index`, from the last row, if a page may end there.
+    settle(index: int)
+      val here = last + 1..index
+      if goesOn or here.exists(held contains _) then current ++= between
+      else
+        val isLonely = done == 1 or done == count - 1
+        val cost =
+          if here.exists(parted contains _) then forceBreak
+          elif isLonely then lonelyRow
+          else 0
+        cut(between.toVector, cost)
+      between.clear()
+      settled = true
+
+    for (part, index) in body
+      if part.isRow
+        if not settled
+          if between.isEmpty then between ++= placed(bridge.toVector)
+          settle(index)
+        else
+          current ++= between
+          between.clear()
+        val row = part.lines.head
+        val slices = if row.height > room and not part.goesOn and not goesOn then
+          slicesOf(row, strut.ascent, strut.descent)
+        else [Slice(row)]
+        for (slice, i) in slices.zipWithIndex
+          if i > 0 then cut([], 0, placed(slice.room.toVector))
+          current += aligned(slice.box, shift)
+        between ++= placed(part.lines.drop(1))
+        done += 1
+        settled = false
+        last = index
+        goesOn = part.goesOn
+        bridge = part.bridge
+      elif part.isLoose then between ++= placed(part.lines)
+      else
+        // text between rows belongs to those below it
+        if not settled then settle(index)
+        current ++= between
+        between.clear()
+        current ++= placed(part.lines)
+    current ++= between
+    current ++= ending
+    if current.nonEmpty then list += kept(current.toVector)
+    list.toVector
+
+  // The heads, the feet and the body, each part of the body with its place among all of them.
+  private sectionsOf(parts: Vector[AlignmentPart]) -> Result[LongSections, TexishError]
+    val marked = mutable.Map[string, Vector[AlignmentPart]]()
+    var from = 0
+    for (name, until) in ends
+      marked(name) = parts.slice(from, until)
+      from = until
+    for (_, section) in marked
+      if section.lastOption.exists(_.goesOn) or section.findLast(_.isRow).exists(_.goesOn) then
+        return Err(TexishError("an entry of a longtable goes over the end of a head or a foot"))
+    val rest = parts.zipWithIndex.drop(from)
+    val ownHead = marked.get("endhead")
+    val automatic =
+      if ownHead.isDefined or marked.contains("endfirsthead") then 0 else headLength(rest.map(_.0))
+    val head = ownHead.getOrElse(rest.take(automatic).map(_.0))
+    val body = rest.drop(automatic)
+    // the rules that close the table close its pages too
+    val end = body.lastIndexWhere((part, _) -> part.isRow) + 1
+    val closing = body.drop(end).map(_.0)
+    val closes = closing.forall(_.isLoose)
+    val foot = marked.get("endfoot").getOrElse(if closes then closing else [])
+    val lastFoot = marked.get("endlastfoot").orElse(marked.get("endfoot")).getOrElse([])
+    val firstHead = marked.get("endfirsthead").getOrElse(head)
+    Ok(LongSections(firstHead, head, foot, lastFoot, body))
+
+  // How many of `parts` are the head where nothing marks its end: the rows down to the first rule across the table, and
+  // the rules there, if rows come after it. Where there is none it is the rules above the first row.
+  private headLength(parts: Vector[AlignmentPart]) -> int
+    val first = parts.indexWhere(_.isRow)
+    if first < 0 then return 0
+    val rule = parts.indexWhere(_.hasRule, first + 1)
+    val next = if rule < 0 then -1 else parts.indexWhere(_.isRow, rule)
+    if next < 0 then return parts.take(first).takeWhile(_.isLoose).length
+    val between = parts.slice(rule, next).takeWhile(_.isLoose).length
+    rule + between
+
+// The parts of a long table: the rows of its heads and its feet, and its body.
+private data LongSections(
+    firstHead: Vector[AlignmentPart],
+    head: Vector[AlignmentPart],
+    foot: Vector[AlignmentPart],
+    lastFoot: Vector[AlignmentPart],
+    body: Vector[(AlignmentPart, int)],
+)
+
+// What each page a long table leaves ends with, and what each it comes to begins with.
+private data PageParts(above: Vector[Box], below: Vector[Box])
+
+impl PageParts
+  private height -> real = (above ++ below).map(_.height).sum
+
+impl AlignmentPart
+  // Whether this is nothing but rules and space between rows, which goes where a page ends.
+  private isLoose -> bool = not isRow and lines.forall(line -> line.isSpace or isRule(line))
+
+  // Whether there is a rule across the table in this.
+  private hasRule -> bool = not isRow and lines.exists(_.content is Rule(_, _))
+
+private isRule(box: Box) -> bool = box.content match
+  Rule -> true
+  Aligned(inner, _) -> isRule(inner)
+  _ -> false
