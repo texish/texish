@@ -412,3 +412,4 @@ ewtheorem*` has the same | new |
 | 2026-12-25 | A file that is named in a document is looked for beside the file that names it, then beside the main document, by every command that reads one, and the message names both places | a chapter in a directory of its own can name what is beside it, and what the whole book shares | the places differed from command to command |
 | 2026-12-25 | `\autoref` to an appendix says "Appendix A", with the word of `\appendixname` | LaTeX's `hyperref` | "Section A", "Chapter A" |
 | 2026-12-25 | `\section[Short]{Long}`, and `\part`, `\chapter`, `\subsection`, `\subsubsection` and `\caption`, give the contents, the running head and the bookmark the short title; so does `\nameref` | LaTeX | the brackets were the title |
+| 2026-12-25 | A `\label` in an entry of `enumerate` has the entry's number, with those of the lists around it, `2a`, and `\autoref` says "item 2a" | LaTeX | it had the number of the section |
