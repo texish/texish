@@ -1,0 +1,168 @@
+module texish.render
+
+import avin.binary.BinaryWriter
+import avin.collections.mutable
+import avin.compress.{Zlib, decompress}
+import avin.math
+
+// Reads the objects of a PDF that Cairo has written, and adds to its pages what Cairo has no way to say.
+//
+// Such a file ends with a table of its objects, which is itself a compressed stream. An object is at a place in the
+// file, or one of several in a stream. What is added goes behind the file as an update of it: the pages it changes,
+// written again, and a table of those that sends a reader on to the first for the rest. The file before it stays as it
+// was, byte for byte.
+
+// `file` with each of `entries`, which are written as they are to be read, added to the page counted from 0 beside it.
+// Without any it is `file` itself.
+private withPageEntries(
+    file: Array[byte],
+    entries: Vector[(int, string)],
+) -> Result[Array[byte], RenderError]
+  if entries.isEmpty then return Ok(file)
+  val objects = PdfObjects.of(file)?
+  val pages = objects.pages?
+  val out = BinaryWriter()
+  out.bytes(file)
+  val table = BinaryWriter()
+  val written = Buffer[int]()
+  for (page, more) in entries.sortBy((page, _) -> pages(page))
+    val number = pages(page)
+    val text = objects.text(number)?.trim
+    if not text.endsWith(">>") then return Err(unreadable(s"page ${page + 1} is no dictionary"))
+    addPlace(table, out.length)
+    written += number
+    out.text(s"$number 0 obj\n${text.dropRight(2).trim}$more >>\nendobj\n")
+  val start = out.length
+  addPlace(table, start)
+  written += objects.size
+  val index = written.map(number -> s"$number 1").mkString(" ")
+  val rows = table.toArray()
+  out.text(
+    s"${objects.size} 0 obj\n<< /Type /XRef /Size ${objects.size + 1} /Index [$index] /W [1 4 1]"
+  )
+  out.text(s" /Prev ${objects.start} ${objects.origin} /Length ${rows.length} >>\nstream\n")
+  out.bytes(rows)
+  out.text(s"\nendstream\nendobj\nstartxref\n$start\n%%EOF\n")
+  Ok(out.toArray())
+
+// A row of a table of objects, for one that is in the file at `offset`.
+private addPlace(table: BinaryWriter, offset: int)
+  table.u8(1)
+  table.u32(offset)
+  table.u8(0)
+
+private unreadable(why: string) -> RenderError = Undrawable(s"the PDF cannot be completed: $why")
+
+// Where an object is: at an offset in the file, or the one counted from 0 of those in the stream of another.
+private data ObjectPlace
+  At(offset: int)
+  In(stream: int, index: int)
+  Free
+
+// The objects of `file`, whose table is at `start` and has `size` places. `origin` is what the table says of where the
+// document begins and what is said of it.
+private class PdfObjects(
+    file: Array[byte],
+    val start: int,
+    val size: int,
+    val origin: string,
+    places: Vector[ObjectPlace],
+)
+  // The streams that objects have been read from.
+  private val open = mutable.Map[int, (Vector[int], Array[byte])]()
+
+  // The numbers of the pages, in order.
+  pages -> Result[Vector[int], RenderError]
+    val root = number(origin, "/Root")?
+    val tree = number(text(root)?, "/Pages")?
+    Ok(numbers(text(tree)?, "/Kids").grouped(3).map(_.head).toVector)
+
+  // The object `n` as it is written.
+  text(n: int) -> Result[string, RenderError] = places.lift(n) match
+    Some(At(offset)) ->
+      val from = find(file, "obj", offset)? + 3
+      Ok(textOf(file.slice(from, find(file, "endobj", from)?)))
+    Some(In(stream, index)) ->
+      val (starts, data) = opened(stream)?
+      Ok(textOf(data.slice(starts(index), starts(index + 1))))
+    _ -> Err(unreadable(s"object $n is lost"))
+
+  // What is in the stream that is object `n`, and where each object in it begins, and the last ends.
+  private opened(n: int) -> Result[(Vector[int], Array[byte]), RenderError] = open.get(n) match
+    Some(found) -> Ok(found)
+    None ->
+      val offset = places.lift(n) match
+        Some(At(place)) -> place
+        _ -> return Err(unreadable(s"object $n is lost"))
+      val (says, data) = streamAt(offset)?
+      val first = number(says, "/First")?
+      val starts = numbersOf(textOf(data.slice(0, first))).grouped(2).map(pair -> first + pair(1))
+      val found = (starts.toVector :+ data.length, data)
+      open(n) = found
+      Ok(found)
+
+  // What the stream object at `offset` says of itself, and what is in it.
+  private streamAt(offset: int) -> Result[(string, Array[byte]), RenderError]
+    val (says, from) = headOfStream(file, offset)?
+    val length = numbers(says, "/Length") match
+      [direct] -> direct
+      [other, _] -> text(other)?.trim.toIntOption.okOr(unreadable("a stream has no length"))?
+      _ -> return Err(unreadable("a stream has no length"))
+    Ok((says, unpacked(file.slice(from, from + length))?))
+
+private object PdfObjects
+  of(file: Array[byte]) -> Result[PdfObjects, RenderError]
+    val end = textOf(file.slice(math.max(0, file.length - 64), file.length))
+    val start = numbers(end.sliceFrom(math.max(0, end.lastIndexOf("startxref"))), "startxref")
+      .headOption
+      .okOr(unreadable("it has no table"))?
+    val (says, from) = headOfStream(file, start)?
+    val data = unpacked(file.slice(from, from + number(says, "/Length")?))?
+    val widths = numbers(says, "/W")
+    val places = data.toVector.grouped(widths.sum).map(row ->
+      var rest = row
+      val fields = widths.map(width ->
+        val value = rest.take(width).foldLeft(0, (n, b) -> n * 256 + int(b))
+        rest = rest.drop(width)
+        value)
+      fields match
+        [1, offset, _] -> At(offset)
+        [2, stream, index] -> In(stream, index)
+        _ -> Free).toVector
+    val origin = s"/Root ${number(says, "/Root")?} 0 R /Info ${number(says, "/Info")?} 0 R"
+    Ok(PdfObjects(file, start, number(says, "/Size")?, origin, places))
+
+// What the stream object at `offset` says of itself, and where its data begins.
+private headOfStream(file: Array[byte], offset: int) -> Result[(string, int), RenderError]
+  val at = find(file, "\nstream\n", offset)?
+  Ok((textOf(file.slice(offset, at)), at + 8))
+
+private unpacked(data: Array[byte]) -> Result[Array[byte], RenderError] =
+  decompress(data, Zlib).mapErr(e -> unreadable(e.message))
+
+// Where `word` is first in `file` from `from` on.
+private find(file: Array[byte], word: string, from: int) -> Result[int, RenderError]
+  val sought = word.bytes
+  (from..file.length - sought.length)
+    .find(at -> sought.indices.forall(i -> file(at + i) == sought(i)))
+    .okOr(unreadable(s"there is no '$word'"))
+
+private textOf(bytes: Array[byte]) -> string = string.fromUtf8Lossy(bytes)
+
+// The first of the numbers after `key` in a dictionary.
+private number(says: string, key: string) -> Result[int, RenderError] =
+  numbers(says, key).headOption.okOr(unreadable(s"it says nothing of $key"))
+
+// The numbers after `key` in a dictionary, in brackets or not, with nothing but `R` among them.
+private numbers(says: string, key: string) -> Vector[int]
+  // a longer key may begin with this one
+  isPartOfOther(at: int) -> bool =
+    says.sliceFrom(at + key.byteLength).headOption.exists(_.isLetter)
+
+  var at = says.indexOf(key)
+  while at >= 0 and isPartOfOther(at) do at = says.indexOf(key, at + 1)
+  if at < 0 then []
+  else numbersOf(says.sliceFrom(at + key.byteLength).takeWhile(c -> not "/>]".contains(c)))
+
+private numbersOf(text: string) -> Vector[int] =
+  text.map(c -> if c.isDigit then c else ' ').words.flatMap(_.toIntOption)

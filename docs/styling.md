@@ -248,6 +248,14 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\dedicationfont t`, `dedicationdrop` | `\dedicationstyle`, `dedicationabove`, which is a length and no fraction |
 | `\epigraphfont t`, `\epigraphsourcefont s` | `\epigraphstyle`, `\epigraphsourcestyle` |
 | `epigraphskip`, `epigraphwidth` | `epigraphbelow`, `epigraphwidth`; new `epigraphtextsep`, `\epigraphlayout text source` |
+| the head of a page written into `\headline` | `\runninghead`, the layout of the head on every page but the one a chapter or a part opens on, which has none; `\headline` chooses |
+| rectos for every chapter and part | `chapterside`, `partside`: `right` or `any`, the next page |
+| the space of a part above the back matter in the contents | `tocendmatterabove`, above the first appendix or chapter of the back matter in a book with parts |
+| `\frontcover[background][bleed]{…}` | `\frontcover[background]{…}`; the bleed is `\geometry bleed:`, and the drawing reads `coverbleed`, `coverwidth`, `coverheight` |
+| | new `\coversheet`, `\spine[background]{…}`, which reads `spinelength` and `spinewidth`; `\barcodearea content` with `barcodewidth`, `barcodeheight`, `barcodesep`, `barcodefill` |
+
+`\sectionsnumbered`, of `document`, is 1 where sections have numbers and 0 where they have none but are in the contents all the
+same. `book` makes it 0 in a chapter without a number. `\def sectionsnumbered {0}` has a whole document so.
 
 **Packages of text.**
 
