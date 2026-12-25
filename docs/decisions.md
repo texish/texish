@@ -351,6 +351,5 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-25 | An open path has one line beside it, and so has one that crosses itself: loops are left out there as before | a line that falls to pieces is of no use as the edge of a road; what is inside a path that crosses itself is not one thing | no |
 | 2026-12-25 | What is left of a shape is dropped where it is thinner than about a part in 10000 of the size of the shape | a circle is four curves that miss it by 0.03% of its radius, so the lines of a round ring come together only nearly, and slivers would stay | new |
 | 2026-12-25 | `\pathfraction{point}{path}` is the fraction of a path that is nearest to a point, the first of several, and so the way back from `\pathpoint{fraction}{path}`. There is no command for the fractions of meeting points | it does for the points of `\pmeetpaths` on both paths, in one order, while the fractions along each path would come in the order of that path and have to be matched; and it answers for any other point. Only a path that comes through a meeting point twice needs more, and there the first is given | new |
-| 2026-12-25 | `
-ewboxkind*{name}{Heading}{settings}` makes a kind of box without a number, in no list | `
-ewtheorem*` has the same | new |
+| 2026-12-25 | `\newboxkind*{name}{Heading}{settings}` makes a kind of box without a number, in no list | `\newtheorem*` has the same | new |
+| 2026-12-25 | A footnote whose marker is empty (`\footnote[]{…}`) begins with its text | the space after a marker was set where there was none | yes, such notes |
