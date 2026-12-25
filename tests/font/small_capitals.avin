@@ -1,0 +1,148 @@
+module tests.font
+
+// Small capitals: those of a face cut for them, and those a font makes of its letters. Without a full tree of fonts
+// nothing here is tested.
+import avin.fs
+import texish.assets.DirectoryAssets
+import texish.engine.FontChoice
+import texish.font.{Cut, DocumentFonts, Family, FontFiles, catalogue}
+import texish.layout.{Color, Font, GlyphRun}
+
+private class Small(val warnings: Buffer[string], fonts: DocumentFonts)
+  font(face: string, style: string*) -> Font =
+    fonts.font(FontChoice(face, 10.0, style.toSet)).ok.get
+  run(font: Font, text: string) -> GlyphRun = runOf(fonts.setText(font, text, Color.black))
+  glyphs(font: Font, text: string) -> Vector[int] = run(font, text).glyphs.map(_.glyph)
+  width(font: Font, text: string) -> real = fonts.setText(font, text, Color.black).width
+
+  synthetic(font: Font) -> bool = fonts.settingOf(font).exists(_.syntheticSmallCaps)
+
+private smallFonts(files: FontFiles, families: Vector[Family] = catalogue) -> Small
+  val warnings = Buffer[string]()
+  Small(warnings, DocumentFonts(files, message -> warnings += message, families))
+
+private withSmall(body: Small -> unit) = withFontTree(tree ->
+  val files = FontFiles(DirectoryAssets(tree), library)
+  defer files.close()
+  body(smallFonts(files))
+)
+
+@test("a face with no small capitals sets its letters, and says so once, naming the font")
+noneInFace() = withSmall(small ->
+  val font = small.font("noto", "smallcaps")
+  assertEq(small.glyphs(font, "tlb"), "tlb".chars.map(font.glyphIndex))
+  assertEq(small.glyphs(font, "alu"), "alu".chars.map(font.glyphIndex))
+  assertEq(
+    small.warnings.toVector,
+    [raw"No small capitals in font noto: \smallcaps sets lowercase"],
+  )
+  // the bold is another font, and all small capitals of the same one is not
+  _ = small.glyphs(small.font("noto", "bold", "smallcaps"), "tlb")
+  _ = small.glyphs(small.font("noto", "allsmallcaps"), "tlb")
+  assertEq(small.warnings.length, 2)
+  assert(small.warnings(1).contains("font noto (bold)"))
+)
+
+@test("a face with no small capitals says so where all are to be small, and leaves the capitals")
+noneThroughout() = withSmall(small ->
+  val font = small.font("noto", "allsmallcaps")
+  assertEq(small.glyphs(font, "TLB"), "TLB".chars.map(font.glyphIndex))
+  assertEq(
+    small.warnings.toVector,
+    [raw"No small capitals in font noto: \allsmallcaps sets ordinary letters"],
+  )
+)
+
+@test("nothing is said where the face has small capitals, or none are asked for")
+nothingSaid() = withSmall(small ->
+  for (face, style) in [
+    ("lmroman", "smallcaps"),
+    ("alegreya", "smallcaps"),
+    ("ebgaramond", "smallcaps"),
+    ("ebgaramond", "allsmallcaps"),
+    ("noto", "regular"),
+  ]
+    _ = small.glyphs(small.font(face, style), "tlb ASID 12")
+  assertEq(small.warnings.toVector, [])
+)
+
+@test("small capitals are for lower-case letters, and capitals stay capitals")
+lowerCaseOnly() = withSmall(small ->
+  val font = small.font("ebgaramond", "smallcaps")
+  val glyphs = small.glyphs(font, "aA")
+  assert(glyphs(0) != font.glyphIndex('a') and glyphs(0) != font.glyphIndex('A'))
+  assertEq(glyphs(1), font glyphIndex 'A')
+)
+
+@test(
+  "all small capitals makes every letter one, whatever its case, in the bold and the italic too"
+)
+everyLetter() = withSmall(small ->
+  for style in [[], ["bold"], ["italic"]]
+    val font = small.font("ebgaramond", (style ++ ["allsmallcaps"])*)
+    height(glyph: int) -> real
+      val e = font glyphExtents glyph
+      e.ascent + e.descent
+    for word in ["TLB", "ASID", "TlB"]
+      val glyphs = small.glyphs(font, word)
+      assertEq(glyphs.length, word.charCount)
+      for (glyph, c) in glyphs.zip(word.chars)
+        assert(glyph != font.glyphIndex(c) and glyph != font.glyphIndex(c.toLower))
+        assert(height(glyph) < 0.85 * height(font.glyphIndex('T')))
+        assertNear(height(glyph), height(small.glyphs(font, c.toLower.toString)(0)), 0.3)
+    assertEq(small.run(font, "ASID").text, "ASID")
+  assertEq(small.warnings.toVector, [])
+)
+
+@test("figures and signs are the same in all small capitals as in small capitals")
+figures() = withSmall(small ->
+  val (all, some) = (
+    small.font("ebgaramond", "allsmallcaps"),
+    small.font("ebgaramond", "smallcaps"),
+  )
+  for text in ["A1,(2)", "A .;-", "x1234567890"]
+    assertEq(small.glyphs(all, text).drop(1), small.glyphs(some, text).drop(1), text)
+)
+
+@test("letters cut as one are apart in small capitals, there being none of those that are one")
+noLigatures() = withSmall(small ->
+  for style in ["smallcaps", "allsmallcaps"]
+    val font = small.font("ebgaramond", style)
+    val letters = "office".chars.flatMap(c -> small.glyphs(font, c.toString))
+    assertEq(small.glyphs(font, "office"), letters)
+    assertEq(small.run(font, "office").text, "office")
+)
+
+@test("small capitals a font makes are kerned as the glyphs they are")
+kernedSmall() = withSmall(small ->
+  val font = small.font("ebgaramond", "smallcaps")
+  assert(small synthetic font)
+  width(text: string) = small.width(font, text)
+  assertNear(width("AV"), width("A") + width("V") - 1.4)
+  assertNear(width("av"), width("a") + width("v"))
+)
+
+@test("a face with a feature for lower case alone makes small capitals of capitals from that, and says so")
+withoutCapitals() = withFontTree(tree ->
+  val dir = fs.tempDir("texish-font").ok.get
+  defer dir.close()
+  // a copy of the font in which the feature for capitals has another name
+  val bytes = fs.readBytes(s"$tree/fonts/EB_Garamond/static/EBGaramond-Regular.ttf").ok.get
+  val name = "c2sc".utf8
+  for at in 0..<bytes.length - 4 do
+    if (0..<4).forall(i -> bytes(at + i) == name(i)) then bytes(at + 3) = byte(0x78)
+  assert(fs.writeBytes(s"${dir.path}/changed.ttf", bytes).isOk)
+  val files = FontFiles(DirectoryAssets(dir.path), library)
+  defer files.close()
+  val small = smallFonts(files, [Family("changed", [Cut("changed.ttf", Set.empty())])])
+  val (all, some) = (small.font("changed", "allsmallcaps"), small.font("changed", "smallcaps"))
+  for word in ["TlB", "A1,"]
+    assertEq(small.glyphs(all, word), small.glyphs(some, word.toLower), word)
+    assertEq(small.run(all, word).text, word)
+  assertEq(
+    small.warnings.toVector,
+    [
+      raw"No c2sc feature in font changed: \allsmallcaps lowercases capitals and sets them through smcp",
+    ],
+  )
+)

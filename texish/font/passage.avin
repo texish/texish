@@ -1,0 +1,134 @@
+module texish.font
+
+import avin.unicode.{Script, script}
+import texish.layout.RunPart
+import texish.opentype.{GlyphBuffer, Sfnt, Substitution}
+
+import texish.shaping.{
+  JoiningForm, arabicOrder, hasHebrew, hasJoiningLetters, hebrewOrder, joiningForms
+}
+
+// The features any text is set with, by what they are for: characters taken apart and put together, letterforms of a
+// language, and ligatures a script cannot do without; then forms by context, and the ligatures of good printing.
+private val needed = ["ccmp", "locl", "rlig"]
+private val byContext = ["calt"]
+private val ligating = ["clig", "liga"]
+
+// Text to be set, some of which may be in one font and some in another. What a letter is to be depends on the letters
+// around it whichever font those are in.
+//
+// `apart` has the places of letters that are not to be made one with the next.
+private class Passage(val chars: Vector[char], apart: Set[int] = Set.empty())
+  // Whether there may be anything in the text but letters that stand each by itself, one after another.
+  private val involved = chars.exists(_ >= firstMark)
+
+  private val joins = involved and hasJoiningLetters(chars)
+  private val hebrew = involved and hasHebrew(chars)
+  private lazy val forms = joiningForms(chars)
+
+  // Whether the letters are of a script that has no capitals and is shaped by rules of its own.
+  isShaped -> bool = joins or textScript.exists(placedByScript.contains)
+
+  val hasMarks: bool = involved and chars.exists(isMark)
+
+  // The script of the first letter of one, that of the text; `None` where it is all signs, digits and spaces.
+  lazy val textScript: Option[Script] =
+    chars.iterator().map(c -> if 'A' <= c <= 'z' then Script.Latin else script(c)).find(found ->
+      found != Script.Common and found != Script.Inherited and found != Script.Unknown)
+
+  // What the font with the tables `tables` substitutes in text of this script; `None` where that is nothing, or is not
+  // done: the scripts of India have to be put in order for it.
+  substitutionOf(tables: Sfnt) -> Option[Substitution] =
+    if textScript.exists(placedByScript.contains) then None
+    else tables.substitutions.map(_.forScript(tagsOf(textScript)*))
+
+  // The glyphs that set the characters at `places`, one place after another, in the order of the text but for marks,
+  // which come in the order they are drawn in. Each knows the places of the characters it stands for.
+  //
+  // `glyphOf` is the font's glyph of a character. With `smallCapitals` lower-case letters are small capitals, and
+  // capitals too where the font has a feature for it and they are `throughout`. In a `typewriter` face a letter is
+  // the same whatever is beside it.
+  glyphs(
+      places: Vector[int],
+      tables: Sfnt,
+      glyphOf: char -> int,
+      smallCapitals: bool,
+      throughout: bool,
+      typewriter: bool,
+  ) -> GlyphBuffer
+    val drawn = inOrder(places)
+    plain() -> GlyphBuffer
+      val run = GlyphBuffer()
+      for at in drawn do run.add(glyphOf(chars(at)), at)
+      run
+    substitutionOf(tables) match
+      None -> plain()
+      Some(font) ->
+        val run = plain()
+        font.apply(run, "rvrn")
+        if joins then joinLetters(run, font)
+        else
+          if smallCapitals and throughout then
+            // Of figures and signs too there are others for text in capitals, which this is not.
+            font.applyAmong(run, at -> chars(at).isUpper, "c2sc")
+          val asked = if smallCapitals then ["smcp"] else []
+          if typewriter then font.apply(run, (needed ++ asked)*)
+          else if apart.isEmpty then
+            font.apply(run, (needed ++ byContext ++ ligating ++ asked)*)
+          else
+            font.apply(run, (needed ++ byContext ++ asked)*)
+            font.applyAmong(run, at -> not apart.contains(at), ligating*)
+        // A font that asks for a glyph it does not have is set as one that asks for nothing.
+        if run.glyphs.forall(_ < tables.glyphCount) then run else plain()
+
+  // The letters are taken apart, given the forms they join in, one form after another, and only then made ligatures,
+  // which a font makes of such forms.
+  private joinLetters(run: GlyphBuffer, font: Substitution)
+    font.apply(run, "ccmp", "locl")
+    for form in JoiningForm.values do font.applyAmong(run, at -> forms(at) == form, form.feature)
+    font.apply(run, "rlig")
+    font.apply(run, byContext*)
+    font.apply(run, ligating*)
+
+  private inOrder(places: Vector[int]) -> Vector[int] =
+    if joins then arabicOrder(places.map(chars)).map(places)
+    else if hebrew then hebrewOrder(places.map(chars)).map(places)
+    else places
+
+// What fonts call a script: the newer name first where there are two. Text of no script is as in Latin.
+private tagsOf(of: Option[Script]) -> Vector[string] = of match
+  None -> ["latn"]
+  Some(Script.Hiragana) | Some(Script.Katakana) -> ["kana"]
+  Some(Script.Lao) -> ["lao "]
+  Some(Script.Yi) -> ["yi  "]
+  Some(Script.Nko) -> ["nko "]
+  Some(Script.Vai) -> ["vai "]
+  Some(Script.Malayalam) -> ["mlm2", "mlym"]
+  Some(Script.Oriya) -> ["ory2", "orya"]
+  Some(Script.Myanmar) -> ["mym2", "mymr"]
+  Some(other) -> [other.shortName.toLower]
+
+// The first and the last of the characters that a glyph stands for, by their places in the text.
+private data Span(first: int, last: int)
+
+// The parts of a text of `length` characters that glyphs with these spans set: as small as they can be with the
+// characters and the glyphs of each together, and those of one part after those of the one before. A character with no
+// glyph is in the part before it. There are none where every character has its one glyph.
+private partsOf(spans: Vector[Span], length: int) -> Vector[RunPart]
+  if spans.isEmpty
+      or spans.length == length and spans.zipWithIndex.forall((span, i) -> span == Span(i, i))
+  then return []
+  // the first character of any glyph from each on
+  val firsts = spans.map(_.first).scanRight(length, (a, b) -> a min b)
+  val parts = Vector.newBuilder[RunPart]()
+  var reached = -1
+  var chars = 0
+  var glyphs = 0
+  for (span, i) in spans.zipWithIndex
+    reached = reached max span.last
+    val next = firsts(i + 1)
+    if reached < next then
+      parts.addOne(RunPart(next - chars, i + 1 - glyphs))
+      chars = next
+      glyphs = i + 1
+  parts.result()
