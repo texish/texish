@@ -1,0 +1,269 @@
+module tests.lang
+
+// Values with a formula in them: what is kept of one, what is settled where it is stored, and what reads its text.
+import texish.lang.{
+  Collector, Content, Formula, FormulaForm, TexishError, Token, Value, Words, renderTemplate,
+  sourceText
+}
+
+// Runs a document in which `$…$` is a formula where output is collected, `$$…$$` a display, and elsewhere a `$` is
+// written as it is.
+private withFormulas(source: string) -> Run = runWith(source, p ->
+  p.registerActive('$', (q, _, place) ->
+    if not q.handler.capturing and not q.handler.outputSuppressed then return q.handler.text("$")
+    val display = q.peekToken() is Token.Active('$', _)
+    if display then q.nextToken()
+    val body = q.collectMathBody(display, place)?
+    q.collectFormula(body, if display then FormulaForm.Displayed else FormulaForm.Inline, place))
+  p.register("frac", (_, place) -> Err(TexishError("\\frac was run", place)))
+  p.register("bold", (_, place) -> Err(TexishError("\\bold was run", place))))
+
+private stored(source: string, name: string = "v") -> Value
+  val done = withFormulas(source)
+  assertEq(done.error.map(_.message), None)
+  done.handler.get(name)
+
+private writtenHere(source: string) -> string
+  val done = withFormulas(source)
+  assertEq(done.error.map(_.message), None)
+  done.handler.result
+
+private partsOf(value: Value) -> Vector[Content] = value match
+  Value.Material(_, content) -> content
+  other -> fail(s"no material: $other")
+
+// The source of the only formula of a value.
+private formulaIn(value: Value) -> string =
+  partsOf(value).filter(_ is Formula(_, _, _, _)) match
+    [Formula(_, _, source, _)] -> source
+    found -> fail(s"${found.length} formulas")
+
+@test("a formula in an argument is kept as one, among the words around it")
+formulaKept()
+  val value = stored(raw"\set v {a $$x+1$$ b $$$$y$$$$}")
+  assertEq(value.toString, raw"a $$x+1$$ b $$$$y$$$$")
+  partsOf(value) match
+    [Words(a), Formula(x, Inline, "x+1", at), Words(b), Formula(y, Displayed, "y", _)] ->
+      assertEq((a, b), ("a ", " b "))
+      assertEq((sourceText(x), sourceText(y)), ("x+1", "y"))
+      assertEq(at.map(place -> (place.line, place.column)), Some((1, 11)))
+    other -> fail(s"$other")
+
+@test("an empty formula is one, and an argument with none is a text")
+emptyAndNone()
+  assertEq(formulaIn(stored(raw"\set v {$$$$ $$$$}")), " ")
+  assertEq(formulaIn(stored(raw"\set v {$${}$$}")), "{}")
+  assertEq(stored(raw"\set v {a\upcase{b}}"), Value.Text("aB"))
+  assertEq(stored(raw"\set v {}"), Value.Nil)
+
+@test("a dollar sign that is data is no formula")
+dollarData()
+  assertEq(stored(raw"\set v {\cat{\chr{36}}{x\chr{36}}}"), Value.Text("$x$"))
+  assertEq(stored(raw"\set v {cost \$$5 and \$$6}"), Value.Text("cost $5 and $6"))
+  assertEq(stored(raw"\set v {a $$ b}"), Value.Text("a $ b"))
+  val both = stored(raw"\set d {\chr{36}}\set v {\d and $$x$$ and \d}")
+  assertEq(partsOf(both).length, 3)
+  assertEq(both.toString, "$ and $x$ and $")
+
+@test("a formula that is not closed is an error where it begins")
+unclosed()
+  assertEq(
+    errorIn(withFormulas(raw"\set v {\upcase{a} $$x}")),
+    ("$ without a matching close", "1:20"),
+  )
+  assertEq(
+    errorIn(withFormulas(raw"\set v {\upcase{a} $$$$x$$ y$$}")).0,
+    "display math should end with $$",
+  )
+  // an odd number of them in text alone is no formula
+  assertEq(stored(raw"\set v {$$$$x$$}"), Value.Text("$$x$"))
+
+@test("a variable, a field and a computed value in a formula are what they are where it is stored")
+settledValues()
+  assertEq(formulaIn(stored(raw"\set n {1}\set v {$$n=\n$$}\set n {2}")), "n=1")
+  assertEq(formulaIn(stored(raw"\set n {4}\set v {$$x_{\calc{n*2}}$$}")), "x_{8}")
+  assertEq(formulaIn(stored(raw"\set m {\map{a 7}}\set v {$$\m.a.b$$}")), "7.b")
+  assertEq(formulaIn(stored(raw"\set s {\seq{3 5}}\set v {$$\nth{\s}{2}$$}")), "5")
+  val steps = raw"\set s {\seq{}}\for\n{\range{1}{3}}{\global\set s {\append{\s}{$$n=\n$$}}}\set v {\nth{\s}{2}}"
+  assertEq(formulaIn(stored(steps)), "n=2")
+
+@test("a value in a formula is one token, whatever it has for characters")
+valueIsOneToken()
+  partsOf(stored(raw"\set n {12}\set v {$$x^\n$$}")) match
+    [Formula([Token.Text("x^", _), Token.ControlSeq(_, _)], _, source, _)] ->
+      assertEq(source, "x^12")
+    other -> fail(s"$other")
+
+@test("a macro in a formula is what it is where the formula is stored")
+settledMacros()
+  val before = raw"\def r {x+1}\def twice x {\x\x}\set v {$$\r \twice{y}$$}"
+  assertEq(formulaIn(stored(before + raw"\def r {z}\def twice x {}")), "x+1 yy")
+  assertEq(
+    formulaIn(stored(raw"{\def r {q}\global\set v {$$\r$$}}")),
+    "q",
+  )
+
+@test("a command that sets something is not run, and what is in its arguments is settled")
+keptCommands()
+  assertEq(
+    formulaIn(stored(raw"\set n {3}\set v {$$\frac{\n}{\bold{\n}}$$}")),
+    raw"\frac{3}{\bold{3}}",
+  )
+  // one that nothing defines is a symbol
+  assertEq(formulaIn(stored(raw"\set v {$$\alpha b$$}")), raw"\alpha b")
+  assertEq(formulaIn(stored(raw"\set v {$$\{\$$\}$$}")), raw"\{\$$\}")
+
+@test("a loop and a conditional in a formula are run where it is stored, with the names they bind")
+boundNames()
+  val source = raw"\set i {9}\set v {$$\i\for\i{\range{1}{2}}{x_\i}\i$$}"
+  assertEq(formulaIn(stored(source)), "9{{x_1}}{{x_2}}9")
+  assertEq(formulaIn(stored(raw"\set v {$$\if{\= {1} {1}}a\else b\fi$$}")), "a")
+  assertEq(formulaIn(stored(raw"\set v {$$\set k {2}x^\k$$}\set k {5}")), "x^2")
+  val countdown = raw"\def rep n {\if{\> {\n} {0}}x\rep{\calc{\n-1}}\fi}\set v {$$\rep{3}$$}"
+  assertEq(formulaIn(stored(countdown)), "xxx")
+
+@test("an assignment in a formula ends with it, and is made once")
+assignments()
+  assertEq(stored(raw"\set k {1}\set v {$$\set k {2}\k$$}", "k"), Value.Num(1.0))
+  assertEq(stored(raw"\set v {$$\global\set k {2}\k$$}", "k"), Value.Num(2.0))
+  val counted = raw"\newcounter{c}\set v {$$\stepcounter{c}\value{c}$$}\set w {\value{c}}"
+  assertEq(formulaIn(stored(counted)), "1")
+  assertEq(stored(counted + raw"\set u {\v\v}", "w"), Value.Num(1.0))
+
+@test("a formula drawn at random is the same each time it is used")
+randomOnce()
+  val drawn = raw"\set v {$$\randomint{1}{1000000}$$}\set a {\v}\set b {x\v}"
+  assertEq(formulaIn(stored(drawn, "a")), formulaIn(stored(drawn, "b")))
+  assertEq(formulaIn(stored(drawn, "a")), formulaIn(stored(drawn)))
+
+@test("a formula in a formula is a part of it, without its signs")
+formulaInFormula()
+  assertEq(formulaIn(stored(raw"\set a {$$x$$}\set v {$$\a+1$$}")), "x+1")
+  assertEq(stored(raw"\set a {$$x$$}\set v {$$\a+1$$}").toString, "$x+1$")
+
+@test("a material is passed on whole by what holds and picks values")
+passedOn()
+  val items = raw"\set s {\seq{{$$a$$} {$$b$$} {$$c$$}}}"
+  for (pick, wanted) in [
+    (raw"\nth{\s}{2}", "b"),
+    (raw"\head{\s}", "a"),
+    (raw"\last{\s}", "c"),
+    (raw"\head{\tail{\s}}", "b"),
+    (raw"\nth{\slice{\s}{2}{2}}{2}", "c"),
+    (raw"\nth{\append{\s}{$$d$$}}{4}", "d"),
+    (raw"\nth{\prepend{\s}{$$d$$}}{1}", "d"),
+    (raw"\nth{\put{\s}{2}{$$d$$}}{2}", "d"),
+    (raw"\nth{\concat{\s}{\s}}{5}", "b"),
+    (raw"\nth{\reverse{\s}}{1}", "c"),
+    (raw"\nth{\sort{\reverse{\s}}}{1}", "a"),
+    (raw"\nth{\nth{\seq{{\s} {\s}}}{2}}{3}", "c"),
+    (raw"\nth{\filter\x{\s}{\!= {\x} {$$a$$}}}{1}", "b"),
+    (raw"\nth{\transform\x{\s}{$$\x^2$$}}{3}", "c^2"),
+    (raw"\nth{\values{\map{k {$$q$$}}}}{1}", "q"),
+    (raw"\if{1}\nth{\s}{1}\else\fi", "a"),
+  ]
+    assertEq(formulaIn(stored(items + raw"\set v {" + pick + "}")), wanted, pick)
+
+@test("a map and a parameter of a macro hold a material")
+mapsAndParameters()
+  assertEq(formulaIn(stored(raw"\set m {\map{k {$$a$$}}}\set v {\m.k}")), "a")
+  assertEq(formulaIn(stored(raw"\set m {\map{k {$$a$$}}}\set v {see \m.k.}")), "a")
+  assertEq(stored(raw"\set m {\map{k {$$a$$}}}\set v {see \m.k.}").toString, "see $a$.")
+  assertEq(formulaIn(stored(raw"\mapset m k {$$a$$}\set v {\mapget m {k}}")), "a")
+  assertEq(formulaIn(stored(raw"\def f x {\set v {\x}}\f{$$a$$}")), "a")
+  assertEq(formulaIn(stored(raw"\def f x= {\set v {\x}}\f{$$a$$}")), "a")
+
+@test("a material among words and other values is kept in what they make")
+materialAmongWords()
+  assertEq(formulaIn(stored(raw"\set a {$$x$$}\set v {let \a be}")), "x")
+  assertEq(stored(raw"\set a {$$x$$}\set v {let \a be}").toString, "let $x$ be")
+  assertEq(stored(raw"\set a {$$x$$}\set v { \a }").toString, " $x$ ")
+  assertEq(formulaIn(stored(raw"\def half {$$1/2$$}\set v {\half and}")), "1/2")
+  assertEq(formulaIn(stored(raw"\def half {$$1/2$$}\set v {\half}")), "1/2")
+  assertEq(formulaIn(stored(raw"\set a {$$x$$}\let v a")), "x")
+  assertEq(formulaIn(stored(raw"\set a {$$x$$}\set v {\the\a}")), "x")
+
+@test("materials are equal where their texts are, and to a text of the same characters")
+materialsEqual()
+  for (condition, holds) in [
+    (raw"\= {$$x$$} {$$x$$}", true),
+    (raw"\= {$$x$$} {$$y$$}", false),
+    (raw"\= {$$x$$} {$$$$x$$$$}", false),
+    (raw"\= {$$x$$} {\cat{\chr{36}}{x\chr{36}}}", true),
+    (raw"\= {$$5$$} {5}", false),
+    (raw"\= {$$x$$} {}", false),
+    (raw"\= {\seq{{$$x$$}}} {\seq{{$$x$$}}}", true),
+    (raw"\< {$$a$$} {$$b$$}", true),
+    (raw"\contains{\seq{{$$a$$} b}}{$$a$$}", true),
+    (raw"\contains{$$abc$$}{b}", true),
+  ]
+    assertEq(stored(raw"\set v {" + condition + "}"), Value.Bool(holds), condition)
+
+@test("what works on characters reads the text of a material")
+readsText()
+  for (call, wanted) in [
+    (raw"\cat{$$x$$}{y}", "$x$y"),
+    (raw"\upcase{$$x$$}", "$X$"),
+    (raw"\size{$$x$$}", "3"),
+    (raw"\nth{$$x$$}{2}", "x"),
+    (raw"\slice{$$x$$}{1}{2}", "$x"),
+    (raw"\put{$$x$$}{2}{y}", "$y$"),
+    (raw"\reverse{$$ab$$}", "$ba$"),
+    (raw"\indexof{$$ab$$}{b}", "3"),
+    (raw"\head{$$x$$}", "$"),
+    (raw"\tail{$$x$$}", "x$"),
+    (raw"\last{$$x$$}", "$"),
+    (raw"\join{\seq{{$$a$$} {$$b$$}}}{, }", "$a$, $b$"),
+    (raw"\replace{$$a$$}{a}{b}", "$b$"),
+  ]
+    val value = stored(raw"\set v {" + call + "}")
+    assert(value is not Value.Material(_, _), call)
+    assertEq(value.toString, wanted, call)
+  assertEq(writtenHere(raw"\set q {$$x$$}\for\c{\q}{[\c]}"), "[$][x][$]")
+
+@test("a material is no number, and \\calc says which one it was given")
+noNumber()
+  val said = "\\calc: 'q' is '$x$', which has a formula in it and is no number"
+  assertEq(errorIn(withFormulas(raw"\set q {$$x$$}\calc{q + 1}")).0, said)
+  assertEq(errorIn(withFormulas(raw"\set q {$$x$$}\calc{\q * 2}")).0, said)
+  assertEq(errorIn(withFormulas(raw"\+ {$$x$$} {1}")).0, "Cannot add $x$ and 1")
+
+@test("a material counts as true, and is not absent")
+isThere()
+  assertEq(writtenHere(raw"\set q {$$0$$}\if{\q}yes\else no\fi"), "yes")
+
+@test("a message has the text of a material")
+said()
+  val done = withFormulas(raw"\set q {$$x$$}\error{see \q}")
+  assertEq(errorIn(done).0, "see $x$")
+
+@test("a handler that has no formulas writes the text of a material")
+plainHandler()
+  assertEq(writtenHere(raw"\set q {let $$x$$ be}\q"), "let $x$ be")
+
+@test("entries given to a template are data, and a dollar sign in them is one")
+templateData()
+  assertEq(
+    renderTemplate(
+      raw"\price, \nth{\all}{1}",
+      {
+        "price": Value.Text("$5 and $6"),
+        "all": Value.Sequence([Value.Text("$x$")]),
+      },
+    ).ok,
+    Some("$5 and $6, $x$"),
+  )
+
+@test("a collector keeps what was written in order, and nothing of a formula that failed")
+collectorAlone()
+  val collector = Collector()
+  assertEq(collector.value, Value.Nil)
+  collector.write("a")
+  assertEq(collector.value, Value.Text("a"))
+  assert(collector.addFormula(FormulaForm.Inline, None, () -> Err(TexishError("no"))).isErr)
+  assertEq((collector.value, collector.recorder.isEmpty), (Value.Text("a"), true))
+  collector.add([Formula([Token.Text("x", None)], FormulaForm.Inline, "x", None)])
+  collector.write("é")
+  collector.add([Formula([], FormulaForm.InEnvironment("align"), "", None)])
+  assertEq(collector.text, raw"a$$x$$é\begin{align}\end{align}")
+  assertEq(partsOf(collector.value).map(_.text), ["a", "$x$", "é", raw"\begin{align}\end{align}"])

@@ -1,0 +1,120 @@
+module texish.lang
+
+// A part of what a document wrote where its output was collected and not set.
+data Content
+  // Characters, set as those of a text value are.
+  Words(text: string)
+  // A formula: what is between its signs, as tokens and as source. Its variables, macros and computed values are
+  // settled, so it is the same formula wherever it is set. `place` is where it was written.
+  Formula(body: Vector[Token], form: FormulaForm, source: string, place: Option[Position])
+
+// How a formula was written.
+data FormulaForm
+  // `$…$`
+  Inline
+  // `$$…$$`
+  Displayed
+  // `\begin{name}…\end{name}`, an environment that makes a display of its own.
+  InEnvironment(name: string)
+
+impl Content
+  // The part as whatever reads text gets it.
+  text -> string = self match
+    Words(text) -> text
+    Formula(_, form, source, _) -> form.aroundSource(source)
+
+impl FormulaForm
+  // `body` with the signs of the form around it, as it is typed.
+  around(body: Vector[Token], place: Option[Position]) -> Vector[Token]
+    val dollar = Token.Active('$', place)
+    self match
+      Inline -> (dollar +: body) :+ dollar
+      Displayed -> [dollar, dollar] ++ body ++ [dollar, dollar]
+      InEnvironment(name) ->
+        val named = [Token.BeginGroup(place), Token.Text(name, place), Token.EndGroup(place)]
+        [ControlSeq("begin", place)] ++ named ++ body ++ [ControlSeq("end", place)] ++ named
+
+  // As [around], for its source.
+  aroundSource(source: string) -> string = self match
+    Inline -> s"$$$source$$"
+    Displayed -> s"$$$$$source$$$$"
+    InEnvironment(name) -> s"\\begin{$name}$source\\end{$name}"
+
+// Takes what a document writes in place of the page.
+class Collector
+  private val out = StringWriter()
+
+  // The formulas, each with where its source begins in the text.
+  private val formulas = Buffer[(int, Content)]()
+
+  // The formula being collected, whose parts are taken as tokens.
+  private var open: Option[FormulaRecorder] = None
+
+  // All that was written, as text.
+  text -> string = out.text
+
+  // Whether any of it was a formula.
+  holdsFormula -> bool = formulas.nonEmpty
+
+  // The formula that is being collected, if one is.
+  recorder -> Option[FormulaRecorder] = open
+
+  // Takes characters.
+  write(s: string) = open match
+    Some(formula) -> formula.add(Token.Text(s, None))
+    None -> out.write(s)
+
+  // Takes the parts of a material.
+  add(content: Vector[Content]) =
+    for part in content
+      if part is Formula(_, _, _, _) then formulas.addOne((out.length, part))
+      out.write(part.text)
+
+  // Takes a formula, whose parts `body` writes.
+  addFormula(form: FormulaForm, place: Option[Position], body: () -> Outcome) -> Outcome
+    val formula = FormulaRecorder()
+    open = Some(formula)
+    val outcome = body()
+    open = None
+    outcome?
+    add([Formula(formula.tokens, form, formula.source, place)])
+    Ok(())
+
+  // What was collected, as a value: `Nil` where nothing was written.
+  value -> Value
+    if out.isEmpty then return Nil
+    val whole = text
+    if formulas.isEmpty then return Text(whole)
+    val content = Vector.newBuilder[Content]()
+    var done = 0
+    for (start, formula) in formulas
+      if start > done then content.addOne(Words(whole.slice(done, start)))
+      content.addOne(formula)
+      done = start + formula.text.byteLength
+    if done < whole.byteLength then content.addOne(Words(whole.sliceFrom(done)))
+    Material(whole, content.result())
+
+// Takes the parts of a formula as they are settled, as the tokens to set it from and as source.
+class FormulaRecorder
+  private val parts = Vector.newBuilder[Token]()
+  private val written = SourceWriter()
+
+  tokens -> Vector[Token] = parts.result()
+  source -> string = written.text
+
+  // Takes a token as it is.
+  add(token: Token)
+    parts.addOne(token)
+    written.writeToken(token)
+
+  // Takes a value, for which `token` stands. In the source it is what it shows as, and a formula in it is
+  // without its signs.
+  addValue(value: Value, token: Token)
+    parts.addOne(token)
+    value match
+      Material(_, content) ->
+        for part in content
+          part match
+            Formula(_, _, source, _) -> written.write(source)
+            Words(text) -> written.write(text)
+      _ -> written.write(value.toString)
