@@ -33,6 +33,7 @@ printed so.
 | `Formula` | its tokens, its form (`$…$`, `$$…$$` or the environment it is), its source, where it was written | the same formula typed there |
 | `Recorded` | a command that is a part of a line, its arguments settled, and what a reader sees of it | the same command written there |
 | `Group` | nodes, a change of the font or the colour the first of them | they are, in a group, with which the change ends |
+| `Symbol` | the name of a symbol, `\alpha` or `\sum`, in a value written in a formula, `$\set k {\alpha}…$`, and its character | the symbol, and outside a formula a formula with it |
 | `AsSource` | a text that is source, which `\indexterm` gives | its characters |
 | `Held` | an object of the host's, a box | that box, as it is |
 
