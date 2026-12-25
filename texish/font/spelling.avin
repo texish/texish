@@ -1,0 +1,130 @@
+module texish.font
+
+import avin.unicode.combiningClass
+import texish.layout.Font
+import texish.opentype.{GlyphBuffer, Substitution}
+
+// A character that a font is asked for, and the first and the last of the typed characters it is made of.
+private data Spelt(c: char, from: Span)
+
+impl DocumentFonts
+  // The characters to set `typed` with, which may be typed in more than one way: `é` as one character, or as an `e` and
+  // an accent. Where `font` has one character for a letter and marks typed after it, it is that one, whose accents are
+  // where the designer put them; and where the font lacks a character and has the letter and the marks it is made of, it
+  // is those. What `font` can set neither way is left to a fallback family that has it as it is typed, or is spelled as the
+  // first that can set it wants it.
+  // `None` where the characters are those typed, as they are in the scripts of India, which put their signs in an order of
+  // their own.
+  //
+  // Where small capitals are made by `small`, a character that is not one of them, of a letter that is, counts as lacking.
+  // Nothing at `start` is one with what is before it.
+  private spelled(
+      typed: Vector[char],
+      font: Font,
+      setting: Setting,
+      small: Option[Substitution],
+      start: int,
+  ) -> Option[Vector[Spelt]]
+    has(c: char) -> bool =
+      font.hasGlyph(c) and (c <= '~' or small.forall(isMadeSmall(_, font, setting.allSmallCaps, c)))
+    if typed.forall(c -> c < firstMark and has(c)) or Passage(typed).isPutInOrder then return None
+    val begins =
+      typed.indices.filter(i -> i == 0 or i == start or not isPartOfLetter(typed(i))).toVector
+    var changed = false
+    val letters = begins.zip(begins.drop(1) :+ typed.length).flatMap((from, until) ->
+      val letter = typed.slice(from, until)
+      val spelling =
+        if letter.length == 1 and has(letter.head) then None
+        else respelled(letter, from, font, has, setting)
+      if spelling.isDefined then changed = true
+      spelling.getOrElse((from..<until).map(i -> Spelt(typed(i), Span(i, i))).toVector)
+    )
+    if changed then Some(letters) else None
+
+  // Another spelling of `letter`, the characters from the place `at` on; `None` where there is none, or none is better.
+  private respelled(
+      letter: Vector[char],
+      at: int,
+      font: Font,
+      has: char -> bool,
+      setting: Setting,
+  ) -> Option[Vector[Spelt]]
+    val text = letter.mkString("")
+    if text.isNormalized(Nfd) and text.isNormalized(Nfc) then return None
+    val parts = inParts(letter, at)
+    spelling(has: char -> bool) -> Option[Vector[Spelt]] =
+      Some(puttogether(parts, has)).filter(_.forall(part -> has(part.c)))
+    others() -> Option[Vector[Spelt]]
+      fonts() = fallbacks.iterator().flatMap(name -> fallbackFont(name, setting))
+      if letter.length == 1 and fonts().exists(_ hasGlyph letter.head) then
+        Some([Spelt(letter.head, Span(at, at))])
+      else fonts().flatMap(other -> spelling(c -> other.hasGlyph(c))).find(_ -> true)
+    val found =
+      if letter.forall(font.hasGlyph) then spelling(has)
+      // the parts of a Hangul syllable, or `=` and a stroke, are a poor thing beside the character in another font
+      else if isSyllable(letter.head) or not letter.head.isLetter then others().orElse(spelling(has))
+      else spelling(has).orElse(others())
+    found.filter(_.map(_.c) != letter)
+
+// Whether `c` is written as a part of the letter before it: a mark, or the vowel or the last consonant of a Hangul
+// syllable.
+private isPartOfLetter(c: char) -> bool = isMark(c) or '\u{1160}' <= c <= '\u{11ff}'
+
+// Whether `c` is a whole syllable of Hangul.
+private isSyllable(c: char) -> bool = '\u{ac00}' <= c <= '\u{d7a3}'
+
+// The characters of `letter`, whose first is at the place `at` of a text, taken apart as far as they go, with the marks in
+// the order Unicode gives them.
+private inParts(letter: Vector[char], at: int) -> Vector[Spelt]
+  val parts = Buffer[Spelt]()
+  for (c, i) in letter.zipWithIndex
+    for part in c.toString.normalize(Nfd).chars
+      val spelt = Spelt(part, Span(at + i, at + i))
+      val rank = combiningClass(part)
+      // a mark goes before those of a higher class, up to a character that is no mark
+      var place = parts.length
+      if rank > 0 then
+        while place > 0 and combiningClass(parts(place - 1).c) > rank do place -= 1
+      parts.insert(place, spelt)
+  parts.toVector
+
+// `parts` with each letter made one with the marks after it that it has a character with, of those that `has` tells of. All
+// of them together are tried first: a font may have `ệ` and not `ẹ`.
+private puttogether(parts: Vector[Spelt], has: char -> bool) -> Vector[Spelt]
+  parts.map(_.c).mkString("").normalize(Nfc).chars match
+    [whole] if has(whole) -> return [Spelt(whole, spanOf(parts.map(_.from)))]
+    _ -> ()
+  val made = Buffer[Spelt]()
+  // The place of the letter that marks are put on.
+  var letter = -1
+  for part in parts
+    val rank = combiningClass(part.c)
+    // a mark meets the letter past marks of a lower class only
+    val meets =
+      letter >= 0 and (letter == made.length - 1 or 0 < combiningClass(made.last.c) < rank)
+    val one = if meets then oneOf(made(letter).c, part.c).filter(has) else None
+    one match
+      Some(c) -> made(letter) = Spelt(c, spanOf([made(letter).from, part.from]))
+      None ->
+        if rank == 0 then letter = made.length
+        made += part
+  made.toVector
+
+// The one character that `letter` and `mark` are, if there is one.
+private oneOf(letter: char, mark: char) -> Option[char] =
+  s"$letter$mark".normalize(Nfc).chars match
+    [one] -> Some(one)
+    _ -> None
+
+private spanOf(spans: Vector[Span]) -> Span = Span(spans.map(_.first).min, spans.map(_.last).max)
+
+// Whether `font`, by whose substitutions `small` makes small capitals, makes one of `c`; true also where it makes none of
+// the plain letter either. Capitals are made small only `throughout`.
+private isMadeSmall(small: Substitution, font: Font, throughout: bool, c: char) -> bool
+  changes(c: char, feature: string) -> bool
+    val run = GlyphBuffer.of([font glyphIndex c])
+    small.apply(run, feature)
+    run.glyphs != [font glyphIndex c]
+  val feature = if c.isLower then "smcp" else if throughout and c.isUpper then "c2sc" else ""
+  feature.isEmpty or changes(c, feature)
+    or not changes(c.toString.normalize(Nfd).head, feature)
