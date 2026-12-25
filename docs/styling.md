@@ -122,8 +122,11 @@ its own, `\lemmastyle`. It is run after the family's `\theoremstyle` and before 
 setting of the family for that kind:
 
 ```texish
-\def lemmastyle {\set theoremabove {12pt}\def theoremheadstyle {\scshape}}
+\def lemmastyle {\set theoremabove {12pt}\def theoremheadstyle {\upshape\scshape}}
 ```
+
+The `\upshape` is there because the head's style is set over that of the text, which is italic. `\newtheorem{theorem}` has
+no style of its own, since its name is the family's.
 
 It need not exist. A package runs it with `\usename{\cat{\env}{style}}`, which runs the command whose name it works out,
 and nothing where there is none.
@@ -195,8 +198,8 @@ the three: it cannot reach the body of another, does not know what is loaded, an
 Old names are not kept: nothing is released, and two names for one thing are two to learn. The names LaTeX has too are kept
 where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\partname`, `\proofname`), and not otherwise.
 
-**Done: `base`, `document`, `book`, `bibliography` and `usfm`, the drawing packages named in this table, `music`, `chords`,
-`chess` and `calendar`.**
+**Done: `base`, `document`, `book`, `box`, `theorem`, `glossary`, `solutions`, `bibliography` and `usfm`, the drawing
+packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 
 | Now | Becomes |
 |---|---|
@@ -250,17 +253,19 @@ where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\
 |---|---|---|
 | `box` | `boxbg`, `boxtitlebg` | `boxfill`, `boxtitlefill` |
 | | `\boxtitleformat t`, `boxtitlecolor` | `\boxtitlestyle` |
-| | `boxparindent`, `boxparskip` | into `\boxstyle` |
-| | `\boxkindtitle heading num title` | `\boxtitlelayout name num title` |
+| | `boxparindent`, `boxparskip` | into `\boxstyle`; a kind made with `\newboxkind{rule}` has `\rulestyle` |
+| | `\boxkindtitle heading num title` | `\boxtitlelayout name num title`, for every title: a framed box gives it no name or number |
 | | `boxabove`, `boxbelow`, `boxrule`, `boxrulecolor`, `boxpad`, `boxradius`, `boxframe` | the same |
-| | `\boxopen`, `\boxclose` (its own) | `\beginbox`, `\finishbox`, freeing the names |
+| | `\boxopen`, `\boxclose` (its own) | `\beginbox`, `\finishbox`; `\boxopen` and `\boxclose` are what is set over the text and under it |
 | `theorem` | `theorempreskip`, `theorempostskip` | `theoremabove`, `theorembelow`, and `proofabove`, `proofbelow` that follow them |
-| | `\theoremstyle{remark}` | an option, `\newtheorem style:remark …`, freeing `\theoremstyle` for the text |
-| | the heading written into it | `\theoremheadstyle`, `\theoremopen name num note`, `\proofheadstyle`, `\proofopen note` |
+| | `\theoremstyle{remark}` | an option, `\newtheorem style:remark …`, freeing `\theoremstyle` for the text; a kind has `\lemmastyle` |
+| | the heading written into it | `\theoremheadstyle`, `\theoremopen name num note`, `\theoremclose`; `\proofstyle`, `\proofheadstyle`, `\proofopen note`, `\proofclose`, `\qedsymbol` |
 | `glossary` | `\glsformat w`, `\glsfirstformat w` | `\glsstyle`, `\glsfirststyle` |
-| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossarytermstyle` |
+| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep` |
+| | the words `First used on page`, `Page`, `Pages`; `\glossarypagenote key pages` | `\glossaryfirstusename`, `\glossarypagename`, `\glossarypagesname`; `\glossarypagenote pages` |
 | `solutions` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
-| | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout num label`, `\solutionmarkerlayout label`; new `solutionabove`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
+| | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout name num label`, `\solutionmarkerlayout label`; new `solutionabove`, `solutionlabelsep`, `\solutionstyle`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
+| | the words `Exercise`, `page`, `Solution on page` | `\solutionexercisename` (what the exercise is called, else `\exercisename`), `\solutionpagename`, `\solutionmarkername` |
 | `bibliography` | `\bibitemskip`, `bibhang` | `bibentryabove`, `bibentryhang`; new `\bibentrystyle`, `bibentryindent`, `\bibentrynumberstyle`, `bibentrynumbersep` |
 | | `\bibannotationskip`, `bibannotationindent`, `\bibannotationstyle` | `bibannotationabove`, and the others the same |
 | | `\bibliographystyle` | `\citationscheme`: it chooses how works are cited, and is no style |

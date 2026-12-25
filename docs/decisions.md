@@ -295,3 +295,13 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-25 | A `\qc` line of `usfm` is in the middle | the glue that fills a last line moved it to a third of the measure | yes |
 | 2026-12-25 | `\lh` and `\lf` are set flush, as `\m` is | the reader knew them and the package did not, so a file with one stopped | yes |
 | 2026-12-25 | A figure of `usfm` without a caption has no space for one | the test for a caption was always true | yes |
+| 2026-12-25 | The style of a theorem's text is run before its head, whose own style is set over it and so begins with `\upshape` | an environment's style comes first, so that it may change its other settings | no |
+| 2026-12-25 | `style:` of `\newtheorem` is plain, definition or remark, set over `\theoremstyle` and `\theoremheadstyle` and under the style of the environment; any other is an error | what is added to every theorem's head holds for remarks too; a misspelt style gave an upright text, and nothing said so | message |
+| 2026-12-25 | The space between a theorem's head and its text is set by the layout, whatever comes after `\begin{theorem}` | text on the same line had none, and with a `\label` there it was a word's space and not a sentence's | yes, there |
+| 2026-12-25 | A proof in a proof leaves the outer one the box at its end | the inner one's box counted for both | yes, there |
+| 2026-12-25 | A box in another has no title but its own, and `\boxstyle` is not run again for it | an untitled box had the title of the box around it; a style that makes the text smaller would do so twice | yes, there |
+| 2026-12-25 | `\boxstyle` comes first, then the settings of `\newboxkind`, the kind's own style, and the first argument of `\begin{framed}` | from the general to the particular, and a theme can restyle a kind whatever the document gave it | new |
+| 2026-12-25 | A solution is headed by what its exercise is called, "Problem 3" for `\newtheorem{problem}{Problem}`, and `\solutionlayout` is given that name | it was always "Exercise" | yes, for other names |
+| 2026-12-25 | The solutions of a `\chapter*` are under its title alone | they were given the number of the chapter before it | yes, there |
+| 2026-12-25 | What a solution defines ends with it | the next one had it too | yes, there |
+| 2026-12-25 | `\glossaryentrylayout` is given the numbers of the pages alone, and `\glossarypagenote` puts the words around them | a layout may set the numbers at the margin with no words | new |
