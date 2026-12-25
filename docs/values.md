@@ -71,7 +71,8 @@ These read its `text`, as they would a `Text` with the same characters:
 - the string functions, `\cat`, `\join`, `\size`, and a loop, `\nth` or `\slice` over the material itself, which go by its
   characters;
 - keys of maps, names of labels, files and fonts, `\message`, `\warning` and `\error`;
-- a title where it is recorded, for the contents, the running heads, `\nameref` and the outline of a PDF. A recorded title is
-  source: `titlePieces` finds the formulas in it, and a character that is syntax there is written escaped.
+- a title where it is recorded, for the contents, the running heads, `\nameref` and the outline of a PDF. It is run for
+  that with every variable and counter put back, since it acts where its heading is set. A recorded title is source:
+  `titlePieces` finds the formulas in it, and a character that is syntax there is written escaped.
 
 A material is no number, and `\calc` says so. It counts as true in a condition, and is never an absence.

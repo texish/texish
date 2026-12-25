@@ -1,0 +1,182 @@
+module texish.shaping
+
+import avin.unicode.{BidiClass, PairedBracket, pairedBracket}
+
+// How many brackets may be open at once. From where one more is opened no bracket of the sequence closes a pair.
+private val mostOpenBrackets = 63
+
+// Gives the characters of `run` their levels, by the rules for what is weak, neutral and implicit. On entry `types`
+// has their classes with the overrides applied, and `levels` the level of what they are embedded in.
+private resolveSequence(
+    run: RunSequence,
+    chars: Array[char],
+    classes: Array[BidiClass],
+    types: Array[BidiClass],
+    levels: Array[int],
+)
+  val sequence = Sequence(run, chars, classes, run.places.map(i -> types(i)), levels(run.places(0)))
+  sequence.resolveWeak()
+  sequence.resolveBrackets()
+  sequence.resolveNeutral()
+  for (i, k) in run.places.zipWithIndex do levels(i) = sequence.levelOf(k)
+
+// The direction a strong character or a number has where a neutral one stands beside it. A number counts as text from
+// the right, so that it stays by such text.
+private strongDirection(c: BidiClass) -> Option[BidiClass] = c match
+  BidiClass.LeftToRight -> Some(BidiClass.LeftToRight)
+  BidiClass.RightToLeft | BidiClass.EuropeanNumber | BidiClass.ArabicNumber ->
+    Some(BidiClass.RightToLeft)
+  _ -> None
+
+private isNeutralClass(c: BidiClass) -> bool = c match
+  BidiClass.ParagraphSeparator | BidiClass.SegmentSeparator -> true
+  BidiClass.WhiteSpace | BidiClass.OtherNeutral -> true
+  _ -> isIsolateControl(c)
+
+// A bracket with an equivalent in another block is the same bracket as that.
+private sameBracket(c: char) -> char = c match
+  '\u{2329}' -> '\u{3008}'
+  '\u{232a}' -> '\u{3009}'
+  _ -> c
+
+private class Sequence(
+    run: RunSequence,
+    chars: Array[char],
+    classes: Array[BidiClass],
+    types: Array[BidiClass],
+    level: int,
+)
+  private val length = run.places.length
+  private val embedding = directionOf(level)
+
+  // The class beside the character at `k`, that of what is around the sequence where it is at an end.
+  private typeBefore(k: int) -> BidiClass = if k == 0 then run.before else types(k - 1)
+
+  // Settles the numbers, what stands in and beside them, and the marks: rules W1 to W7.
+  resolveWeak()
+    // A mark goes with the character before it, but not with an isolate.
+    for k in 0..<length
+      if types(k) == BidiClass.NonspacingMark then
+        val before = typeBefore(k)
+        types(k) = if isIsolateControl(before) then BidiClass.OtherNeutral else before
+
+    // After an Arabic letter the digits are Arabic numbers.
+    var strong = run.before
+    for k in 0..<length
+      types(k) match
+        BidiClass.LeftToRight | BidiClass.RightToLeft | BidiClass.ArabicLetter -> strong = types(k)
+        BidiClass.EuropeanNumber if strong == BidiClass.ArabicLetter ->
+          types(k) = BidiClass.ArabicNumber
+        _ -> ()
+    for k in 0..<length
+      if types(k) == BidiClass.ArabicLetter then types(k) = BidiClass.RightToLeft
+
+    // One separator between two numbers of a kind is a part of the number.
+    for k in 1..<length - 1
+      val before = types(k - 1)
+      if before == types(k + 1) then
+        (types(k), before) match
+          (BidiClass.EuropeanSeparator | BidiClass.CommonSeparator, BidiClass.EuropeanNumber) ->
+            types(k) = before
+          (BidiClass.CommonSeparator, BidiClass.ArabicNumber) -> types(k) = before
+          _ -> ()
+
+    // So are the signs before and after a European one, as those of money and percent. Others are neutral.
+    var k = 0
+    while k < length
+      if types(k) == BidiClass.EuropeanTerminator then
+        var end = k
+        while end < length and types(end) == BidiClass.EuropeanTerminator do end += 1
+        val beside = typeBefore(k) == BidiClass.EuropeanNumber
+          or end < length and types(end) == BidiClass.EuropeanNumber
+        fill(k, end, if beside then BidiClass.EuropeanNumber else BidiClass.OtherNeutral)
+        k = end
+      else k += 1
+    for k in 0..<length
+      types(k) match
+        BidiClass.EuropeanSeparator | BidiClass.CommonSeparator ->
+          types(k) = BidiClass.OtherNeutral
+        _ -> ()
+
+    // A European number is a part of the text from the left that it comes after.
+    strong = run.before
+    for k in 0..<length
+      types(k) match
+        BidiClass.LeftToRight | BidiClass.RightToLeft -> strong = types(k)
+        BidiClass.EuropeanNumber if strong == BidiClass.LeftToRight ->
+          types(k) = BidiClass.LeftToRight
+        _ -> ()
+
+  // Gives both brackets of a pair one direction: rule N0. It is that of the text around them if there is any such text
+  // in them; else, if all in them runs the other way, it is that way where what comes before them does so too.
+  resolveBrackets()
+    for (open, close) in bracketPairs()
+      val within = types.slice(open + 1, close).toVector.flatMap(strongDirection)
+      if within.nonEmpty
+        val direction =
+          if within contains embedding then embedding
+          else if directionBefore(open) != embedding then directionBefore(open)
+          else embedding
+        setBracket(open, direction)
+        setBracket(close, direction)
+
+  // The direction of the last strong text before the character at `k`.
+  private directionBefore(k: int) -> BidiClass
+    for i in (0..<k).reverse
+      strongDirection(types(i)) match
+        Some(direction) -> return direction
+        None -> ()
+    run.before
+
+  // The marks on a bracket go with it.
+  private setBracket(at: int, direction: BidiClass)
+    types(at) = direction
+    var k = at + 1
+    while k < length and classes(run.places(k)) == BidiClass.NonspacingMark
+      types(k) = direction
+      k += 1
+
+  // The places of the brackets that open and close together, in the order they are opened.
+  private bracketPairs() -> Vector[(int, int)]
+    val pairs = Buffer[(int, int)]()
+    // What closes each bracket that is open, and where that is.
+    val open = Buffer[(char, int)]()
+    for k in 0..<length
+      if types(k) == BidiClass.OtherNeutral then
+        val c = chars(run.places(k))
+        pairedBracket(c) match
+          Some(PairedBracket.OpeningBracket(other)) ->
+            if open.length == mostOpenBrackets then return paired(pairs)
+            open += (sameBracket(other), k)
+          Some(PairedBracket.ClosingBracket(_)) ->
+            val at = open.lastIndexWhere((close, _) -> close == sameBracket(c))
+            if at >= 0 then
+              pairs += (open(at).1, k)
+              open.trimEnd(open.length - at)
+          None -> ()
+    paired(pairs)
+
+  private paired(pairs: Buffer[(int, int)]) -> Vector[(int, int)] =
+    pairs.toVector.sortBy((from, _) -> from)
+
+  // Gives what is neutral the direction of the text on both sides of it, or where these differ that of the text it is
+  // embedded in: rules N1 and N2.
+  resolveNeutral()
+    var k = 0
+    while k < length
+      if isNeutralClass(types(k)) then
+        var end = k
+        while end < length and isNeutralClass(types(end)) do end += 1
+        val before = strongDirection(typeBefore(k))
+        val after = strongDirection(if end < length then types(end) else run.after)
+        fill(k, end, if before == after then before.getOrElse(embedding) else embedding)
+        k = end
+      else k += 1
+
+  // The level of the character at `k`, once its direction is settled: rules I1 and I2.
+  levelOf(k: int) -> int = types(k) match
+    BidiClass.EuropeanNumber | BidiClass.ArabicNumber ->
+      level + (if isFromRight(level) then 1 else 2)
+    direction -> if direction == embedding then level else level + 1
+
+  private fill(from: int, until: int, c: BidiClass) = for k in from..<until do types(k) = c
