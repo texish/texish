@@ -1,8 +1,12 @@
 module texish.render
 
 import dev.avinlang.cairo
-import texish.layout.{Bounds, Canvas, Color, FillRule, GlyphRun, Hatch, Image, LineCap, LineJoin}
-import texish.layout.{LinkTarget, Matrix, Paint, Pen, Segment, Stop, miterLimit}
+
+import texish.layout.{
+  Blend, Bounds, Canvas, Color, FillRule, GlyphRun, Hatch, Image, LineCap, LineJoin
+}
+
+import texish.layout.{Layer, LinkTarget, Matrix, Paint, Pen, Segment, Stop, miterLimit}
 import texish.layout.{Close, CurveTo, Hatched, LineTo, Linear, MoveTo, NonZero, Radial, Solid}
 
 // A canvas drawing on a Cairo surface: an image, a page of a PDF, a window. It draws only runs set in
@@ -15,6 +19,13 @@ class CairoCanvas private (
     marks: Option[PdfMarks],
 ): Canvas
   private var failure: Option[cairo.CairoError] = None
+
+  // The layer that each state kept began, if it began one.
+  private val layers = Buffer[Option[Layer]]()
+
+  // The links and landmarks met in the layers now open, in order, each with the coordinates it was met in. A PDF
+  // forgets those of what is drawn apart from its page, so they are made once the page is drawn on again.
+  private val held = Buffer[(cairo.Matrix, PdfMarks -> unit)]()
 
   // `Ok` while everything asked for has been drawn, and what went wrong first otherwise.
   status() -> Result[unit, RenderError] = failure match
@@ -29,8 +40,53 @@ class CairoCanvas private (
     setColor(color)
     context.paint()
 
-  override save() -> unit = context.save()
-  override restore() -> unit = context.restore()
+  override save() -> unit
+    layers += None
+    context.save()
+
+  // The clip holds for the layer as a whole when it is put down. Were it to hold for what is in it too, edges
+  // would be smoothed twice.
+  override saveLayer(layer: Layer) -> unit
+    layers += Some(layer)
+    context.pushGroup()
+    context.resetClip()
+
+  override restore() -> unit = layers.remove(layers.length - 1) match
+    None -> context.restore()
+    Some(layer) ->
+      putDown(layer)
+      if not layers.exists(_.isDefined) then makeHeld()
+
+  private makeHeld()
+    for (matrix, make) in held
+      context.save()
+      context.setMatrix(matrix)
+      marks foreach make
+      context.restore()
+    held.clear()
+
+  // Makes a link or a landmark, now or when no layer is open.
+  private mark(make: PdfMarks -> unit) =
+    if layers.exists(_.isDefined) then held += (context.matrix(), make) else marks foreach make
+
+  // Ends the layer begun last, and paints it where it was begun.
+  private putDown(layer: Layer) = context.popGroup() match
+    Err(e) -> failure = failure.orElse(Some(e))
+    Ok(drawn) ->
+      defer drawn.close()
+      context.save()
+      context.setOperator(operatorOf(layer.blend))
+      layer.mask match
+        Solid(color) ->
+          context.setSource(drawn)
+          context.paintWithAlpha(color.alpha)
+        mask ->
+          if setPaint(mask)
+            val veil = context.source()
+            defer veil.close()
+            context.setSource(drawn)
+            context.mask(veil)
+      context.restore()
 
   override transform(matrix: Matrix) -> unit =
     context.transform(cairo.Matrix(
@@ -150,10 +206,10 @@ class CairoCanvas private (
       y: real,
       width: real,
       height: real,
-  ) -> unit = marks.foreach(_.link(context, target, x, y, width, height))
+  ) -> unit = mark(_.link(context, target, x, y, width, height))
 
   override landmark(name: string, x: real, y: real) -> unit =
-    marks.foreach(_.landmark(context, name, x, y))
+    mark(_.landmark(context, name, x, y))
 
   private setColor(color: Color) =
     context.setSourceRgba(color.red, color.green, color.blue, color.alpha)
@@ -246,6 +302,24 @@ private clusters(text: string, count: int) -> Array[cairo.TextCluster] =
   if text.charCount == count then
     text.chars.map(c -> cairo.TextCluster(c.toString.byteLength, 1)).toArray()
   else [cairo.TextCluster(text.byteLength, count)]
+
+private operatorOf(blend: Blend) -> cairo.Operator = blend match
+  Blend.Normal -> cairo.Operator.Over
+  Blend.Multiply -> cairo.Operator.Multiply
+  Blend.Screen -> cairo.Operator.Screen
+  Blend.Overlay -> cairo.Operator.Overlay
+  Blend.Darken -> cairo.Operator.Darken
+  Blend.Lighten -> cairo.Operator.Lighten
+  Blend.ColorDodge -> cairo.Operator.ColorDodge
+  Blend.ColorBurn -> cairo.Operator.ColorBurn
+  Blend.HardLight -> cairo.Operator.HardLight
+  Blend.SoftLight -> cairo.Operator.SoftLight
+  Blend.Difference -> cairo.Operator.Difference
+  Blend.Exclusion -> cairo.Operator.Exclusion
+  Blend.HslHue -> cairo.Operator.HslHue
+  Blend.HslSaturation -> cairo.Operator.HslSaturation
+  Blend.HslColor -> cairo.Operator.HslColor
+  Blend.HslLuminosity -> cairo.Operator.HslLuminosity
 
 private ruleOf(rule: FillRule) -> cairo.FillRule = rule match
   FillRule.NonZero -> cairo.FillRule.Winding
