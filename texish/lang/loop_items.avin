@@ -1,0 +1,64 @@
+module texish.lang
+
+// What `\for`, `\transform`, `\filter` and `\sortby` go through.
+impl Processor
+  // Reads an argument and answers the items of it. One that is worth a sequence or a map gives what that holds, and
+  // any other the items that `\seq` makes of it, so that `{1 2 3}` and `{\seq{1 2 3}}` are the same. What is not set,
+  // or is empty, has none.
+  evalLoopItems(place: Option[Position]) -> Result[Vector[Value], TexishError]
+    val written = readBareArgument(place)?
+    val items = itemsOf(written)
+    items match
+      [item] ->
+        val values = writtenItems(self, items, place)?
+        // in braces of its own it is an item, whatever it is worth
+        Ok(if values.length == 1 and not isWrappingGroup(item) then heldBy(values.head) else values)
+      [[ControlSeq(name, at)], _, _*] if readsArguments(name) ->
+        val (value, rest) = evalLeadingCall(name, at, written.dropWhile(_.isBlank).tail)?
+        val after = itemsOf(rest)
+        if after.isEmpty then Ok(heldBy(value))
+        elif rest.head.isBlank then Ok(value +: writtenItems(self, after, place)?)
+        else
+          // what stands against the call is a part of its item
+          val others = writtenItems(self, after, place)?
+          Ok(Value.Text(s"$value${others.head}") +: others.tail)
+      _ -> writtenItems(self, items, place)
+
+  // Whether `name` is a command that may read arguments: a macro with parameters, or a primitive that does something.
+  private readsArguments(name: string) -> bool = handler.get(name) match
+    Macro(params, _, _) -> params.nonEmpty
+    Undefined -> not isConditional(name) and primitives.get(name).exists(_.fixedText.isEmpty)
+    _ -> false
+
+  // The value of the command `name`, which takes its arguments from `tokens` as it does from a document, over the
+  // spaces between them, `\mapget m {key}`; and the tokens that it leaves.
+  private evalLeadingCall(
+      name: string,
+      at: Option[Position],
+      tokens: Vector[Token],
+  ) -> Result[(Value, Vector[Token]), TexishError]
+    val below = sources.length
+    val (outerWall, outerFloor) = (wall, floor)
+    pushSource(ListSource([]))
+    wall = sources.length
+    floor = wall
+    defer
+      wall = outerWall
+      floor = outerFloor
+      dropSourcesAbove(below)
+    pushSource(ListSource(tokens))
+    val value = handler.get(name) match
+      Macro(params, body, _) ->
+        val arguments = readMacroArgs(params, at)?
+        evalSource(expansionOf(body, arguments))?
+      _ -> primitives.get(name) match
+        Some(primitive) -> collected(() -> primitive.run(self, at))?
+        None -> Value.Undefined
+    val rest = Vector.newBuilder[Token]()
+    while hasMoreTokens() do rest.addOne(take())
+    Ok((value, rest.result()))
+
+// The items of a value that is the whole of what a loop is given.
+private heldBy(value: Value) -> Vector[Value] = value match
+  Sequence(_) | Mapping(_) -> value.elements
+  _ -> if value.isAbsent then [] else [value]
