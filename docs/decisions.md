@@ -283,3 +283,7 @@ Choices made while building, on the best judgement available, each open to chang
 | 2026-12-25 | An epigraph with an empty source has no dash under it | the dash stood alone | only such epigraphs |
 | 2026-12-25 | `\itemlabelstyle` is for bullets and numbers and `\descriptionlabelstyle` for the terms of a description | one name for both could not say which | no |
 | 2026-12-25 | The words `Figure`, `Table`, `Abstract`, `see` and `see also` are macros, `\figurename` and so on | a document in another language had to write the commands again | no |
+| 2026-12-25 | The name and the fret label of a chord box are in `chordcolor`, and the words and chord names of a score in `musiccolor` | each is the ink of the whole drawing, and the words were left in that of the text around it | yes, where the drawing or the text is in a colour |
+| 2026-12-25 | A figurine in a printed chess move is 0.95 of the size of the text it is in | it was 9.5pt in text of any size | yes, in text that is not 10pt |
+| 2026-12-25 | `\chessmovestyle` is for the whole of a printed move, and `\chessfigurinestyle` for the piece in it | the moves of a game are set apart from the notes to it, most often in bold | new |
+| 2026-12-25 | The flats and sharps in chord names have a style, `\musicchordsignstyle`, bold at first, which does not follow the weight of `\musicchordstyle` | they are glyphs of the music font, and a package cannot ask for the weight of the font it is in | no |

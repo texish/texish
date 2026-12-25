@@ -274,9 +274,9 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 |---|---|---|
 | `calendar` | `caltitlesize`, `calheadsize`, `caldaysize`, `caltitleink`, `calheadink`, `caltext` | into `\caltitlestyle`, `\calheadstyle`, `\caldaystyle` |
 | | `calweekendink`, `caltitlebg`, `calheadbg`, `calgrid`, `caltodayfill` | `\calweekendstyle`, `caltitlefill`, `calheadfill`, `calgridcolor`, `caltodayfill` |
-| `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesscoordstyle`; `\chessmovestyle` |
-| | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chesshighlightfill`, `chessbordercolor`, `chesspiececolor` |
-| `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep` |
+| `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesscoordstyle`; `\chessfigurinestyle`, a part of the size of the text; new `\chessmovestyle` for the whole of a printed move |
+| | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chesshighlightfill`, `chessbordercolor`, `chesspiececolor`; new `chessborderrule` |
+| `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordgridrule`, `chordnutrule` |
 | `circuit`, `logic` | `ckstyle` | `ckstandard`: it is ansi or iec |
 | | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
 | `diagram` and its family | `dgfont`; `\dglabelface`, `dglabelfont`; `dglabelgap` | `\dgnodestyle`; `\dglabelstyle`; `dglabelsep` |
@@ -287,7 +287,7 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
 | | `mapink` | `mapfurniturecolor`: it is the ink of the scale bar, the north arrow and the neatline, and of nothing else |
 | | `\maplabelfont t`, `\mapfurniturefont t`; `\mapwaterfont t` | the styles; new `\mapwater{lon}{lat}{name}`, as `\maplabel` |
-| `music` | `\musiclyricfont`, `musiclyricsize`; `\musicchordfont`, `musicchordsize`, `musicchordweight` | `\musiclyricstyle`; `\musicchordstyle` |
+| `music` | `\musiclyricfont`, `musiclyricsize`; `\musicchordfont`, `musicchordsize`, `musicchordweight` | `\musiclyricstyle`; `\musicchordstyle`; new `\musicchordsignstyle` for the flats and sharps in chord names |
 | | `musicfont`, `musiccolor` | the same: `musicfont` is what the notes are drawn from |
 | `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | into `\plottickstyle`, `\plotlabelstyle`, `\plottitlestyle`; new `\plotvaluestyle`, `\plotannotationstyle`, `\plotlegendstyle` that follow `\plottickstyle` |
 | | `plotgridcolorminor`, `plotreflcolor` | `plotminorgridcolor`, `plotreferencecolor` |
