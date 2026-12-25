@@ -29,8 +29,17 @@ private data AlignmentPlace
   // In material that goes between rows.
   InNoalign
 
-// A cell before its width is known: what is in it, and the first and the last of the columns it stands in.
-private data Cell(material: Vector[Box], first: int, last: int)
+// A cell before its width is known: what is in it, and the first and the last of the columns it stands in. What
+// lines up with the other cells of its column is its `number`, it stands over several rows where it has a `cover`,
+// and is on the colour `shade`.
+private data Cell(
+    material: Vector[Box],
+    first: int,
+    last: int,
+    number: Option[AlignedNumber] = None,
+    cover: Option[Cover] = None,
+    shade: Option[Color] = None,
+)
 
 impl Cell
   private width -> real = material.map(_.width).sum
@@ -38,13 +47,13 @@ impl Cell
 // What an alignment holds, before the widths of its columns are known.
 private data AlignmentLine
   // The cells of a row, which is `below` deeper than they make it.
-  RowOf(cells: Vector[Cell], below: real)
+  RowOf(cells: Vector[Cell], below: real, shade: Option[Color])
 
   // Material between two rows.
   Interposed(boxes: Vector[Box])
 
-  // A rule under the columns from `first` to `last`.
-  RuleUnder(first: int, last: int, thickness: real, color: Color)
+  // A rule under the columns from `first` to `last`, shorter at its ends by `trim`.
+  RuleUnder(first: int, last: int, thickness: real, color: Color, trim: (real, real))
 
   // The absence of space above the next line.
   Unleaded
@@ -78,6 +87,13 @@ class AlignmentBuilder private (
   private val cells = Buffer[Cell]()
   private val material = Buffer[Box]()
 
+  // What has been said of the open cell and the row.
+  private var number: Option[AlignedNumber] = None
+  private var cover: Option[Cover] = None
+  private var cellShade: Option[Color] = None
+  private var columnShade: Option[Color] = None
+  private var rowShade: Option[Color] = None
+
   // The first column of the open cell, or of the next where none is open, and the last it has reached.
   private var first = 0
   private var last = 0
@@ -90,7 +106,7 @@ class AlignmentBuilder private (
   column -> int = last
 
   // The row being read, or the next where none is, counted from zero.
-  row -> int = lines.count(_ is RowOf(_, _))
+  row -> int = lines.count(_ is RowOf)
 
   // The column whose cell a column separator ends, or an error where there is no cell to end.
   separatorColumn -> Result[int, TexishError] = place match
@@ -112,9 +128,11 @@ class AlignmentBuilder private (
     InNoalign -> TexishError("no # in 'noalign'")
     BetweenRows | InRow | InCell -> TexishError("no # in content cell")
 
-  startRow()
+  // Begin a row, on the colour `shade`.
+  startRow(shade: Option[Color] = None)
     if place != BetweenRows then fail("a row begins between rows")
     place = InRow
+    rowShade = shade
 
   // Begin the next cell of the row. A row has no more cells than there are columns, unless the table grows.
   startCell() -> Result[unit, TexishError]
@@ -152,10 +170,26 @@ class AlignmentBuilder private (
 
   endCell()
     if place != InCell then fail("no cell is open")
-    cells += Cell(takeMaterial(), first, last)
+    val shade = cellShade.orElse(rowShade).orElse(columnShade)
+    cells += Cell(takeMaterial(), first, last, number, cover, shade)
+    number = None
+    cover = None
+    cellShade = None
+    columnShade = None
     last += 1
     first = last
     place = InRow
+
+  // Has `box`, which is or will be in the open cell, stand with the numbers of its column: what is `left` wide in it
+  // ends where theirs does. Where the cell goes over several columns it stands as it is.
+  lineUp(box: Box, left: real) = number = Some(AlignedNumber(box, left))
+
+  // Has what is in the open cell stand over `rows` rows, of which its own is the first, as `where` says.
+  coverRows(rows: int, where: RowPlace) = cover = Some(Cover(rows, where))
+
+  // Has the open cell be on `color`, or that of its column, which gives way to the colour of the row.
+  shadeCell(color: Color) = cellShade = Some(color)
+  shadeColumn(color: Color) = columnShade = Some(color)
 
   // End the row, which is `below` deeper than what is in it. It has a cell for every column, unless the table grows.
   endRow(below: real = 0.0) -> Result[unit, TexishError] = closeRow("too few columns", below)
@@ -179,14 +213,20 @@ class AlignmentBuilder private (
     lines += Unleaded
 
   // Puts a rule `thickness` thick under the row before, across the columns from `first` to `last` and what is
-  // between them, counted from zero. It takes no room: it is drawn over the top of what comes below, so that
+  // between them, counted from zero. It is shorter by `trim` at its two ends. It takes no room: it is drawn over the top of what comes below, so that
   // two of them with nothing between stand at one height.
-  ruleUnder(first: int, last: int, thickness: real, color: Color) -> Result[unit, TexishError]
+  ruleUnder(
+      first: int,
+      last: int,
+      thickness: real,
+      color: Color,
+      trim: (real, real) = (0.0, 0.0),
+  ) -> Result[unit, TexishError]
     if place != BetweenRows then
       return Err(TexishError("a rule under columns must come at the start of a row"))
     if not (0 <= first <= last < columns) then
       return Err(TexishError(s"no columns ${first + 1}-${last + 1} in a table of $columns"))
-    lines += RuleUnder(first, last, thickness, color)
+    lines += RuleUnder(first, last, thickness, color, trim)
     Ok(())
 
   // How wide the rows are together that have ended, with nothing between the columns.
@@ -197,6 +237,9 @@ class AlignmentBuilder private (
   // reached is reported once for the whole table; a cell whose own glue cannot fill its column is
   // reported too, and still takes the column's width. `context` is added to the end of each warning.
   //
+  // A table that is `joined` stays in one piece: a colour that goes on from row to row is one area there, so that no
+  // line shows between two rows. The rows of another may be parted by a page break, and each has its own.
+  //
   // This ends the building: the builder is not used again.
   finish(
       tabskip: Glue,
@@ -204,29 +247,36 @@ class AlignmentBuilder private (
       target: Target = Natural,
       context: string = "",
       edgeskip: Glue = tabskip,
+      joined: bool = false,
   ) -> Result[Alignment, TexishError]
     if place == InNoalign then fail("material between rows is still open")
     if place == InCell then endCell()
     if place == InRow then closeRow("too few columns in the last row (missing \\cr?)")?
+    lineUpNumbers(lines)
     val grid = columnGrid(tabskip, edgeskip, target, report, context)
     val width = math.max(0.0, grid.width)
     val set = Buffer[Box]()
     val unleaded = Buffer[int]()
+    val rows = Buffer[SetRow]()
     for line in lines
       line match
-        RowOf(cells, below) -> set += packRow(cells, below, grid, report, context)
+        RowOf(cells, below, _) ->
+          rows += SetRow(set.length, cells)
+          set += packRow(cells.map(_.uncovered), below, grid, report, context)
         Interposed(boxes) -> set ++= boxes.map(box -> spanning(box, width))
-        RuleUnder(first, last, thickness, color) ->
-          val across = math.max(0.0, grid.widthOf(first, last))
-          set += aligned(rule(across, thickness, 0.0, color), grid.leftOf(first))
+        RuleUnder(first, last, thickness, color, (left, right)) ->
+          val across = math.max(0.0, grid.widthOf(first, last) - left - right)
+          set += aligned(rule(across, thickness, 0.0, color), grid.leftOf(first) + left)
           set += vspace(-thickness)
         Unleaded -> unleaded += set.length
+    coverRowsIn(set, rows.toVector, grid, (strutAscent, strutDescent), report)?
+    shadeRowsIn(set, rows.toVector, grid, joined)
     Ok(Alignment(width, set.toVector, unleaded.toVector))
 
   private closeRow(shortRow: string, below: real = 0.0) -> Result[unit, TexishError]
     if place != InRow then fail("a row ends after its last cell has")
     if column < columns and not grows then return Err(TexishError(shortRow))
-    lines += RowOf(cells.toVector, below)
+    lines += RowOf(cells.toVector, below, rowShade)
     cells.clear()
     first = 0
     last = 0
@@ -263,7 +313,7 @@ class AlignmentBuilder private (
   // settled, so what is left of a cell beyond those before is what it needs of this one.
   private columnWidths(skip: real) -> Vector[Option[real]]
     val cells = lines.toVector.flatMap(match
-      RowOf(cells, _) -> cells
+      RowOf(cells, _, _) -> cells
       Interposed | RuleUnder | Unleaded -> [])
     if cells.isEmpty then return Vector.fill(columns, Some(0.0))
     val ending = cells.groupBy(_.last)
