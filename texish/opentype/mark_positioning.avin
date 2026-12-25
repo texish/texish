@@ -1,0 +1,141 @@
+module texish.opentype
+
+import avin.binary
+import avin.binary.BinaryReader
+
+// Where a mark stands that a font joins to another glyph: its origin is `dx` to the right of the origin of
+// the glyph with the index `to`, and `dy` above it, in the font's units.
+data Attachment(to: int, dx: int, dy: int)
+
+// The point of a glyph that another is joined to it by, above the baseline where `y` is positive.
+private data Anchor(x: int, y: int)
+
+// Marks of some classes, and the glyphs they are joined to, each of which has an anchor for each of the
+// `columns` classes, or none for some.
+private data MarkTable(
+    marks: Coverage,
+    classes: Array[int],
+    anchors: Array[Anchor],
+    targets: Coverage,
+    columns: int,
+    targetAnchors: Array[Option[Anchor]],
+)
+
+// The tables of one lookup, which joins marks to other marks or else to bases.
+private data MarkLookup(lookup: Lookup, tables: Vector[MarkTable])
+
+// How a font places its marks: the accents, points and vowels that stand on a letter, or on a mark that is
+// on it already.
+class MarkPositioning private (
+    // The last lookup first, since what a later one says is what holds.
+    lookups: Vector[MarkLookup],
+    definitions: Gdef,
+    val unitsPerEm: int,
+)
+  // Whether `glyph` is a mark: as the font says, or where it does not say, by its being placed as one.
+  isMark(glyph: int) -> bool = definitions.glyphClasses.classOf(glyph) match
+    0 -> lookups.exists(_.tables.exists(_.marks contains glyph))
+    kind -> kind == markGlyph
+
+  // Where each of `glyphs` stands that is joined to one before it; `None` for one that stands at the pen.
+  // The glyphs are in the order they are read in, whichever way the line runs, so a mark is after its
+  // letter. One that is joined does not move the pen, whatever its advance.
+  attachments(glyphs: Vector[int]) -> Vector[Option[Attachment]]
+    val found = Vector.newBuilder[Option[Attachment]]()
+    // The last glyph that is no mark, -1 where there is none.
+    var base = -1
+    for (glyph, i) in glyphs.zipWithIndex
+      found.addOne(attachment(glyphs, i, base))
+      if not isMark(glyph) then base = i
+    found.result()
+
+  private attachment(glyphs: Vector[int], i: int, base: int) -> Option[Attachment] =
+    lookups.iterator().flatMap(lookup ->
+      if definitions.passesOver(glyphs(i), lookup.lookup) then None
+      else
+        val to =
+          if lookup.lookup.kind == markToMark then markBefore(glyphs, i, base, lookup.lookup)
+          else base
+        if to < 0 then None
+        else
+          lookup.tables.iterator().flatMap(_.offset(glyphs(i), glyphs(to))).headOption
+            .map((dx, dy) -> Attachment(to, dx, dy))
+    ).headOption
+
+  // The nearest mark before the one at `i`, on the same base, of those that `lookup` looks at; -1 where
+  // there is none.
+  private markBefore(glyphs: Vector[int], i: int, base: int, lookup: Lookup) -> int
+    var at = i - 1
+    while at > base and definitions.passesOver(glyphs(at), lookup) do at -= 1
+    if at > base then at else -1
+
+private val markToBase = 4
+private val markToMark = 6
+
+// The features that place marks: over and under letters in general, and in the scripts of India.
+private isMarkFeature(tag: string) -> bool = tag match
+  "mark" | "mkmk" | "abvm" | "blwm" -> true
+  _ -> false
+
+object MarkPositioning
+  // The placing of marks in a font's `GPOS` table, `definitions` being what the font says of its glyphs;
+  // `None` where it has none, or none that can be read.
+  from(gpos: Option[Array[byte]], definitions: Gdef, unitsPerEm: int) -> Option[MarkPositioning] =
+    gpos.flatMap(bytes -> binary.read(bytes, markLookups).ok)
+      .filter(_.nonEmpty)
+      .map(lookups -> MarkPositioning(lookups.reverse, definitions, unitsPerEm))
+
+// The lookups of every script are taken: the glyphs one covers are of its script, so no other text meets it.
+private markLookups(r: BinaryReader) -> Vector[MarkLookup] =
+  LayoutTable(r, positioningExtension).inAnyScript(isMarkFeature)
+    .filter(lookup -> lookup.kind == markToBase or lookup.kind == markToMark)
+    .map(lookup -> MarkLookup(lookup, lookup.subtables.flatMap(markTable)))
+    .filter(_.tables.nonEmpty)
+
+// The table at the start of `r`, `None` where it is of a format there is none of. Marks on bases and marks
+// on marks are stored alike.
+private markTable(r: BinaryReader) -> Option[MarkTable] =
+  if r.u16() != 1 then None
+  else
+    val marks = Coverage.read(r section r.u16())
+    val targets = Coverage.read(r section r.u16())
+    val columns = r.u16()
+    val markArray = r section r.u16()
+    val targetArray = r section r.u16()
+    // A class and the offset of an anchor for each mark.
+    val records = markArray u16s markArray.u16() * 2
+    val classes = Array.tabulate(records.length / 2, i -> records(i * 2))
+    val anchors = Array.tabulate(records.length / 2, i ->
+      anchorAt(markArray, records(i * 2 + 1)).getOrElse(Anchor(0, 0))
+    )
+    val offsets = targetArray u16s long(targetArray.u16()) * long(columns)
+    Some(MarkTable(
+      marks,
+      classes,
+      anchors,
+      targets,
+      columns,
+      offsets.map(at -> anchorAt(targetArray, at)),
+    ))
+
+// The anchor `at` bytes into `r`, `None` where that is 0. What the formats of anchors have beyond a place is
+// for the dots of a screen.
+private anchorAt(r: BinaryReader, at: int) -> Option[Anchor] =
+  if at == 0 then None
+  else
+    val anchor = r section at
+    anchor skip 2
+    Some(Anchor(anchor.i16(), anchor.i16()))
+
+impl MarkTable
+  // How far right of the origin of `target`, and how far above it, that of `mark` is; `None` where the
+  // table does not join the two.
+  private offset(mark: int, target: int) -> Option[(int, int)]
+    val m = marks indexOf mark
+    if not (0 <= m < classes.length) or classes(m) >= columns then return None
+    val t = targets indexOf target
+    if t < 0 then return None
+    val at = t * columns + classes(m)
+    if at >= targetAnchors.length then None
+    else
+      targetAnchors(at).map(anchor -> (anchor.x - anchors(m).x, anchor.y - anchors(m).y))
