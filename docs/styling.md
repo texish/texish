@@ -275,18 +275,20 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chesshighlightfill`, `chessbordercolor`, `chesspiececolor` |
 | `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep` |
 | `circuit`, `logic` | `ckstyle` | `ckstandard`: it is ansi or iec |
-| | `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
+| | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
 | `diagram` and its family | `dgfont`; `\dglabelface`, `dglabelfont`; `dglabelgap` | `\dgnodestyle`; `\dglabelstyle`; `dglabelsep` |
 | | `dgfill`, `dglinecolor` | the same |
 | `isbn`, `qrcode`, `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcolor`, `dmcolor`; `isbnfill`, `qrfill`, `dmfill` |
 | | `\isbndigitstyle`, `\isbnlinestyle` | the same |
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
-| | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `mapink`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
+| | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
+| | `mapink` | `mapfurniturecolor`: it is the ink of the scale bar, the north arrow and the neatline, and of nothing else |
+| | `\maplabelfont t`, `\mapfurniturefont t`; `\mapwaterfont t` | the styles; new `\mapwater{lon}{lat}{name}`, as `\maplabel` |
 | `music` | `\musiclyricfont`, `musiclyricsize`; `\musicchordfont`, `musicchordsize`, `musicchordweight` | `\musiclyricstyle`; `\musicchordstyle` |
 | | `musicfont`, `musiccolor` | the same: `musicfont` is what the notes are drawn from |
-| `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | into `\plottickstyle`, `\plotlabelstyle`, `\plottitlestyle` |
+| `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | into `\plottickstyle`, `\plotlabelstyle`, `\plottitlestyle`; new `\plotvaluestyle`, `\plotannotationstyle`, `\plotlegendstyle` that follow `\plottickstyle` |
 | | `plotgridcolorminor`, `plotreflcolor` | `plotminorgridcolor`, `plotreferencecolor` |
-| `railroad` | `rrface`, `rrfont`; `rrtitlefont`; `rrbase` | `\rrlabelstyle`; `\rrtitlestyle`; `rrfill` |
+| `railroad` | `rrface`, `rrfont`; `rrtitlefont`; `rrbase` | `\rrlabelstyle`; `\rrtitlestyle`; `rrfill`. New `\rrterminalstyle`, the label's in bold, and `\rrclassstyle` that follows it |
 | `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
 | | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
 
