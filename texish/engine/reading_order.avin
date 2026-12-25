@@ -1,8 +1,15 @@
 module texish.engine
 
 import avin.unicode.{BidiClass, bidiClass, mirrored}
-import texish.layout.{Box, GlyphRun, Glyphs, HBox, Link, Overline, PlacedGlyph, TextSetter}
-import texish.layout.{Surroundings, Underline, hbox, link, overline, underline}
+
+import texish.layout.{
+  Box, FormulaEdge, GlyphRun, Glyphs, HBox, Link, Overline, PlacedGlyph, TextSetter
+}
+
+import texish.layout.{
+  Filled, Finite, Flex, Surroundings, Underline, hbox, link, overline, roomAfter, underline, widened
+}
+
 import texish.shaping.{BidiParagraph, isBidiControl, isFromRight, needsBidi, visualOrder}
 
 // What stands for a box that is not text among the characters of a paragraph.
@@ -16,8 +23,12 @@ private data LinePart(box: Box, level: int)
 // the right.
 //
 // Text is taken character by character, and set again by `setText` where it runs from the right or only a part of it
-// goes one way. What says which way the text goes is left out. Of the other boxes, a space is a space, and what only
-// marks a point goes with what comes before it. A link, and text with a line over or under it, goes the way of its
+// goes one way. What says which way the text goes is left out. Of the other boxes, a space is a space, but for glue that
+// stretches without limit, which parts a line as a tab does: what is on either side of it is where the reading has it;
+// and glue of no width, as that between the digits of a number that a line may end in, which is no more to the order
+// than the zero width space is.
+// What only marks a point goes with what comes before it. A formula runs from the left whatever is around it: what is
+// between its edges is isolated. A link, and text with a line over or under it, goes the way of its
 // letters where they all run one way. Any other box, a formula or an `\hbox` among them, is an object, which goes the
 // way of the text around it. The inside of a box stays as it is.
 //
@@ -52,6 +63,37 @@ visualLines(
     val length = line.map(box -> textIn(box).map(_.charCount).getOrElse(1)).sum
     inOrder(line, paragraph.lineLevels(start, start + length), setText)
   )
+
+// The boxes of a line of source code, given in the order they are read in, in the order they are seen in from the left.
+//
+// Code is read from the left, and each of its tokens by itself, as UTS #55 has it for source code and rule HL4 of the
+// Bidirectional Algorithm allows: what stands around letters that run from the right, brackets, signs, figures and
+// spaces among them, stays in the place it was typed in. Only those letters are turned round, with the marks on them,
+// and several words of them with nothing but spaces between are one stretch.
+codeRow(boxes: Vector[Box], setText: TextSetter) -> Vector[Box]
+  if not boxes.exists(hasBidiText) then return boxes
+  val classes = boxes.flatMap(box -> textIn(box) match
+    Some(text) -> text.chars.map(c -> bidiClass(c))
+    None -> [classOf(box)]
+  )
+  inOrder(boxes, codeLevels(classes), setText)
+
+// The levels of the characters of a line of code, of the classes `classes`: 1 in a stretch from the right, and else 0.
+private codeLevels(classes: Vector[BidiClass]) -> Array[int]
+  val levels = Array.fill(classes.length, 0)
+  // Just past the last letter of the stretch that may still go on.
+  var end: Option[int] = None
+  for (c, i) in classes.zipWithIndex
+    c match
+      BidiClass.RightToLeft | BidiClass.ArabicLetter ->
+        for k in end.getOrElse(i)..i do levels(k) = 1
+        end = Some(i + 1)
+      BidiClass.NonspacingMark if end == Some(i) ->
+        levels(i) = 1
+        end = Some(i + 1)
+      BidiClass.WhiteSpace | BidiClass.BoundaryNeutral | BidiClass.NonspacingMark -> ()
+      _ -> end = None
+  levels
 
 // The boxes of a line by itself, whose characters and other boxes have the levels `levels`, in the order they are seen.
 private inOrder(line: Vector[Box], levels: Array[int], setText: TextSetter) -> Vector[Box]
@@ -89,7 +131,8 @@ private addText(
       if text.nonEmpty then parts += LinePart(setAt(level, box, text, from, until, setText), level)
       from = until
 
-// The characters `cs` set as the text of `box` is, the way their level runs.
+// The characters `cs` set as the text of `box` is, the way their level runs. The room after that text, as that of a kern, is
+// where the next character is: at the left of what runs from the right.
 private setAt(
     level: int,
     box: Box,
@@ -100,15 +143,17 @@ private setAt(
 ) -> Box = box.content match
   Glyphs(run) ->
     val surroundings = run.surroundingsOf(from, until)
-    set(text: string) -> Box = setText(run.font, text, run.color, surroundings)
+    set(text: string) -> Box =
+      setText(run.font, text, run.color, surroundings).markedAs(run.language, run.breaksAnywhere)
     val text = cs.mkString("")
+    val room = if until == run.text.charCount then roomAfter(box, run, setText) else 0.0
     if isFromRight(level) then
       laidFromRight(
-        set(cs.map(c -> mirrored(c).getOrElse(c)).mkString("")),
+        widened(set(cs.map(c -> mirrored(c).getOrElse(c)).mkString("")), room),
         text,
         bearerWidth(run, text, surroundings, setText),
       )
-    else set(text)
+    else widened(set(text), room)
   _ -> box
 
 // The text `box`, set from the left, laid from the right: its first glyph is the last at the right, and a mark stands
@@ -166,11 +211,25 @@ private textIn(box: Box) -> Option[string] = box.content match
 
 // What `box`, which is not text, is among the characters around it.
 private classOf(box: Box) -> BidiClass =
-  if box.isSpace then BidiClass.WhiteSpace
-  else if box.isControl then BidiClass.BoundaryNeutral
+  if box.content is FormulaEdge(begins) then
+    if begins then BidiClass.LeftToRightIsolate else BidiClass.PopDirectionalIsolate
+  else if partsLine(box) then BidiClass.SegmentSeparator
+  else if box.isControl or isWidthless(box) then BidiClass.BoundaryNeutral
+  else if box.isSpace then BidiClass.WhiteSpace
   else decorated(box).map(strongClasses).getOrElse([]).distinct match
     [only] -> only
     _ -> BidiClass.OtherNeutral
+
+// Whether `box` is glue that stretches without limit, or what is drawn along such: it parts a line as a tab does.
+private partsLine(box: Box) -> bool = box.content match
+  Flex(glue) -> glue.stretchOrder != Finite
+  Filled(_, glue) -> glue.stretchOrder != Finite
+  _ -> false
+
+// Whether `box` is glue that is only a place for a line to end, and to stretch at.
+private isWidthless(box: Box) -> bool = box.content match
+  Flex(glue) -> glue.natural == 0.0 and glue.stretchOrder == Finite
+  _ -> false
 
 // What a link or a line over or under text is put on.
 private decorated(box: Box) -> Option[Box] = box.content match

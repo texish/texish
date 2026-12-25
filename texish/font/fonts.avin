@@ -6,7 +6,7 @@ import texish.assets.Asset
 import texish.engine.FontChoice
 import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Color, Font, Reporter, Surroundings, textRun}
-import texish.opentype.{MathTable, Sfnt}
+import texish.opentype.{MathTable, Sfnt, Substitution}
 
 // What a font was chosen as, and what it is to do with text.
 data Setting(
@@ -24,6 +24,8 @@ data Setting(
     syntheticSmallCaps: bool,
     // Capitals are to be small capitals too.
     allSmallCaps: bool,
+    // What is said of the style asked for, where the family has no face for it.
+    substitute: Option[string] = None,
 )
 
 // A face of a family whose file has been found.
@@ -50,7 +52,15 @@ private class Shelf(family: Family, files: FontFiles)
     found
 
   isEmpty -> bool = cuts.isEmpty
+
+  // Whether it sets signs, as those of music, and no script. Such a family has one face for every style.
+  isOfSigns -> bool = family.script.startsWith("Zs")
+
   cut(style: Set[string]) -> Option[FoundCut] = cuts.find(_.style == style)
+
+  // The face nearest to `style`, of those as near the first there is.
+  nearest(style: Set[string]) -> Option[FoundCut] =
+    cuts.flatMap(cut -> distance(style, cut.style).map(far -> (cut, far))).minByOption(_.1).map(_.0)
   has(tag: string) -> bool = cuts.exists(_.style contains tag)
 
   add(cut: FoundCut)
@@ -75,12 +85,6 @@ object MonoScale
     number -> number.toRealOption match
       Some(by) if by > 0.0 -> Factor(by)
       _ -> Unscaled
-
-private val heavy: Set[string] = {"bold", "semibold", "demibold", "extrabold", "black"}
-
-// The axes a style gives up, one after another, until the family has a face for it: the least essential
-// first. The member of the family it never gives up.
-private val yielding: Vector[StyleAxis] = [Caps, Slope, Series]
 
 // The fonts of a document: those of `families`, and those it registers, each opened when text is first
 // set in it. `warn` is told of what a font lacks, once for each character and font.
@@ -115,9 +119,10 @@ class DocumentFonts(
 
   override hasMember(name: string, role: string) -> bool = shelves.get(name).exists(_ has role)
 
-  // The nearest there is to `choice`: the face of its very style, or that of the style without small
-  // capitals, then without its slope too, then without its weight. A heavy weight the face lacks is drawn.
-  // A typewriter or sans-serif member the family lacks is that of `typewriterFamily` or `sansFamily`.
+  // The nearest there is to `choice`: the face of its very style, or that which [distance] is least for. A heavy weight
+  // the family lacks is drawn. Where text is set in another style than was asked for, that is warned of, once for each
+  // typeface and style. A typewriter or sans-serif member the family lacks is that of `typewriterFamily` or
+  // `sansFamily`.
   override font(choice: FontChoice) -> Result[Font, TexishError]
     val style = choice.style.map(_.toLower).excl("regular")
     val settled = choice with {style = style}
@@ -131,8 +136,7 @@ class DocumentFonts(
       if choice.style.contains("allsmallcaps") then
         choice.style.excl("allsmallcaps").incl("smallcaps")
       else choice.style
-    val nearest = yielding.scanLeft(wanted, offAxis).flatMap(shelf.cut).headOption
-    nearest match
+    shelf.nearest(wanted) match
       Some(cut) -> make(choice, wanted, shelf, cut)
       None -> elsewhere(choice)
 
@@ -143,8 +147,7 @@ class DocumentFonts(
       cut: FoundCut,
   ) -> Result[Font, TexishError]
     val face = files.face(cut.file)?
-    val emboldened =
-      wanted.exists(heavy.contains) and not cut.style.exists(tag -> axisOf(tag) == Series)
+    val emboldened = isDrawnHeavier(wanted, cut.style)
     val font = face.at(choice.typeface, choice.size, emboldened)
     val madeSmall = wanted.contains("smallcaps") and cut.style != wanted
     made(choice) = font
@@ -152,10 +155,13 @@ class DocumentFonts(
       choice,
       face,
       files.tables(face),
-      if madeSmall then cut.ligatures -- Ligatures.joined else cut.ligatures,
+      if font.monospace then Set.empty()
+      else (if madeSmall or choice.features.contains("-liga") then cut.ligatures -- Ligatures.joined
+        else cut.ligatures).filter(font.hasGlyph),
       shelf.baseline,
       madeSmall,
       choice.style contains "allsmallcaps",
+      if shelf.isOfSigns then None else substitution(choice.typeface, wanted, cut.style),
     )
     Ok(font)
 
@@ -182,6 +188,21 @@ class DocumentFonts(
   ) -> Outcome
     val found = files.find(file, from).mapErr(_ -> TexishError(s"font file '$file' not found"))?
     add(typeface, FoundCut(found, style.map(_.toLower).excl("regular"), ligatures))
+
+  // The file is opened, for the style it has. A face added to a family forms what that forms.
+  override load(
+      typeface: string,
+      file: string,
+      from: string,
+      style: Option[Set[string]],
+  ) -> Outcome
+    val found = files.find(file, from).mapErr(_ -> TexishError(s"font file '$file' not found"))?
+    val own = style match
+      Some(said) -> said.map(_.toLower).excl("regular")
+      None -> styleIn(files.tables(files.face(found)?))
+    val ligatures =
+      shelves.get(typeface).flatMap(_.nearest(own)).fold(Ligatures.body, _.ligatures)
+    add(typeface, FoundCut(found, own, ligatures))
 
   // Makes the font files `base-Regular`, `base-Bold`, `base-BoldItalic` and so on, those there are, the
   // faces of `typeface`, each for the style its name says: `base` is a directory and what the names of the
@@ -227,10 +248,21 @@ class DocumentFonts(
   override mathTable(font: Font) -> Option[MathTable] =
     settingOf(font).flatMap(_.tables.mathTable)
 
+  override mathForms(font: Font) -> Option[Substitution] =
+    settingOf(font).flatMap(_.tables.substitutions).map(_ forScript "math")
+
   // `text` as it is typed, set in `font`, with the ligatures of its family formed.
-  override setText(font: Font, text: string, color: Color) -> Box = settingOf(font) match
+  override setText(
+      font: Font,
+      text: string,
+      color: Color,
+      joints: string -> Vector[int],
+  ) -> Box = settingOf(font) match
     Some(setting) ->
-      compose(font, setting, Ligatures.form(text, setting.ligatures), color, Surroundings())
+      setting.substitute foreach (message -> warnOnce(message, message))
+      if setting.choice.features.nonEmpty then warnOfFeatures(font, setting, text)
+      val formed = Ligatures.form(text, setting.ligatures, joints)
+      compose(font, setting, formed, color, Surroundings())
     None -> textRun(font, text, color)
 
   // Text that has been set in `font`, or a part of it, set again by the text beside it: nothing more is formed in it.
@@ -243,6 +275,14 @@ class DocumentFonts(
     Some(setting) -> compose(font, setting, text, color, surroundings)
     None -> textRun(font, text, color, surroundings)
 
+  // Tells which of the features asked for `font` has not, of those that `text` would have, once for each and typeface.
+  private warnOfFeatures(font: Font, setting: Setting, text: string)
+    for name in featuresLacking(setting.choice.features, text.chars, font, setting.tables)
+      warnOnce(
+        s"No feature '$name' in typeface '${setting.choice.typeface}'",
+        s"feature $name ${setting.choice.typeface}",
+      )
+
   // Gives a warning, unless one about the same thing has been given.
   private warnOnce(message: string, about: string)
     if not warned.contains(about) then
@@ -251,6 +291,24 @@ class DocumentFonts(
       report(message)
 
 private listed(style: Set[string]) -> string = style.toVector.sorted.mkString(", ")
+
+// What is said where text of the style `wanted` is set in the face for `there`; `None` where that is of the style. Small
+// capitals are told of by themselves, since they may be made by a font with no face for them; and a family with no plain
+// face is one that is of the style of its nearest.
+private substitution(
+    typeface: string,
+    wanted: Set[string],
+    there: Set[string],
+) -> Option[string]
+  traits(style: Set[string]) -> string =
+    val (weight, slope) = (style.find(tag -> axisOf(tag) == Series), slopeOf(style))
+    [weight, slope].flatten.mkString(" ")
+  val (asked, given) = (traits(wanted), traits(there))
+  if asked.isEmpty or slopeOf(wanted) == slopeOf(there) and weightOf(wanted) == weightOf(there)
+    return None
+  val drawn = if isDrawnHeavier(wanted, there) then ", drawn heavier" else ""
+  val face = if given.isEmpty then "the regular" else s"the $given"
+  Some(s"No $asked in typeface '$typeface': $face is set$drawn")
 
 private notLoaded(choice: FontChoice) -> TexishError = TexishError(
   s"font for typeface '${choice.typeface}' with style '${listed(choice.style)}' has not been loaded"

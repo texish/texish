@@ -1,7 +1,7 @@
 module texish.engine
 
 import avin.collections.mutable
-import texish.hyphenation.{Hyphenator, defaultLanguage, wantsDefault}
+import texish.hyphenation.{Hyphenator, defaultLanguage, dividesAtJoints, wantsDefault}
 import texish.lang.{Outcome, Position, TexishError}
 import texish.layout
 import texish.layout.{Box, Color, Font, Glue, Natural, Reporter, Target, TextSetter}
@@ -10,13 +10,18 @@ import texish.layout.{WordHyphenator, WordSpace, flex, hspace, vspace}
 // The font a document starts in.
 val startingFont = FontChoice("lmroman", 10.0)
 
-// What text is set with. `language` is its language by its tag, `None` where words are not to be hyphenated. It
-// `breaksAnywhere` where a line may end between any two characters. `notes` is
-// what the font of its footnotes goes by, where that is not its own.
+// The distance between baselines that text of `size` has where the document says no other.
+usualLeading(size: real) -> Glue = Glue(size * 1.2)
+
+// What text is set with. `size` is the one the distance between its baselines goes by, that of the text where a
+// typewriter face is made to match it. `language` is its language by its tag, `None` where words are not to be
+// hyphenated. It `breaksAnywhere` where a line may end between any two characters. `notes` is what the font of its
+// footnotes goes by, where that is not its own.
 private data Pen(
     font: Font,
     choice: FontChoice,
     color: Color,
+    size: real,
     language: Option[string] = Some(defaultLanguage),
     breaksAnywhere: bool = false,
     notes: Option[FontChoice] = None,
@@ -109,14 +114,17 @@ class Engine private (
   // is set in this.
   documentColor -> Color = pens.headOption.getOrElse(pen).color
 
-  // Sets text in the font chosen from now on. With another font comes its own space between words, and a
-  // distance between baselines of 1.2 times its size.
-  selectFont(choice: FontChoice) -> Outcome
+  // Sets text in the font chosen from now on. With another font comes its own space between words, and with another
+  // size the distance between baselines that goes with it. A change of typeface, weight or shape alone leaves that
+  // distance as it is. With `matched` the size is one that matches the font to the text around it, and is no change.
+  selectFont(choice: FontChoice, matched: bool = false) -> Outcome
     val font = fonts.font(choice)?
     if font != pen.font or choice != pen.choice
       pen = pen with {font = font, choice = choice}
-      params.set(Param.baselineSkip, Glue(font.size * 1.2))
       params.setWordSpaces(font)
+      if not matched and font.size != pen.size
+        pen = pen with {size = font.size}
+        params.set(Param.baselineSkip, usualLeading(font.size))
     Ok(())
 
   // The font chosen by `choice`, for a mark that is set in a font of its own. The font of the text stays as
@@ -142,7 +150,14 @@ class Engine private (
   // is written, no two characters of it as one.
   textBox(s: string) -> Box =
     if pen.breaksAnywhere then exactBox(s).markedAs(None, free = true)
-    else fonts.setText(font, s, color) markedAs language
+    else fonts.setText(font, s, color, jointsOf) markedAs language
+
+  // Where the parts of `word` meet, as far as the language of the text can tell.
+  private jointsOf(word: string) -> Vector[int] = language match
+    Some(tag) if dividesAtJoints(tag) ->
+      val find = patterns
+      find(tag).fold([], _.hyphenate(word))
+    _ -> []
 
   // As [textBox], for a text that is set exactly as it is written, as source code is: two hyphens are two
   // hyphens, and it is in no language.
@@ -172,6 +187,12 @@ class Engine private (
 
   // Adds a box to whatever is being built.
   add(box: Box) -> Outcome = mode.add(box)
+
+  // Adds `mark`, which is raised beside the text before it as the number of a footnote is. In a line the space after
+  // it is the one there would be without it.
+  addBeside(mark: Box) -> Outcome = mode match
+    line: HorizontalMode -> line.addBeside(mark)
+    other -> other.add(mark)
 
   // Adds glue along the direction of the list being built.
   glue(glue: Glue) -> Outcome = mode.add(flex(glue))
@@ -253,15 +274,15 @@ class Engine private (
   take() -> Result[Option[Box], TexishError] = pop()?.box()
 
   // The box of what `body` adds to an empty horizontal list, set to `target`. Content of its own width wider
-  // than `room` is reported, even where glue that shrinks without limit makes it fit. The box is of the order the
-  // content is seen in, or of that it is read in where it is wanted `asRead`.
+  // than `room` is reported, even where glue that shrinks without limit makes it fit. The content is put in the
+  // order `order`.
   hbox(
       target: Target = Natural,
       body: () -> Outcome,
       room: Option[real] = None,
-      asRead: bool = false,
+      order: BoxOrder = BoxOrder.AsGiven,
   ) -> Result[Box, TexishError] =
-    build(HBoxMode(newLine(), target, reporter(position), room, asRead), body)
+    build(HBoxMode(newLine(), target, reporter(position), room, order), body)
 
   // The box of what `body` adds to an empty vertical list, set to `target`, on the baseline of its last
   // line.
@@ -298,6 +319,11 @@ class Engine private (
   nextPage() -> Outcome
     endParagraph()?
     if modes.length == 1 then page.nextPage() else Ok(())
+
+  // Ends the paragraph being built and has a box `height` tall fit on the page, as `PageSink.makeRoom` does.
+  makeRoom(height: real) -> Outcome
+    endParagraph()?
+    if modes.length == 1 then page.makeRoom(height) else Ok(())
 
   // Ends the paragraph being built, and the page too if a box `height` tall does not fit below what is on it.
   needSpace(height: real) -> Outcome
@@ -357,9 +383,12 @@ class Engine private (
     params.restoring(() -> run(HBoxMode(newLine(), Natural, _ -> ()), body))
 
   // Runs `body` in `mode`, which is one that makes a box, and answers the box built. What is set in the
-  // body is undone after it.
+  // body is undone after it. The paragraphs of a box in a line say nothing about that line or about the next box in it,
+  // whose first paragraph is indented or not as that of this one was.
   build(mode: Mode, body: () -> Outcome) -> Result[Box, TexishError]
+    val (inLine, indent) = (self.mode is HorizontalMode, indentNext)
     run(mode, body)?
+    if inLine then indentNext = indent
     Ok(mode.box()?.get)
 
   // Runs `body` in `mode`, which has ended after it, and keeps what it built. What is set in the body is
@@ -397,7 +426,15 @@ object Engine
     params.setDefaults(first)
     val resetText: TextSetter = (font, text, color, surroundings) ->
       fonts.resetText(font, text, color, surroundings)
-    Ok(Engine(params, page, fonts, resetText, Pen(first, font, Color.black), warn, patterns))
+    Ok(Engine(
+      params,
+      page,
+      fonts,
+      resetText,
+      Pen(first, font, Color.black, first.size),
+      warn,
+      patterns,
+    ))
 
 private def outOfOrder -> TexishError = TexishError("a mode was ended out of order")
 
