@@ -273,7 +273,8 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | | `\bibliographystyle` | `\citationscheme`: it chooses how works are cited, and is no style |
 | | the brackets written into the citations | `\citationopen`, `\citationclose`; new `\citationstyle` |
 | | `\bibformatauthors`, `…title`, `…year`, `…backref pages`, `…annotation a` | `\bibauthorslayout names`, `\bibtitlelayout title`, `\bibyearlayout year`, `\bibbackreflayout pages`, `\bibannotationlayout text`; new `\bibentrylayout num`, `\bibentrynumberlayout num` |
-| | `\bibformatarticle`, `…book`, `…incollection`, `…thesis`, `…publisher`, `…links` | `\bibarticlelayout`, `\bibbooklayout` and so on, which read the entry from `bibE` |
+| | `\bibformatarticle`, `…book`, `…incollection`, `…thesis`, `…publisher`, `…links` | `\bibarticlelayout`, `\bibbooklayout` and so on, which read the entry from `bibE`; new `\bibinbooklayout`, `\bibreportlayout`, `\bibweblayout`, `\bibmisclayout`, `\bibpeoplelayout`, `\bibvolumelayout`, and for notes `\bibnotelayout`, `\bibshortnotelayout` |
+| | the stops, the quotation marks and the words written into them | `\bibadd{sep}{text}`, `\bibunit{text}`, `\bibquoted{sep}{text}`, which set what is before a piece; `\bibquoteopen`, `\bibquoteclose`; `\bibeditedbyname`, `\bibinname` and so on; `\citationsep`, `\citationyearsep`, `\citationnotesep` |
 | | the faces written into them | `\bibauthorsstyle`, `\bibtitlestyle`, `\bibparttitlestyle`, `\biblinkstyle` |
 | `usfm` | fonts written into `\usfms`, `\usfmmt` and the others; `\usfmversestyle` | `\usfmsstyle`, `\usfmmtstyle` and so on, by the marker, those of words and notes too; `\usfmversestyle` the same |
 | | the spaces written into them | `usfmsabove`, `usfmsbelow` and so on; `usfmsubmt…` for the subtitles, `\mt2` and the rest |
