@@ -1,0 +1,355 @@
+module tests.font
+
+// Text set with what its fonts offer: ligatures, joined letters, marks on their letters. The numbers of the glyphs are
+// those that HarfBuzz's `hb-shape` gives for the same files, a line that reads from the right taken back to front.
+import avin.fs
+import texish.assets.DirectoryAssets
+import texish.engine.FontChoice
+import texish.font.{Cut, DocumentFonts, Family, FontFiles, Ligatures, catalogue}
+import texish.hyphenation.Hyphenator
+
+import texish.layout.{
+  Box, Color, Font, GlyphRun, LineBreaker, ParagraphStyle, PlacedGlyph, RunPart, TextSetter,
+  discretionary, kernedBetween
+}
+
+private val shapedFamilies = [
+  Family(
+    "roman",
+    [
+      Cut("lmroman10-regular.otf", Set.empty(), Ligatures.body),
+      Cut("lmmono10-regular.otf", {"mono"}),
+    ],
+  ),
+  Family("bare", [Cut("lmroman10-regular.otf", Set.empty())]),
+  Family("code", [Cut("JetBrainsMono-Regular.ttf", Set.empty())]),
+  Family("naskh", [Cut("NotoNaskhArabic-Regular.ttf", Set.empty())]),
+  Family("hebrew", [Cut("NotoSerifHebrew-Regular.ttf", Set.empty())]),
+]
+
+private fontsIn(dir: string, warnings: Buffer[string] = Buffer()) -> DocumentFonts =
+  DocumentFonts(
+    FontFiles(DirectoryAssets(dir), library),
+    message -> warnings += message,
+    shapedFamilies,
+    ["naskh", "hebrew"],
+  )
+
+private val shaping = fontsIn("tests/fonts")
+
+private chosen(name: string, fonts: DocumentFonts = shaping) -> Font =
+  fonts.font(FontChoice(name, 10.0)).ok.get
+
+private setIn(name: string, text: string, fonts: DocumentFonts = shaping) -> Box =
+  fonts.setText(chosen(name, fonts), text, Color.black)
+
+private glyphsOf(name: string, text: string) -> Vector[int] =
+  runOf(setIn(name, text)).glyphs.map(_.glyph)
+
+// The glyphs that are letters or stand by themselves, and those that are on another.
+private taken(name: string, text: string) -> (Vector[PlacedGlyph], Vector[PlacedGlyph]) =
+  runOf(setIn(name, text)).glyphs.partition(not _.attached)
+
+@test("a font's own ligature is one glyph, whose part of the text is its letters")
+ownLigature()
+  val run = runOf(setIn("bare", "affix"))
+  assertEq(run.text, "affix")
+  assertEq(run.glyphs.length, 3)
+  assertEq(run.parts, [RunPart(1, 1), RunPart(3, 1), RunPart(1, 1)])
+  // It is the glyph that a family which forms it as a character has.
+  assertEq(run.glyphs.map(_.glyph), glyphsOf("roman", "affix"))
+  assertNear(setIn("bare", "affix").width, setIn("roman", "affix").width)
+  assertEq(runOf(setIn("roman", "affix")).text, "aﬃx")
+
+@test("text without a ligature has no parts, each character having one glyph")
+noParts() = assertEq(runOf(setIn("bare", "plain")).parts, [])
+
+@test("letters that belong to two parts of a word are not cut as one by the font either")
+partedWords()
+  for (word, glyphs) in [
+    ("shelfful", 8),
+    ("selfish,", 8),
+    ("cufflink", 8),
+    ("fish", 3),
+    ("fishy", 4),
+  ]
+    for name in ["bare", "roman"] do assertEq(glyphsOf(name, word).length, glyphs, s"$name $word")
+
+@test("letters typed apart stay apart in a family that forms them as they are typed")
+typedApart()
+  val set = shaping.resetText(chosen("roman"), "fiable office", Color.black)
+  assertEq(runOf(set).glyphs.length, 13)
+
+@test("a joiner that forbids a ligature does so")
+forbidden()
+  // Whether the font has a glyph for the joiner or not.
+  for name in ["bare", "roman", "naskh"]
+    val font = chosen(name)
+    val glyphs = runOf(shaping.setText(font, "f\u{200c}i", Color.black)).glyphs.map(_.glyph)
+    assertEq((glyphs.head, glyphs.last), (font glyphIndex 'f', font glyphIndex 'i'), name)
+
+@test("what is left after ligatures is kerned")
+kernedAfter()
+  val font = chosen("bare")
+  val apart = setIn("bare", "fi").width + setIn("bare", "AV").width
+  assertNear(setIn("bare", "fiAV").width, apart)
+  assertNear(
+    setIn("bare", "AV").width,
+    setIn("bare", "A").width + setIn("bare", "V").width - 1.111,
+    0.01,
+  )
+
+private val setAgain: TextSetter = (font, text, color) -> shaping.resetText(font, text, color)
+
+@test(
+  "a word may be broken beside a ligature and not inside it, and unbroken is as it is set whole"
+)
+brokenBesideLigature()
+  // difficult: dif-fi-cult, whose first point is inside the ligature, as is one between f and i.
+  val hyphenator = Hyphenator.fromPatterns("f1f", "f1i", "i1c")
+  val whole = shaping.resetText(chosen("bare"), "difficult", Color.black)
+  breaker(width: real) =
+    LineBreaker(width, ParagraphStyle(), Some(hyphenator), setAgain).lines([whole], _ -> ())
+  val line = breaker(300.0)
+  assertEq(line.length, 1)
+  val runs = line(0).boxes.map(runOf)
+  assertEq(runs.map(_.text), ["diffi", "cult"])
+  assertEq(runs.flatMap(_.glyphs.map(_.glyph)), runOf(whole).glyphs.map(_.glyph))
+  assertNear(line(0).boxes.map(_.width).sum, whole.width)
+  val broken = breaker(28.0)
+  assertEq(broken.map(line -> runOf(line.boxes(0)).text), ["diffi-", "cult"])
+
+@test(
+  "letters on both sides of a place to break are set apart, with no kern made up for a ligature"
+)
+noKernOfLigature()
+  val hyphen = discretionary([setIn("bare", "-")])
+  assertEq(kernedBetween(hyphen, setIn("bare", "f"), setIn("bare", "i"), setAgain).width, 0.0)
+
+@test("a typewriter face has no ligatures, and keeps its cells")
+codeLigatures()
+  val space = chosen("code").space
+  for text in ["->", "!=", "fi", "=== www", "ffi <= >="]
+    val box = setIn("code", text)
+    assertEq(runOf(box).glyphs.map(_.glyph), text.chars.map(chosen("code").glyphIndex))
+    assertNear(box.width, space * real(text.charCount))
+
+@test("in a typewriter face an accent goes on its letter where the font has it, and takes no cell")
+codeMarks()
+  val box = setIn("code", "e\u{301}x")
+  val glyphs = runOf(box).glyphs
+  assertEq(glyphs.map(_.attached), [false, true, false])
+  assertNear(glyphs(1).x, 0.3)
+  assertNear(box.width, 2.0 * chosen("code").space)
+
+// ─── Arabic ───
+
+private val beh = "\u{628}"
+
+@test("a letter with a dot is a letter without one and a dot on it")
+dottedLetter()
+  val (letters, dots) = taken("naskh", beh)
+  assertEq((letters.length, dots.length), (1, 1))
+  assertEq(runOf(setIn("naskh", beh)).parts, [RunPart(1, 2)])
+  assertEq(taken("naskh", "\u{627}").1.length, 0)
+
+@test("letters join: the same one has a form at the start, in the middle and at the end of a word")
+joinedLetters()
+  val (letters, dots) = taken("naskh", beh.repeat(3))
+  assertEq(letters.map(_.glyph).distinct.length, 3)
+  assertEq((letters.length, dots.length), (3, 3))
+  val (two, twoDots) = taken("naskh", beh.repeat(2))
+  assertEq(two.map(_.glyph).distinct.length, 2)
+  assertEq(twoDots.length, 2)
+
+@test("words with and without their vowels have the glyphs HarfBuzz gives them")
+arabicWords()
+  for (word, glyphs) in [
+    ("اللَّهِ", [8, 70, 68, 374, 380, 81, 436]),
+    ("مُحَمَّدٌ", [77, 381, 24, 380, 76, 374, 380, 27, 385]),
+    ("بِسْمِ", [19, 323, 436, 34, 388, 75, 436]),
+    ("الْعَالَمِينَ", [8, 70, 388, 46, 380, 9, 70, 380, 76, 436, 18, 325, 79, 288, 380]),
+    ("كِتَابٌ", [59, 436, 18, 294, 380, 9, 14, 323, 385]),
+    ("كتاب", [59, 18, 294, 9, 14, 323]),
+    ("السلام", [8, 70, 34, 69, 11, 72]),
+  ]
+    assertEq(glyphsOf("naskh", word), glyphs, word)
+
+@test("a shadda is on the letter and the vowel over it, whichever was typed first")
+shaddaFirst()
+  word(marks: string) = glyphsOf("naskh", s"\u{627}\u{644}\u{644}$marks\u{647}\u{650}")
+  assertEq(word("\u{64e}\u{651}"), word("\u{651}\u{64e}"))
+  assertEq(word("\u{64e}\u{651}").slice(3, 5), [374, 380])
+
+@test("marks that are drawn in another order than they are typed in are one part of the text")
+reorderedParts()
+  val run = runOf(setIn("naskh", "\u{645}\u{64e}\u{651}"))
+  assertEq(run.text, "\u{645}\u{64e}\u{651}")
+  assertEq(run.parts, [RunPart(1, 1), RunPart(2, 2)])
+
+@test("a kaf at the end of a word is not the lam it resembles")
+finalKaf()
+  val (kaf, lam) = (glyphsOf("naskh", "اسمك"), glyphsOf("naskh", "اسمل"))
+  assertEq(lam, [8, 35, 76, 67])
+  // the letter, and the stroke in it
+  assertEq(kaf, [8, 35, 76, 57, 364])
+  assert(kaf(3) != chosen("naskh").glyphIndex('\u{643}'))
+
+@test("a vowel is over the letter and a dot below it, each where the font puts it")
+vowelAndDot()
+  // A beh and a fatha: the letter, its dot and the vowel, in thousandths of the size.
+  val box = setIn("naskh", s"$beh\u{64e}")
+  val glyphs = runOf(box).glyphs
+  assertEq(glyphs.map(_.attached), [false, true, true])
+  val moved = glyphs.map(g -> (g.x * 100.0, g.y * 100.0))
+  for ((x, y), (wantedX, wantedY)) in moved.zip([(0.0, 0.0), (308.0, 31.0), (266.0, 280.0)])
+    assertNear(x, wantedX, 0.001)
+    assertNear(y, wantedY, 0.001)
+  assertNear(box.width, setIn("naskh", "\u{66e}").width)
+
+@test("the word Allah with its points is one glyph for all its letters")
+allahWhole()
+  val run = runOf(setIn("naskh", "\u{627}\u{644}\u{644}\u{651}\u{670}\u{647}"))
+  assertEq(run.parts, [RunPart(6, 1)])
+
+@test("letters join across a change of font, and in a typewriter's cells")
+joinedInCells()
+  // The typewriter face lacks the letters, so each is in cells of its own.
+  val run = runOf(setIn("code", beh.repeat(3)))
+  val letters = run.glyphs.filterNot(_.attached).map(_.glyph)
+  assertEq(letters, taken("naskh", beh.repeat(3)).0.map(_.glyph))
+  assertNear(setIn("code", beh.repeat(3)).width, 3.0 * chosen("code").space)
+
+// ─── Hebrew ───
+
+@test("the points of a Hebrew letter come in the order they are drawn in, each on its letter")
+hebrewPoints()
+  for (word, glyphs) in [
+    ("שָׁלוֹם", [61, 97, 140, 38, 23, 141, 40]),
+    ("בְּרֵאשִׁית", [14, 144, 129, 59, 137, 10, 61, 97, 136, 31, 67]),
+    ("דָּבָר", [19, 144, 140, 14, 140, 59]),
+    ("יִשְׂרָאֵל", [31, 136, 61, 147, 129, 59, 140, 10, 137, 38]),
+  ]
+    val run = runOf(setIn("hebrew", word))
+    assertEq(run.glyphs.map(_.glyph), glyphs, word)
+    assertEq(run.text, word)
+    assertEq(run.glyphs.count(not _.attached), word.chars.count(_.isLetter), word)
+
+@test("Hebrew without points is one glyph a letter")
+plainHebrew()
+  val run = runOf(setIn("hebrew", "שלום"))
+  assertEq(run.glyphs.map(_.glyph), "שלום".chars.map(chosen("hebrew").glyphIndex))
+  assertEq(run.parts, [])
+
+@test("where a full tree of fonts is at hand, Ezra SIL makes one glyph of a letter and the point inside it")
+ezra()
+  withFontTree(tree ->
+    val files = FontFiles(DirectoryAssets(tree), library)
+    defer files.close()
+    val fonts = DocumentFonts(files, families = catalogue)
+    val font = fonts.font(FontChoice("ezra", 10.0)).ok.get
+    for (word, glyphs) in [
+      ("דָּבָר", [353, 262, 276, 262, 299]),
+      ("כָּל", [360, 262, 287]),
+      ("שָׁלוֹם", [344, 262, 287, 380, 288]),
+      ("בַּיִת", [351, 261, 284, 258, 301]),
+      ("צַדִּיק", [297, 261, 353, 258, 284, 298]),
+      ("בְּרֵאשִׁית", [351, 254, 299, 259, 275, 344, 258, 284, 301]),
+      ("מִשְׁפָּט", [289, 258, 344, 254, 366, 262, 283]),
+      ("הַשָּׁמַיִם", [279, 261, 346, 262, 289, 261, 284, 258, 288]),
+      // a lamed and its holam are made one only beside certain letters
+      ("אֱלֹהִים", [275, 255, 382, 279, 258, 284, 288]),
+      ("וַיֹּאמֶר", [280, 261, 358, 263, 275, 289, 260, 299]),
+    ]
+      val run = runOf(fonts.setText(font, word, Color.black))
+      assertEq(run.glyphs.map(_.glyph), glyphs, word)
+    // nothing to combine: a glyph for each character
+    for word in ["אֶחָד", "הָאָרֶץ", "שלום", "ישראל"]
+      val run = runOf(fonts.setText(font, word, Color.black))
+      assertEq(run.glyphs.map(_.glyph), word.chars.map(font.glyphIndex), word)
+  )
+
+@test(
+  "where a full tree of fonts is at hand, Ethiopic is one glyph a character, with no part shaped"
+)
+ethiopicPlain()
+  withFontTree(tree ->
+    val files = FontFiles(DirectoryAssets(tree), library)
+    defer files.close()
+    val fonts = DocumentFonts(files, families = catalogue)
+    val font = fonts.font(FontChoice("ethiopic", 10.0)).ok.get
+    for word in ["አማርኛ", "ሰላም፡ግዕዝ።", "ትግርኛ"]
+      val run = runOf(fonts.setText(font, word, Color.black))
+      assertEq(run.glyphs.map(_.glyph), word.chars.map(font.glyphIndex))
+      assertEq(run.parts, [])
+  )
+
+// ─── fonts with faults ───
+
+// Runs `body` with the test font in `file` as `change` leaves its bytes, under the names of all the test fonts.
+private withChanged(
+    file: string,
+    change: Array[byte] -> unit,
+    body: DocumentFonts -> unit,
+)
+  val dir = fs.tempDir("texish-font").ok.get
+  defer dir.close()
+  val bytes = fs.readBytes(s"tests/fonts/$file").ok.get
+  change(bytes)
+  assert(fs.writeBytes(s"${dir.path}/$file", bytes).isOk)
+  body(fontsIn(dir.path))
+
+private number(bytes: Array[byte], at: int, length: int) -> int =
+  (at..<at + length).foldLeft(0, (n, i) -> n * 256 + (int(bytes(i)) & 0xff))
+
+// Where the record of the table `tag` is in the directory of a font.
+private recordOf(bytes: Array[byte], tag: string) -> int =
+  (0..<number(bytes, 4, 2)).map(i -> 12 + 16 * i)
+    .find(at -> (0..<4).forall(i -> (int(bytes(at + i)) & 0xff) == int(tag.chars(i))))
+    .get
+
+@test("a font whose tables are malformed is set as one without them")
+malformedTables()
+  // The offsets in a table lead out of it, or the table itself is not in the file.
+  val spoiled: Vector[(Array[byte], string) -> unit] = [
+    (bytes, tag) ->
+      val at = recordOf(bytes, tag)
+      val (from, length) = (number(bytes, at + 8, 4), number(bytes, at + 12, 4))
+      for i in from + 4..<from + length do bytes(i) = byte(0xff),
+    (bytes, tag) -> for i in 0..<3 do bytes(recordOf(bytes, tag) + 8 + i) = byte(0x7f),
+  ]
+  for spoil in spoiled
+    withChanged(
+      "NotoNaskhArabic-Regular.ttf",
+      bytes -> for tag in ["GSUB", "GPOS"] do spoil(bytes, tag),
+      fonts ->
+        val word = "بِسْمِ"
+        val run = runOf(setIn("naskh", word, fonts))
+        val font = chosen("naskh", fonts)
+        assertEq(run.glyphs.map(_.glyph), word.chars.map(font.glyphIndex))
+        assertEq(run.text, word)
+    )
+
+@test(
+  "a font that puts a glyph it does not have in the place of another is set as one that does not"
+)
+absentGlyphs()
+  withChanged(
+    "NotoNaskhArabic-Regular.ttf",
+    bytes ->
+    // The dot of the letter is glyph 323.
+      val at = number(bytes, recordOf(bytes, "maxp") + 8, 4)
+      bytes(at + 4) = byte(1)
+      bytes(at + 5) = byte(0),
+    fonts ->
+      val run = runOf(setIn("naskh", beh, fonts))
+      assertEq(run.glyphs.map(_.glyph), [chosen("naskh", fonts) glyphIndex '\u{628}'])
+  )
+
+@test("text set again, in another colour, is the same but for the colour")
+sameAgain()
+  val font = chosen("naskh")
+  val black = shaping.setText(font, "كِتَابٌ", Color.black)
+  val red = shaping.setText(font, "كِتَابٌ", Color(1.0, 0.0, 0.0))
+  assertEq(red.metrics, black.metrics)
+  assertEq(runOf(red), runOf(black) with {color = Color(1.0, 0.0, 0.0)})
