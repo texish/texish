@@ -2,7 +2,10 @@ module texish.typeset
 
 import avin.math
 import avin.math.Pi
-import texish.lang.{FontUnit, Outcome, Position, TexishError, Token, Value, evalMath, failure}
+
+import texish.lang.{
+  Expression, FontUnit, Outcome, Position, TexishError, Value, evalMath, failure, itemsOf
+}
 
 // A place in a picture, right of and above its origin, in points.
 type Coordinate = (real, real)
@@ -59,35 +62,77 @@ private coordinateKey(name: string) -> string = s"($name)"
 
 // Reading the numbers and points that commands of a picture take.
 impl Typesetting
-  // Reads a group of numbers and points, parted by spaces, as one run of numbers, a point being two. Each
-  // piece is
+  // Reads a group of numbers and points for the command `name`, parted by spaces, as one run of numbers, a point
+  // being two. Each piece is
   //
   // - a coordinate in parentheses, as [parseCoordinate] reads one, which becomes the current point;
   // - `++(…)`, one measured from the current point, which becomes that point;
   // - `+(…)`, one measured from the current point, which stays where it was;
-  // - or any expression, whose value is a number, a length or a point. One that is none of these is 0.
+  // - or any expression, whose value is a number, a length or a point, or a sequence of them, which is all it
+  //   holds, or a text that writes any of these pieces. One that is something else is an error.
   //
   // The current point is that of the picture being drawn. Where none is, it is the origin.
-  numbers(place: Option[Position]) -> Result[Vector[real], TexishError]
+  numbers(name: string, place: Option[Position]) -> Result[Vector[real], TexishError]
     val read = Vector.newBuilder[real]()
-    for piece in piecesOf(processor.readBareArgument(place)?)
-      val text = pieceText(piece)
-      if text.startsWith("++")
-        val (x, y) = fromCurrentPoint(text.sliceFrom(2), place)?
-        setCurrentPoint(x, y)
-        read.addAll([x, y])
-      elif text.startsWith("+") and text.sliceFrom(1).trim.startsWith("(")
-        val (x, y) = fromCurrentPoint(text.sliceFrom(1), place)?
-        read.addAll([x, y])
-      elif text.startsWith("(")
-        val (x, y) = coordinateIn(text, place)?
-        setCurrentPoint(x, y)
+    for piece in itemsOf(processor.readBareArgument(place)?, parentheses = true)
+      if isCoordinate(sourceText(piece).trim)
+        val expression = Expression(processor, name, place)
+        expression.read(piece)?
+        val (x, y) = coordinateAt(expression.text.trim, expression.valueOf, place)?
         read.addAll([x, y])
       else
-        processor.evalTokensExpr(piece, place)? match
-          Value.Point(x, y) -> read.addAll([x, y])
-          value -> read.addOne(value.asPoints.getOrElse(0.0))
+        processor.evalItem(piece, place, amount = true)? match
+          Value.Text(s) -> addWritten(name, s, read, place)?
+          Value.Nil -> ()
+          value -> numbersIn(value) match
+            Some(numbers) -> read.addAll(numbers)
+            None -> return notANumber(name, shownAs(value, piece), place)
     Ok(read.result())
+
+  // The numbers that `value` stands for: two for a point, and for a sequence those of all its items, however deep.
+  // None where there is something else in it.
+  private numbersIn(value: Value) -> Option[Vector[real]] = value match
+    Value.Point(x, y) -> Some([x, y])
+    Value.Sequence(items) ->
+      val read = Vector.newBuilder[real]()
+      for item in items
+        numbersIn(item) match
+          Some(numbers) -> read.addAll(numbers)
+          None -> return None
+      Some(read.result())
+    _ -> amount(value).map(n -> [n])
+
+  // Adds to `read` the numbers and points that the text `s` writes, as a macro or a conditional gives them.
+  private addWritten(
+      name: string,
+      s: string,
+      read: VectorBuilder[real],
+      place: Option[Position],
+  ) -> Outcome
+    for word in wordsOf(s)
+      if isCoordinate(word)
+        val (x, y) = coordinateAt(word, name -> amount(handler.get(name)), place)?
+        read.addAll([x, y])
+      else
+        amount(Value.Text(word)) match
+          Some(n) -> read.addOne(n)
+          None -> return notANumber(name, word, place)
+    Ok(())
+
+  // The coordinate that `text` writes in parentheses, with `+` or `++` before it or not. All but one with `+` become
+  // the current point.
+  private coordinateAt(
+      text: string,
+      variable: string -> Option[real],
+      place: Option[Position],
+  ) -> Result[Coordinate, TexishError]
+    val stays = text.startsWith("+") and not text.startsWith("++")
+    val point =
+      if text.startsWith("+")
+        fromCurrentPoint(text.stripPrefix("+").stripPrefix("+"), variable, place)?
+      else coordinateIn(text, variable, place)?
+    if not stays then setCurrentPoint(point.0, point.1)
+    Ok(point)
 
   // As [numbers], for the command `name`, which needs `count` of them: `what` says which. More are left out
   // of account.
@@ -97,18 +142,14 @@ impl Typesetting
       what: string,
       place: Option[Position],
   ) -> Result[Vector[real], TexishError]
-    val read = numbers(place)?
+    val read = numbers(name, place)?
     if read.length < count
       failure(s"\\$name expects $count numbers ($what) but got ${read.length}", place)
     else Ok(read)
 
-  // Reads an argument that is one number, or a length in points. One that is neither is 0.
-  number(place: Option[Position]) -> Result[real, TexishError] =
-    Ok(processor.evalArgumentExpr(place)?.asPoints.getOrElse(0.0))
-
-  // Reads a point for a command that computes with points. A number that is missing is 0.
-  private point(place: Option[Position]) -> Result[Coordinate, TexishError]
-    val read = numbers(place)?
+  // Reads a point for `name`, which computes with points. A number that is missing is 0.
+  private point(name: string, place: Option[Position]) -> Result[Coordinate, TexishError]
+    val read = numbers(name, place)?
     Ok((read.lift(0).getOrElse(0.0), read.lift(1).getOrElse(0.0)))
 
   private currentPoint -> Coordinate = engine.mode match
@@ -122,18 +163,20 @@ impl Typesetting
   // The coordinate `text`, measured from the current point.
   private fromCurrentPoint(
       text: string,
+      variable: string -> Option[real],
       place: Option[Position],
   ) -> Result[Coordinate, TexishError]
-    val (dx, dy) = coordinateIn(text, place)?
+    val (dx, dy) = coordinateIn(text, variable, place)?
     val (x, y) = currentPoint
     Ok((x + dx, y + dy))
 
   private coordinateIn(
       text: string,
+      variable: string -> Option[real],
       place: Option[Position],
   ) -> Result[Coordinate, TexishError] = parseCoordinate(
     text,
-    name -> handler.get(name).number,
+    variable,
     handler.fontUnit,
     namedPoint,
   ).mapErr(message -> TexishError(message, place))
@@ -145,39 +188,37 @@ impl Typesetting
 
 private pointIn(value: Value) -> Option[Coordinate] = value match
   Value.Point(x, y) -> Some((x, y))
-  Value.Sequence([Value.Num(x), Value.Num(y)]) -> Some((x, y))
+  Value.Sequence([x, y]) -> (x.number, y.number) match
+    (Some(across), Some(up)) -> Some((across, up))
+    _ -> None
   _ -> None
 
-// The pieces of a group of coordinates. White space parts them, but not inside braces, nor inside
-// parentheses, `(2, 3)`.
-private piecesOf(tokens: Vector[Token]) -> Vector[Vector[Token]]
-  val pieces = Vector.newBuilder[Vector[Token]]()
-  val piece = Buffer[Token]()
-  var braces = 0
-  var parentheses = 0
-  endPiece()
-    if piece.nonEmpty then pieces.addOne(piece.toVector)
-    piece.clear()
-  for token in tokens
-    token match
-      Token.BeginGroup(_) -> braces += 1
-      Token.EndGroup(_) -> braces -= 1
-      Token.Text(s, _) if braces == 0 -> parentheses += s.count("(") - s.count(")")
-      _ -> ()
-    if token.isBlank and braces == 0 and parentheses == 0 then endPiece() else piece += token
-  endPiece()
-  pieces.result()
+// Whether what is written as `text` is a coordinate in parentheses, with `+` or `++` before it or not.
+private isCoordinate(text: string) -> bool =
+  text.startsWith("(") or text.startsWith("++")
+    or (text.startsWith("+") and text.sliceFrom(1).trim.startsWith("("))
 
-// A piece as it is written, for reading a coordinate in it: a command stands as its name, `(\R, 0)` as
-// `(R, 0)`.
-private pieceText(piece: Vector[Token]) -> string = piece.map(match
-  Token.Text(s, _) -> s
-  Token.Space(s, _) -> s
-  Token.Newline(_) -> " "
-  Token.ControlSeq(name, _) -> name
-  Token.Active(c, _) -> c.toString
-  _ -> ""
-).mkString("").trim
+private notANumber[A](
+    name: string,
+    written: string,
+    place: Option[Position],
+) -> Result[A, TexishError] = failure(s"\\$name: '$written' is not a number or a point", place)
+
+// The pieces of a text that writes numbers and points. White space parts them, but not inside parentheses.
+private wordsOf(s: string) -> Vector[string]
+  val words = Vector.newBuilder[string]()
+  val word = StringWriter()
+  var depth = 0
+  endWord()
+    if not word.isEmpty
+      words.addOne(word.text)
+      word.clear()
+  for c in s.charIterator()
+    if c == '(' then depth += 1
+    if c == ')' then depth -= 1
+    if depth <= 0 and c.isWhitespace then endWord() else word.writeChar(c)
+  endWord()
+  words.result()
 
 // The commands that name points and compute with them. All but `\coordinate` work outside a picture too.
 private registerCoordinates(t: Typesetting)
@@ -190,7 +231,7 @@ private registerCoordinates(t: Typesetting)
     t.handler.globalAssign = false
     t.drawing("coordinate", place)?
     val name = t.textArgument(place)?
-    val read = t.numbers(place)?
+    val read = t.numbers("coordinate", place)?
     if read.length < 2 then failure(s"\\coordinate '$name' expects a point", place)
     else
       t.handler.globalAssign = everywhere
@@ -207,12 +248,12 @@ private registerCoordinates(t: Typesetting)
       Ok(()))
 
   unary(name: string, f: Coordinate -> Value) =
-    computed(name, place -> Ok(f(t.point(place)?)))
+    computed(name, place -> Ok(f(t.point(name, place)?)))
 
   binary(name: string, f: (Coordinate, Coordinate) -> Value) =
     computed(name, place ->
-      val a = t.point(place)?
-      Ok(f(a, t.point(place)?)))
+      val a = t.point(name, place)?
+      Ok(f(a, t.point(name, place)?)))
 
   // `\point{…}`: the point itself, for a variable to keep; `\xof` and `\yof`: its two numbers.
   unary("point", (x, y) -> Value.Point(x, y))
@@ -229,8 +270,8 @@ private registerCoordinates(t: Typesetting)
   // `\pscale{a}{n}`: a point times a number; `\pperp`: a quarter turn counter-clockwise about the origin;
   // `\pnormalize`: the point 1 from the origin in the same direction, or the origin itself.
   computed("pscale", place ->
-    val (x, y) = t.point(place)?
-    val factor = t.number(place)?
+    val (x, y) = t.point("pscale", place)?
+    val factor = t.amountArgument("pscale", place)?
     Ok(Value.Point(x * factor, y * factor)))
   unary("pperp", (x, y) -> Value.Point(-y, x))
   unary("pnormalize", (x, y) ->
