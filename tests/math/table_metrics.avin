@@ -1,0 +1,139 @@
+module tests.math
+
+// Formulas set by the `MATH` table of a font, here one written by hand.
+import tests.layout.{FixedFont, assertNear, drawn}
+import tests.opentype.mathTableBytes
+import texish.layout.{Box, Color, hbox}
+
+import texish.math.{
+  FractionParams, GlyphGrowth, LimitsParams, MathBuilder, MathFamily, MathFont, MathMetrics
+}
+
+import texish.math.{MathStyle, RadicalParams, ScriptParams, TableMathMetrics}
+import texish.opentype.{BottomLeft, BottomRight, GlyphCorner, MathTable, TopLeft, TopRight}
+
+private val table = MathTable.read(mathTableBytes.toArray(), 1000).get
+private val metrics = TableMathMetrics(table, 10.0)
+
+@test("a font with a table is set by it, and one without by the metrics of TeX")
+chosen()
+  val font = FixedFont(10.0)
+  assertNear(MathFont.of(font, Some(table)).metrics.axisHeight, 3.0)
+  assertNear(MathFont.of(font, None).metrics.axisHeight, 2.5)
+  assertEq(MathFont.of(font, None).metrics.scriptScale, 0.7)
+
+@test("the measures of the table are in points at the size of the font")
+inPoints()
+  assertEq((metrics.scriptScale, metrics.scriptScriptScale), (0.8, 0.6))
+  assertNear(metrics.axisHeight, 3.0)
+  assertNear(metrics.accentBaseHeight, 3.0)
+  assertNear(metrics.displayOperatorMinHeight, 20.0)
+  assertNear(metrics.minConnectorOverlap, 0.5)
+  assertEq(
+    metrics.scripts,
+    ScriptParams(3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0),
+  )
+  assertEq(metrics.fraction(true), FractionParams(3.0, 3.0, 3.0, 3.0, 3.0, 3.0))
+  assertEq(metrics.radical(false), RadicalParams(3.0, 3.0, 3.0, 0.5, 0.65, 3.0, 3.0))
+  assertEq(metrics.limits, LimitsParams(3.0, 3.0, 3.0, 3.0))
+  assertNear(TableMathMetrics(table, 20.0).axisHeight, 6.0)
+
+@test("a glyph leans and grows as the table says, and one it does not name does neither")
+glyphs()
+  assertNear(metrics.italicCorrection(5), 2.0)
+  assertEq(metrics.italicCorrection(6), 0.0)
+  assertEq(metrics.topAccentAttachment(5), None)
+  val growth = metrics.verticalGrowth(9)
+  assertEq(growth.variants.map(form -> (form.glyph, form.advance)), [(10, 12.0), (11, 18.0)])
+  val pieces = growth.assembly.get
+  assertNear(pieces.italicCorrection, 0.4)
+  assertEq(pieces.parts.map(_.extender), [false, true])
+  assertEq(pieces.parts.map(_.fullAdvance), [6.0, 6.0])
+  assert(metrics.horizontalGrowth(9).variants.isEmpty)
+
+// The metrics of a font whose glyphs have the kerns `kern` gives, in ems.
+private class KernedMetrics(size: real, kern: (int, GlyphCorner, real) -> real): MathMetrics
+  private val base = TableMathMetrics(table, size)
+  override scriptScale -> real = base.scriptScale
+  override scriptScriptScale -> real = base.scriptScriptScale
+  override axisHeight -> real = base.axisHeight
+  override accentBaseHeight -> real = base.accentBaseHeight
+  override displayOperatorMinHeight -> real = base.displayOperatorMinHeight
+  override minConnectorOverlap -> real = base.minConnectorOverlap
+  override scripts -> ScriptParams = base.scripts
+  override fraction(display: bool) -> FractionParams = base fraction display
+  override radical(display: bool) -> RadicalParams = base radical display
+  override limits -> LimitsParams = base.limits
+  override italicCorrection(glyph: int) -> real = 0.0
+  override topAccentAttachment(glyph: int) -> Option[real] = None
+  override verticalGrowth(glyph: int) -> GlyphGrowth = GlyphGrowth()
+  override horizontalGrowth(glyph: int) -> GlyphGrowth = GlyphGrowth()
+
+  override cornerKern(glyph: int, corner: GlyphCorner, height: real) -> real
+    val kernOf = kern
+    size * kernOf(glyph, corner, height / size)
+
+// `1` with the script `2` above it or below, where the glyphs have the kerns of `kern`.
+private kerned(
+    kern: (int, GlyphCorner, real) -> real,
+    above: bool,
+    script: string = "2",
+    primes: int = 0,
+) -> Box
+  font(size: real) -> MathFont = MathFont(FixedFont(size), KernedMetrics(size, kern))
+  val family = MathFamily.of(font(10.0), factor -> font(10.0 * factor))
+  val list = MathBuilder(family)
+  list.addChar('1')
+  for _ in 0..<primes do list.addPrime()
+  val inner = list.nested(if above then MathStyle.Text.sup else MathStyle.Text.sub)
+  for c in script.chars do inner.addChar(c)
+  assertEq(
+    if above then list.addSuperscript(inner.result) else list.addSubscript(inner.result),
+    Ok(()),
+  )
+  list.result
+
+@test("a script stands nearer its base by the kerns of the two glyphs, each at its own size")
+kernedScripts()
+  // the script at 8 points kerns by a tenth of that, and its base at 10 by two tenths
+  val kern = (glyph: int, corner: GlyphCorner, height: real) -> (glyph, corner) match
+    (49, TopRight) -> -0.2
+    (50, BottomLeft) -> -0.1
+    (49, BottomRight) -> 0.1
+    (50, TopLeft) -> 0.2
+    _ -> 9.0
+  assertNear(placeOf(kerned(kern, true), '2').0, 6.0 - 2.0 - 0.8)
+  assertNear(placeOf(kerned(kern, false), '2').0, 6.0 + 1.0 + 1.6)
+  // what is no one glyph has no kern of its own
+  assertNear(placeOf(kerned(kern, true, "22"), '2').0, 6.0 - 2.0)
+
+@test("the kern is the lesser of those at the two heights where the glyphs may meet")
+kernHeights()
+  // the fixed glyphs are 8 high and 2 deep, so the superscript is raised by 3 + 2 and its bottom is 3 up; the
+  // subscript is lowered by 8 - 3, its top 3 up
+  val heights = Buffer[real]()
+  val kern = (glyph: int, corner: GlyphCorner, height: real) ->
+    if glyph == 49 then heights += height * 10.0
+    if height > 0.5 then -0.3 else 0.1
+  assertNear(placeOf(kerned(kern, true), '2').0, 6.0 - 3.0 + 0.8)
+  assertHeights(heights, [3.0, 8.0])
+  heights.clear()
+  _ = kerned(kern, false)
+  assertHeights(heights, [3.0, -2.0])
+
+private assertHeights(actual: Seq[real], expected: Vector[real])
+  assertEq(actual.length, expected.length)
+  for (a, e) in actual.zip(expected) do assertNear(a, e)
+
+@test("a superscript after primes is not kerned to the base they stand between")
+kernsAndPrimes()
+  val kern = (glyph: int, corner: GlyphCorner, height: real) -> -0.2
+  assertNear(placeOf(kerned(kern, true, primes = 1), '2').0, 12.0)
+
+@test("an operator leans as the form it is set in, which may be built")
+operatorSlant()
+  val font = MathFont.of(FixedFont(10.0), Some(table))
+  assertNear(font.operatorCorrection('\t', true), 0.4)
+  assertEq(font.operatorCorrection('\t', false), 0.0)
+  assertNear(font.operatorCorrection('\u{5}', false), 2.0)
+  assertNear(font.operatorCorrection('\u{5}', true), 2.0)
