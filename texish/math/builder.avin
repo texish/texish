@@ -1,7 +1,7 @@
 module texish.math
 
 import avin.math
-import texish.layout.{Box, Color, Glue, Glyphs, hbox, hspace}
+import texish.layout.{Box, Color, Glue, Glyphs, Part, hbox, hspace}
 
 // What opened a list of a formula, and so what may close it.
 data ListOpener
@@ -80,13 +80,29 @@ class MathBuilder(
     if c == '\'' then addPrime()
     elif not c.isWhitespace then addSymbol(mathChar(c))
 
-  // Put a prime on the last atom, or on an empty one where the list is empty or ends in space. A math font
-  // has its prime as high as it is to stand, so it is no superscript, which would raise it again. After a
-  // superscript a prime is an atom of its own.
+  // Put a prime on the last atom, or on an empty one where the list is empty or ends in space. Primes are the
+  // superscript, or stand before what else is in it. After a superscript with something else in it a prime goes on
+  // an empty atom.
   addPrime()
     val atom = scriptBase
-    if atom.sup.isDefined then addSymbol(MathSymbol(prime, Ordinary))
-    else replaceBase(atom with {primes = atom.primes + 1})
+    if atom.sup.isDefined and atom.primes == 0 then
+      add(Atom(primed(MathAtom(Ordinary, hbox([])), 1, current, ink)))
+    else replaceBase(primed(atom, atom.primes + 1, current, ink))
+
+  // `atom`, in `style`, with a superscript of so many primes.
+  private primed(atom: MathAtom, count: int, style: MathStyle, color: Color) -> MathAtom
+    val script = nested(style.sup)
+    script.ink = color
+    script.addPrimes(count)
+    atom with {primes = count, sup = Some(script.result)}
+
+  // Add `count` primes as symbols, as few as there are signs of several for.
+  private addPrimes(count: int)
+    var left = count
+    while left > 0
+      val sign = math.min(left, primeSigns.length)
+      addSymbol(MathSymbol(primeSigns(sign - 1), Ordinary))
+      left -= sign
 
   // Add a character of the math font, a letter of `alphabet` where it was asked for as one.
   addSymbol(symbol: MathSymbol, alphabet: Option[MathAlphabet] = None)
@@ -98,6 +114,7 @@ class MathBuilder(
       bigOp = if symbol.cls == Op then Some(c) else None,
       nucleusChar = Some(c),
       alphabet = alphabet,
+      attachment = font.topAccentAttachment(c),
     )))
 
   // Add what the command `name`, written without its backslash, stands for in a formula.
@@ -126,19 +143,26 @@ class MathBuilder(
   // Add a space of so many math units of the font in force.
   addSpace(units: real) = add(Space(Glue(mu(units, font.size))))
 
-  // Put a superscript, set in the `sup` of the style in force, on the last atom, or on an empty one where the
-  // list is empty or ends in space.
+  // A builder for a superscript of the last atom, in the `sup` of the style in force. Where that atom has primes, the
+  // superscript begins with them.
+  superscript -> MathBuilder
+    val script = nested(current.sup)
+    script.addPrimes(scriptBase.primes)
+    script
+
+  // Put a superscript, which [MathBuilder.superscript] is the builder of, on the last atom, or on an empty one
+  // where the list is empty or ends in space.
   addSuperscript(box: Box) -> Result[unit, string]
     val atom = scriptBase
-    if atom.sup.isDefined then return Err("double superscript")
-    replaceBase(atom with {sup = Some(withoutCorrection(box))})
+    if atom.sup.isDefined and atom.primes == 0 then return Err("double superscript")
+    replaceBase(atom with {primes = 0, sup = Some(box)})
     Ok(())
 
-  // As [MathBuilder.addSuperscript], for a subscript, set in the `sub` of the style in force.
+  // Put a subscript, set in the `sub` of the style in force, on the atom a superscript would go on.
   addSubscript(box: Box) -> Result[unit, string]
     val atom = scriptBase
     if atom.sub.isDefined then return Err("double subscript")
-    replaceBase(atom with {sub = Some(withoutCorrection(box))})
+    replaceBase(atom with {sub = Some(box)})
     Ok(())
 
   private scriptBase -> MathAtom = nodes.lastOption match
@@ -195,12 +219,11 @@ class MathBuilder(
     val font = family at like
     val params = font.metrics.fraction(like.isDisplay)
     val stack = font.metrics.stack(like.isDisplay)
-    val (above, below) = (withoutCorrection(num), withoutCorrection(denom))
     val thickness = rule.getOrElse(params.ruleThickness)
     val whole =
       if thickness > 0.0 then
-        fractionBox(above, below, params with {ruleThickness = thickness}, ink)
-      else stackBox(above, below, stack)
+        fractionBox(num, denom, params with {ruleThickness = thickness}, ink)
+      else stackBox(num, denom, stack)
     fenced(left, whole, right, c -> font.fence(c, stack.fenceHeight, ink))
 
   // `box` between fences that `make` gives, with an empty space for a side that has none.
@@ -227,44 +250,56 @@ class MathBuilder(
   // `rootDegree`.
   radical(radicand: Box, degree: Option[Box] = None) -> Box
     val params = font.metrics.radical(current.isDisplay)
-    val under = withoutCorrection(radicand)
     val height =
-      [under.ascent, under.descent, params.verticalGap, params.ruleThickness].map(scaledPoints).sum
-        / scaledPoints(1.0)
+      [radicand.ascent, radicand.descent, params.verticalGap, params.ruleThickness]
+        .map(scaledPoints)
+        .sum / scaledPoints(1.0)
     val sign = font.verticalVariant(rootSign, height, ink)
-    radicalBox(sign, under, degree.map(withoutCorrection), params, ink)
+    radicalBox(sign, radicand, degree, params, ink)
 
-  // `base` with the accent `c` centred over it: over its attachment point where it is, or is a box
-  // holding, just one glyph of this font that has one, and else over its middle. A nucleus higher than the
+  // What `base` holds with the accent `c` over it: over its attachment point where it is one symbol that has one or
+  // is accented itself, so that accents over accents line up, and else over its middle. A nucleus higher than the
   // accent was made for raises it. A `wide` accent grows with the width of the nucleus.
-  accent(c: char, base: Box, wide: bool = false) -> Box
-    val nucleus = withoutCorrection(base)
+  //
+  // Scripts put on the atom stand beside a symbol under its accent, and beside the whole of anything else.
+  accent(c: char, base: MathBuilder, wide: bool = false) -> MathAtom
+    val under = base.atom()
+    val onSymbol = under.isSymbol and under.accent.isEmpty
+    val nucleus = if onSymbol then under.leaning else base.result
     val lift = math.max(0.0, nucleus.ascent - font.metrics.accentBaseHeight)
-    marked(nucleus, accentBox(c, nucleus.width, wide), lift)
+    val mark = markOn(nucleus, under.attachment, c, wide, lift)
+    if onSymbol then under with {accent = Some(mark)}
+    else MathAtom(Ordinary, accented(nucleus, mark), attachment = under.attachment)
 
-  private accentBox(c: char, width: real, wide: bool) -> Box =
-    if wide then font.wideAccent(c, width, ink) else font.glyphBox(c, ink)
-
-  // `nucleus` with `mark` raised by `lift`, the attachment points of the two, or else their middles, in line.
-  private marked(nucleus: Box, mark: Box, lift: real) -> Box
-    middle(box: Box) -> real =
-      soleGlyph(box, font.font)
-        .flatMap(font.metrics.topAccentAttachment)
-        .getOrElse(box.width / 2.0)
-    accented(nucleus, mark, lift, middle(nucleus) - middle(mark))
+  // The accent `c` raised by `lift`, its attachment point, or else its middle, in line with the `attachment` of the
+  // nucleus, or else with the middle of that.
+  private markOn(
+      nucleus: Box,
+      attachment: Option[real],
+      c: char,
+      wide: bool,
+      lift: real,
+  ) -> Part
+    val mark = if wide then font.wideAccent(c, nucleus.width, ink) else font.glyphBox(c, ink)
+    val middle = soleGlyph(mark, font.font).flatMap(font.metrics.topAccentAttachment)
+    val dx = attachment.getOrElse(nucleus.width / 2.0) - middle.getOrElse(mark.width / 2.0)
+    Part(mark, dx, -lift)
 
   // `box` with a rule over or under all of it.
   bar(box: Box, side: VerticalSide) -> Box
     val params = if side == Over then font.metrics.overbar else font.metrics.underbar
-    barred(withoutCorrection(box), side, params, ink)
+    barred(box, side, params, ink)
 
-  // `box`, set in the `cramp` of the style in force, with a brace over or under it, which is a wide accent. An
-  // operator atom with its limits stacked puts a script beyond the brace.
-  brace(box: Box, side: VerticalSide) -> Box = side match
-    Over -> accent('\u{23DE}', box, wide = true)
+  // What `base`, a list in the `cramp` of the style in force, holds with a brace over or under it, which is a wide
+  // accent. An operator atom with its limits stacked puts a script beyond the brace.
+  brace(base: MathBuilder, side: VerticalSide) -> Box = side match
+    Over ->
+      val atom = accent('\u{23DE}', base, wide = true)
+      atom.accent.fold(atom.nucleus, accented(atom.leaning, _))
     Under ->
-      val nucleus = withoutCorrection(box)
-      marked(nucleus, accentBox('\u{23DF}', nucleus.width, true), -nucleus.descent)
+      val under = base.atom()
+      val nucleus = if under.accent.isEmpty then under.leaning else base.result
+      accented(nucleus, markOn(nucleus, under.attachment, '\u{23DF}', true, -nucleus.descent))
 
   // `box` with `note` centred over or under it, as limits stand to an operator.
   annotated(box: Box, note: Box, side: VerticalSide) -> Box
@@ -390,6 +425,26 @@ class MathBuilder(
   // `box` centred on the axis, as `\vcenter` sets it.
   centered(box: Box) -> Box = axisCentered(box, font.metrics.axisHeight)
 
+  // The class of the list as one symbol, as [classAmong] has it.
+  classOfAll -> MathClass = if split.isDefined then Ordinary else classAmong(nodes.toVector)
+
+  // The list as one atom of the class `cls`, as `{…}` around it makes one. A list of one ordinary symbol with no
+  // script is that symbol, and one of a symbol with an accent is that where the atom is ordinary too. Any other is a
+  // box.
+  atom(cls: MathClass = Ordinary) -> MathAtom = lone match
+    Some(only) if cls == Ordinary or only.isSymbol and only.accent.isEmpty ->
+      only with {cls = cls}
+    _ -> MathAtom(cls, result)
+
+  // The atom of a list of one, where it is ordinary, has no script, and is in the style the list began in.
+  private lone -> Option[MathAtom]
+    bare(atom: MathAtom) -> bool =
+      atom.cls == Ordinary and atom.sup.isEmpty and atom.sub.isEmpty
+    if nodes.length != 1 or split.isDefined or current != opening then None
+    else nodes.head match
+      Atom(only) if bare(only) -> Some(only)
+      _ -> None
+
   // The list set in one box: a row of its atoms with their scripts and the space between them, or, where the
   // list is a fraction, that.
   result -> Box = split match
@@ -404,60 +459,65 @@ class MathBuilder(
     val font = family.at(style)
     translate(items, font.size, style.isScript, atom -> setAtom(atom, font, style))
 
-  // `items` in the size of `style`. An atom that is one glyph with no script is set again; any other keeps
-  // the size it was made at.
+  // `items` in the size of `style`. An atom that is one symbol with no script but primes, and no accent, is set again;
+  // any other keeps the size it was made at.
   private resized(items: Vector[MathNode], style: MathStyle) -> Vector[MathNode]
     val font = family.at(style)
+    isBare(atom: MathAtom) -> bool =
+      (atom.sup.isEmpty or atom.primes > 0) and atom.sub.isEmpty and atom.accent.isEmpty
     again(atom: MathAtom) -> MathAtom = atom.nucleusChar match
-      Some(c) if atom.sup.isEmpty and atom.sub.isEmpty ->
-        atom with {
-          nucleus = font.glyphBox(c, inkOf(atom)),
+      Some(c) if isBare(atom) ->
+        val color = inkOf(atom)
+        val resized = atom with {
+          nucleus = font.glyphBox(c, color),
           italicCorrection = font.italicCorrection(c),
+          attachment = font.topAccentAttachment(c),
         }
+        if atom.primes > 0 then primed(resized, atom.primes, style, color) else resized
       _ -> atom
     items.map(node -> node match
       Atom(atom) -> Atom(again(atom))
       Space | Inert -> node
     )
 
-  // The box of an atom with its scripts.
+  // The box of an atom with its scripts and its accent.
   private setAtom(atom: MathAtom, font: MathFont, style: MathStyle) -> Box
-    val operator = atom.largeOperator(style.isDisplay)
-    val nucleus = operator
-      .map((c, grown) -> font.largeOperator(c, grown, inkOf(atom)))
-      .getOrElse(atom.nucleus)
-    val slant =
-      operator.fold(atom.italicCorrection, (c, grown) -> font.operatorCorrection(c, grown))
-    val primes = Option.when(
-      atom.primes > 0,
-      hbox(Vector.fill(atom.primes, font.glyphBox(prime, inkOf(atom)))),
-    )
-    if atom.sup.isEmpty and atom.sub.isEmpty and primes.isEmpty then nucleus
-    elif atom.usesLimits(style.isDisplay) then
-      val marked = primes.fold(nucleus, marks -> hbox([nucleus, marks]))
-      limits(marked, atom.sup, atom.sub, font.metrics.limits, slant)
-    else
-      scripted(
-        nucleus,
-        atom.sup,
-        atom.sub,
-        font.metrics.scripts,
-        style.cramped,
-        atom.scriptOffsets(slant),
-        primes,
-        (up, down) -> (
-          atom.sup.filter(_ -> primes.isEmpty).fold(0.0, sup ->
-            supKern(font, nucleus, family.at(style.sup), sup, up)),
-          atom.sub.fold(0.0, sub -> subKern(font, nucleus, family.at(style.sub), sub, down)),
-        ),
-      )
+    val scripts = atom.sup.isDefined or atom.sub.isDefined
+    val (nucleus, slant) = atom.largeOperator(style.isDisplay) match
+      Some((c, grown)) ->
+        (font.largeOperator(c, grown, inkOf(atom)), font.operatorCorrection(c, grown))
+      None if atom.cls == Op and atom.isSymbol ->
+        // an operator has its italic correction in its width
+        (axisCentered(atom.leaning, font.metrics.axisHeight), atom.italicCorrection)
+      None if atom.accent.isDefined and not scripts -> (atom.leaning, atom.italicCorrection)
+      None -> (atom.nucleus, atom.italicCorrection)
+    val whole =
+      if not scripts then nucleus
+      elif atom.usesLimits(style.isDisplay) then
+        limits(nucleus, atom.sup, atom.sub, font.metrics.limits, slant)
+      else
+        scripted(
+          nucleus,
+          atom.sup,
+          atom.sub,
+          font.metrics.scripts,
+          style.cramped,
+          symbol = atom.isSymbol and atom.cls != Op,
+          offsets = atom.scriptOffsets(slant),
+          kerns = (up, down) -> (
+            atom.sup.fold(0.0, sup -> supKern(font, nucleus, family.at(style.sup), sup, up)),
+            atom.sub.fold(0.0, sub -> subKern(font, nucleus, family.at(style.sub), sub, down)),
+          ),
+        )
+    atom.accent.fold(whole, accented(whole, _))
 
   // The colour an atom's glyph was made in.
   private inkOf(atom: MathAtom) -> Color = atom.nucleus.content match
     Glyphs(run) -> run.color
     _ -> ink
 
-private val prime = '\u{2032}'
+// The signs of one prime, of two, three and four.
+private val primeSigns: Vector[char] = ['\u{2032}', '\u{2033}', '\u{2034}', '\u{2057}']
 
 // `count` items, `first` and `second` in turn.
 private alternate[T](count: int, first: T, second: T) -> Vector[T] =
