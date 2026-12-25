@@ -1,7 +1,8 @@
 module texish.engine
 
 import avin.unicode.{BidiClass, bidiClass, mirrored}
-import texish.layout.{Box, Glyphs, HBox, Link, Overline, PlacedGlyph, TextSetter, Underline}
+import texish.layout.{Box, GlyphRun, Glyphs, HBox, Link, Overline, PlacedGlyph, TextSetter}
+import texish.layout.{Surroundings, Underline, hbox, link, overline, underline}
 import texish.shaping.{BidiParagraph, isBidiControl, isFromRight, needsBidi, visualOrder}
 
 // What stands for a box that is not text among the characters of a paragraph.
@@ -63,7 +64,8 @@ private inOrder(line: Vector[Box], levels: Array[int], setText: TextSetter) -> V
         addText(parts, box, cs, levels.slice(at, at + cs.length), setText)
         at += cs.length
       None ->
-        parts += LinePart(box, levels(at))
+        val level = levels(at)
+        parts += LinePart(seenInside(box, isFromRight(level), setText), level)
         at += 1
   visualOrder(parts.map(_.level).toArray()).map(i -> parts(i).box).toVector
 
@@ -84,7 +86,7 @@ private addText(
       var until = from + 1
       while until < cs.length and levels(until) == level do until += 1
       val text = cs.slice(from, until).filterNot(isBidiControl)
-      if text.nonEmpty then parts += LinePart(setAt(level, box, text, setText), level)
+      if text.nonEmpty then parts += LinePart(setAt(level, box, text, from, until, setText), level)
       from = until
 
 // The characters `cs` set as the text of `box` is, the way their level runs.
@@ -92,32 +94,70 @@ private setAt(
     level: int,
     box: Box,
     cs: Vector[char],
+    from: int,
+    until: int,
     setText: TextSetter,
 ) -> Box = box.content match
   Glyphs(run) ->
-    set(text: string) -> Box = setText(run.font, text, run.color)
+    val surroundings = run.surroundingsOf(from, until)
+    set(text: string) -> Box = setText(run.font, text, run.color, surroundings)
     val text = cs.mkString("")
     if isFromRight(level) then
-      laidFromRight(set(cs.map(c -> mirrored(c).getOrElse(c)).mkString("")), text)
+      laidFromRight(
+        set(cs.map(c -> mirrored(c).getOrElse(c)).mkString("")),
+        text,
+        bearerWidth(run, text, surroundings, setText),
+      )
     else set(text)
   _ -> box
 
 // The text `box`, set from the left, laid from the right: its first glyph is the last at the right, and a mark stands
 // to its letter as it did. The glyphs stay in the order of the text, which is `text`: a bracket was set as the one it
-// is seen as.
-private laidFromRight(box: Box, text: string) -> Box = box.content match
+// is seen as. A mark it begins with is on the letter right of it, which is `bearer` wide.
+private laidFromRight(box: Box, text: string, bearer: real) -> Box = box.content match
   Glyphs(run) ->
     val glyphs = Vector.newBuilder[PlacedGlyph]()
     // How far the letter before was moved.
     var moved = 0.0
     for (g, i) in run.glyphs.zipWithIndex
-      if i == 0 or not g.attached then
+      if i == 0 and run.surroundings.borne then moved = box.width + bearer
+      if not g.attached then
         val advance = run.fontOf(g).glyphExtents(g.glyph).advance
         moved = box.width - advance - 2.0 * g.x
       glyphs.addOne(g with {x = g.x + moved})
     val laid = run with {glyphs = glyphs.result(), text = text, fromRight = true}
     Box(box.metrics, Glyphs(laid), box.setting)
   _ -> box
+
+// How wide the letter is that a mark at the start of `text`, in the surroundings `beside`, is on; 0.0 where there is none.
+private bearerWidth(
+    run: GlyphRun,
+    text: string,
+    beside: Surroundings,
+    setText: TextSetter,
+) -> real =
+  if not beside.borne then 0.0
+  else
+    // the letter is of the form it has beside the text
+    val before = Surroundings(after = text + beside.after)
+    setText(run.font, beside.before, run.color, before).content match
+      Glyphs(set) ->
+        set.glyphs.filterNot(_.attached).lastOption.map(g ->
+          set.fontOf(g).glyphExtents(g.glyph).advance).getOrElse(0.0)
+      _ -> 0.0
+
+// `box`, a link or text with a line over or under it, with its inside in the order it is seen in, where that is a row in
+// the order it is read in. Any other box is as it was.
+private seenInside(box: Box, fromRight: bool, setText: TextSetter) -> Box
+  seen(inner: Box) -> Box = inner.content match
+    HBox(boxes) if inner.setting.isEmpty and boxes.exists(hasBidiText) ->
+      hbox(visualRow(boxes, fromRight, setText), inner.ascent, inner.descent)
+    _ -> seenInside(inner, fromRight, setText)
+  box.content match
+    Link(inner, target) -> link(seen(inner), target)
+    Underline(inner, thickness, color) -> underline(seen(inner), color, thickness)
+    Overline(inner, thickness, gap, color) -> overline(seen(inner), thickness, gap, color)
+    _ -> box
 
 // The text of `box` where it is a run of characters. A glyph chosen by its index has none.
 private textIn(box: Box) -> Option[string] = box.content match

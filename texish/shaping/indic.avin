@@ -1,0 +1,409 @@
+module texish.shaping
+
+import avin.unicode.{GeneralCategory, generalCategory}
+import texish.opentype.{GlyphBuffer, Substitution}
+
+// A glyph of a syllable on its way to its place, and the characters it stands for by their places in the text. The
+// role and the place are those of the first of its characters.
+private data Item(
+    glyph: int,
+    sources: Vector[int],
+    role: Role,
+    place: Place,
+    // Whether it was made one of several, and whether it is one of several it was then taken apart into.
+    joined: bool = false,
+    split: bool = false,
+    // Whether it may be a consonant that goes before the main one once it is formed.
+    early: bool = false,
+)
+
+impl Item
+  // Whether it still is a character of the role it had. One that was made of several is not.
+  private still(wanted: Role -> bool) -> bool = not joined and wanted(role)
+
+  private isVirama -> bool = still(_ == Role.Virama)
+
+  // Whether it was formed of several characters, and is whole.
+  private isFormed -> bool = joined and not split
+
+// A syllable in the order its glyphs are formed in: its main letter is at `base`, past the end where it has none.
+// Those before it at the places `whole` do not take half a form.
+private data Arranged(items: Vector[Item], base: int, whole: Set[int] = Set.empty())
+
+// The features that form the letters of a syllable, in the order they are used in, one after the other: letters with a
+// dot, ligatures that are letters, the ra over a syllable and that below a letter, forms before, below, above, half and
+// after, and what is joined of them.
+private val forming =
+  ["nukt", "akhn", "rphf", "rkrf", "pref", "blwf", "abvf", "half", "pstf", "vatu", "cjct"]
+
+// The features that choose among the forms of a syllable whose glyphs are in place.
+private val presenting = ["pres", "abvs", "blws", "psts", "haln"]
+
+// The features that look at the text across its syllables.
+private val acrossSyllables = ["rlig", "rclt", "calt", "clig"]
+
+// Shapes `text`, or a part of it, as text of `script`, with what `font` substitutes in that script: `None` where that is
+// nothing, and then the glyphs are only put in their order. `glyphOf` is the font's glyph of a character, 0 where it has
+// none. `before` is what the text goes on from, set by itself.
+class IndicShaper(
+    text: Vector[char],
+    script: IndicScript,
+    glyphOf: char -> int,
+    font: Option[Substitution],
+    before: string = "",
+)
+  private val virama = glyphOf(script.virama)
+
+  // Whether the font is made to the rules in which a virama stands after the consonant it joins.
+  private lazy val oldRules: bool = font.flatMap(_.script).exists(_ == script.tags.last)
+
+  // The glyphs of `syllables`, each with the places of the characters it stands for. A joiner has none.
+  shape(syllables: Vector[Syllable]) -> GlyphBuffer
+    val run = GlyphBuffer()
+    val syllableOf = Array.fill(text.length, -1)
+    for (syllable, i) in syllables.zipWithIndex
+      for at in syllable.places do syllableOf(at) = i
+      shape(syllable, run)
+    font foreach (_.applyWithin(run, syllableOf, presenting, acrossSyllables))
+    val drawn = GlyphBuffer()
+    for at in 0..<run.length
+      val sources = run sources at
+      if sources.length > 1 or not roleOf(text(sources.head)).isJoiner then
+        drawn.add(run glyph at, sources)
+    drawn
+
+  // Puts the glyphs of `syllable` at the end of `run`, formed and in their order.
+  private shape(syllable: Syllable, run: GlyphBuffer)
+    val letters = composed(syllable)
+    val placed = syllable.kind match
+      SyllableKind.Loose -> form(Arranged(letters, letters.length), around = false)
+      kind ->
+        val arranged = arrange(if isAlone(syllable) then onCircle(letters) else letters)
+        settle(form(arranged, around = true))
+    val glyphs = GlyphBuffer()
+    for item in placed do glyphs.add(item.glyph, item.sources)
+    if placed.headOption.exists(_.place == Place.Left) and opensWord(syllable) then
+      font foreach (_.applyAt(glyphs, 0, "init"))
+    for at in 0..<glyphs.length do run.add(glyphs glyph at, glyphs sources at)
+
+  private use(run: GlyphBuffer, features: Vector[string]) = font foreach (_.apply(run, features*))
+
+  private joins(feature: string, glyphs: Vector[int]) -> bool =
+    font.exists(_.joins(feature, glyphs))
+
+  private opensWord(syllable: Syllable) -> bool
+    val at = syllable.places.min
+    val last = if at > 0 then Some(text(at - 1)) else before.lastOption
+    not last.exists(c ->
+      val kind = generalCategory(c)
+      kind.isLetter or kind.isMark or kind == GeneralCategory.Format)
+
+  // Whether `syllable` is signs with no letter, and does not go on from one of the script that is set by itself, in
+  // another colour.
+  private isAlone(syllable: Syllable) -> bool
+    val goesOn = syllable.places.min == 0
+      and before.lastOption.exists(IndicScript.of(_) == Some(script))
+    syllable.kind == SyllableKind.Broken and not goesOn
+
+  // The characters of `syllable` with signs of several parts taken apart, and a consonant and its dot made one, where
+  // the font has glyphs for that.
+  private composed(syllable: Syllable) -> Vector[Item]
+    val parts = syllable.places.flatMap(at ->
+      val written = writtenAs(text(at))
+      (if written.forall(glyphOf(_) != 0) then written else [text(at)]).map(c -> (c, [at])))
+    val letters = Buffer[(char, Vector[int])]()
+    for (c, sources) in parts
+      val whole =
+        if letters.isEmpty or roleOf(c) != Role.Nukta or not roleOf(letters.last.0).isLetter
+          None
+        else dotted(letters.last.0, c).filter(glyphOf(_) != 0)
+      whole match
+        Some(one) -> letters(letters.length - 1) = (one, letters.last.1 ++ sources)
+        None -> letters += (c, sources)
+    val run = GlyphBuffer()
+    for ((c, _), i) in letters.zipWithIndex do run.add(glyphOf(c), i)
+    use(run, ["rvrn"])
+    use(run, ["locl", "ccmp"])
+    (0..<run.length).map(at ->
+      val c = letters(run source at).0
+      val role = roleOf(c)
+      Item(
+        run glyph at,
+        run.sources(at).flatMap(i -> letters(i).1),
+        role,
+        placeOf(c, role, script),
+      )
+    ).toVector
+
+  // Signs with no letter, on the circle that shows where one belongs, where the font has it.
+  private onCircle(letters: Vector[Item]) -> Vector[Item]
+    val circle = glyphOf(dottedCircle)
+    if circle == 0 then letters
+    else Item(circle, letters.head.sources.take(1), Role.Holder, Place.Base) +: letters
+
+  // Finds the main letter, and puts what is drawn before it before it and the rest where the fonts of the script have
+  // it.
+  private arrange(letters: Vector[Item]) -> Arranged
+    val items = letters.map(item ->
+      if item.place == Place.Base then item with {place = formedPlace(item.glyph)} else item).toBuffer()
+    // Ra, virama and joiner are written in Kannada for a ra that keeps its shape, as ra, joiner and virama are.
+    if script == Kannada and items.length >= 3 and items(0).role == Role.Ra
+        and items(1).role == Role.Virama and items(2).role == Role.Joiner
+    then items.insert(1, items remove 2)
+
+    val opening = rephLength(items)
+    val base = mainLetter(items, opening)
+    val hasReph = opening > 0 and not (base == 0 and opening <= 2)
+    for i in 0..<base
+      if items(i).place > Place.BeforeBase then items(i) = items(i) with {place = Place.BeforeBase}
+    if base < items.length then items(base) = items(base) with {place = Place.Base}
+    if hasReph then items(0) = items(0) with {place = Place.Reph}
+    if oldRules then moveVirama(items, base)
+    attachMarks(items)
+    ownWhatIsBefore(items, base)
+    val sorted = leftSignsReversed(items.toVector.sortBy(_.place))
+    val at = sorted.indexWhere(_.place == Place.Base)
+    val main = if at < 0 then sorted.length else at
+    Arranged(markEarly(sorted, main), main, wholeBefore(sorted))
+
+  // Where the font has a consonant with a virama: below the main one, or after it, or as a letter like it. Fonts made
+  // to either rules are found to have the two in either order.
+  private formedPlace(glyph: int) -> Place
+    formedBy(feature: string) -> bool =
+      joins(feature, [virama, glyph]) or joins(feature, [glyph, virama])
+    if formedBy("blwf") or formedBy("vatu") then Place.Below
+    else if formedBy("pstf") or formedBy("pref") then Place.Post
+    else Place.Base
+
+  // How many characters at the start are a ra that the font draws over the syllable, with its virama and the joiners
+  // after that; 0 where there is none.
+  private rephLength(items: Buffer[Item]) -> int
+    if items.length < 3 or items(0).role != Role.Ra or items(1).role != Role.Virama then return 0
+    val asked = items(2).role == Role.Joiner
+    if (if script.asksForReph then not asked else items(2).role.isJoiner) then return 0
+    val pair = [items(0).glyph, items(1).glyph]
+    if joins("rphf", pair) or script.asksForReph and joins("rphf", pair :+ items(2).glyph) then
+      var end = 2
+      while end < items.length and items(end).role.isJoiner do end += 1
+      end
+    else 0
+
+  // The place of the letter the others go around: the last consonant that has no form below or after another, or else
+  // the first there is. The first `opening` characters are a ra that is drawn over it, and is only the main letter where
+  // there is no other. The end where there is no letter.
+  private mainLetter(items: Buffer[Item], opening: int) -> int
+    var base = if opening > 0 then 0 else items.length
+    var seenBelow = false
+    for i in (opening..<items.length).reverse
+      val item = items(i)
+      if item.role.isLetter then
+        base = i
+        if item.place != Place.Below and (item.place != Place.Post or seenBelow) then return i
+        if item.place == Place.Below then seenBelow = true
+      // A joiner after a virama asks for half a form before it.
+      else if i > 0 and item.role == Role.Joiner and items(i - 1).role == Role.Virama
+        return base
+    base
+
+  // Puts the first virama after the main letter after the last consonant, as fonts made to the old rules have it.
+  // Those of Kannada do not where there is one already.
+  private moveVirama(items: Buffer[Item], base: int)
+    val from = items.indexWhere(_.role == Role.Virama, base + 1)
+    if from >= 0 then
+      val to = items.lastIndexWhere(item ->
+        item.role.isLetter or script == Kannada and item.role == Role.Virama)
+      if to > from and items(to).role != Role.Virama then items.insert(to, items remove from)
+
+  // Has the marks of a character go where it goes.
+  private attachMarks(items: Buffer[Item])
+    var last = Place.Opening
+    for i in items.indices
+      val item = items(i)
+      item.role match
+        Role.Joiner | Role.NonJoiner | Role.Nukta | Role.Medial | Role.Virama ->
+          items(i) = item with {place = last}
+          // A virama does not go before the letters with the sign of a vowel.
+          if item.role == Role.Virama and last == Place.Left then
+            val before = items.take(i).filter(_.place != Place.Left).lastOption
+            before foreach (letter -> items(i) = item with {place = letter.place})
+        _ ->
+          if item.place != Place.Modifying then
+            if item.role == Role.LateMatra and i > 0 and items(i - 1).role == Role.Modifier then
+              items(i - 1) = items(i - 1) with {place = item.place}
+            last = item.place
+
+  // Has each consonant after the main one own what stands between it and the consonant or vowel's sign before it.
+  private ownWhatIsBefore(items: Buffer[Item], base: int)
+    var last = base
+    for i in base + 1..<items.length
+      if items(i).role.isLetter then
+        for j in last + 1..<i
+          if items(j).place < Place.Modifying then items(j) = items(j) with {place = items(i).place}
+        last = i
+      else if items(i).role.isMatra then last = i
+
+  // Several signs before the letters are drawn from the letters outwards, each with its marks after it.
+  private leftSignsReversed(items: Vector[Item]) -> Vector[Item]
+    val from = items.indexWhere(_.place == Place.Left)
+    if from < 0 then return items
+    val (left, after) = items.drop(from).span(_.place == Place.Left)
+    val starts = left.indices.filter(i -> i == 0 or left(i).role.isMatra).toVector
+    if starts.length < 2 then items
+    else
+      val signs =
+        starts.zip(starts.drop(1) :+ left.length).map((start, end) -> left.slice(start, end))
+      items.take(from) ++ signs.reverse.flatten ++ after
+
+  // Marks the virama and the consonant after the main one that the font may draw before it.
+  private markEarly(items: Vector[Item], base: int) -> Vector[Item] =
+    if not font.exists(_ has "pref") then items
+    else
+      (base + 1..<items.length - 1).find(i -> joins(
+        "pref",
+        [items(i).glyph, items(i + 1).glyph],
+      )) match
+        Some(at) ->
+          items.zipWithIndex.map((item, i) ->
+            if at <= i <= at + 1 then item with {early = true} else item)
+        None -> items
+
+  // The places of the letters that a non-joiner after them keeps whole.
+  private wholeBefore(items: Vector[Item]) -> Set[int] =
+    items.indices.filter(i -> i > 0 and items(i).role == Role.NonJoiner).flatMap(i ->
+      val letter = items.lastIndexWhere(_.role.isLetter, i - 1) max 0
+      (letter..<i).toVector).toSet
+
+  // Forms the letters. What is formed of the parts of a syllable that has a main letter is up to where they are.
+  private form(arranged: Arranged, around: bool) -> Vector[Item]
+    val Arranged(items, base, whole) = arranged
+    val run = GlyphBuffer()
+    for (item, i) in items.zipWithIndex do run.add(item.glyph, i)
+    font foreach (font ->
+      among(feature: string, picked: int -> bool) =
+        if around then font.applyAmong(run, picked, feature)
+      for feature in forming
+        feature match
+          "rphf" -> among(feature, i -> items(i).place == Place.Reph)
+          "pref" -> among(feature, i -> items(i).early)
+          "blwf" ->
+            among(
+              feature,
+              i -> i > base
+                or i < base
+                  and (if oldRules then isEyelash(items, i, base) else script.lowersBefore),
+            )
+          "half" -> among(feature, i -> i < base and not whole.contains(i))
+          "abvf" | "pstf" -> among(feature, _ > base)
+          _ -> font.apply(run, feature)
+    )
+    (0..<run.length).map(at ->
+      val first = items(run source at)
+      val joined = run.sources(at).length > 1
+      val split = at > 0 and run.source(at - 1) == run.source(at)
+        or at + 1 < run.length and run.source(at + 1) == run.source(at)
+      val item = first with {
+        glyph = run glyph at,
+        sources = run.sources(at).flatMap(i -> items(i).sources).distinct,
+      }
+      // A virama may come out of a ligature again.
+      if joined and split and item.glyph == virama then item with {role = Role.Virama}
+      else item with {joined = joined, split = split}
+    ).toVector
+
+  // Whether the character at `i` is of a ra before the main letter, or its virama, that is drawn below a half form in a
+  // font for Devanagari made to the old rules. With a joiner after it, it is the ra like an eyelash instead.
+  private isEyelash(items: Vector[Item], i: int, base: int) -> bool
+    lowered(at: int) -> bool = at >= 0 and at + 1 < base and items(at).role == Role.Ra
+      and items(at + 1).role == Role.Virama
+      and (at + 2 == base or items(at + 2).role != Role.Joiner)
+    script == Devanagari and (lowered(i) or lowered(i - 1))
+
+  // Moves the signs that go by what the letters have been formed into: those of vowels before the letters, the ra over
+  // the syllable, and a consonant that is drawn before the main one.
+  private settle(formed: Vector[Item]) -> Vector[Item]
+    val items = formed.toBuffer()
+    var base = formedBase(items)
+    base = moveLeftSigns(items, base)
+    if items.length > 1 and items(0).place == Place.Reph and items(0).isFormed then
+      val to = rephPlace(items, base)
+      items.insert(to, items remove 0)
+      if 0 < base <= to then base -= 1
+    moveEarly(items, base)
+    items.toVector
+
+  private formedBase(items: Buffer[Item]) -> int
+    val end = items.length
+    val found = items.indexWhere(_.place >= Place.Base)
+    var base = if found < 0 then end else found
+    if base < end then
+      val early = items.indexWhere(_.early, base + 1)
+      if early >= 0 and not items(early).isFormed then
+        // It has not been formed, and so is a letter like the others.
+        base = early
+        while base < end and items(base).isVirama do base += 1
+        if base < end then items(base) = items(base) with {place = Place.Base}
+      if 0 < base < end and items(base).place > Place.Base then base -= 1
+    if base == end and base > 0 and items(base - 1).still(_ == Role.Joiner) then base -= 1
+    while 0 < base < end and items(base).still(role -> role == Role.Nukta or role == Role.Virama) do
+      base -= 1
+    base
+
+  // Moves the signs before the letters to after the last virama in sight, where that stands before the main letter and
+  // no joiner follows it. In a script that keeps its viramas they are by the main letter at once. The place of the main
+  // letter, which they may have moved.
+  private moveLeftSigns(items: Buffer[Item], base: int) -> int
+    val end = items.length
+    if end < 2 or base == 0 then return base
+    var to = (if base == end then base - 2 else base - 1) max 0
+    if not script.keepsVirama then to = lastVirama(items, to)
+    if to == 0 or items(to).place == Place.Left then return base
+    var main = base
+    for i in (0..<to).reverse
+      if items(i).place == Place.Left then
+        items.insert(to, items remove i)
+        if i < main <= to then main -= 1
+        to -= 1
+    main
+
+  // The place of the last virama at or before `from` that is not on a vowel's sign and has no joiner after it; 0 where
+  // a sign is met first, or there is none.
+  private lastVirama(items: Buffer[Item], from: int) -> int
+    var at = from
+    while true do
+      while at > 0 and not items(at).still(role -> role.isMatra or role == Role.Virama) do at -= 1
+      if not items(at).isVirama or items(at).place == Place.Left then return 0
+      if at + 1 < items.length and items(at + 1).role == Role.Joiner and at > 0 then at -= 1
+      else return at
+    0
+
+  // Where the ra over the syllable goes once it is taken from the start, by the place it has in the script.
+  private rephPlace(items: Buffer[Item], base: int) -> int
+    val end = items.length
+    // After the first virama in sight before the main letter, and the joiner that follows it.
+    val virama = items.indexWhere(_.isVirama, 1)
+    if 0 < virama < base then
+      return if virama + 1 < base and items(virama + 1).still(_.isJoiner) then virama + 1 else virama
+    if script == Bengali and base < end then
+      val after = items.indexWhere(
+        item -> item.place match
+          Place.Post | Place.AfterPost | Place.Modifying -> true
+          _ -> false,
+        base + 1,
+      )
+      return if after < 0 then end - 1 else after - 1
+    // At the end, before the modifiers.
+    val last = items.lastIndexWhere(_.place != Place.Modifying) max 0
+    // A virama on a vowel's sign stays after it.
+    if not items(last).isVirama then last
+    else (last - (base + 1..<last).count(i -> items(i).still(_.isMatra))) max 0
+
+  // Moves a consonant that the font has formed to go before the main one there, as a vowel's sign would.
+  private moveEarly(items: Buffer[Item], base: int)
+    val from = items.indexWhere(_.early, base + 1)
+    if from >= 0 and items(from).isFormed then
+      var to = base
+      if not script.keepsVirama then
+        while to > 0 and not items(to - 1).still(role -> role.isMatra or role == Role.Virama)
+          to -= 1
+      if to > 0 and items(to - 1).isVirama and items(to).still(_.isJoiner) then to += 1
+      items.insert(to, items remove from)

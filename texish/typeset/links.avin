@@ -3,7 +3,7 @@ module texish.typeset
 import avin.regex.Regex
 import texish.layout
 import texish.lang.{Outcome, Position, TexishError, Token, Value, failure}
-import texish.layout.{Box, Color, Content, LinkTarget}
+import texish.layout.{Box, Color, Content, LinkTarget, textOf}
 
 // Links in a document, the outline that is shown beside it, and what it says of itself.
 private registerLinks(t: Typesetting)
@@ -13,13 +13,13 @@ private registerLinks(t: Typesetting)
   // `\hypertarget{name}{…}`: content that a `\hyperlink` leads to.
   p.register("hypertarget", (_, place) ->
     val name = t.textArgument(place)?
-    val body = p.readArgument(place)?
+    val body = t.contentArgument(place, braces = true)?
     t.addPoint(t.navigation.mark(LinkPoint(name)))?
     p.processTokenList(body))
 
   // `\pdfbookmark level:n {title}`: an item of the outline that is in no list of contents.
   p.register("pdfbookmark", (_, place) ->
-    val given = p.readOptionalParams(place)?
+    val given = t.optionsOf("pdfbookmark", ["level"], place)?
     val level = t.amountOption("pdfbookmark", given, "level", place, "a number")?.fold(0, _.toInt)
     val title = p.evalTitleArgument(place)?.toString
     if inOutline(t, level)? then t.addPoint(t.navigation.mark(OutlinePoint(level, title)))
@@ -31,7 +31,7 @@ private registerLinks(t: Typesetting)
 // as it is written: `6-2` is a page and no subtraction.
 private setLink(t: Typesetting, place: Option[Position]) -> Outcome
   val destination = t.textArgument(place)?
-  val body = t.processor.readArgument(place)?
+  val body = t.contentArgument(place, braces = true)?
   if not t.handler.outputSuppressed and not t.handler.capturing
     return t.link(LinkTarget.Within(destination), () -> t.processor.processTokenList(body))
   val plain = body.forall(match
@@ -48,7 +48,7 @@ private val blanks = Regex(raw"\s+")
 // is written would begin the pages; what it sets is the text.
 private recordInfo(t: Typesetting, place: Option[Position]) -> Outcome
   val field = t.textArgument(place)?.trim.toLower
-  val body = t.processor.readBareArgument(place)?
+  val body = t.contentArgument(place)?
   t.atEnd(() ->
     val box = t.processor.rehearse(() ->
       t.apart(() -> t.handler.reprinting(() -> t.engine.hbox(body = () -> t.setTokens(body), asRead = true))))?
@@ -56,21 +56,18 @@ private recordInfo(t: Typesetting, place: Option[Position]) -> Outcome
     Ok(()))
   Ok(())
 
-// The text a box sets, with a space for each space in it.
-private textOf(box: Box) -> string = box.content match
-  Content.Glyphs(run) -> run.text
-  Content.HBox(boxes) ->
-    boxes.map(inner -> if inner.isSpace then " " else textOf(inner)).mkString("")
-  Content.VBox(boxes) -> boxes.map(textOf).mkString(" ")
-  Content.Placed(parts) -> parts.map(part -> textOf(part.box)).mkString("")
-  Content.Link(inner, _) -> textOf(inner)
-  Content.Discretionary(_, _, noBreak) -> noBreak.map(textOf).mkString("")
-  _ -> ""
+// Whether there is something in `box` that can be seen or has a size, and not only marks and landmarks.
+private isSomething(box: Box) -> bool = box.content match
+  Content.HBox(boxes) -> boxes.exists(isSomething)
+  Content.Glyphs(run) -> run.text.nonEmpty
+  Content.Landmark | Content.Mark | Content.Penalty -> false
+  _ -> true
 
 impl Typesetting
   // Runs `body`, whose content is a link to `target`, in a box of its own, so on one line. It has the colour in the
   // variable `colorName` where that is set and not empty, else `usual`, else that of the text around it. Where the
-  // content is only collected as text, and in a formula, it is no link.
+  // content is only collected as text, and in a formula, it is no link; and nothing is no link either, as a
+  // reference to a label without a number is.
   link(
       target: LinkTarget,
       body: () -> Outcome,
@@ -83,8 +80,10 @@ impl Typesetting
     handler.flushSpace()?
     val box = engine.hbox(body = () ->
       color foreach engine.setColor
-      handler setApart body)?
-    engine.add(layout.link(box, target))
+      handler setApart body, asRead = true)?
+    if isSomething(box) then engine.add(layout.link(box, target))
+    elif box.content is Content.HBox([]) then Ok(())
+    else engine.add(box)
 
   private linkColor(name: string, usual: Option[Color]) -> Result[Option[Color], TexishError] =
     handler.get(name) match

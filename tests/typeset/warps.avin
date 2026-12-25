@@ -1,0 +1,336 @@
+module tests.typeset
+
+// `\perspective`, `\bend` and `\warp`: what they do to all that is drawn in them, and the mistakes they report. Each
+// letter of the font is a rectangle 6 wide, from 2 below the baseline to 8 above it.
+import avin.math
+import avin.math.Pi
+import tests.engine.assertNear
+import texish.layout.{Bounds, Picture, PictureOp}
+
+// Paints without a line.
+private val solid = raw"\nostroke\fill{red}"
+
+// From the square of 10 to a trapezoid 40 wide below and 20 above, 20 high.
+private val away = raw"\perspective{0 0 10 10}{0 0  40 0  30 20  10 20}"
+
+// Along the top half of a circle of 100, from its left.
+private val hill = raw"\bend{\arcn{0 0 100 180 0}}"
+private val top = raw"\bend origin:0.5 {\arcn{0 0 100 180 0}}"
+
+private inkIn(body: string) -> Bounds = Picture(stepsOf(body)).ink().get
+
+private assertInk(
+    body: string,
+    minX: real,
+    minY: real,
+    maxX: real,
+    maxY: real,
+    off: real = 0.0001,
+)
+  val ink = inkIn(body)
+  for (a, b) in [(ink.minX, minX), (ink.minY, minY), (ink.maxX, maxX), (ink.maxY, maxY)]
+    assert(math.abs(a - b) <= off, s"$body: $ink")
+
+private assertCorners(found: Vector[(real, real)], expected: Vector[(real, real)])
+  assertEq(found.length, expected.length, s"$found")
+  for ((x, y), (px, py)) in found zip expected
+    assertNear(x, px, 0.000001)
+    assertNear(y, py, 0.000001)
+
+private warpMistake(body: string) -> string = errorOf(pictureWith(body)).0
+
+@test("\\perspective takes the corners of its rectangle to the four corners, and the middle to where the diagonals cross")
+perspectiveOfShapes()
+  val ops = stepsOf(solid + away + raw"{\polygon{0 0  10 0  10 10  5 5  0 10}}")
+  assertCorners(movesIn(ops), [(0.0, 0.0)])
+  assertCorners(
+    linesIn(ops).take(4),
+    [(40.0, 0.0), (30.0, 20.0), (20.0, 40.0 / 3.0), (10.0, 20.0)],
+  )
+  assertEq(ops.filter(isPaint), [paintOf(Some(tone("red")), None)])
+
+@test("\\bend lays the x axis along a path, with y to the left of it")
+bendOfShapes()
+  assertInk(solid + raw"\bend{\line{0 0 50 0}}{\rect{10 5 20 8}}", 10.0, 5.0, 30.0, 13.0)
+  assertInk(solid + raw"\bend{\line{0 0 0 50}}{\rect{10 5 20 8}}", -13.0, 10.0, -5.0, 30.0)
+  // the band between the circles of 100 and 110, over the whole half
+  assertInk(
+    solid + hill + s"{\\rect{0 0 ${100.0 * Pi} 10}}",
+    -110.0,
+    0.0,
+    110.0,
+    110.0,
+    off = 0.06,
+  )
+  assertInk(
+    solid + top + raw"{\rect{-0.001 5 0.002 10}}",
+    -0.0012,
+    105.0,
+    0.0012,
+    115.0,
+    off = 0.03,
+  )
+
+@test("the path of \\bend may be a macro that draws it too, and any that \\path can build")
+bendAlongMacro()
+  val ops = raw"\def way {\path{\moveto{0 0}\lineto{0 50}}}" + solid
+  assertInk(ops + raw"\bend{\way}{\rect{0 0 10 5}}", -5.0, 0.0, 0.0, 10.0)
+  for path in [
+    raw"\spline{0 0 20 10 40 0}",
+    raw"\moveto{0 0}\curveto{10 20 30 20 40 0}",
+    raw"\ellipse{0 0 40 20}",
+  ]
+    assert(inkIn(solid + s"\\bend{$path}{\\rect{0 0 10 1}}").width > 1.0, path)
+
+@test("\\warp maps with a macro of the document that is given a point, or its two numbers")
+warpByMacro()
+  for wave in [
+    raw"\def wave x y {\point{(2 * \x, \y + \x * \x / 10)}}",
+    raw"\def wave p {\point{(2 * \xof{\p}, \yof{\p} + \xof{\p} * \xof{\p} / 10)}}",
+    raw"\def wave p {\set x {\xof{\p}}\set y {\yof{\p}}\point{(2 * x, y + x * x / 10)}}",
+  ]
+    val ops = stepsOf(wave + solid + raw"\warp{\wave}{\polygon{-10 0  10 0  10 5}}")
+    assertCorners(movesIn(ops), [(-20.0, 10.0)])
+    // the bottom of the triangle is the parabola y = x * x / 40
+    val ink = Picture(ops).ink().get
+    assertNear(ink.minY, 0.0, 0.01)
+    assertNear(ink.maxY, 15.0, 0.0001)
+    assertNear(ink.maxX, 20.0, 0.0001)
+
+@test(
+  "a macro for \\warp is given a very small number without an exponent, which no expression has"
+)
+warpNearZero()
+  val ops = stepsOf(raw"\def on x y {\point{(\x + 1, 2 * \y)}}"
+    + solid
+    + raw"\translate{0 0.1}\warp{\on}{\translate{0 -0.3}\polygon{0 0.30000000000001 5 1 5 3}}")
+  assertCorners(movesIn(ops), [(1.0, 0.0)])
+
+@test("a macro for \\warp may have arguments of its own before the point")
+warpWithArguments()
+  val ops = stepsOf(raw"\def by n p {\pscale{\p}{\n}}"
+    + solid
+    + raw"\warp{\by{3}}{\polygon{1 1  2 1  2 2}}")
+  assertCorners(movesIn(ops), [(3.0, 3.0)])
+
+@test("transforms and groups inside a body and around it come in their order")
+nestedTransforms()
+  // the point (5, 5) of the square, moved there and grown to it
+  val inner = raw"\group{\translate{4 4}\scale{0.5 0.5}\polygon{2 2  12 2  12 12}}"
+  assertCorners(movesIn(stepsOf(solid + away + "{" + inner + "}")), [(20.0, 40.0 / 3.0)])
+  val outer = raw"\translate{100 0}\rotate{90}\scale{2 1}"
+  assertInk(solid + outer + away + raw"{\rect{0 0 10 10}}", 80.0, 0.0, 100.0, 80.0)
+  // what comes after is where it would be without them
+  val after = raw"\group{\translate{3 3}"
+    + away
+    + raw"{\translate{1 1}\rect{0 0 1 1}}}\polygon{7 7 8 7 8 8}"
+  assertEq(movesIn(stepsOf(solid + after)).last, (7.0, 7.0))
+
+@test("a map in the body of another is the one after the other")
+nestedWarps()
+  // to (20, 40 / 3), then along the circle by that much, 40 / 3 out
+  val ops = stepsOf(solid + top + "{" + away + raw"{\polygon{5 5 6 5 6 6}}}")
+  val (x, y) = movesIn(ops).head
+  assertNear(x, (100.0 + 40.0 / 3.0) * math.sin(0.2), 0.04)
+  assertNear(y, (100.0 + 40.0 / 3.0) * math.cos(0.2), 0.04)
+  // as near to its place as one alone: a level line at 20 is the circle of 120
+  for (x1, y1) in curveEnds(stepsOf(solid + top + "{" + away + raw"{\polygon{0 10 10 10 5 5}}}"))
+    if y1 > 119.0 then assertNear(math.hypot(x1, y1), 120.0, 0.05)
+
+private curveEnds(ops: Vector[PictureOp]) -> Vector[(real, real)] = ops flatMap match
+  PictureOp.CurveTo(_, _, _, _, x, y) -> Some((x, y))
+  _ -> None
+
+@test("curves are nearer to their places where the scale in force makes the drawing larger")
+toleranceFollowsScale()
+  curves(scale: int) -> int =
+    curveEnds(stepsOf(solid + s"\\scale{$scale $scale}" + top + raw"{\rect{-60 0 120 10}}")).length
+  assert(curves(1) < curves(30), s"${curves(1)} and ${curves(30)}")
+  assert(curves(1) <= 6, s"${curves(1)}")
+
+@test(
+  "the pen, the colours and the opacity in force hold in the body, and those set there end with it"
+)
+stateInBody()
+  val body = raw"\fill{blue}\opacity{0.5}\linewidth{4}"
+    + away
+    + raw"{\rect{0 0 10 10}\linewidth{1}\fill{red}}\rect{50 50 5 5}"
+  val paints = stepsOf(raw"\stroke{black}" + body).filter(isPaint)
+  assertEq(
+    paints,
+    [
+      paintOf(Some(tone("blue", 0.5)), None),
+      paintOf(Some(tone("black", 0.5)), None),
+      paintOf(Some(tone("blue", 0.5)), Some(tone("black", 0.5))),
+    ],
+  )
+  // from y = -2 to y = 2 in the square, where (0, -2) goes to (-4, -8) / 0.8
+  assertInk(raw"\linewidth{4}" + away + raw"{\line{0 0 10 0}}", -5.0, -10.0, 45.0, 20.0 / 3.0)
+
+@test("a dash and an arrowhead go with their line")
+dashesAndArrows()
+  val dashes = stepsOf(raw"\dash{2 2}" + away + raw"{\line{0 0 10 0}}")
+  assertEq(movesIn(dashes).length, 3)
+  assertEq(dashes.count(isPaint), 1)
+  val arrow = stepsOf(top + raw"{\arrow{-30 0 30 0}}").filter(isPaint)
+  assertEq(arrow, [paintOf(Some(tone("black")), None), paintOf(Some(tone("black")), None)])
+  val path = stepsOf(top + raw"{\path arrow:end {\moveto{-30 0}\lineto{30 0}}}").filter(isPaint)
+  assertEq(path.length, 2)
+
+@test(
+  "text in a body is the outlines of its letters in the colour of the text, however it is put there"
+)
+textInBody()
+  for call in [
+    raw"\at anchor:baseline {0 0}{\color{blue}{ab}}",
+    raw"\textonpath{\line{0 0 12 0}}{\color{blue}{ab}}",
+  ]
+    val ops = stepsOf(raw"\perspective{0 0 10 10}{0 0 20 0 20 20 0 20}" + "{" + call + "}")
+    assertEq(placedIn(ops), [])
+    assertCorners(movesIn(ops), [(0.0, -4.0), (12.0, -4.0)])
+    assertEq(ops.filter(isPaint).map(_ == paintOf(Some(tone("blue")), None)).toSet, {true})
+  assertInk(top + raw"{\at anchor:south {0 0}{a}}", -3.3, 99.9, 3.3, 110.05, off = 0.06)
+
+@test("a picture, a rule and a line under text placed in a body go with it")
+boxesInBody()
+  val double = raw"\perspective{0 0 10 10}{0 0 20 0 20 20 0 20}"
+  assertInk(
+    double + raw"{\at anchor:southwest {1 1}{\picture{\fill{red}\nostroke\rect{0 0 3 4}}}}",
+    2.0,
+    2.0,
+    8.0,
+    10.0,
+  )
+  assertEq(movesIn(stepsOf(double + raw"{\at{0 0}{\underline{a}}}")).length, 2)
+
+@test("in a \\path the body is a part of it, and in a \\clip a part of the clip")
+warpInPath()
+  val ops = stepsOf(raw"\path{\rect{50 50 5 5}" + away + raw"{\rect{0 0 10 10}}}")
+  assertEq(movesIn(ops).length, 2)
+  assertEq(ops.filter(isPaint), [paintOf(None, Some(tone("black")))])
+  assertInk(
+    raw"\clip{" + away + raw"{\rect{0 0 10 10}}}\nostroke\fill{red}\rect{-50 -50 200 200}",
+    0.0,
+    0.0,
+    40.0,
+    20.0,
+  )
+  // a path goes on from its end
+  val on = stepsOf(raw"\path{" + away + raw"{\moveto{0 0}\lineto{10 10}}\rlineto{5 0}}")
+  assertCorners(linesIn(on), [(30.0, 20.0), (35.0, 20.0)])
+
+@test("a mapped path is measured as any other, and one can be bent along it")
+measuredWarp()
+  val length =
+    run(raw"\set n {\pathlength{" + away + raw"{\line{0 10 10 10}}}}").value("n").number.get
+  assertNear(length, 20.0, 0.000001)
+  assertInk(
+    solid + raw"\bend{" + away + raw"{\line{0 10 10 10}}}{\rect{0 0 20 5}}",
+    10.0,
+    20.0,
+    30.0,
+    25.0,
+  )
+
+@test("a picture is as large as the ink of what is mapped in it")
+warpedSize()
+  val box = pictureOf(run(raw"\picture{" + solid + away + raw"{\rect{0 0 10 10}}}"))
+  assertNear(box.width, 40.0, 0.0001)
+  assertNear(box.height, 20.0, 0.0001)
+
+@test("an empty body draws nothing")
+emptyBody() = assertEq(stepsOf(away + "{}").filter(isPaint), [])
+
+@test("what cannot be mapped is an error that says why")
+refusals()
+  for (body, reason) in [
+    (
+      raw"\perspective{0 0 10 10}{0 0 10 0 20 0 5 9}{}",
+      raw"\perspective: three of the four corners are in one line",
+    ),
+    (
+      raw"\perspective{0 0 10 10}{0 0 10 10 10 0 0 10}{}",
+      raw"\perspective: the four corners do not go round a figure whose corners all point outward",
+    ),
+    (raw"\perspective{0 0 0 10}{0 0 1 0 1 1 0 1}{}", raw"\perspective: the rectangle has no area"),
+    (raw"\bend{\moveto{0 0}}{}", raw"\bend: the path has no length to bend along"),
+    (
+      away + raw"{\line{5 0 5 -20}}",
+      raw"\perspective: the point (4.5, -20) is behind the viewer, and has no place in the view",
+    ),
+  ]
+    assertEq(warpMistake(body), reason)
+  val corner = warpMistake(raw"\bend{\polyline{0 0 50 0 50 50}}{\at{50 5}{a}}")
+  assert(corner.startsWith(raw"\bend: the path has a corner at x = 50, "), corner)
+  val emoji = warpMistake(away + raw"{\at{5 5}{a🎲}}")
+  assert(emoji.endsWith("has no outline for '🎲'"), emoji)
+
+@test("a map that gives no point, or tears the drawing, is an error, and so is a mistake in the macro itself")
+warpMistakes()
+  val flat = warpMistake(raw"\def flat p {7}\warp{\flat}{\line{1 2 3 4}}")
+  assert(flat.startsWith(raw"\warp expects a point from its macro for ("), flat)
+  assert(flat.endsWith(", not '7'"), flat)
+  assertEq(
+    warpMistake(raw"\warp{abc}{}"),
+    raw"\warp expects a macro that is given a point and gives one",
+  )
+  assertEq(
+    errorOf(pictureWith(raw"\def bad p {\nosuch}\warp{\bad}{\line{1 2 3 4}}")).0.contains("nosuch"),
+    true,
+  )
+  for body in [raw"\line{1 2 30 2}", raw"\fill{red}\rect{1 2 30 2}"]
+    val torn =
+      warpMistake(raw"\def cut x y {\point{(\x, \y + 9 * floor(\x / 7))}}\warp{\cut}{" + body + "}")
+    assert(torn.startsWith(raw"\warp: the map tears the drawing apart at (7, "), torn)
+
+@test("a name is known in the body it is given in, and is an error where it has no place")
+warpedNames()
+  val double = raw"\perspective{0 0 10 10}{0 0 20 0 20 20 0 20}"
+  // the rectangle is not painted, and the circle about its middle, (6, 1), goes to twice as far
+  val inside = raw"\nostroke\rect name:a {5 0 2 2}\fill{red}\circle{(a) 1}"
+  assertInk(double + "{" + inside + "}", 10.0, 0.0, 14.0, 4.0)
+  val reason =
+    raw"was not drawn in the same body of a \perspective, \bend or \warp, so it has no place here"
+  assertEq(
+    warpMistake(raw"\rect name:a {0 0 2 2}" + double + raw"{\circle{(a) 1}}"),
+    s"'a' $reason",
+  )
+  assertEq(
+    warpMistake(double + raw"{\global\rect name:a {0 0 2 2}}\circle{(a.north) 1}"),
+    s"'a' $reason",
+  )
+  // the path a \pathpoint measures is on the sheet of the body
+  val marked =
+    raw"\nostroke\rect name:a {0 0 2 2}\fill{red}\markpath 0.5 {\line{(a) 9 1}}{\circle{0 0 1}}"
+  assertInk(double + "{" + marked + "}", 8.0, 0.0, 12.0, 4.0)
+  // so is a point that is worked out of the name
+  val between = raw"\nostroke\rect name:a {5 0 2 2}\fill{red}\circle{\pmid{(a)}{(a)} 1}"
+  assertInk(double + "{" + between + "}", 10.0, 0.0, 14.0, 4.0)
+
+@test("the coordinates in a map have no matrix to those of the picture")
+warpedPicturePoints()
+  for command in ["topicture", "frompicture"]
+    assertEq(
+      warpMistake(s"\\perspective{0 0 10 10}{0 0 20 0 20 20 0 20}{\\circle{\\$command{1 2} 1}}"),
+      s"\\$command: no matrix takes the coordinates in a \\perspective, \\bend or \\warp to those of the picture",
+    )
+
+@test("a misspelt option, one in brackets and too few numbers are errors")
+warpOptions()
+  assertEq(
+    warpMistake(raw"\bend origen:0.5 {\line{0 0 9 0}}{}"),
+    raw"\bend: unknown option 'origen:' (it takes origin:)",
+  )
+  assertEq(
+    warpMistake(raw"\perspective size:3 {0 0 1 1}{0 0 1 0 1 1 0 1}{}"),
+    raw"\perspective: unknown option 'size:' (it takes none)",
+  )
+  assertEq(
+    warpMistake(raw"\bend origin:2 {\line{0 0 9 0}}{}"),
+    raw"\bend origin: expects a fraction of the path from 0 to 1, not 2",
+  )
+  assertEq(
+    warpMistake(raw"\perspective{0 0 1 1}{0 0 1 0 1 1}{}"),
+    raw"\perspective expects 8 numbers (the four corners it goes to) but got 6",
+  )
+  assertEq(errorOf(raw"\bend{\line{0 0 9 0}}{}").0, raw"\bend is only allowed inside \picture")

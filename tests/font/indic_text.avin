@@ -1,0 +1,235 @@
+module tests.font
+
+// Text of the scripts of India as it is set on a page. The numbers of the glyphs are those of `hb-shape`.
+import avin.math
+import tests.opentype.gsub.referenceFont
+import texish.assets.DirectoryAssets
+import texish.engine.FontChoice
+import texish.font.{Cut, DocumentFonts, Family, FontFiles, clusterRuns, glyphClusters}
+import texish.hyphenation.Hyphenator
+
+import texish.layout.{
+  Box, Color, Font, LineBreaker, ParagraphStyle, RunPart, Surroundings, inSurroundings
+}
+
+private val scripts = [
+  "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Tamil", "Telugu", "Kannada"
+]
+
+// Fonts of every script, those of the earlier engine; without them nothing is tested.
+private withIndic(use: DocumentFonts -> unit) =
+  if referenceFont("NotoSerifDevanagari/NotoSerifDevanagari-Regular.ttf").isDefined then
+    use(DocumentFonts(
+      FontFiles(DirectoryAssets("tests/fonts", ["../../texish-old"]), library),
+      message -> fail(message),
+      scripts.map(name -> Family(
+        name,
+        [Cut(s"fonts/NotoSerif$name/NotoSerif$name-Regular.ttf", Set.empty())],
+      ))
+        :+ Family("code", [Cut("JetBrainsMono-Regular.ttf", Set.empty())])
+        :+ Family("naskh", [Cut("NotoNaskhArabic-Regular.ttf", Set.empty())])
+        :+ Family("roman", [Cut("lmroman10-regular.otf", Set.empty())]),
+      scripts,
+    ))
+
+private indicFont(fonts: DocumentFonts, name: string) -> Font =
+  fonts.font(FontChoice(name, 10.0)).ok.get
+
+private indicBox(fonts: DocumentFonts, name: string, text: string) -> Box =
+  fonts.setText(indicFont(fonts, name), text, Color.black)
+
+private indicGlyphs(fonts: DocumentFonts, name: string, text: string) -> Vector[int] =
+  runOf(indicBox(fonts, name, text)).glyphs.map(_.glyph)
+
+@test("a syllable is one part of its run, whatever glyphs it is drawn with")
+syllableParts() = withIndic(fonts ->
+  val run = runOf(indicBox(fonts, "Devanagari", "हिन्दी"))
+  assertEq(run.text, "हिन्दी")
+  assertEq(run.glyphs.map(_.glyph), [557, 90, 248, 75, 33])
+  assertEq(run.parts, [RunPart(2, 2), RunPart(4, 3)])
+  // Half a letter does not part from the next.
+  assertEq(
+    runOf(indicBox(fonts, "Devanagari", "नमस्ते")).parts,
+    [
+      RunPart(1, 1),
+      RunPart(1, 1),
+      RunPart(4, 3),
+    ],
+  )
+  assertEq(
+    runOf(indicBox(fonts, "Telugu", "పుస్తకం")).parts,
+    [
+      RunPart(2, 1),
+      RunPart(3, 2),
+      RunPart(2, 2),
+    ],
+  )
+)
+
+@test("a silent consonant of Tamil is a part by itself, but not of a letter it is made one with")
+tamilParts() = withIndic(fonts ->
+  assertEq(runOf(indicBox(fonts, "Tamil", "க்கே")).parts, [RunPart(2, 2), RunPart(2, 2)])
+  assertEq(runOf(indicBox(fonts, "Tamil", "க்ஷே")).parts, [RunPart(4, 2)])
+)
+
+@test("the letters of a word drawn apart are its syllables")
+syllablesApart() = withIndic(fonts ->
+  val box = indicBox(fonts, "Devanagari", "हिन्दी")
+  assertEq(glyphClusters(runOf(box), box.width).map(_.text), ["हि", "न्दी"])
+  assertEq(clusterRuns(runOf(box)).map(_.run.text), ["हि", "न्दी"])
+)
+
+@test("marks do not move the pen, and stand on their letters")
+marksOnLetters() = withIndic(fonts ->
+  val plain = indicBox(fonts, "Devanagari", "कम")
+  val marked = indicBox(fonts, "Devanagari", "कुर्म")
+  assertNear(marked.width, plain.width, 0.05)
+  assertEq(runOf(marked).glyphs.map(_.attached), [false, true, false, true])
+)
+
+@test("a word of two scripts has each part shaped as its own, also with what is of no script")
+mixedScripts() = withIndic(fonts ->
+  val hindi = indicGlyphs(fonts, "Devanagari", "हिन्दी")
+  val tamil = indicGlyphs(fonts, "Tamil", "தமிழ்")
+  val run = runOf(indicBox(fonts, "Devanagari", "(हिन्दीதமிழ்)"))
+  assertEq(run.glyphs.slice(1, 1 + hindi.length + tamil.length).map(_.glyph), hindi ++ tamil)
+  assertEq(run.text, "(हिन्दीதமிழ்)")
+  // Latin after it is still set with the ligatures of its font.
+  val latin = runOf(indicBox(fonts, "roman", "हि-office"))
+  assertEq(latin.glyphs.drop(3).map(_.glyph), indicGlyphs(fonts, "roman", "office"))
+)
+
+@test("in a typewriter face a syllable is whole, and takes a cell for each of its letters")
+syllableInCells() = withIndic(fonts ->
+  val box = indicBox(fonts, "code", "क्षa")
+  assertNear(box.width, indicFont(fonts, "code").space * 3.0)
+  assertEq(runOf(box).glyphs.head.glyph, 92)
+)
+
+@test(
+  "a word is hyphenated between syllables, also after the sign of a vowel, and never inside one"
+)
+hyphenatedSyllables() = withIndic(fonts ->
+  val font = indicFont(fonts, "Devanagari")
+  // A place inside a syllable is left out.
+  val hyphenator = Hyphenator.fromString("\\patterns{1zz}\n\\hyphenation{कि-न्-दी-नी}")
+  val whole = fonts.setText(font, "किन्दीनी", Color.black)
+  breaker(width: real) =
+    LineBreaker(width, ParagraphStyle(), Some(hyphenator), fonts.resetText).lines([whole], _ -> ())
+  assertEq(breaker(300.0)(0).boxes.map(box -> runOf(box).text), ["कि", "न्दी", "नी"])
+  assertNear(breaker(300.0)(0).boxes.map(_.width).sum, whole.width)
+)
+
+@test(
+  "the glyphs stand where the font puts them by what is beside them, and signs also by its marks"
+)
+placedByFont() = withIndic(fonts ->
+  // The number of each glyph and its place, in units of the font, and after them the width.
+  for (name, text, wanted, width) in [
+    ("Devanagari", "कर्म", [(57, 0, 0), (82, 711, 0), (514, 1265, 1)], 1267),
+    ("Devanagari", "का", [(57, 0, 0), (31, 711, 0)], 957),
+    ("Bengali", "ধর্ম", [(43, 0, 0), (49, 516, 0), (124, 1069, -52)], 1060),
+    ("Gujarati", "ધર્મ", [(41, 0, 0), (47, 570, 0), (148, 1024, 0)], 1150),
+    ("Tamil", "க்", [(72, 0, 0), (60, 447, 0)], 854),
+    ("Tamil", "கா", [(72, 0, 0), (5, 854, 0)], 1530),
+    ("Kannada", "ಧರ್ಮ", [(44, 0, 0), (50, 745, 0), (94, 1826, 0)], 2349),
+    ("Devanagari", "कुर्म", [(57, 0, 0), (34, 501, 0), (82, 711, 0), (514, 1265, 1)], 1267),
+    (
+      "Devanagari",
+      "हिन्दी",
+      [(557, 0, 0), (90, 246, 0), (248, 717, 0), (75, 1000, 0), (33, 1464, 0)],
+      1710,
+    ),
+    ("Devanagari", "रु", [(501, 0, 0)], 546),
+    ("Bengali", "কিন্তু", [(60, 0, 0), (25, 214, 0), (573, 917, 0)], 1619),
+    (
+      "Bengali",
+      "কুকুর",
+      [(25, 0, 0), (62, 426, 30), (25, 703, 0), (62, 1129, 30), (51, 1406, 0)],
+      1917,
+    ),
+    ("Gurmukhi", "ਸਿੰਘ", [(53, 0, 0), (49, 254, 0), (78, 834, 0), (21, 865, 0)], 1670),
+    ("Gurmukhi", "ਪੁੱਤ", [(38, 0, 0), (55, 577, 0), (79, 573, 0), (33, 577, 0)], 1164),
+    (
+      "Gujarati",
+      "ગુજરાતી",
+      [
+        (24, 0, 0),
+        (63, 584, 0),
+        (29, 609, 0),
+        (49, 1311, 0),
+        (60, 1742, 0),
+        (38, 1993, 0),
+        (62, 2536, 0),
+      ],
+      2788,
+    ),
+    ("Gujarati", "હૃદય", [(167, 0, 0), (40, 514, 0), (48, 938, 0)], 1506),
+    ("Tamil", "கை", [(7, 0, 0), (72, 1295, 0)], 2149),
+    ("Tamil", "கௌ", [(42, 0, 0), (72, 878, 0), (17, 1722, 0)], 2983),
+    ("Telugu", "నష్ట", [(42, 0, 0), (56, 658, 0), (480, 1232, -30)], 1332),
+    (
+      "Telugu",
+      "పుస్తకం",
+      [(250, 0, 0), (57, 916, 0), (485, 1530, 0), (23, 1574, 0), (6, 2055, 0)],
+      2545,
+    ),
+    ("Kannada", "ಕು", [(26, 0, 0), (67, 548, 0)], 884),
+    ("Kannada", "ಜ್ಞಾನ", [(304, 0, 0), (64, 736, 0), (45, 1124, 0)], 1806),
+    ("Kannada", "ಢ಼", [(39, 0, 0), (97, 373, 0)], 761),
+  ]
+    val box = indicBox(fonts, name, text)
+    // A size of 10 and 1000 units to the em.
+    units(length: real) -> int = int(math.round(length * 100.0))
+    assertEq(runOf(box).glyphs.map(g -> (g.glyph, units(g.x), units(-g.y))), wanted, text)
+    assertEq(units(box.width), width, text)
+)
+
+@test("the parts of a syllable in two colours are each set by itself, and stand one after another")
+colouredSyllables() = withIndic(fonts ->
+  val font = indicFont(fonts, "Devanagari")
+  for (first, second) in [
+    ("क्", "ष"),
+    // a sign that the syllable before has no place for
+    ("कि", "ी"),
+    ("a", "ा"),
+  ]
+    val apart =
+      [fonts.setText(font, first, Color.black), fonts.setText(font, second, Color(1.0, 0.0, 0.0))]
+    val beside = inSurroundings(apart, fonts.resetText)
+    for (box, alone) in beside.zip(apart)
+      assertNear(box.width, alone.width)
+      val (found, wanted) = (runOf(box).glyphs, runOf(alone).glyphs)
+      assertEq(found.map(_.glyph), wanted.map(_.glyph), s"$first|$second")
+      for (a, b) in found.zip(wanted)
+        assertNear(a.x, b.x)
+        assertNear(a.y, b.y)
+)
+
+@test("a sign in another colour than its letter is on no dotted circle, as one without a letter is")
+colouredSigns() = withIndic(fonts ->
+  val font = indicFont(fonts, "Devanagari")
+  taken(box: Box) = runOf(box).glyphs.map(_.glyph)
+  val circle = taken(fonts.setText(font, "\u{25cc}", Color.black)).head
+  for (first, second) in [("क", "ि"), ("क", "िताब"), ("क", "ा"), ("क", "ु"), ("कि", "ं")]
+    val apart =
+      [fonts.setText(font, first, Color.black), fonts.setText(font, second, Color(1.0, 0.0, 0.0))]
+    val beside = inSurroundings(apart, fonts.resetText)
+    assertEq(taken(beside(0)), taken(apart(0)), s"$first|$second")
+    assert(taken(apart(1)).contains(circle), second)
+    assertEq(taken(beside(1)), taken(apart(1)).filter(_ != circle), s"$first|$second")
+)
+
+@test("letters that join are joined to another run, also in a run that has an Indic letter")
+joinedBesideIndic() = withIndic(fonts ->
+  val font = indicFont(fonts, "naskh")
+  val beh = "\u{628}"
+  taken(text: string, surroundings: Surroundings) =
+    runOf(fonts.resetText(font, text, Color.black, surroundings)).glyphs.map(_.glyph)
+  // The glyphs of the Arabic letter are those it has by itself between the same letters.
+  val initial = taken(beh, Surroundings(after = beh))
+  val last = taken(beh, Surroundings(beh))
+  assertEq(taken("क" + beh, Surroundings(after = beh)).takeRight(initial.length), initial)
+  assertEq(taken(beh + "क", Surroundings(beh)).take(last.length), last)
+  assert(taken("क" + beh, Surroundings()).takeRight(initial.length) != initial)
+)

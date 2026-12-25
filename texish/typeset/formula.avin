@@ -76,6 +76,9 @@ class FormulaMode(
       '_' ->
         val script = part(builder.style.sub, processor.readScriptField(place)?)?
         located(builder.addSubscript(script), place)?
+      '&' | '#' ->
+        if tablePart(t) is not Some(part) then return Ok(false)
+        return part.active(processor, c, place)
       _ -> return Ok(false)
     Ok(true)
 
@@ -121,6 +124,14 @@ class FormulaMode(
   argument(style: MathStyle, place: Option[Position]) -> Result[Box, TexishError] =
     part(style, t.processor.readMathArgument(place)?)
 
+// What the command `name` sets in a formula, as a text: a symbol its character, the name of an operator that name, and
+// a space nothing.
+private symbolText(name: string) -> Option[string] = mathCommand(name).map(match
+  Symbol(symbol) -> symbol.code.toString
+  Spaced(symbol, _, _) -> symbol.code.toString
+  OperatorName(text, _, _) -> text
+  _ -> "")
+
 // How many primes a superscript is, where it is nothing else.
 private primesIn(field: Vector[Token]) -> Option[int]
   val marks = stripOuterBraces(field).filterNot(_.isBlank)
@@ -151,7 +162,10 @@ private dollar(t: Typesetting, p: Processor, place: Option[Position]) -> Outcome
   val handler = t.handler
   val diverted = handler.outputSuppressed or handler.capturing
   if not diverted and t.engine.mode is FormulaMode then return handler.active(p, '$', place)
-  val display = p.peekToken() is Token.Active('$', _)
+  // in a cell of a table a `$$` is a formula with nothing in it, as in TeX: a display has no place there, and the
+  // two may be those around an empty entry
+  val display = (diverted or t.engine.mode is not CellMode)
+    and p.peekToken() is Token.Active('$', _)
   if display then p.nextToken()
   if not diverted then return t.beginFormula(display, place)
   val body = p.collectMathBody(display, place)?
@@ -160,10 +174,10 @@ private dollar(t: Typesetting, p: Processor, place: Option[Position]) -> Outcome
 impl Typesetting
   // Begins a formula, in a group of its own: in the line, or between the lines as a display.
   beginFormula(display: bool, place: Option[Position]) -> Outcome
-    if display then engine.endParagraph()? else engine.leaveVertical()
-
-    // the last line break is dealt with, so that no space in a box of the formula is taken to be its own
-    handler.flushSpace()?
+    if display then engine.endParagraph()?
+    else
+      handler.flushSpace()?
+      engine.leaveVertical()
     val style = if display then MathStyle.Display else MathStyle.Text
     val builder = MathBuilder(mathFamily()?, style, engine.color, ListOpener.Shift)
     engine.enterGroup()
@@ -177,11 +191,23 @@ impl Typesetting
     if formula.isDisplay then placeDisplay(box, formula.builder.equationNumber)
     else engine.add(box)
 
+  // Runs `action` in `formula`, which is being built. Where a value is being read in that, it is run in a formula of its
+  // own in the same style, whose box the value has.
+  private inFormula(
+      formula: FormulaMode,
+      action: (FormulaMode, Option[Position]) -> Outcome,
+      place: Option[Position],
+  ) -> Outcome
+    if engine.mode == formula then return action(formula, place)
+    val builder = formula.builder
+    val own = FormulaMode(self, builder.nested(builder.style), alphabet = formula.alphabet)
+    engine.add(engine.build(own, () -> handler.setApart(() -> action(own, place)))?)
+
   // Binds a command of formulas. Outside one the name means what it did before, or is an error.
   formulaCommand(name: string, action: (FormulaMode, Option[Position]) -> Outcome)
     val inText = processor.lookupPrimitive(name)
-    val command = (p: Processor, place: Option[Position]) -> engine.mode match
-      formula: FormulaMode -> action(formula, place)
+    val command = (p: Processor, place: Option[Position]) -> builtIn(engine) match
+      formula: FormulaMode -> inFormula(formula, action, place)
       _ -> inText match
         Some(primitive) ->
           val run = primitive.run
