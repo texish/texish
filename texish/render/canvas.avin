@@ -1,8 +1,12 @@
 module texish.render
 
 import dev.avinlang.cairo
-import texish.layout.{Bounds, Canvas, Color, FillRule, GlyphRun, Hatch, Image, LineCap, LineJoin}
-import texish.layout.{LinkTarget, Matrix, Paint, Pen, Segment, Stop, miterLimit}
+
+import texish.layout.{
+  Blend, Bounds, Canvas, Color, FillRule, GlyphRun, Hatch, Image, LineCap, LineJoin
+}
+
+import texish.layout.{Layer, LinkTarget, Matrix, Paint, Pen, Segment, Stop, miterLimit}
 import texish.layout.{Close, CurveTo, Hatched, LineTo, Linear, MoveTo, NonZero, Radial, Solid}
 
 // A canvas drawing on a Cairo surface: an image, a page of a PDF, a window. It draws only runs set in
@@ -15,6 +19,13 @@ class CairoCanvas private (
     marks: Option[PdfMarks],
 ): Canvas
   private var failure: Option[cairo.CairoError] = None
+
+  // The layer that each state kept began, if it began one.
+  private val layers = Buffer[Option[Layer]]()
+
+  // The links and landmarks met in the layers now open, in order, each with the coordinates it was met in. A PDF
+  // forgets those of what is drawn apart from its page, so they are made once the page is drawn on again.
+  private val held = Buffer[(cairo.Matrix, PdfMarks -> unit)]()
 
   // `Ok` while everything asked for has been drawn, and what went wrong first otherwise.
   status() -> Result[unit, RenderError] = failure match
@@ -29,8 +40,53 @@ class CairoCanvas private (
     setColor(color)
     context.paint()
 
-  override save() -> unit = context.save()
-  override restore() -> unit = context.restore()
+  override save() -> unit
+    layers += None
+    context.save()
+
+  // The clip holds for the layer as a whole when it is put down. Were it to hold for what is in it too, edges
+  // would be smoothed twice.
+  override saveLayer(layer: Layer) -> unit
+    layers += Some(layer)
+    context.pushGroup()
+    context.resetClip()
+
+  override restore() -> unit = layers.remove(layers.length - 1) match
+    None -> context.restore()
+    Some(layer) ->
+      putDown(layer)
+      if not layers.exists(_.isDefined) then makeHeld()
+
+  private makeHeld()
+    for (matrix, make) in held
+      context.save()
+      context.setMatrix(matrix)
+      marks foreach make
+      context.restore()
+    held.clear()
+
+  // Makes a link or a landmark, now or when no layer is open.
+  private mark(make: PdfMarks -> unit) =
+    if layers.exists(_.isDefined) then held += (context.matrix(), make) else marks foreach make
+
+  // Ends the layer begun last, and paints it where it was begun.
+  private putDown(layer: Layer) = context.popGroup() match
+    Err(e) -> failure = failure.orElse(Some(e))
+    Ok(drawn) ->
+      defer drawn.close()
+      context.save()
+      context.setOperator(operatorOf(layer.blend))
+      layer.mask match
+        Solid(color) ->
+          context.setSource(drawn)
+          context.paintWithAlpha(color.alpha)
+        mask ->
+          if setPaint(mask)
+            val veil = context.source()
+            defer veil.close()
+            context.setSource(drawn)
+            context.mask(veil)
+      context.restore()
 
   override transform(matrix: Matrix) -> unit =
     context.transform(cairo.Matrix(
@@ -59,7 +115,8 @@ class CairoCanvas private (
   ) -> unit = strokePath([MoveTo(x1, y1), LineTo(x2, y2)], Pen(thickness), color)
 
   // The run's text goes with its glyphs onto a surface that keeps text, so that it can be searched for
-  // in a PDF and copied out: character by character where each has one glyph, and otherwise as a whole.
+  // in a PDF and copied out: character by character where each has one glyph, by its parts where it has them, and
+  // otherwise as a whole. Letters cut as one are the letters there.
   override drawGlyphs(run: GlyphRun, x: real, y: real) -> unit =
     for part in run.byFont do drawInFont(part, x, y)
 
@@ -71,14 +128,14 @@ class CairoCanvas private (
       val glyphs = run.glyphs.map(g -> cairo.Glyph(long(g.glyph), x + g.x, y + g.y)).toArray()
       if font.emboldenWidth <= 0.0 then
         setColor(run.color)
-        showGlyphs(run.text, glyphs)
-      else if run.color.alpha >= 1.0 then showBold(run.text, glyphs, font.emboldenWidth, run.color)
+        showGlyphs(run, glyphs)
+      else if run.color.alpha >= 1.0 then showBold(run, glyphs, font.emboldenWidth, run.color)
       else
 
         // The outline overlaps the glyph it is drawn round, so the two are made one shape before that
         // shape is made translucent.
         context.pushGroup()
-        showBold(run.text, glyphs, font.emboldenWidth, run.color with {alpha = 1.0})
+        showBold(run, glyphs, font.emboldenWidth, run.color with {alpha = 1.0})
         context.popGroupToSource()
         context.paintWithAlpha(run.color.alpha)
     other ->
@@ -150,10 +207,10 @@ class CairoCanvas private (
       y: real,
       width: real,
       height: real,
-  ) -> unit = marks.foreach(_.link(context, target, x, y, width, height))
+  ) -> unit = mark(_.link(context, target, x, y, width, height))
 
   override landmark(name: string, x: real, y: real) -> unit =
-    marks.foreach(_.landmark(context, name, x, y))
+    mark(_.landmark(context, name, x, y))
 
   private setColor(color: Color) =
     context.setSourceRgba(color.red, color.green, color.blue, color.alpha)
@@ -194,16 +251,17 @@ class CairoCanvas private (
       CurveTo(x1, y1, x2, y2, x, y) -> context.curveTo(x1, y1, x2, y2, x, y)
       Close -> context.closePath()
 
-  private showGlyphs(text: string, glyphs: Array[cairo.Glyph]) = forC(text) match
+  // Shows the glyphs of `run`, each where `glyphs` has it.
+  private showGlyphs(run: GlyphRun, glyphs: Array[cairo.Glyph]) = forC(run.text) match
     Some(kept) if not kept.isEmpty ->
-      context.showTextGlyphs(kept, glyphs, clusters(kept, glyphs.length))
+      context.showTextGlyphs(spelled(kept), glyphs, clusters(run))
     _ -> context.showGlyphs(glyphs)
 
   // The glyphs filled, and a line `width` wide drawn round each, its corners round so that they
   // thicken evenly.
-  private showBold(text: string, glyphs: Array[cairo.Glyph], width: real, color: Color)
+  private showBold(run: GlyphRun, glyphs: Array[cairo.Glyph], width: real, color: Color)
     setColor(color)
-    showGlyphs(text, glyphs)
+    showGlyphs(run, glyphs)
     context.newPath()
     context.glyphPath(glyphs)
     context.setLineWidth(width)
@@ -241,11 +299,47 @@ object CairoCanvas
 private val finestOnImage = 1.0
 private val finestInPdf = 0.1
 
-// Which bytes of `text` each of `count` glyphs draws.
-private clusters(text: string, count: int) -> Array[cairo.TextCluster] =
-  if text.charCount == count then
-    text.chars.map(c -> cairo.TextCluster(c.toString.byteLength, 1)).toArray()
-  else [cairo.TextCluster(text.byteLength, count)]
+// Which bytes of the text of `run`, as it is spelled, each of its glyphs draws.
+private clusters(run: GlyphRun) -> Array[cairo.TextCluster] = run.cuts match
+  Some(cuts) ->
+    val cs = run.text.chars
+    cuts.zip(cuts.drop(1)).map((from, until) ->
+      val bytes = (from.chars..<until.chars).map(i -> spelled(cs(i).toString).byteLength).sum
+      cairo.TextCluster(bytes, until.glyphs - from.glyphs)
+    ).toArray()
+  None -> [cairo.TextCluster(spelled(run.text).byteLength, run.glyphs.length)]
+
+// `text` with the letters that a character for several of them stands for, so that a word is found by its letters.
+private spelled(text: string) -> string =
+  if not text.exists(c -> '\u{fb00}' <= c <= '\u{fb06}') then text
+  else text.chars.map(lettersOf).mkString("")
+
+private lettersOf(c: char) -> string = c match
+  '\u{fb00}' -> "ff"
+  '\u{fb01}' -> "fi"
+  '\u{fb02}' -> "fl"
+  '\u{fb03}' -> "ffi"
+  '\u{fb04}' -> "ffl"
+  '\u{fb05}' | '\u{fb06}' -> "st"
+  _ -> c.toString
+
+private operatorOf(blend: Blend) -> cairo.Operator = blend match
+  Blend.Normal -> cairo.Operator.Over
+  Blend.Multiply -> cairo.Operator.Multiply
+  Blend.Screen -> cairo.Operator.Screen
+  Blend.Overlay -> cairo.Operator.Overlay
+  Blend.Darken -> cairo.Operator.Darken
+  Blend.Lighten -> cairo.Operator.Lighten
+  Blend.ColorDodge -> cairo.Operator.ColorDodge
+  Blend.ColorBurn -> cairo.Operator.ColorBurn
+  Blend.HardLight -> cairo.Operator.HardLight
+  Blend.SoftLight -> cairo.Operator.SoftLight
+  Blend.Difference -> cairo.Operator.Difference
+  Blend.Exclusion -> cairo.Operator.Exclusion
+  Blend.HslHue -> cairo.Operator.HslHue
+  Blend.HslSaturation -> cairo.Operator.HslSaturation
+  Blend.HslColor -> cairo.Operator.HslColor
+  Blend.HslLuminosity -> cairo.Operator.HslLuminosity
 
 private ruleOf(rule: FillRule) -> cairo.FillRule = rule match
   FillRule.NonZero -> cairo.FillRule.Winding
