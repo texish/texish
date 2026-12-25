@@ -1,0 +1,407 @@
+module texish.typeset
+
+import avin.math
+import texish.lang.{Expression, Outcome, Position, TexishError, Token, Value, failure, itemsOf}
+
+import texish.layout.{
+  Border, PathCurve, PathMeasure, PictureBuilder, Turns, besideLine, corners, cutLine, handledCurve,
+  roundedLine, shortened, straightCurve
+}
+
+// How a connector goes from the one end to the other.
+private data Route
+  Straight
+  Curved
+  Turning(turns: Turns)
+
+object Route
+  // The route a document calls `name`; `h` is a part that goes across and `v` one that goes up or down.
+  private parse(name: string) -> Option[Route] = name.toLower match
+    "straight" -> Some(Straight)
+    "curve" -> Some(Curved)
+    "hv" -> Some(Turning(Turns.AcrossUp))
+    "vh" -> Some(Turning(Turns.UpAcross))
+    "hvh" -> Some(Turning(Turns.AcrossUpAcross))
+    "vhv" -> Some(Turning(Turns.UpAcrossUp))
+    _ -> None
+
+// An end of a connector: the point it is aimed at, the way out of the thing there where it is an anchor, and the border
+// it stops at and the thing itself where that is named as a whole. `shown` is what it is written as.
+private data JoinEnd(
+    point: Coordinate,
+    way: Option[Coordinate],
+    border: Option[Border],
+    whole: Option[string],
+    shown: string,
+)
+
+private registerConnectors(t: Typesetting)
+  t.bindDrawing("connector", (drawing, place) -> connector(t, drawing, place))
+  t.processor.register("beside", (_, place) -> beside(t, place))
+
+private val curveOptions: Vector[string] = ["bend", "out", "in"]
+private val loopOptions: Vector[string] = ["loop", "reach"]
+
+// `\connector {a}{b}`: a line from `a` to `b`, in the colour of lines and with the pen in force. Each is a name, whose
+// border the line stops at, a point of something named, `a.east`, or any other point. The options:
+//
+// - `route:`: `straight`, `curve`, or with right angles by its parts in turn, across and up or down: `hv`, `vh`, `hvh`,
+//   `vhv`. The part in the middle of three is at `turn:`, halfway where that is left out, at a fraction of the way
+//   between the two ends or level with a point. `radius:` rounds the corners;
+// - `bend:30`: a curve that leaves 30 degrees to the left of the straight way, or to the right for a negative number;
+//   `out:` and `in:`: a curve with these angles at its ends, each as it is seen from the thing there. A curve leaves an
+//   anchor straight out otherwise;
+// - `loop:`: of a line from a thing to itself, the anchor or the angle it is at, north where it is left out, and
+//   `reach:` how far out it goes;
+// - `shift:4`: a line that is not a curve 4 to its left, so that two between the same things run side by side;
+// - `gap:`: room between the line and what it joins;
+// - `arrow:`, `head:`, `size:`: arrowheads, as those of a `\path`, their tips where the line would end;
+// - `name:`: a name for the line, as [NamedPlace] says.
+//
+// The end of the line is the current point afterwards. In a path the line is a part of it.
+private connector(t: Typesetting, drawing: PictureBuilder, place: Option[Position]) -> Outcome
+  val name = "connector"
+  val options = t.onlyOptions(
+    name,
+    ["route", "turn", "radius"]
+      ++ curveOptions
+      ++ loopOptions
+      ++ ["shift", "gap", "arrow", "head", "size", "name"],
+    place,
+  )?
+  val ends = headsOf(options, drawing, place)?
+  val head = arrowheadIn(t, name, options, place)?
+  val naming = t.naming(options, drawing)
+  val begin = t.joinEnd(name, place)?
+  val end = t.joinEnd(name, place)?
+  val route = if begin.whole.isDefined and begin.whole == end.whole
+    then loopOf(t, options, begin, place)?
+    else routeOf(t, options, begin, end, place)?
+  val gap = t.amountOption(name, options, "gap", place)?.getOrElse(0.0)
+  val line = shortened(route, gap, gap)
+  if line.isEmpty
+    t.engine
+      .reporter(t.engine.position)(s"\\$name: no line is left to draw from ${begin.shown} to ${end.shown}, which are too close to each other")
+  else drawing.connect(line, ends, head)
+  drawing.setCurrentPoint(end.point.0, end.point.1)
+  if line.nonEmpty then drawing.setCurrentPoint(line.last.d.0, line.last.d.1)
+  // a label has its place on a line that is too short to be drawn too
+  val known = if line.isEmpty then [straightCurve(begin.point, end.point)] else line
+  if t.engine.mode is picture: PictureMode
+    picture.connector = Some(NamedPlace(Named.Line(known), drawing.coordinates))
+  naming match
+    Some(asked) -> t.give(asked, Named.Line(known), drawing.coordinates)
+    None -> Ok(())
+
+// The ends that `arrow:` gives a head.
+private headsOf(
+    options: Map[string, Value],
+    drawing: PictureBuilder,
+    place: Option[Position],
+) -> Result[HeadedEnds, TexishError] = options.get("arrow").fold("", _.toString.trim) match
+  "" -> Ok(HeadedEnds(start = false, end = false))
+  _ if drawing.inPath and not drawing.measuring ->
+    val outer = if drawing.inClip then "clip" else "path"
+    failure(s"\\connector arrow: paints an arrowhead, so it is not allowed inside \\$outer", place)
+  name -> HeadedEnds.parse(name).okOrElse(() ->
+    TexishError(s"unknown \\connector arrow '$name' (end, start, both)", place))
+
+impl PictureBuilder
+  // Draws the line of these edges, or adds it to the path. The tip of a head is at the end of the line, and it points
+  // along the last of it, as much as the head covers.
+  private connect(line: Vector[PathCurve], ends: HeadedEnds, head: Arrowhead)
+    if inPath
+      trace(line)
+      return
+    val whole = PathMeasure(line, Some(line.head.a), false)
+    val ink = strokeInk
+    // how far from the tip the line meets the head, and the point there
+    val covered = math.min(head.inset, whole.length)
+    val aim = math.max(covered, math.min(0.001, whole.length))
+    if ends.end
+      val back = whole.along(whole.length - aim).get
+      arrowhead(head, (back.x, back.y), line.last.d)
+    if ends.start
+      val back = whole.along(aim).get
+      arrowhead(head, (back.x, back.y), line.head.a)
+    val shown =
+      shortened(line, if ends.start then covered else 0.0, if ends.end then covered else 0.0)
+    if shown.nonEmpty
+      newPath()
+      trace(shown)
+      paintWith(None, Some(ink))
+
+  // Moves to the start of these edges and goes along them.
+  private trace(line: Vector[PathCurve])
+    moveTo(line.head.a.0, line.head.a.1)
+    for curve in line
+      if curve.isStraight then lineTo(curve.d.0, curve.d.1)
+      else curveTo(curve.b.0, curve.b.1, curve.c.0, curve.c.1, curve.d.0, curve.d.1)
+
+impl Typesetting
+  // Reads an end of a line for `command`: a name, `a`, a point of something named, `a.east`, each in parentheses or not,
+  // or any point.
+  private joinEnd(command: string, place: Option[Position]) -> Result[JoinEnd, TexishError]
+    val tokens = processor.readBareArgument(place)?
+    val pieces = itemsOf(tokens, parentheses = true)
+    val expression = Expression(processor, command, place)
+    val written =
+      if pieces is [piece] and isCoordinate(sourceText(piece).trim)
+        writtenCoordinate(piece, expression, place)?
+      elif tokens.exists(computes)
+        processor.evalItem(tokens, place)?.toString.trim
+      else sourceText(tokens).trim
+    val inner =
+      if written.startsWith("+") then None
+      elif written.startsWith("(") then nameWritten(written)
+      else Some(written)
+    if inner is Some(name)
+      if reference(name, expression.valueOf, place)? is Some(found)
+        setCurrentPoint(found.point.0, found.point.1)
+        return Ok(JoinEnd(
+          found.point,
+          found.way,
+          if found.whole then found.place.borderIn(coordinatesInForce) else None,
+          if found.whole and found.place.named is Named.Shape(_, _, _) then Some(name) else None,
+          s"'$name'",
+        ))
+      if namedPoint(name) is Some((x, y))
+        setCurrentPoint(x, y)
+        return Ok(JoinEnd((x, y), None, None, None, s"'$name'"))
+      if pieces.length == 1 and not written.startsWith("(") and amount(Value.Text(name)).isEmpty
+        and not processor.evalItem(tokens, place)?.isPointLike
+        return failure(s"\\$command: nothing is named '$name'", place)
+    numbersOf(tokens, command, place)? match
+      [x, y] -> Ok(JoinEnd((x, y), None, None, None, Value.Point(x, y).toString))
+      _ -> failure(s"\\$command expects a name or a point, not '$written'", place)
+
+impl Value
+  // Whether this is a point, or a sequence, which may be one.
+  private isPointLike -> bool = self is Value.Point(_, _) or self is Value.Sequence(_)
+
+private given(options: Map[string, Value], names: Vector[string]) -> Option[string] =
+  names.find(name -> options.get(name).exists(_.toString.trim.nonEmpty))
+
+// The line from one end to another that is not the same thing.
+private routeOf(
+    t: Typesetting,
+    options: Map[string, Value],
+    begin: JoinEnd,
+    end: JoinEnd,
+    place: Option[Position],
+) -> Result[Vector[PathCurve], TexishError]
+  if given(options, loopOptions) is Some(option)
+    return failure(
+      s"\\connector $option: is for a line from a thing to itself, not from ${begin.shown} to ${end.shown}",
+      place,
+    )
+  val curving = given(options, curveOptions)
+  val route = options.get("route").fold("", _.toString.trim) match
+    "" -> if curving.isDefined then Route.Curved else Route.Straight
+    name -> Route.parse(name).okOrElse(() ->
+      TexishError(s"unknown \\connector route '$name' (straight, curve, hv, vh, hvh, vhv)", place))?
+  // an option that the route has no use for
+  refuse(names: Vector[string], what: string) -> Outcome = given(options, names) match
+    Some(option) -> failure(s"\\connector $option: is for $what", place)
+    None -> Ok(())
+  if route is not Curved then refuse(curveOptions, "route:curve")?
+  if route is Curved then refuse(["shift"], "a line that is not a curve; bend: parts two curves")?
+  if route is not Turning(_) then refuse(["radius"], "a route with right angles")?
+  if route is not Turning(Turns.AcrossUpAcross | Turns.UpAcrossUp)
+    refuse(["turn"], "route:hvh and route:vhv")?
+  route match
+    Curved -> curveOf(t, options, begin, end, place)
+    Straight -> lineOf(t, options, begin, end, Turns.Across, 0.0, place)
+    Turning(turns) ->
+      val turn = turnOf(t, options, begin, end, turns, place)?
+      lineOf(t, options, begin, end, turns, turn, place)
+
+// A line with right angles, or a straight one, from border to border.
+private lineOf(
+    t: Typesetting,
+    options: Map[string, Value],
+    begin: JoinEnd,
+    end: JoinEnd,
+    turns: Turns,
+    turn: real,
+    place: Option[Position],
+) -> Result[Vector[PathCurve], TexishError]
+  val shift = t.amountOption("connector", options, "shift", place)?.getOrElse(0.0)
+  val radius = t.amountOption("connector", options, "radius", place)?.getOrElse(0.0)
+  if radius < 0.0
+    return failure(
+      s"\\connector radius: expects a length that is not negative, not '${options("radius")}'",
+      place,
+    )
+  val points = besideLine(corners(begin.point, end.point, turns, turn), shift)
+  if points.length < 2 then return Ok([])
+  Ok(cutLine(points, begin.border, end.border).fold([], line -> roundedLine(line, radius)))
+
+// Where the part in the middle of three is: a place across for `AcrossUpAcross` and up for `UpAcrossUp`.
+private turnOf(
+    t: Typesetting,
+    options: Map[string, Value],
+    begin: JoinEnd,
+    end: JoinEnd,
+    turns: Turns,
+    place: Option[Position],
+) -> Result[real, TexishError]
+  val upright = turns is Turns.UpAcrossUp
+  along(point: Coordinate) -> real = if upright then point.1 else point.0
+  val fraction = options.get("turn").filter(_.toString.trim.nonEmpty) match
+    None -> 0.5
+    Some(value) -> t.amount(value) match
+      Some(part) -> part
+      None -> return Ok(along(t.pointOption("connector", options, "turn", place)?.get))
+  val (from, to) = (along(begin.point), along(end.point))
+  // the way between is from border to border, or from middle to middle where the one is over the other
+  val forward = if to >= from then 1.0 else -1.0
+  side(at: JoinEnd, way: real) -> real =
+    at.border.fold(along(at.point), border ->
+      along(border.toward(if upright then (0.0, way) else (way, 0.0))))
+  val (near, far) = (side(begin, forward), side(end, -forward))
+  if (far - near) * forward > 0.0 then Ok(near + fraction * (far - near))
+  else Ok(from + fraction * (to - from))
+
+// How long the handles of a curve are, as a part of the distance between its ends. A curve that bends by 45 degrees is
+// then very nearly a quarter of a circle.
+private val handleShare = 0.3915
+
+private curveOf(
+    t: Typesetting,
+    options: Map[string, Value],
+    begin: JoinEnd,
+    end: JoinEnd,
+    place: Option[Position],
+) -> Result[Vector[PathCurve], TexishError]
+  degrees(name: string) = t.amountOption("connector", options, name, place, "an angle in degrees")
+  val bend = degrees("bend")?
+  val angles = (degrees("out")?, degrees("in")?)
+  if bend.isDefined and (angles.0.isDefined or angles.1.isDefined)
+    return failure(raw"\connector takes bend: or out: and in:, not both", place)
+  val between = (end.point.0 - begin.point.0, end.point.1 - begin.point.1)
+  if unitWay(between) is not Some(way) then return Ok([])
+  turned(way: Coordinate, by: real) -> Coordinate
+    val (c, s) = turnedTo(by)
+    (way.0 * c - way.1 * s, way.0 * s + way.1 * c)
+  val (out, back) = bend match
+    Some(by) -> (turned(way, by), turned((-way.0, -way.1), -by))
+    None ->
+      (
+        angles.0.map(turnedTo) orElse begin.way getOrElse way,
+        angles.1.map(turnedTo) orElse end.way getOrElse (-way.0, -way.1),
+      )
+  val p = begin.border.fold(begin.point, _ toward out)
+  val q = end.border.fold(end.point, _ toward back)
+  val reach = handleShare * math.hypot(q.0 - p.0, q.1 - p.1)
+  Ok(if reach == 0.0 then [] else [handledCurve(p, out, q, back, reach)])
+
+// A line from a thing round to itself. It goes clockwise and is as high as `reach:` says.
+private loopOf(
+    t: Typesetting,
+    options: Map[string, Value],
+    thing: JoinEnd,
+    place: Option[Position],
+) -> Result[Vector[PathCurve], TexishError]
+  if given(options, ["route", "turn", "radius", "shift"] ++ curveOptions) is Some(option)
+    return failure(
+      s"\\connector $option: is not for a line from ${thing.shown} to itself, which takes loop: and reach:",
+      place,
+    )
+  val reach = t.amountOption("connector", options, "reach", place)?.getOrElse(24.0)
+  if reach <= 0.0
+    return failure(s"\\connector reach: expects more than zero, not '${options("reach")}'", place)
+  val asked = options.get("loop").fold("", _.toString.trim)
+  val side = if asked.isEmpty then "north" else asked
+  val name = thing.whole.get
+  val at = t.namedPlace(name).get.pointAt(side, name, t.coordinatesInForce, s ->
+    t.amount(Value.Text(s)).okOr(s))
+    .mapErr(message -> TexishError(s"\\connector loop: $message", place))?
+  val out = at.way.okOr(TexishError(s"\\connector loop: no way leads out from '$side'", place))?
+  val border = thing.border.get
+  val left = (-out.1, out.0)
+  // how far the thing goes to the side of the loop, which is not to be wider than that
+  extent(way: Coordinate) -> real
+    val (x, y) = border toward way
+    math.hypot(x - border.centre.0, y - border.centre.1)
+  val apart = math.min(reach / 3.0, 0.4 * math.min(extent(left), extent((out.1, -out.0))))
+  val high = math.hypot(at.at.0 - border.centre.0, at.at.1 - border.centre.1)
+  foot(side: real) -> Coordinate =
+    border.toward((high * out.0 + side * left.0, high * out.1 + side * left.1))
+  lean(side: real) -> Coordinate = (
+    0.8 * out.0 + 0.6 * side * left.0,
+    0.8 * out.1 + 0.6 * side * left.1,
+  )
+  // a curve goes three quarters as high as its handles, which lean outward
+  Ok([handledCurve(foot(apart), lean(1.0), foot(-apart), lean(-1.0), reach / 0.75 / 0.8)])
+
+// `\beside {…}`: content beside the connector that was drawn last, or beside the line that `of:` names, so near that
+// `gap:` is between the line and the content, 3 where it is left out. `at:` is the fraction of the length of the line,
+// 0.5 where it is left out. `side:` is `above`, `below`, `left` or `right`, or `on` for content on the line itself;
+// without it content is on the outer side of a curve, and otherwise above a line that is more level than upright and
+// right of any other. It takes a border and a name as `\at` does.
+private beside(t: Typesetting, place: Option[Position]) -> Outcome
+  val name = "beside"
+  val drawing = t.painting(name, place)?
+  val options = t.onlyOptions(name, ["at", "side", "gap", "of"] ++ frameOptions, place)?
+  val line = lineBeside(t, options, place)?
+  val fraction = t.amountOption(name, options, "at", place, "a number")?.getOrElse(0.5)
+  val held = heldFraction(fraction, raw"\beside at:", place)?
+  val gap = t.amountOption(name, options, "gap", place)?.getOrElse(3.0)
+  val asked = options.get("side").fold("", _.toString.trim)
+  val naming = t.naming(options, drawing)
+  val body = t.contentArgument(place)?
+  val box = t.engine.hbox(body = () -> t.setTokens(body))?
+  val frame = frameIn(t, name, options, box, place)?
+  val curves = line curvesIn drawing.coordinates
+  val at = placeOf(curves, held)
+  val left = at.way.fold((0.0, 1.0), (x, y) -> (-y, x))
+  val out = asked match
+    "" | "auto" -> outerSide(curves, (at.x, at.y), left)
+    "above" -> facing(left, (0.0, 1.0))
+    "below" -> facing(left, (0.0, -1.0))
+    "left" -> facing(left, (-1.0, 0.0))
+    "right" -> facing(left, (1.0, 0.0))
+    "on" -> (0.0, 0.0)
+    other ->
+      return failure(s"unknown \\beside side '$other' (above, below, left, right, on)", place)
+  // how far the middle has to be from the line for all of the content to be `gap` from it
+  val reach = gap + math.abs(out.0) * frame.size.0 / 2.0 + math.abs(out.1) * frame.size.1 / 2.0
+  val middle = (at.x + reach * out.0, at.y + reach * out.1)
+  drawing.framed(frame, middle)
+  t.nameFrame(naming, frame, middle)
+
+private lineBeside(
+    t: Typesetting,
+    options: Map[string, Value],
+    place: Option[Position],
+) -> Result[NamedPlace, TexishError] = options.get("of").fold("", _.toString.trim) match
+  "" ->
+    val last = builtIn(t.engine) match
+      picture: PictureMode -> picture.connector
+      _ -> None
+    last.okOr(TexishError(
+      raw"\beside has no line: it comes after a \connector, or takes of:name",
+      place,
+    ))
+  name -> t.namedPlace(name).okOr(TexishError(s"\\beside of: nothing is named '$name'", place))
+
+// `way` or the opposite one, whichever goes more in the direction `side`; that upward or to the right where neither does.
+private facing(way: Coordinate, side: Coordinate) -> Coordinate
+  val toward = way.0 * side.0 + way.1 * side.1
+  if math.abs(toward) < 0.000001 then upward(way)
+  else if toward > 0.0 then way else (-way.0, -way.1)
+
+private upward(way: Coordinate) -> Coordinate
+  val part = if math.abs(way.0) > math.abs(way.1) then way.0 else way.1
+  if part >= 0.0 then way else (-way.0, -way.1)
+
+// The side of a line at `at` that is away from the straight way between its ends, where the line is a curve there.
+private outerSide(curves: Vector[PathCurve], at: Coordinate, left: Coordinate) -> Coordinate
+  if curves.length != 1 or curves(0).isStraight then return upward(left)
+  val (p, q) = (curves(0).a, curves(0).d)
+  val from = (at.0 - (p.0 + q.0) / 2.0, at.1 - (p.1 + q.1) / 2.0)
+  val away = from.0 * left.0 + from.1 * left.1
+  // near the middle of a curve that goes to both sides there is no outer one
+  if math.abs(away) <= 0.01 * math.hypot(q.0 - p.0, q.1 - p.1) then upward(left)
+  else if away > 0.0 then left else (-left.0, -left.1)

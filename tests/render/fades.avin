@@ -1,0 +1,312 @@
+module tests.render
+
+// Groups drawn as one and then faded or blended, as they come out on an image and in a PDF. Places are in the picture's
+// own coordinates, a point to the pixel, with the y axis up.
+import dev.avinlang.cairo
+import tests.typeset.{pictureOf as onlyPicture, run}
+import texish.layout.{Address, Blend, Box, Color, Layer, Linear, Metrics, Paint, Part}
+import texish.layout.{Solid, Stop}
+
+import texish.layout.{
+  Matrix, Within, imageBox, landmark, layered, link, placed, textRun, transform, veil
+}
+
+import texish.render.{CairoImages, PdfNavigation, pdf}
+
+// A picture 100 by 100 in which `body` draws, with no line round its shapes.
+private fadedBox(body: string) -> Box =
+  onlyPicture(run(raw"\picture width:100 height:100 {\nostroke$body}"))
+
+private placesOf(box: Box) -> (int, int) -> (int, int, int, int)
+  val image = pictureImage(box)
+  (x, y) -> image.at(x, 99 - y)
+
+// The pixel at each place of such a picture.
+private fadedAt(body: string) -> (int, int) -> (int, int, int, int) = placesOf(fadedBox(body))
+
+private pdfWith(box: Box) -> string
+  val navigation = PdfNavigation(destinations = {"there": "there"})
+  bodyOf(made(pdf([box], background = Color.transparent, navigation = navigation)))
+
+private grey(level: int) -> (int, int, int, int) = (level, level, level, 255)
+
+private val whole = raw"\rect{0 0 100 100}"
+private val pair = raw"\fill{red}\rect{0 0 60 100}\fill{blue}\rect{40 0 60 100}"
+private val across = "from:{0 0} to:{100 0}"
+private val pink = (255, 128, 128, 255)
+private val pale = (128, 128, 255, 255)
+
+@test(
+  "shapes of a faded group that overlap do not show through each other, as those \\opacity fades do"
+)
+groupAsOne()
+  val at = fadedAt(raw"\group opacity:0.5 {$pair}")
+  assertPixel(at(20, 50), pink)
+  assertPixel(at(50, 50), pale)
+  assertPixel(at(80, 50), pale)
+  val apart = fadedAt(raw"\opacity{0.5}$pair")
+  assertPixel(apart(50, 50), (128, 64, 191, 255), 2)
+
+@test("what is after a faded group, and under it, is not faded")
+groupScope()
+  val at = fadedAt(
+    raw"\fill{red}$whole\group opacity:0.5 {\fill{black}\rect{0 0 50 50}}\rect{50 50 50 50}"
+  )
+  assertPixel(at(25, 25), (128, 0, 0, 255))
+  assertEq((at(75, 75), at(25, 75)), (redPixel, redPixel))
+
+@test("a group of opacity 1 is as it is without, and one of 0 is not seen")
+groupEnds()
+  val plain = pictureImage(fadedBox(raw"\group{$pair\fill{black}\circle{50 50 30}}"))
+  val full = pictureImage(fadedBox(raw"\group opacity:1 {$pair\fill{black}\circle{50 50 30}}"))
+  for x in 0..<100, y in 0..<100 do assertPixel(full.at(x, y), plain.at(x, y))
+  assertEq(pictureImage(fadedBox(raw"\group opacity:0 {$pair}")).ink(), None)
+
+@test("an empty group, faded in any way, draws nothing and leaves what follows alone")
+groupEmpty()
+  for command in ["\\group opacity:0.5", "\\group blend:multiply", s"\\fade $across"]
+    for body in ["", raw"\clip{}\rect{0 0 9 9}"]
+      val at = fadedAt(raw"$command {$body}\fill{red}\rect{0 0 50 100}")
+      assertEq((at(25, 50), at(75, 50)), (redPixel, whitePixel), command)
+      assertEq(pictureImage(fadedBox(raw"$command {$body}")).ink(), None, command)
+
+@test("the opacities of groups in each other multiply, and an \\opacity in one is each shape's")
+groupNested()
+  val at =
+    fadedAt(raw"\group opacity:0.5 {\group opacity:0.5 {$pair}\fill{black}\rect{0 0 100 20}}")
+  assertPixel(at(50, 50), (191, 191, 255, 255), 2)
+  assertPixel(at(50, 10), grey(128))
+  val inner = fadedAt(raw"\opacity{0.5}\group opacity:0.5 {\fill{black}$whole}")
+  assertPixel(inner(50, 50), grey(191), 2)
+  val deep = (0..<12).foldLeft(
+    raw"\fill{black}$whole",
+    (body, _) -> raw"\group opacity:0.9 {$body}",
+  )
+  assertPixel(fadedAt(deep)(50, 50), grey(255 - 72), 8)
+
+@test("a faded group is where the coordinates put it, and ends the changes made in it")
+groupTransforms()
+  val body = raw"\group opacity:0.5 {\fill{black}\translate{10 0}\rect{0 0 20 20}}"
+  val at = fadedAt(raw"\translate{50 50}\rotate{90}\scale{2 1}$body\rect{0 0 5 20}")
+  // 10 to 30 along the axis that points up, twice as large, and 0 to 20 to the left
+  assertPixel(at(40, 80), grey(128))
+  assertEq((at(20, 80), at(60, 80), at(40, 65)), (whitePixel, whitePixel, whitePixel))
+
+@test("a clip holds for a faded group, and one in it ends with it")
+groupClips()
+  val at = fadedAt(raw"\group{\clip{\rect{0 0 50 100}}\group opacity:0.5 {\fill{black}\clip{\rect{0 0 100 50}}$whole}\fill{red}\rect{0 50 100 50}}")
+  assertPixel(at(25, 25), grey(128))
+  assertEq((at(25, 75), at(75, 25), at(75, 75)), (redPixel, whitePixel, whitePixel))
+  // an edge through the middle of a pixel is smoothed once
+  val edge = fadedAt(raw"\clip{\rect{0 0 50.5 100}}\group opacity:1 {\fill{black}$whole}")
+  assertPixel(edge(50, 50), grey(128), 2)
+
+@test("a fade is opaque at its first point and before it, and clear at its second and past it")
+fadeAcross()
+  val at = fadedAt(raw"\fade from:{20 0} to:{80 0} {\fill{black}$whole}")
+  assertPixel(at(5, 50), blackPixel)
+  assertPixel(at(50, 50), grey(130), 4)
+  assertPixel(at(95, 50), whitePixel)
+  val upward = fadedAt(raw"\fade from:{0 20} to:{0 80} {\fill{black}$whole}")
+  assertPixel(upward(50, 5), blackPixel)
+  assertPixel(upward(50, 95), whitePixel)
+
+@test("a fade is one for all that is in the group, whose shapes do not show through each other")
+fadeAsOne()
+  val at = fadedAt(raw"\fade $across {$pair}")
+  assertPixel(at(50, 50), (129, 129, 255, 255), 4)
+
+@test("the points of a fade are in the coordinates before it, whatever is done to those in it")
+fadeTransforms()
+  val at = fadedAt(raw"\translate{100 0}\rotate{90}\fade $across {\fill{black}\scale{0.5 0.5}\translate{0 7}\rect{0 -7 200 200}}")
+  assertPixel(at(50, 5), grey(14), 4)
+  assertPixel(at(50, 50), grey(129), 4)
+  assertPixel(at(50, 94), grey(241), 4)
+
+@test("a fade out from a point is clear on the circle and outside it")
+fadeRadial()
+  val at = fadedAt(raw"\fade center:{50 50} radius:40 {\fill{black}$whole}")
+  assertPixel(at(50, 50), blackPixel, 6)
+  assertPixel(at(70, 50), grey(130), 6)
+  assertPixel(at(95, 50), whitePixel)
+  val aside = fadedAt(raw"\fade center:{50 50} radius:40 focus:{30 50} {\fill{black}$whole}")
+  assertPixel(aside(30, 50), blackPixel, 8)
+  assertPixel(aside(92, 50), whitePixel)
+
+@test("the opacities given to a fade are spread evenly along it")
+fadeStops()
+  val at = fadedAt(raw"\fade $across opacity:{0 1 1 0.5} {\fill{black}$whole}")
+  assertPixel(at(0, 50), whitePixel, 6)
+  assertPixel(at(50, 50), blackPixel)
+  assertPixel(at(99, 50), grey(127), 4)
+
+@test("a fade in a fade is as opaque as both allow")
+fadeNested()
+  val at = fadedAt(raw"\fade $across {\fade from:{0 0} to:{0 100} {\fill{black}$whole}}")
+  assertPixel(at(2, 2), grey(12), 4)
+  assertPixel(at(50, 50), grey(192), 4)
+  assertPixel(at(95, 5), grey(244), 4)
+
+@test("a group is blended with what is under it, each mode by the formula it has in PDF")
+blends()
+  // #6699cc under #cc6633, by their channels
+  val channels = [(102.0, 204.0), (153.0, 102.0), (204.0, 51.0)]
+  screened(a: real, b: real) -> real = a + b - a * b / 255.0
+  hard(a: real, b: real) -> real =
+    if b <= 127.5 then 2.0 * a * b / 255.0 else screened(a, 2.0 * b - 255.0)
+  val modes: Vector[(string, (real, real) -> real)] = [
+    ("normal", (_, b) -> b),
+    ("multiply", (a, b) -> a * b / 255.0),
+    ("screen", screened),
+    ("overlay", (a, b) -> hard(b, a)),
+    ("darken", (a, b) -> if a < b then a else b),
+    ("lighten", (a, b) -> if a > b then a else b),
+    ("hard-light", hard),
+    ("difference", (a, b) -> (a - b).abs),
+    ("exclusion", (a, b) -> a + b - 2.0 * a * b / 255.0),
+  ]
+  for (name, mix) in modes
+    val at = fadedAt(raw"\fill{#6699cc}$whole\group blend:$name {\fill{#cc6633}\rect{0 0 50 100}}")
+    val mixed = channels.map((a, b) -> int(mix(a, b) + 0.5))
+    assertPixel(at(25, 50), (mixed(0), mixed(1), mixed(2), 255), 2)
+    assertPixel(at(75, 50), (102, 153, 204, 255))
+
+@test("the shapes of a blended group are drawn as one before they are blended, and its opacity is taken in")
+blendAsOne()
+  val at = fadedAt(
+    raw"\fill{yellow}$whole\group blend:multiply {\fill{red}$whole\fill{cyan}\rect{0 0 50 100}}"
+  )
+  assertPixel(at(25, 50), (0, 255, 0, 255))
+  assertPixel(at(75, 50), redPixel)
+  val half = fadedAt(raw"\fill{yellow}$whole\group blend:multiply opacity:0.5 {\fill{cyan}$whole}")
+  assertPixel(half(50, 50), (128, 255, 0, 255))
+
+@test("a group blends with the group it is in and not with what is under that")
+blendIsolated()
+  val inner = raw"\group blend:multiply {\fill{cyan}$whole}"
+  assertPixel(fadedAt(raw"\fill{yellow}$whole$inner")(50, 50), (0, 255, 0, 255))
+  assertPixel(fadedAt(raw"\fill{yellow}$whole\group{$inner}")(50, 50), (0, 255, 0, 255))
+  assertPixel(
+    fadedAt(raw"\fill{yellow}$whole\group opacity:1 {$inner}")(50, 50),
+    (0, 255, 255, 255),
+  )
+
+// The ways to draw a group as one, each as what stands before the braces.
+private val ways = [
+  "\\group opacity:0.5",
+  "\\group blend:multiply",
+  "\\group blend:screen opacity:0.5",
+  "\\group blend:overlay",
+  "\\group blend:darken",
+  "\\group blend:lighten",
+  "\\group blend:luminosity",
+  s"\\fade $across",
+  "\\fade center:{50 50} radius:40",
+]
+
+// A group with a shape, a hatching and a gradient, on a yellow sheet.
+private crowded(way: string) -> Box
+  val gradient = raw"\lineargradient $across {red #0000ff40}\rect{0 0 50 20}"
+  val fills = raw"\fill{red}\circle{50 50 30}\hatch{dots}\circle{30 30 20}$gradient"
+  fadedBox(raw"\fill{yellow}$whole\rotate{5}$way {$fills}")
+
+@test("a group drawn as one stays shapes in a PDF, with no image in it")
+layersInPdf()
+  for way in ways
+    val text = pdfWith(crowded(way))
+    assert(not text.contains("/Subtype /Image"), way)
+    assert(text contains "/S /Transparency", way)
+  for (name, called) in [
+    ("multiply", "Multiply"),
+    ("screen", "Screen"),
+    ("overlay", "Overlay"),
+    ("darken", "Darken"),
+    ("lighten", "Lighten"),
+    ("color-dodge", "ColorDodge"),
+    ("color-burn", "ColorBurn"),
+    ("hard-light", "HardLight"),
+    ("soft-light", "SoftLight"),
+    ("difference", "Difference"),
+    ("exclusion", "Exclusion"),
+    ("hue", "Hue"),
+    ("saturation", "Saturation"),
+    ("color", "Color"),
+    ("luminosity", "Luminosity"),
+  ]
+    assert(pdfWith(crowded(s"\\group blend:$name")) contains s"/BM /$called", name)
+  val soft = pdfWith(crowded(s"\\fade $across"))
+  assert(soft contains "/SMask", soft)
+  assert(soft contains "/ShadingType")
+
+private val masks: Vector[(Paint, string)] = [
+  (Solid(veil(0.5)), "even"),
+  (Solid(veil(0.0)), "clear"),
+  (Linear(0.0, 0.0, 30.0, 0.0, [Stop(0.0, veil(1.0)), Stop(1.0, veil(0.0))]), "fading"),
+]
+
+private onSheet(boxes: Vector[(Box, real, real)]) -> Box =
+  placed(boxes.map((box, x, y) -> Part(box, x, y)), Metrics(100.0, 0.0, 100.0))
+
+private go() -> Box = textRun(roman.at(20.0), "go", Color.black)
+
+@test(
+  "text in a layer that can be seen at all is text in a PDF, and a link in it leads where it did"
+)
+layeredText()
+  for (mask, name) in masks, blend in [Blend.Normal, Blend.Multiply]
+    val layer = Layer(mask, blend)
+    val twice = layered(layered(link(go(), Address("https://a.org")), layer), layer)
+    val sheet = onSheet([(twice, 10.0, 50.0)])
+    val text = pdfWith(sheet)
+    assert(not text.contains("/Subtype /Image"), name)
+    assertEq(text.split("/Subtype /Link").length - 1, 1, name)
+    val bare = pdfWith(onSheet([(link(go(), Address("https://a.org")), 10.0, 50.0)]))
+    area(said: string) -> string = said.splitOnce("/Rect [").get.1.splitOnce("]").get.0
+    assertEq(area(text), area(bare), name)
+    shows(said: string) -> int = said.split("Tj").length + said.split("TJ").length - 2
+    assert(shows(bare) > 0)
+    assertEq(shows(text), if name == "clear" then 0 else shows(bare), name)
+
+@test("a layer over a box, faded across it, fades its text and its images")
+layeredBox()
+  val image = CairoImages().open(blackSquare()).ok.get
+  val fading = Linear(0.0, 0.0, 80.0, 0.0, [Stop(0.0, veil(1.0)), Stop(1.0, veil(0.0))])
+  val box = layered(imageBox(image, 80.0, 40.0), Layer(fading))
+  assertEq((box.width, box.ascent, box.descent), (80.0, 40.0, 0.0))
+  val shown = drawn(canvas -> box.draw(canvas, 10.0, 60.0))
+  assertPixel(shown.at(11, 40), grey(5), 4)
+  assertPixel(shown.at(50, 40), grey(129), 4)
+  assertPixel(shown.at(88, 40), grey(250), 4)
+  assertEq(shown.at(50, 65), whitePixel)
+  // the image itself, and no picture of the page
+  val text = pdfWith(onSheet([(box, 10.0, 60.0)]))
+  assertEq(text.split("/Subtype /Image").length - 1, 1)
+  assert(text contains "/Width 4")
+
+@test("a landmark in a layer is one that links lead to, wherever its coordinates put it")
+layeredLandmark()
+  val marked = transform(landmark("there"), Matrix(1.0, 0.0, 0.0, 1.0, 5.0, 7.0))
+  val go = link(textRun(roman.at(20.0), "go", Color.black), Within("there"))
+  destination(box: Box) -> string
+    val text = pdfWith(onSheet([(go, 10.0, 90.0), (box, 10.0, 40.0)]))
+    assertEq(text.split("/Subtype /Link").length - 1, 1)
+    text.splitOnce("/XYZ ").get.1.splitOnce("]").get.0
+  assertEq(destination(layered(marked, Layer.even(0.5))), destination(marked))
+
+// A PNG of black, four pixels by two.
+private blackSquare() -> Array[byte]
+  val surface = cairo.imageSurface(cairo.Format.Argb32, 4, 2).ok.get
+  val context = surface.context().ok.get
+  context.paint()
+  surface.toPng().ok.get
+
+@test("a colour of a gradient may be partly transparent, on an image and in a PDF")
+clearGradient()
+  val body =
+    raw"\fill{white}$whole\lineargradient $across {#ff000080 #ff000080 0.5 black black}$whole"
+  val at = fadedAt(body)
+  assertPixel(at(20, 50), (255, 127, 127, 255))
+  assertPixel(at(98, 50), blackPixel, 6)
+  val text = pdfWith(fadedBox(body))
+  assert(text contains "/SMask")
+  assert(not text.contains("/Subtype /Image"))

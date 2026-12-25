@@ -1,0 +1,294 @@
+module texish.layout
+
+import avin.math
+
+// Where two curves meet, each by the parameters of both: single points, and the ends of a stretch that they have in
+// common.
+private data CurveMeetings(points: Vector[(real, real)], shared: Option[(PathMeet, PathMeet)])
+
+private data PathMeet(t: real, u: real)
+
+// The points where two paths meet, in order along the first. One that the first goes through more than once is there as
+// often, and one where the second does is there once. Paths meet where they cross and where they touch, at an end too,
+// and where they run along each other they meet at both ends of that stretch. A closed path that is all on the other
+// meets it where it begins.
+meetingsOfPaths(first: Vector[Segment], second: Vector[Segment]) -> Vector[(real, real)]
+  val strands = strandsOf(first)
+  val others = strandsOf(second).flatMap(_.edges).map(edge -> (edge, edge.reach)).sortBy(_.1.minX)
+  val extent = math.max(extentOf(strands.flatMap(_.edges)), extentOf(others.map(_.0)))
+  val slack = touching * extent
+  val found = Vector.newBuilder[(real, real)]()
+  for strand in strands do found.addAll(strandMeetings(strand, others, extent, slack))
+  found.result()
+
+// How far apart curves may be where they touch, as a part of the largest number in hand.
+private val touching = 0.000000001
+
+// A place where a subpath meets something, by the edge and the parameter there as one number.
+private data StrandMeet(key: real, place: Spot)
+
+private strandMeetings(
+    strand: Strand,
+    others: Vector[(PathCurve, Bounds)],
+    extent: real,
+    slack: real,
+) -> Vector[(real, real)]
+  val points = Buffer[StrandMeet]()
+  val runs = Buffer[(StrandMeet, StrandMeet)]()
+  for (edge, i) in strand.edges.zipWithIndex
+    val box = edge.reach
+    meet(t: real) -> StrandMeet = StrandMeet(real(i) + t, edge at t)
+    for (other, reach) in others.takeWhile(_.1.minX <= box.maxX + slack)
+      if isNear(box, reach, slack)
+        val met = meetingsOfCurves(edge, other, extent)
+        points.addAll(met.points.map((t, _) -> meet(t)))
+        if met.shared is Some((from, to))
+          runs += if from.t < to.t then (meet(from.t), meet(to.t)) else (meet(to.t), meet(from.t))
+  val joined = joinedRuns(runs.sortBy(_.0.key), strand)
+  // the start of a subpath that comes back to it is at both its ends
+  val end = real(strand.edges.length)
+  isSeam(at: StrandMeet) -> bool = strand.comesBack and (at.key < near or at.key > end - near)
+  val overSeam = joined.length > 1 and isSeam(joined.head.0) and isSeam(joined.last.1)
+  val ends = joined.flatMap((from, to) -> [from, to]).filter(at -> not (overSeam and isSeam(at)))
+  val single = points.filter(at ->
+    not joined.exists((from, to) -> from.key - near <= at.key <= to.key + near)
+      and not (isSeam(at) and joined.exists((from, to) -> isSeam(from) or isSeam(to))))
+  val all = Buffer[StrandMeet]()
+  for at in (ends ++ single).sortBy(_.key)
+    if all.isEmpty or not isSame(all.last, at, extent) then all += at
+  if all.length > 1 and isSeam(all.head) and isSeam(all.last) then all.remove(all.length - 1)
+  all.map(_.place).toVector
+
+// How far apart two meetings are at least, in parameters of an edge.
+private val near = 0.01
+
+private isSame(p: StrandMeet, q: StrandMeet, extent: real) -> bool =
+  math.abs(p.key - q.key) < near and apart(p.place, q.place) <= 0.00005 * extent
+
+// Stretches in order along a subpath, those that follow one on another as one.
+private joinedRuns(
+    runs: Vector[(StrandMeet, StrandMeet)],
+    strand: Strand,
+) -> Vector[(StrandMeet, StrandMeet)]
+  val joined = Buffer[(StrandMeet, StrandMeet)]()
+  for (from, to) in runs
+    if joined.nonEmpty and from.key <= joined.last.1.key + 0.000001
+      val (start, last) = joined.last
+      if to.key > last.key then joined(joined.length - 1) = (start, to)
+    else joined += (from, to)
+  joined.toVector
+
+private isNear(p: Bounds, q: Bounds, slack: real) -> bool =
+  p.minX <= q.maxX + slack and q.minX <= p.maxX + slack
+    and p.minY <= q.maxY + slack and q.minY <= p.maxY + slack
+
+// Where `p` and `q` meet, `extent` being how large the numbers in hand are. A point may be there more than once.
+private meetingsOfCurves(p: PathCurve, q: PathCurve, extent: real) -> CurveMeetings
+  val slack = touching * extent
+  // an end of either that is on the other
+  val ends = Buffer[PathMeet]()
+  for t in [0.0, 1.0]
+    if q.nearestOn(p at t, slack) is Some(u) then ends += PathMeet(t, u)
+  for u in [0.0, 1.0]
+    if p.nearestOn(q at u, slack) is Some(t) then ends += PathMeet(t, u)
+  if sharedStretch(p, q, ends.sortBy(_.t), slack) is Some(stretch)
+    return CurveMeetings([], Some(stretch))
+  val search = MeetingSearch(p, q, extent, slack)
+  search.look(p, 0.0, 1.0, q, 0.0, 1.0)
+  CurveMeetings(ends.map(at -> (at.t, at.u)).toVector ++ search.points, None)
+
+// The stretch between the first and the last of `ends` where both curves are the same there.
+private sharedStretch(
+    p: PathCurve,
+    q: PathCurve,
+    ends: Vector[PathMeet],
+    slack: real,
+) -> Option[(PathMeet, PathMeet)]
+  if ends.length < 2 then return None
+  val (from, to) = (ends.head, ends.last)
+  if apart(p at from.t, p at to.t) <= 100.0 * slack then return None
+  val inside = (1..5).forall(i ->
+    val t = from.t + (to.t - from.t) * real(i) / 6.0
+    q.nearestOn(p at t, 4.0 * slack).isDefined)
+  if inside then Some((from, to)) else None
+
+impl PathCurve
+  // The parameter of the place on this that is nearest to `place`, and how far that is.
+  private nearest(place: Spot) -> (real, real)
+    if isStraight
+      // its parameter need not go evenly, and the distance along is found on it
+      val way = from(a, d)
+      val along = math.max(0.0, math.min(1.0, dot(way, from(a, place)) / dot(way, way)))
+      val foot = onward(a, way, along)
+      if isEven then return (along, apart(place, foot))
+    var best = 0
+    var least = apart(place, a)
+    for i in 1..16
+      val distance = apart(place, at(real(i) / 16.0))
+      if distance < least
+        best = i
+        least = distance
+    // the distance has its least between the two samples beside the best one
+    var low = real(math.max(0, best - 1)) / 16.0
+    var high = real(math.min(16, best + 1)) / 16.0
+    for _ in 1..60
+      val first = low + (high - low) * 0.381966011250105
+      val second = high - (high - low) * 0.381966011250105
+      if apart(place, at(first)) <= apart(place, at(second)) then high = second else low = first
+    // which cannot tell places apart that are closer than the root of what numbers can: a step of Newton's can
+    var t = (low + high) / 2.0
+    for _ in 1..3
+      val off = from(place, at(t))
+      val v = velocity(t)
+      val slope = dot(v, v) + dot(off, acceleration(t))
+      if slope > 0.0 then t = math.max(low, math.min(high, t - dot(off, v) / slope))
+    [t, 0.0, 1.0].map(t -> (t, apart(place, at(t)))).minBy(_.1)
+
+  // Whether the place goes evenly along a straight line with the parameter.
+  private isEven -> bool
+    val way = from(a, d)
+    val third = lengthOf(way) * 0.000000001
+    apart(b, onward(a, way, 1.0 / 3.0)) <= third and apart(c, onward(a, way, 2.0 / 3.0)) <= third
+
+  // The parameter of the place on this that is no more than `slack` from `place`.
+  private nearestOn(place: Spot, slack: real) -> Option[real]
+    val box = reach
+    if not (box.minX - slack <= place.0 <= box.maxX + slack
+        and box.minY - slack <= place.1 <= box.maxY + slack)
+      return None
+    val (t, distance) = nearest(place)
+    if distance <= slack then Some(t) else None
+
+  // The ways from each of the four points to the next that have a length. The way of the curve anywhere is between them.
+  private ways -> Vector[Spot] = [from(a, b), from(b, c), from(c, d)].filter(hasLength)
+
+// Looks for the places where `p` and `q` meet, by halving them until what is left of both crosses once at most.
+private class MeetingSearch(p: PathCurve, q: PathCurve, extent: real, slack: real)
+  private val found = Buffer[(real, real)]()
+
+  // How many pairs of parts have been looked at. Curves that all but lie on each other have too many to look at all.
+  private var looked = 0
+
+  points -> Vector[(real, real)] = found.toVector
+
+  look(
+      p1: PathCurve,
+      t0: real,
+      t1: real,
+      q1: PathCurve,
+      u0: real,
+      u1: real,
+  ) -> unit
+    looked += 1
+    if looked > 20000 or areApart(p1, q1) then return
+    val (width, height) = (sizeOf(p1), sizeOf(q1))
+    val small = math.max(width, height) <= 0.0001 * extent
+    if crossesOnce(p1, q1) and crossing((t0 + t1) / 2.0, (u0 + u1) / 2.0, t0, t1, u0, u1)
+      return
+    if small
+      touch((t0 + t1) / 2.0, (u0 + u1) / 2.0)
+      return
+    val middleT = (t0 + t1) / 2.0
+    val middleU = (u0 + u1) / 2.0
+    if width > 2.0 * height
+      val (first, second) = p1.split(0.5)
+      look(first, t0, middleT, q1, u0, u1)
+      look(second, middleT, t1, q1, u0, u1)
+    elif height > 2.0 * width
+      val (first, second) = q1.split(0.5)
+      look(p1, t0, t1, first, u0, middleU)
+      look(p1, t0, t1, second, middleU, u1)
+    else
+      val (first, second) = p1.split(0.5)
+      val (third, fourth) = q1.split(0.5)
+      look(first, t0, middleT, third, u0, middleU)
+      look(first, t0, middleT, fourth, middleU, u1)
+      look(second, middleT, t1, third, u0, middleU)
+      look(second, middleT, t1, fourth, middleU, u1)
+
+  private sizeOf(curve: PathCurve) -> real
+    val box = curve.reach
+    math.max(box.width, box.height)
+
+  private areApart(p1: PathCurve, q1: PathCurve) -> bool =
+    not isNear(p1.reach, q1.reach, slack) or isBeside(p1, q1) or isBeside(q1, p1)
+
+  // Whether all of `other` is to one side of the band that `curve` is in, along the line between its ends.
+  private isBeside(curve: PathCurve, other: PathCurve) -> bool
+    val way = from(curve.a, curve.d)
+    val size = lengthOf(way)
+    if size <= slack then return false
+    off(place: Spot) -> real = cross(way, from(curve.a, place)) / size
+    val own = [0.0, off(curve.b), off(curve.c)]
+    val theirs = [off(other.a), off(other.b), off(other.c), off(other.d)]
+    theirs.min > own.max + slack or theirs.max < own.min - slack
+
+  // Whether every way that one goes is on the same side of every way that the other goes, so that they cross once at
+  // most.
+  private crossesOnce(p1: PathCurve, q1: PathCurve) -> bool
+    val theirs = q1.ways
+    val turns = p1.ways.flatMap(way -> theirs.map(other ->
+      cross(way, other) / (lengthOf(way) * lengthOf(other))))
+    turns.nonEmpty and (turns.forall(_ > 0.001) or turns.forall(_ < -0.001))
+
+  // Follows both curves from two parameters to where they cross, by Newton's method, and notes the place where it is
+  // between the bounds. The answer is whether it is.
+  private crossing(
+      t0: real,
+      u0: real,
+      lowT: real,
+      highT: real,
+      lowU: real,
+      highU: real,
+  ) -> bool
+    var (t, u) = (t0, u0)
+    for _ in 1..30
+      val off = from(p at t, q at u)
+      val (v, w) = (p velocity t, q velocity u)
+      val turn = cross(v, w)
+      if turn == 0.0 then return false
+      val (stepT, stepU) = (cross(off, w) / turn, cross(off, v) / turn)
+      t += stepT
+      u += stepU
+      if not -1.0 <= t <= 2.0 or not -1.0 <= u <= 2.0 then return false
+      if math.abs(stepT) + math.abs(stepU) < 0.00000000001
+        val (moreT, moreU) = (0.000000001 * (highT - lowT), 0.000000001 * (highU - lowU))
+        val inside =
+          lowT - moreT <= t <= highT + moreT and lowU - moreU <= u <= highU + moreU
+        if inside then note(t, u)
+        return inside
+    false
+
+  // Notes the place near two parameters where the curves run side by side, where they are no farther apart than what
+  // counts as touching.
+  private touch(t0: real, u0: real)
+    var (t, u) = (t0, u0)
+    var steady = true
+    for _ in 1..20
+      if steady
+        val off = from(q at u, p at t)
+        val (v, w) = (p velocity t, q velocity u)
+        val (dv, dw) = (p acceleration t, q acceleration u)
+        // the ways are parallel there, and what is between the places is square to them
+        val (g, h) = (cross(v, w), dot(off, v))
+        val (gt, gu) = (cross(dv, w), cross(v, dw))
+        val (ht, hu) = (dot(v, v) + dot(off, dv), -dot(w, v))
+        val whole = gt * hu - gu * ht
+        val nextT = t - (g * hu - gu * h) / whole
+        val nextU = u - (gt * h - g * ht) / whole
+        steady = whole != 0.0 and math.abs(nextT - t0) < 0.1 and math.abs(nextU - u0) < 0.1
+        if steady
+          t = nextT
+          u = nextU
+    // past an end of either there is only the end, which is looked at by itself
+    if steady and not (0.0 <= t <= 1.0 and 0.0 <= u <= 1.0) then return
+    if not steady
+      // no such place, as at a cusp: go from the one to the nearest of the other in turn
+      t = t0
+      for _ in 1..8
+        u = (q nearest (p at t)).0
+        t = (p nearest (q at u)).0
+    if apart(p at t, q at u) <= slack then note(t, u)
+
+  private note(t: real, u: real) =
+    found += (math.max(0.0, math.min(1.0, t)), math.max(0.0, math.min(1.0, u)))

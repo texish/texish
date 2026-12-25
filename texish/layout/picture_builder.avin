@@ -38,8 +38,13 @@ private data BuilderState(
 // curve are segments as well as shapes: where a line or a curve has begun a subpath that is still open, they
 // go on from its end.
 //
-// One that is `measuring` draws a path only for its measures to be taken, and nothing of it is shown.
-class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
+// One that is `measuring` draws a path only for its measures to be taken, and nothing of it is shown. Its coordinates
+// begin as those in force where the path is wanted, which `around` maps to those of the picture there.
+class PictureBuilder(
+    var ink: Color = Color.black,
+    val measuring: bool = false,
+    around: Matrix = Matrix.identity,
+)
   private val kept = Buffer[PictureOp]()
   private var state = BuilderState()
   private val saved = Buffer[BuilderState]()
@@ -52,6 +57,10 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
   private var subpath: Option[(real, real)] = None
   private var goingOn = false
 
+  // The number of the step that the path being built begins after, and the coordinates in force there.
+  private var pathBegins = 0
+  private var pathMatrix = Matrix.identity
+
   // The ends of the path being tracked, as far as it has been drawn, in the coordinates of the picture.
   private var tracking = false
   private var start: Option[(real, real)] = None
@@ -61,6 +70,14 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
 
   // The drawing so far.
   picture -> Picture = Picture(kept.toVector)
+
+  // How many steps the drawing has so far, for [PictureBuilder.drawnSince].
+  steps -> int = kept.length
+
+  // The path that the steps after the first `count` have drawn, painted or not, in the coordinates in force at the
+  // first of them.
+  drawnSince(count: int) -> Vector[Segment] =
+    Picture(kept.drop(count).filter(_ is not PaintPath(_, _)).toVector).openPath
 
   // The end of the last line or curve, which a relative coordinate is measured from.
   currentPoint -> (real, real) = (state.x, state.y)
@@ -82,6 +99,9 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
   // Where a line or curve drawn next begins, in the coordinates in force. In a path that is the end of the
   // path, and `None` where there is nothing of it yet; elsewhere it is the current point.
   pathPoint -> Option[(real, real)] = if inPath then pen.map(fromPicture) else Some(currentPoint)
+
+  // What maps the coordinates in force to those of the whole picture.
+  coordinates -> Matrix = around times state.matrix
 
   private toPicture(x: real, y: real) -> (real, real) = state.matrix.map(x, y)
 
@@ -167,9 +187,15 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
 
   // Run `body`, and put the drawing state back as it was. What `body` adds to a path stays in it, and the
   // path goes on from there. The answer is that of `body`.
-  group[T](body: -> T) -> T
+  group[T](body: -> T) -> T = bracketed(SaveState, body)
+
+  // As [PictureBuilder.group], drawing what `body` paints as one and putting it down as `layer` says. The mask is in
+  // the coordinates in force. A part of a path is not painted, so this is not for one.
+  layered[T](layer: Layer, body: -> T) -> T = bracketed(SaveLayer(layer), body)
+
+  private bracketed[T](opening: PictureOp, body: -> T) -> T
     saved += state
-    kept += SaveState
+    kept += opening
     val result = body
     kept += RestoreState
     state = saved.remove(saved.length - 1)
@@ -188,8 +214,7 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
   // Keep what follows, to the end of the group, to what is inside the shapes and paths that `body`
   // draws, which together are one path and are not painted. The answer is that of `body`.
   clip[T](body: -> T) -> T
-    kept += NewPath
-    forgetPath()
+    startPath()
     val outer = clipping
     clipping = true
     val result = body
@@ -213,6 +238,13 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
     tracking = false
     if clipping then goingOn = false
     result
+
+  // Drop any path there is and begin another.
+  private startPath()
+    kept += NewPath
+    forgetPath()
+    pathBegins = kept.length
+    pathMatrix = state.matrix
 
   private forgetPath()
     pen = None
@@ -243,9 +275,7 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
 
   // Begin a new path, but in a path that shapes are a part of, where what comes next is a subpath of its own.
   newPath()
-    if not inPath then
-      kept += NewPath
-      forgetPath()
+    if not inPath then startPath()
     goingOn = false
 
   // Note that a subpath begins at `(x, y)`.
@@ -348,14 +378,82 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
     pen = subpath
     goingOn = false
 
+  // The path being built, in the coordinates of the picture.
+  private drawnPath -> Vector[Segment]
+    val steps = Vector.tabulate(kept.length - pathBegins, i -> kept(pathBegins + i))
+    Picture([Concat(pathMatrix)] ++ steps).openPath
+
+  // The path being built, in the coordinates in force. Flat ones, in which nothing shows, have none of it.
+  pathSoFar -> Vector[Segment] =
+    state.matrix.inverse.fold([], inward -> drawnPath.map(_ mappedBy inward))
+
+  // Run `body`, and put in the place of what it adds to the path what `change` makes of that. Both are in the
+  // coordinates in force now, and begin with a `MoveTo`, which is where the path was where `body` goes on from it. The
+  // answer is that of `body`.
+  changing[T](change: Vector[Segment] -> Vector[Segment], body: -> T) -> T
+    val outward = state.matrix
+    val place = pen
+    val before = drawnPath.length
+    val result = body
+    val whole = drawnPath
+    val added = whole.drop(before)
+    if added.nonEmpty and outward.inverse is Some(inward)
+      val start: Vector[Segment] = added.head match
+        MoveTo(_, _) -> []
+        _ -> place.map((x, y) -> Segment.MoveTo(x, y)).toVector
+      val changed = change((start ++ added).map(_ mappedBy inward)).map(_ mappedBy outward)
+      replacePath(whole.take(before) ++ changed.drop(start.length))
+    result
+
+  // Put `path`, in the coordinates of the picture, in the place of the one being built, which goes on as it did.
+  private replacePath(path: Vector[Segment])
+    if state.matrix.inverse is Some(inward)
+      val (x, y) = currentPoint
+      val going = goingOn
+      kept += NewPath
+      path.foreach(segment -> draw(segment mappedBy inward))
+      goingOn = going
+      setCurrentPoint(x, y)
+
+  private draw(segment: Segment) = segment match
+    MoveTo(x, y) -> moveTo(x, y)
+    LineTo(x, y) -> lineTo(x, y)
+    CurveTo(x1, y1, x2, y2, x, y) -> curveTo(x1, y1, x2, y2, x, y)
+    Close -> seal()
+
+  // The shape or the line that `path` is. One line that is open goes on from an open subpath, a straight line joining it
+  // to its first point, as an open smooth curve does. With no path there is nothing to draw.
+  trace(path: Vector[Segment])
+    if path.nonEmpty
+      val closed = path.last is Close
+      val single = path.tail.forall(_ is not MoveTo)
+      val joined = inPath and goingOn and single and not closed
+      if joined and path.head is MoveTo(x, y) then straightTo(x, y)
+      else
+        newPath()
+        draw(path.head)
+      path.tail foreach draw
+      if not joined and (closed or not single or not tracking) then paint()
+
   // Paint the path with the fill and the stroke in force. A shape that is a part of a path is only ended.
   paint()
     if inPath then goingOn = false
     else
-      val plain = not state.strokeChosen and state.fill.isEmpty
-      val line = if plain then Some(ink faded state.strokeOpacity) else stroke
-      kept += PaintPath(fill, line)
+      kept += PaintPath(fill, lineColor)
       forgetPath()
+
+  // The colour that the lines of a shape are painted in.
+  private lineColor -> Option[Color] =
+    if not state.strokeChosen and state.fill.isEmpty then Some(ink faded state.strokeOpacity)
+    else stroke
+
+  // As [PictureBuilder.paint], with `line`, in the coordinates in force, stroked in the place of the path.
+  paintWithLine(line: Vector[Segment])
+    val color = lineColor
+    if fill.isDefined then paintWith(fill, None)
+    newPath()
+    line foreach draw
+    paintWith(None, color)
 
   // Paint the path with the colours given and not those in force.
   paintWith(fill: Option[Paint], stroke: Option[Color])
@@ -449,6 +547,16 @@ class PictureBuilder(var ink: Color = Color.black, val measuring: bool = false)
     if points.nonEmpty then
       newPath()
       through(points)
+      paint()
+
+  // The straight lines through `points`, closed or not, with corners as [roundedCorners] makes them.
+  straightLines(points: Vector[(real, real)], closed: bool, radius: real) =
+    if radius <= 0.0 or points.isEmpty then if closed then polygon(points) else polyline(points)
+    else
+      val lines = [Segment.MoveTo(points.head.0, points.head.1)]
+        ++ points.tail.map((x, y) -> Segment.LineTo(x, y))
+      newPath()
+      roundedCorners(if closed then lines :+ Close else lines, radius) foreach draw
       paint()
 
   // The smooth curve through `points`, as `spline` says. A closed one is a shape, and an open one goes on from an

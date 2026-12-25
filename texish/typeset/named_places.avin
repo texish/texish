@@ -1,0 +1,255 @@
+module texish.typeset
+
+import avin.math
+import texish.lang.{HostObject, Outcome, Position, TexishError, Value, evalMath, failure}
+
+import texish.layout.{
+  Anchor, Border, Matrix, PathCurve, PathMeasure, PathPlace, PictureBuilder, isShape, measured
+}
+
+// Names in a picture. Content that `\at` places, a shape, a path and a connector take `name:a`, and any point may then
+// be one of the thing so named:
+//
+// - `(a)`, its middle;
+// - `(a.north)`, `(a.south-east)`: the point of its border straight above the middle, or toward a corner of the
+//   upright rectangle around it; `(a.30)` the one at an angle, in degrees counter-clockwise from the right;
+// - `(a.baseline)`, `(a.baseline-center)`, `(a.baseline-east)`: of the baseline of its content;
+// - `(e.start)`, `(e.mid)`, `(e.end)`, `(e.0.25)`: of a line that is not closed, the last by a fraction of its length;
+// - `(a.south 20)`: 20 farther out, away from the middle, or for a line to the left of it.
+//
+// One that a command is a part of is given in braces, `name:{n\i}`, as any such option is, and used as `(n\i.north)`.
+//
+// A name is known from there to the end of the group it is given in, or everywhere after a `\global`, as one that
+// `\coordinate` gives. The thing stays where it was drawn, whatever the coordinates in force where the name is used, and
+// its north is what was up where it was drawn.
+
+// The baseline of content: its left end and how long it is.
+data ContentLine(x: real, y: real, width: real)
+
+// What a name stands for, in the coordinates that were in force where it was drawn.
+data Named
+  // A shape, or content and the border around it; `corner` is how far right of the middle and above it the corner
+  // of the upright rectangle around it is.
+  Shape(border: Border, corner: Coordinate, baseline: Option[ContentLine])
+
+  // A line that does not come back to where it began.
+  Line(curves: Vector[PathCurve])
+
+// A thing with a name. `matrix` maps its coordinates to those of the picture.
+class NamedPlace(val named: Named, val matrix: Matrix): HostObject
+  // What maps its coordinates to those that `inForce` maps to the picture's.
+  private seenIn(inForce: Matrix) -> Matrix = inForce.inverse.fold(matrix, _ times matrix)
+
+  // Its border in the coordinates `inForce`; `None` for a line.
+  borderIn(inForce: Matrix) -> Option[Border] = named match
+    Shape(border, _, _) -> Some(border mappedBy seenIn(inForce))
+    Line(_) -> None
+
+  // Its edges in the coordinates `inForce`.
+  curvesIn(inForce: Matrix) -> Vector[PathCurve] = named match
+    Shape(border, _, _) -> (border mappedBy seenIn(inForce)).curves
+    Line(curves) -> curves.map(_ mappedBy seenIn(inForce))
+
+  // Its middle in the coordinates `inForce`.
+  middleIn(inForce: Matrix) -> Coordinate
+    val (x, y) = named match
+      Shape(border, _, _) -> border.centre
+      Line(curves) ->
+        val at = placeOf(curves, 0.5)
+        (at.x, at.y)
+    seenIn(inForce).map(x, y)
+
+  // The point that `anchor` calls, and the way out from there, in the coordinates `inForce`. `number` is what an
+  // expression is worth, and `name` what an error calls the thing.
+  pointAt(
+      anchor: string,
+      name: string,
+      inForce: Matrix,
+      number: string -> Result[real, string],
+  ) -> Result[PlacePoint, string]
+    val local = named match
+      Shape(border, corner, baseline) -> shapePoint(border, corner, baseline, anchor, name, number)?
+      Line(curves) -> linePoint(curves, anchor, name, number)?
+    val map = seenIn(inForce)
+    val turned = map with {dx = 0.0, dy = 0.0}
+    val (x, y) = map.map(local.at.0, local.at.1)
+    val way = local.way.map((dx, dy) -> turned.map(dx, dy)).flatMap(unitWay)
+    Ok(PlacePoint((x, y), way))
+
+impl Display for NamedPlace
+  display(out: Writer, spec: FormatSpec) = out.writeField("<named>", spec)
+
+// A point of a thing, and the way out of the thing there, with the length 1; none from its middle.
+data PlacePoint(at: Coordinate, way: Option[Coordinate])
+
+// `way` with the length 1, `None` where it has none.
+private unitWay(way: Coordinate) -> Option[Coordinate]
+  val size = math.hypot(way.0, way.1)
+  if size <= 0.000000001 then None else Some((way.0 / size, way.1 / size))
+
+private turnedTo(degrees: real) -> Coordinate =
+  (math.cos(radians(degrees)), math.sin(radians(degrees)))
+
+private placeOf(curves: Vector[PathCurve], fraction: real) -> PathPlace
+  val line = PathMeasure(curves, curves.headOption.map(_.a), false)
+  line.along(fraction * line.length).get
+
+// The way from the middle of a thing to an anchor of its border, toward the corner `corner` for one between two sides.
+// `None` for the middle and the points of a baseline.
+private wayTo(anchor: Anchor, corner: Coordinate) -> Option[Coordinate]
+  val (w, h) = unitWay(corner).getOrElse((1.0, 1.0))
+  anchor match
+    Anchor.North -> Some((0.0, 1.0))
+    Anchor.South -> Some((0.0, -1.0))
+    Anchor.East -> Some((1.0, 0.0))
+    Anchor.West -> Some((-1.0, 0.0))
+    Anchor.NorthEast -> Some((w, h))
+    Anchor.NorthWest -> Some((-w, h))
+    Anchor.SouthEast -> Some((w, -h))
+    Anchor.SouthWest -> Some((-w, -h))
+    Anchor.Center | Anchor.Baseline | Anchor.BaselineCenter | Anchor.BaselineEast -> None
+
+private shapePoint(
+    border: Border,
+    corner: Coordinate,
+    baseline: Option[ContentLine],
+    anchor: string,
+    name: string,
+    number: string -> Result[real, string],
+) -> Result[PlacePoint, string]
+  onBorder(way: Coordinate) -> PlacePoint = PlacePoint(border toward way, unitWay(way))
+  onBaseline(part: real, way: Option[Coordinate]) -> Result[PlacePoint, string] = baseline match
+    Some(line) -> Ok(PlacePoint((line.x + part * line.width, line.y), way))
+    None -> Err(s"'$name' is a shape, which has no baseline,")
+  Anchor.parse(anchor) match
+    Some(Anchor.Center) -> Ok(PlacePoint(border.centre, None))
+    Some(Anchor.Baseline) -> onBaseline(0.0, Some((-1.0, 0.0)))
+    Some(Anchor.BaselineCenter) -> onBaseline(0.5, None)
+    Some(Anchor.BaselineEast) -> onBaseline(1.0, Some((1.0, 0.0)))
+    Some(known) -> Ok(onBorder(wayTo(known, corner).get))
+    None -> number(anchor) match
+      Ok(degrees) -> Ok(onBorder(turnedTo(degrees)))
+      Err(_) ->
+        Err(s"unknown anchor '$anchor' of '$name' (${Anchor.names}, or an angle in degrees)")
+
+private linePoint(
+    curves: Vector[PathCurve],
+    anchor: string,
+    name: string,
+    number: string -> Result[real, string],
+) -> Result[PlacePoint, string]
+  val fraction = anchor.toLower match
+    "start" -> 0.0
+    "mid" | "center" | "centre" -> 0.5
+    "end" -> 1.0
+    _ -> number(anchor) match
+      Ok(part) if 0.0 <= part <= 1.0 -> part
+      _ ->
+        return Err(s"unknown place '$anchor' on the line '$name' (start, mid, end, or a fraction of its length from 0 to 1)")
+  val at = placeOf(curves, fraction)
+  Ok(PlacePoint((at.x, at.y), at.way.map((x, y) -> (-y, x))))
+
+// A point that a document has written by a name. `whole` is whether that is the name alone, which is the middle of
+// `place`.
+private data Reference(place: NamedPlace, point: Coordinate, way: Option[Coordinate], whole: bool)
+
+// The name that a command is to give to what it draws, and where the drawing began.
+private data Naming(name: string, everywhere: bool, steps: int, matrix: Matrix)
+
+impl Typesetting
+  // What maps the coordinates in force to those of the picture; where none is drawn it leaves them as they are.
+  private coordinatesInForce -> Matrix = builtIn(engine) match
+    drawing: PictureMode -> drawing.builder.coordinates
+    _ -> Matrix.identity
+
+  // The thing that is named `name`, if there is one.
+  private namedPlace(name: string) -> Option[NamedPlace] = handler.get(coordinateKey(name)) match
+    Value.Native(place: NamedPlace) -> Some(place)
+    _ -> None
+
+  // What `written` stands for, a name or the point of a named thing, `name.anchor` and a distance out from there after
+  // a space; `None` where it begins with the name of no such thing. A name may have dots and spaces in it, and the
+  // longest that is known is meant.
+  private reference(
+      written: string,
+      variable: string -> Option[real],
+      place: Option[Position],
+  ) -> Result[Option[Reference], TexishError]
+    val inForce = coordinatesInForce
+    if namedPlace(written) is Some(whole)
+      return Ok(Some(Reference(whole, whole.middleIn(inForce), None, true)))
+    if namedPoint(written).isDefined then return Ok(None)
+    var dot = written.lastIndexOf('.')
+    while dot > 0
+      val name = written.sliceUntil(dot)
+      val rest = written.sliceFrom(dot + 1).trim
+      if namedPlace(name) is Some(thing)
+        return Ok(Some(pointOf(thing, name, rest, inForce, variable).mapErr(message ->
+          TexishError(s"$message in '($written)'", place))?))
+      if namedPoint(name).isDefined
+        return failure(s"'$name' is only a point, which has no anchors, in '($written)'", place)
+      dot = name.lastIndexOf('.')
+    Ok(None)
+
+  // The point `rest` of `thing`: an anchor, and after a space how far out from it.
+  private pointOf(
+      thing: NamedPlace,
+      name: string,
+      rest: string,
+      inForce: Matrix,
+      variable: string -> Option[real],
+  ) -> Result[Reference, string]
+    number(s: string) -> Result[real, string] = evalMath(s, variable, handler.fontUnit)
+    val (anchor, distance) = rest.splitOnce(" ") match
+      Some((first, more)) if more.trim.nonEmpty -> (first, Some(more.trim))
+      _ -> (rest.trim, None)
+    val found = thing.pointAt(anchor, name, inForce, number)?
+    distance match
+      None -> Ok(Reference(thing, found.at, found.way, false))
+      Some(expression) ->
+        val by = number(expression)?
+        found.way match
+          None -> Err(s"no way leads out from '$anchor', so no distance can follow it,")
+          Some((x, y)) ->
+            Ok(Reference(thing, (found.at.0 + by * x, found.at.1 + by * y), found.way, false))
+
+  // The name among the options of a command that is about to draw; `None` where there is none, or an empty one. A
+  // `\global` before the command is for the name.
+  private naming(options: Map[string, Value], drawing: PictureBuilder) -> Option[Naming]
+    val name = options.get("name").fold("", _.toString.trim)
+    if name.isEmpty then None
+    else
+      val everywhere = handler.globalAssign
+      handler.globalAssign = false
+      Some(Naming(name, everywhere, drawing.steps, drawing.coordinates))
+
+  // Gives the name to `named`.
+  private give(naming: Naming, named: Named, matrix: Matrix) -> Outcome
+    handler.globalAssign = naming.everywhere
+    assign(coordinateKey(naming.name), Value.Native(NamedPlace(named, matrix)))
+
+  // Gives the name to what `command` has drawn since: a shape, or a line where that does not come back to where it began.
+  private nameDrawn(
+      naming: Option[Naming],
+      drawing: PictureBuilder,
+      command: string,
+      place: Option[Position],
+  ) -> Outcome
+    if naming is not Some(asked) then return Ok(())
+    val outline = drawing drawnSince asked.steps
+    val curves = measured(outline).curves
+    if curves.nonEmpty and not isShape(outline)
+      return give(asked, Named.Line(curves), asked.matrix)
+    Border.around(outline) match
+      Some(border) -> give(asked, shapeOf(border, None), asked.matrix)
+      None -> failure(s"\\$command: nothing is drawn that '${asked.name}' could name", place)
+
+  // Gives the name to content in a frame, whose middle is at `middle`.
+  private nameFrame(naming: Option[Naming], frame: ContentFrame, middle: Coordinate) -> Outcome
+    if naming is not Some(asked) then return Ok(())
+    val (x, y) = (middle.0 + frame.baseline.x, middle.1 + frame.baseline.y)
+    val border = frame.border mappedBy (Matrix.identity with {dx = middle.0, dy = middle.1})
+    give(asked, shapeOf(border, Some(frame.baseline with {x = x, y = y})), asked.matrix)
+
+private shapeOf(border: Border, baseline: Option[ContentLine]) -> Named =
+  Named.Shape(border, border.corner, baseline)
