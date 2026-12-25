@@ -63,10 +63,18 @@ TeX's rules are the measure, and LuaTeX stands for them. It departs from TeX82 i
   already.
 - **Built delimiters.** LuaTeX stretches the overlaps to the height wanted, as OpenType's `MATH` chapter has it; TeX82
   has fixed pieces.
-- **Kerns inside operator names.** TeX82 has them (rule 14), LuaTeX with this font does not.
+- **Italic corrections inside words.** LuaTeX has the correction after every letter of `\log` and `\mathrm{diff}`. TeX82 has
+  it after the last alone (section 752 makes the others text characters, which have none in a font with a space). The
+  font has no kerns.
 - **A rule in a script.** `x^{\overline y}`: the rule is as wide as the script and its `\scriptspace`, by accident, in
   TeX82 too.
 - `\substack` and `smallmatrix`: where `lualatex-math` is not installed an empty package stands in for it, and amsmath
   takes their measures from the wrong place.
+- **The fences of `\binom` in a script.** amsmath sets them in text style, so about the axis of the text. TeX82 has them
+  about that of the script (`\atopwithdelims`), 0.75pt lower in a script and 1.25pt in the script of a script.
+- **Rules between columns.** LaTeX has one for each row, and the rule of an `\hline` fills the gap. texish has one over all
+  the rows, which covers the same.
+- **`aligned` of one line** is 10pt wider at the right.
 
-Unicode-math chooses other characters than texish for `\partial`, `\bullet`, `\perp` and `:`.
+Unicode-math chooses other characters than texish for `\bullet` and `\perp`, which look the same, and for `:`. That one is
+the ratio sign, centred on the axis, and TeX has the colon of the text.
