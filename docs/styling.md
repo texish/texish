@@ -207,6 +207,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 |---|---|
 | `quotetopsep` | `quoteabove`, `quotebelow` |
 | `quoteindent`, `quotationindent`, `\quotestyle` | the same; new `\quoteopen`, `\quoteclose`, and all five for `quotation` |
+| (none) | `verse`, new: `\versestyle`, `verseabove`, `versebelow`, `\verseopen` and `\verseclose` follow those of `quote`; `verseindent`, `verserunoverindent`, `versestanzasep` |
 | `\sectionstyle`, `\subsectionstyle`, `\subsubsectionstyle` | the same; new `…numberstyle`, `…above`, `…below`, `…numbersep`, `…layout` |
 | `\chapterstyle`, `\chapternumberstyle`, `\chaptername` | the same; new `chapterabove`, `chapterbelow`, `chapternumbersep`, `\chapterlayout` |
 | `\partstyle`, `\partnumberstyle` | the same; new `partabove`, `partbelow`, `partnumbersep`, `\partlayout`, `\partname` |
