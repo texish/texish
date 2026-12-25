@@ -73,7 +73,23 @@ on to `t.handler.active` what it does not take.
 | 1b | processor: macros, arguments, scopes, expressions, `Handler` | done |
 | 1c | language primitives: control, data, strings, arithmetic, environments, counters, modules | done |
 | 2 | boxes, modes, line breaking, hyphenation, page builder | done |
-| 3 | OpenType, shaping, bidi | waiting for avin 0.0.83 |
+| 3 | OpenType, shaping, bidi | under way, on avin 0.0.84 |
 | 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | done, except JPEG images |
 | 5 | math, pictures, references, index, Scripture, code listings, packages | done, except what math takes from the font's MATH table |
 | 6 | window, documentation, release | the window is done, except opening links that lead out of the document |
+
+## After the port
+
+In order of value. The second is done first, because the third and fourth build on it.
+
+| | What | State |
+|---|---|---|
+| 1 | Fast preview: layout results are remembered, and only the paragraphs and pages an edit affects are set again | not begun |
+| 2 | Real values: formulas and formatted text can be stored, passed around and picked from a list | begun: material in lists and variables |
+| 3 | Styling by rule: "whenever this kind of thing appears, set it this way", on top of the packages' styling convention | after 2 |
+| 4 | One general way for a document to ask for its own elements, their pages and positions, for lists of figures, running heads and margin notes | after 2 |
+| 5 | Error messages that give the exact place, the real cause and a suggested fix | not begun |
+| 6 | Tagged, accessible PDF | not begun |
+
+The syntax stays texish's own, with no separate modes for markup and code, and none of these may cost typesetting
+quality.

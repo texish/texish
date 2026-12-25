@@ -1,0 +1,232 @@
+module tests.opentype
+
+// What a font's `MATH` table says, read from tables written by hand, whole and spoilt.
+import avin.binary.BinaryWriter
+
+import texish.opentype.{
+  BottomLeft, BottomRight, Coverage, MathAssembly, MathPart, MathTable, MathVariant, Sfnt, TopLeft,
+  TopRight,
+}
+
+// A table in which every constant is 300, glyph 5 leans by 200, and glyph 9 grows in height: into glyphs 10
+// and 11, and then built of glyph 12 and an extender, glyph 13. It has no accents, no kerns and nothing that
+// grows in width.
+val mathTableBytes: Vector[byte] = written(w ->
+  w.u16(1)
+  w.u16(0)
+  for at in [10, 224, 246] do w.u16(at)
+
+  // the constants, 214 bytes from 10 on
+  for scale in [80, 60, 1500, 2000] do w.u16(scale)
+  for _ in 0..<51 do mathValue(w, 300)
+  w.i16(65)
+
+  // what is said of glyphs, at 224: the italic corrections at 232, whose coverage is at 240
+  for at in [8, 0, 0, 0, 8, 1] do w.u16(at)
+  mathValue(w, 200)
+  for n in [1, 1, 5] do w.u16(n)
+
+  // what grows, at 246: the coverage at 258, and one way of growing at 264
+  for n in [50, 12, 0, 1, 0, 18] do w.u16(n)
+  for n in [1, 1, 9] do w.u16(n)
+  for n in [12, 2, 10, 1200, 11, 1800] do w.u16(n)
+
+  // its pieces, at 276
+  mathValue(w, 40)
+  for n in [2, 12, 0, 100, 600, 0, 13, 100, 0, 600, 1] do w.u16(n)
+).toVector
+
+private mathValue(w: BinaryWriter, units: int)
+  w.i16(units)
+  w.u16(0)
+
+// The constants of [mathTableBytes] under a header that has `glyphs` and `variants` after them.
+private withParts(glyphs: Array[byte], variants: Array[byte]) -> Array[byte]
+  val constants = mathTableBytes.slice(10, 224).toArray()
+  offset(table: Array[byte], at: int) -> int = if table.isEmpty then 0 else at
+  joined(
+    words(1, 0, 10, offset(glyphs, 224), offset(variants, 224 + glyphs.length)),
+    constants,
+    glyphs,
+    variants,
+  )
+
+// The middle of an accent over glyphs 3 to 5 and 8; and for glyph 7 the kerns at its top right, which are -50
+// below 100, -80 from there and -120 from 400 on, and at its bottom left, which is 30 at any height.
+private val glyphsWithKerns: Vector[byte] = joined(
+  words(0, 8, 0, 46),
+  // the accents at 8, and their coverage at 28
+  words(20, 4, 310, 0, 320, 0, 330, 0, 340, 0),
+  words(2, 2, 3, 5, 0, 8, 8, 3),
+  words(0),
+  // the kerns at 46: their coverage at 12, and the two corners at 18 and 40
+  words(12, 1, 18, 0, 0, 40),
+  words(1, 1, 7),
+  words(2, 100, 0, 400, 0, -50, 0, -80, 0, -120, 0),
+  words(0, 30, 0),
+).toVector
+
+private tableIn(bytes: Array[byte], unitsPerEm: int = 1000) -> MathTable =
+  MathTable.read(bytes, unitsPerEm).get
+
+private val sample = tableIn(mathTableBytes.toArray())
+
+@test("the constants are read in their order, the scales as fractions")
+constants()
+  val c = sample.constants
+  assertEq((c.scriptScaleDown, c.scriptScriptScaleDown), (0.8, 0.6))
+  assertEq((c.delimitedSubFormulaMinHeight, c.displayOperatorMinHeight), (1500, 2000))
+  assertEq((c.mathLeading, c.axisHeight, c.fractionRuleThickness), (300, 300, 300))
+  // these two are right only where 51 values have been read before the last fraction
+  assertEq(c.radicalKernAfterDegree, 300)
+  assertEq(c.radicalDegreeBottomRaise, 0.65)
+
+@test("each constant is the one that is stored in its place, a negative one too")
+constantPlaces()
+  val bytes = mathTableBytes.toArray()
+  val numbered = joined(bytes.slice(0, 18), written(w ->
+    for i in 0..<51 do mathValue(w, i - 50)
+  ), bytes.slice(222, bytes.length))
+  val c = tableIn(numbered).constants
+  assertEq(
+    [
+      c.mathLeading,
+      c.axisHeight,
+      c.accentBaseHeight,
+      c.subscriptShiftDown,
+      c.superscriptShiftUp,
+      c.superscriptShiftUpCramped,
+      c.spaceAfterScript,
+      c.upperLimitGapMin,
+      c.lowerLimitBaselineDropMin,
+      c.fractionNumeratorShiftUp,
+      c.fractionNumeratorGapMin,
+      c.fractionRuleThickness,
+      c.fractionDenomDisplayStyleGapMin,
+      c.radicalVerticalGap,
+      c.radicalKernBeforeDegree,
+      c.radicalKernAfterDegree,
+    ].map(_ + 50),
+    [0, 1, 2, 4, 7, 8, 13, 14, 17, 28, 32, 34, 36, 45, 49, 50],
+  )
+
+@test("an italic correction is that of the glyphs covered, and none for others")
+italicCorrections()
+  assertEq([4, 5, 6, 0, -1, 70000].map(sample.italicCorrection), [0, 200, 0, 0, 0, 0])
+
+@test("a sign grows by its larger forms and by its pieces, one of which may be repeated")
+growth()
+  assertEq(sample.minConnectorOverlap, 50)
+  assert(sample.horizontalGrowth(9).isEmpty)
+  assert([8, 10, 0].forall(glyph -> sample.verticalGrowth(glyph).isEmpty))
+  val way = sample.verticalGrowth(9).get
+  assertEq(way.variants, [MathVariant(10, 1200), MathVariant(11, 1800)])
+  assertEq(
+    way.assembly.get,
+    MathAssembly(
+      40,
+      [MathPart(12, 0, 100, 600, false), MathPart(13, 100, 0, 600, true)],
+    ),
+  )
+
+@test("signs that grow in width come after those that grow in height")
+widthGrowth()
+  val variants = joined(
+    words(20, 16, 22, 1, 2, 30, 34, 42),
+    words(1, 1, 9),
+    words(1, 2, 3, 4),
+    words(0, 0),
+    words(0, 1, 60, 700),
+    words(0, 2, 61, 800, 62, 900),
+  )
+  val table = tableIn(withParts([].toArray(), variants))
+  assertEq(table.verticalGrowth(9).map(_.variants), Some([]))
+  assertEq(table.horizontalGrowth(3).map(_.variants), Some([MathVariant(60, 700)]))
+  assertEq(table.horizontalGrowth(4).get.variants.map(_.glyph), [61, 62])
+  assert(table.horizontalGrowth(9).isEmpty)
+  assert(table.verticalGrowth(9).get.assembly.isEmpty)
+
+@test("a coverage of ranges numbers its glyphs on from one range to the next")
+rangedCoverage()
+  val coverage = tableIn(withParts(glyphsWithKerns.toArray(), [].toArray()))
+  assertEq(
+    (2..9).map(coverage.topAccentAttachment).toVector,
+    [None, Some(310), Some(320), Some(330), None, None, Some(340), None],
+  )
+
+@test("a kern at a corner changes at the heights the font names")
+cornerKerns()
+  val table = tableIn(withParts(glyphsWithKerns.toArray(), [].toArray()))
+  assert(table.hasCornerKerns)
+  assertEq(
+    [-500.0, 99.9, 100.0, 399.0, 400.0, 9000.0].map(h -> table.cornerKern(7, TopRight, h)),
+    [-50, -50, -80, -80, -120, -120],
+  )
+  assertEq([-10.0, 10.0].map(h -> table.cornerKern(7, BottomLeft, h)), [30, 30])
+  assertEq(table.cornerKern(7, TopLeft, 0.0), 0)
+  assertEq(table.cornerKern(7, BottomRight, 0.0), 0)
+  assertEq(table.cornerKern(8, TopRight, 0.0), 0)
+  assert(not sample.hasCornerKerns)
+  assertEq(sample.cornerKern(7, TopRight, 0.0), 0)
+
+@test("a table of constants alone says nothing of any glyph")
+constantsAlone()
+  val table = tableIn(withParts([].toArray(), [].toArray()))
+  assertEq(table.constants.axisHeight, 300)
+  assertEq(table.italicCorrection(5), 0)
+  assert(table.topAccentAttachment(5).isEmpty)
+  assert(table.verticalGrowth(9).isEmpty and table.horizontalGrowth(9).isEmpty)
+  assertEq(table.minConnectorOverlap, 0)
+
+@test("a font has the table its directory gives, in the units of its em")
+inFont()
+  val head = written(w ->
+    w.zeros(18)
+    w.u16(2048)
+    w.zeros(34)
+  )
+  val font = Sfnt(view(fontFile([("head", head), ("MATH", mathTableBytes.toArray())])))
+  assertEq(font.mathTable.get.unitsPerEm, 2048)
+  assertEq(font.mathTable.get.constants.axisHeight, 300)
+  assert(Sfnt(view(fontFile([("head", head)]))).mathTable.isEmpty)
+
+@test("the text fonts have no such table")
+textFontsHaveNone()
+  for file in ["lmroman10-regular.otf", "lmmono10-regular.otf", "JetBrainsMono-Regular.ttf"]
+    assert(fontIn(file).mathTable.isEmpty, file)
+
+@test("a table cut short anywhere is no table")
+mathTableCutShort()
+  val whole = mathTableBytes.toArray()
+  for length in 0..<whole.length
+    assert(MathTable.read(whole.slice(0, length), 1000).isEmpty, length.toString)
+  val kerned = withParts(glyphsWithKerns.toArray(), [].toArray())
+  for length in 0..<kerned.length
+    assert(MathTable.read(kerned.slice(0, length), 1000).isEmpty, length.toString)
+
+@test("a table with a number spoilt is read or is no table, and answers for any glyph")
+mathTableSpoilt()
+  for whole in [mathTableBytes.toArray(), withParts(glyphsWithKerns.toArray(), [].toArray())]
+    for at in 0..<whole.length
+      val bytes = whole.slice(0, whole.length)
+      bytes(at) = byte(0xff)
+      for table in MathTable.read(bytes, 1000).toList, glyph in [0, 5, 7, 9, 65535]
+        _ = table.italicCorrection(glyph)
+        _ = table.topAccentAttachment(glyph)
+        _ = table.verticalGrowth(glyph)
+        _ = table.cornerKern(glyph, TopRight, 200.0)
+
+@test(
+  "a table of another version, or with no constants, or whose scripts have no size, is no table"
+)
+unusable()
+  altered(at: int, number: int) -> Option[MathTable]
+    val bytes = mathTableBytes.toArray()
+    bytes(at) = byte(0)
+    bytes(at + 1) = byte(number)
+    MathTable.read(bytes, 1000)
+  assert(altered(0, 1).isDefined)
+  assert(altered(0, 2).isEmpty)
+  assert(altered(4, 0).isEmpty)
+  assert(altered(10, 0).isEmpty)
+  assert(altered(12, 0).isEmpty)
