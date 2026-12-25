@@ -1,0 +1,259 @@
+module texish.layout
+
+import avin.math
+
+// Where a point of a drawing goes. `zone` tells apart the regions of the drawing between which the map changes its
+// course, as it does where a path that things are bent along goes from a line to an arc: inside one of them it is
+// smooth.
+data Landing(x: real, y: real, zone: int = 0)
+
+// A map of the plane that is no [Matrix]: it need not take a straight line to a straight line. All coordinates have
+// the y axis pointing up.
+//
+// A point on the border of two zones belongs to the one that is toward `lean`, an x coordinate: the middle of the
+// shape it is a point of. `Err` says why a point goes nowhere.
+trait Warp
+  // Where the point `(x, y)` goes.
+  place(x: real, y: real, lean: real) -> Result[Landing, string]
+
+  // The velocity, where it goes, of a point that moves through `(x, y)` with the velocity `(vx, vy)`.
+  velocity(x: real, y: real, vx: real, vy: real, lean: real) -> Result[(real, real), string]
+
+// The view of a plane in perspective that takes the unit square to four corners: `(u, v)` goes to
+// `((a u + b v + c) / w, (d u + e v + f) / w)`, where `w`, the distance from the
+// viewer, is `g u + h v + 1`.
+private class Perspective(
+    x: real,
+    y: real,
+    width: real,
+    height: real,
+    a: real,
+    b: real,
+    c: real,
+    d: real,
+    e: real,
+    f: real,
+    g: real,
+    h: real,
+): Warp
+  private depth(px: real, py: real) -> Result[real, string]
+    val w = g * (px - x) / width + h * (py - y) / height + 1.0
+    if w > nearest then Ok(w)
+    else Err(f"the point ($px%.4g, $py%.4g) is behind the viewer, and has no place in the view")
+
+  override place(px: real, py: real, lean: real) -> Result[Landing, string]
+    val w = depth(px, py)?
+    val u = (px - x) / width
+    val v = (py - y) / height
+    Ok(Landing((a * u + b * v + c) / w, (d * u + e * v + f) / w))
+
+  override velocity(
+      px: real,
+      py: real,
+      vx: real,
+      vy: real,
+      lean: real,
+  ) -> Result[(real, real), string]
+    val w = depth(px, py)?
+    val at = place(px, py, lean)?
+    val du = vx / width
+    val dv = vy / height
+    val away = g * du + h * dv
+    Ok(((a * du + b * dv - at.x * away) / w, (d * du + e * dv - at.y * away) / w))
+
+// How near the viewer a point may be, where the first corner of the rectangle is 1 away.
+private val nearest = 0.000001
+
+// The perspective that takes the rectangle with a corner at `(x, y)`, `width` wide and `height` high, to the four
+// `corners`: its bottom left, bottom right, top right and top left, in turn. `Err` says why there is none.
+perspective(
+    x: real,
+    y: real,
+    width: real,
+    height: real,
+    corners: Vector[(real, real)],
+) -> Result[Warp, string]
+  if width == 0.0 or height == 0.0 then return Err("the rectangle has no area")
+  val (x0, y0) = corners(0)
+  val (x1, y1) = corners(1)
+  val (x2, y2) = corners(2)
+  val (x3, y3) = corners(3)
+  // which way the outline turns at each corner, as the sine of the angle
+  val turns = corners.indices.map(i ->
+    val (px, py) = corners(i)
+    val (qx, qy) = corners((i + 1) mod 4)
+    val (rx, ry) = corners((i + 2) mod 4)
+    val size = math.hypot(qx - px, qy - py) * math.hypot(rx - qx, ry - qy)
+    if size == 0.0 then 0.0 else ((qx - px) * (ry - qy) - (qy - py) * (rx - qx)) / size
+  ).toVector
+  if turns.exists(turn -> math.abs(turn) < 0.000000001)
+    return Err("three of the four corners are in one line")
+  if turns.exists(_ > 0.0) and turns.exists(_ < 0.0)
+    return Err("the four corners do not go round a figure whose corners all point outward")
+  val sx = x0 - x1 + x2 - x3
+  val sy = y0 - y1 + y2 - y3
+  val (ax, ay) = (x1 - x2, y1 - y2)
+  val (bx, by) = (x3 - x2, y3 - y2)
+  val whole = ax * by - bx * ay
+  val g = (sx * by - bx * sy) / whole
+  val h = (ax * sy - sx * ay) / whole
+  Ok(Perspective(
+    x,
+    y,
+    width,
+    height,
+    x1 - x0 + g * x1,
+    x3 - x0 + h * x3,
+    x0,
+    y1 - y0 + g * y1,
+    y3 - y0 + h * y3,
+    y0,
+    g,
+    h,
+  ))
+
+// One edge of a path that things are bent along, as the polynomials of its coordinates. It is from `start` to `end`
+// along the path, and `stretches` are in order.
+private class BendEdge(
+    curve: PathCurve,
+    val start: real,
+    val end: real,
+    stretches: Array[Stretch],
+    starts: Array[real],
+)
+  private val bx = 3.0 * (curve.b.0 - curve.a.0)
+  private val by = 3.0 * (curve.b.1 - curve.a.1)
+  private val cx = 3.0 * (curve.c.0 - 2.0 * curve.b.0 + curve.a.0)
+  private val cy = 3.0 * (curve.c.1 - 2.0 * curve.b.1 + curve.a.1)
+  private val dx = curve.d.0 - curve.a.0 - bx - cx
+  private val dy = curve.d.1 - curve.a.1 - by - cy
+
+  private speed(t: real) -> real =
+    math.hypot(bx + t * (2.0 * cx + 3.0 * t * dx), by + t * (2.0 * cy + 3.0 * t * dy))
+
+  // The length between two parameters, by the rule that the stretches were measured by.
+  private span(from: real, to: real) -> real
+    val m = (from + to) / 2.0
+    val half = (to - from) / 2.0
+    val near = half * 0.5384693101056831
+    val far = half * 0.9061798459386640
+    half * (0.5688888888888889 * speed(m)
+      + 0.4786286704993665 * (speed(m - near) + speed(m + near))
+      + 0.2369268850561891 * (speed(m - far) + speed(m + far)))
+
+  // The parameter of the point `distance` along the path, by Newton's method from an even pace.
+  private parameter(distance: real) -> real
+    var low = 0
+    var high = stretches.length - 1
+    while low < high
+      val middle = (low + high + 1) div 2
+      if starts(middle) <= distance then low = middle else high = middle - 1
+    val stretch = stretches(low)
+    val along = distance - starts(low)
+    if along <= 0.0 then return stretch.from
+    if along >= stretch.length then return stretch.to
+    var t = stretch.from + (stretch.to - stretch.from) * along / stretch.length
+    for _ in 1..12
+      val pace = speed(t)
+      val off = span(stretch.from, t) - along
+      if pace == 0.0 or math.abs(off) <= 0.0000000000001 * end then return t
+      t = math.max(stretch.from, math.min(stretch.to, t - off / pace))
+    t
+
+  // The path `distance` along: the point, the direction, of the length 1, and how sharply it turns to the left.
+  frame(distance: real) -> PathFrame
+    val t = parameter(distance)
+    val x = curve.a.0 + t * (bx + t * (cx + t * dx))
+    val y = curve.a.1 + t * (by + t * (cy + t * dy))
+    val vx = bx + t * (2.0 * cx + 3.0 * t * dx)
+    val vy = by + t * (2.0 * cy + 3.0 * t * dy)
+    val pace = math.hypot(vx, vy)
+    if pace <= 0.000000001
+      val (ux, uy) = curve way t
+      return PathFrame(x, y, ux, uy, 0.0)
+    val ax = 2.0 * cx + 6.0 * t * dx
+    val ay = 2.0 * cy + 6.0 * t * dy
+    PathFrame(x, y, vx / pace, vy / pace, (vx * ay - vy * ax) / (pace * pace * pace))
+
+private data PathFrame(x: real, y: real, ux: real, uy: real, turn: real)
+
+// The map that lays the x axis along a path, by its length, with `x = 0.0` at `origin` along it, and leaves the y
+// axis square to it, up being on its left. Past its ends a path goes straight on; one that is closed is gone round
+// again.
+private class Bend(edges: Array[BendEdge], length: real, closed: bool, origin: real): Warp
+  // Where edge `i` begins, or for the number of edges, where the last one ends.
+  private border(i: int) -> real = if i < edges.length then edges(i).start else length
+
+  // Which edge the point `along` the path is on, -1 before the first and the number of edges past the last, and where
+  // it is in the round it is in. Rounds are counted by the first of the answers, which goes on through all of them.
+  private zoneAt(along: real, lean: real) -> (int, real)
+    val round = if closed then math.floor(along / length) else 0.0
+    val s = along - round * length
+    var i = if s < 0.0 then -1 else 0
+    while 0 <= i < edges.length and edges(i).end < s do i += 1
+    val near = 0.000000001 * (1.0 + length)
+    if lean > along and i < edges.length and math.abs(border(i + 1) - s) <= near then i += 1
+    elif lean < along and i >= 0 and math.abs(border(i) - s) <= near then i -= 1
+    val at = if not closed then s elif i < 0 then length elif i == edges.length then 0.0 else s
+    (int(round) * edges.length + i, at)
+
+  private frame(x: real, lean: real) -> (int, PathFrame)
+    val (zone, s) = zoneAt(x + origin, lean + origin)
+    if closed then (zone, edges(zone mod edges.length) frame s)
+    elif 0 <= zone < edges.length then (zone, edges(zone) frame s)
+    else
+      val on = if zone < 0 then edges(0) frame 0.0 else edges(edges.length - 1) frame length
+      val beyond = if zone < 0 then s else s - length
+      (zone, PathFrame(on.x + beyond * on.ux, on.y + beyond * on.uy, on.ux, on.uy, 0.0))
+
+  // How much longer than the path a line is that runs `y` to its left. Below nothing it would run backward.
+  private pace(on: PathFrame, y: real) -> Result[real, string]
+    val pace = 1.0 - on.turn * y
+    if pace >= -0.000001 then Ok(pace)
+    else
+      val side = if y > 0.0 then "left" else "right"
+      Err(
+        f"the path turns, with a radius of ${math.abs(1.0 / on.turn)}%.4g, too sharply for what is "
+          + f"${math.abs(y)}%.4g to its $side, which would be turned over"
+      )
+
+  override place(x: real, y: real, lean: real) -> Result[Landing, string]
+    val (zone, on) = frame(x, lean)
+    pace(on, y)?
+    Ok(Landing(on.x - y * on.uy, on.y + y * on.ux, zone))
+
+  override velocity(
+      x: real,
+      y: real,
+      vx: real,
+      vy: real,
+      lean: real,
+  ) -> Result[(real, real), string]
+    val on = frame(x, lean).1
+    val along = pace(on, y)? * vx
+    Ok((along * on.ux - vy * on.uy, along * on.uy + vy * on.ux))
+
+// The map that bends what is drawn along `path`, its origin going to the point that is the fraction `origin` of the
+// length along it. `Err` where the path has no length.
+bend(path: PathMeasure, origin: real = 0.0) -> Result[Warp, string]
+  if path.curves.isEmpty then return Err("the path has no length to bend along")
+  val edges = Buffer[BendEdge]()
+  var before = 0.0
+  for (i, stretches) in inOrder(path.stretches)
+    val starts = Buffer[real]()
+    val start = before
+    for stretch in stretches
+      starts += before
+      before += stretch.length
+    edges += BendEdge(path.curves(i), start, before, stretches.toArray(), starts.toArray())
+  Ok(Bend(edges.toArray(), before, path.closed, origin * before))
+
+// The stretches of each edge, which come one edge after another.
+private inOrder(stretches: Vector[Stretch]) -> Vector[(int, Vector[Stretch])]
+  val found = Buffer[(int, Buffer[Stretch])]()
+  for stretch in stretches
+    if found.isEmpty or found.last.0 != stretch.edge
+      found += (stretch.edge, Buffer[Stretch]())
+    val (_, own) = found.last
+    own += stretch
+  found.map((edge, own) -> (edge, own.toVector)).toVector
