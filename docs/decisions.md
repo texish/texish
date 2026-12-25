@@ -406,4 +406,4 @@ ewtheorem*` has the same | new |
 | 2026-12-25 | A space of the template and one of the entry beside it are two in a cell, as in TeX, but one where both are in the argument of a command that the template begins, as in `\hbox{# y}` | an argument is set as one text, in which two spaces side by side are one, as everywhere in texish | no |
 | 2026-12-25 | A syllable of an Indian script with a part in another colour is set as its parts, one after another, a sign without the dotted circle | the sign has its letter, which is beside it | the earlier engine did so |
 | 2026-12-25 | A mark the font has no place for is put over the middle of its letter; an Indian sign only where it is drawn from the pen on | the fonts draw the others where they belong | HarfBuzz leaves them all where they fall |
-| 2026-12-25 | The package `chem` is `chemistry` | there is no reason to abbreviate it | yes: ` se{chemistry}` |
+| 2026-12-25 | The package `chem` is `chemistry` | there is no reason to abbreviate it | yes: `\use{chemistry}` |
