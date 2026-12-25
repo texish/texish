@@ -1,0 +1,194 @@
+module texish.typeset
+
+import avin.math
+import avin.math.Pi
+import texish.font.clusterRuns
+import texish.lang.{Outcome, Position, TexishError, Value, failure}
+import texish.layout.{
+  Anchor, Box, Content, PathMeasure, PathPlace, PictureBuilder, glyphRun, link, measured, pictureTolerance,
+  underline
+}
+
+// Places along a path, and marks and text put there.
+//
+// The path is an argument that draws it, as the body of a `\path` does: segments, shapes, or a macro that stands for
+// them, so that one macro both draws a curve and says where on it something goes. Nothing of it is painted, and it
+// may be a `\path` of its own. It is measured in the coordinates in force, by its length and not by the parameters of
+// its curves, and a place on it is a fraction of that length, from 0 to 1. A move from one subpath to the next counts
+// for nothing.
+private registerPathPlaces(t: Typesetting)
+  val p = t.processor
+
+  // Binds a command that answers a value of a path.
+  answer(name: string, find: Option[Position] -> Result[Value, TexishError]) =
+    p.register(name, (_, place) ->
+      p.setResult(find(place)?)
+      Ok(()))
+
+  // `\pathpoint{fraction}{path}`: the point there.
+  answer("pathpoint", place ->
+    val at = placeOnPath(t, "pathpoint", place)?
+    Ok(Value.Point(at.x, at.y)))
+
+  // `\pathdirection{fraction}{path}`: the way the path goes there, as a point 1 from the origin; `\pathangle` is the
+  // same as an angle in degrees, counter-clockwise from the right, more than -180 and at most 180.
+  answer("pathdirection", place ->
+    val (x, y) = wayAt(placeOnPath(t, "pathdirection", place)?, "pathdirection", place)?
+    Ok(Value.Point(x, y)))
+  answer("pathangle", place ->
+    val (x, y) = wayAt(placeOnPath(t, "pathangle", place)?, "pathangle", place)?
+    Ok(Value.Num(math.atan2(y, x) * 180.0 / Pi)))
+
+  // `\pathlength{path}`: how long it is, 0 for an empty one.
+  answer("pathlength", place -> Ok(Value.Num(pathArgument(t, place)?.length)))
+
+  // `\markpath{fractions}{path}{…}`: draws the last argument at each of the fractions, in coordinates whose origin is
+  // the place on the path and whose x axis points the way the path goes there.
+  t.bindDrawing("markpath", (drawing, place) ->
+    val fractions = t.numbers("markpath", place)?
+    val measure = pathArgument(t, place)?
+    val body = p.readArgument(place)?
+    for fraction in fractions
+      val at = placeOn(measure, fraction, "markpath", place)?
+      val way = wayAt(at, "markpath", place)?
+      drawing.groupAt(at.x, at.y, way, p.processTokenList(body))?
+    Ok(()))
+
+  p.register("textonpath", (_, place) -> textOnPath(t, place))
+
+// Reads an argument that draws a path, and answers the measures of it.
+private pathArgument(
+    t: Typesetting,
+    place: Option[Position],
+) -> Result[PathMeasure, TexishError]
+  val body = t.processor.readArgument(place)?
+  val (x, y) = t.currentPoint
+  val builder = PictureBuilder(t.engine.color, measuring = true)
+  builder.setCurrentPoint(x, y)
+  val mode = PictureMode(builder, None, None, 0.0, _ -> ())
+  t.engine.run(mode, () -> builder.track(t.setTokens(body)))?
+  Ok(measured(builder.picture.openPath))
+
+// Reads a fraction and a path for the command `name`, and answers the place there.
+private placeOnPath(
+    t: Typesetting,
+    name: string,
+    place: Option[Position],
+) -> Result[PathPlace, TexishError]
+  val fraction = t.amountArgument(name, place)?
+  placeOn(pathArgument(t, place)?, fraction, name, place)
+
+private placeOn(
+    measure: PathMeasure,
+    fraction: real,
+    name: string,
+    place: Option[Position],
+) -> Result[PathPlace, TexishError]
+  val held = heldFraction(fraction, s"\\$name", place)?
+  measure.along(held * measure.length).okOrElse(() -> emptyPath(name, place))
+
+private emptyPath(name: string, place: Option[Position]) -> TexishError =
+  TexishError(s"\\$name: the path is empty", place)
+
+private wayAt(
+    at: PathPlace,
+    name: string,
+    place: Option[Position],
+) -> Result[(real, real), TexishError] = at.way.okOrElse(() ->
+  TexishError(s"\\$name: the path has no length, and so no direction", place))
+
+// `fraction` where it is from 0 to 1, or misses that by no more than what a sum of fractions is rounded by. Anything
+// else is an error, which begins with `what` takes it.
+private heldFraction(
+    fraction: real,
+    what: string,
+    place: Option[Position],
+) -> Result[real, TexishError] =
+  if -0.000000001 <= fraction <= 1.000000001 then Ok(math.max(0.0, math.min(1.0, fraction)))
+  else failure(s"$what expects a fraction of the path from 0 to 1, not ${Value.Num(fraction)}", place)
+
+// `\textonpath start:… offset:… {path}{…}`: text along a path, in the colour of the text around it. Each letter stands
+// on the path, turned to it at its middle, as far from the one before it as in a line.
+//
+// The text begins at the fraction `start:` of the path, has its middle at `center:`, or ends at `end:`; where none of
+// them is given its middle is at the middle of the path. Its baseline is `offset:` to the left of the path, which is
+// above one that goes to the right, and on the right of it for a negative one; the letters are as far apart there.
+//
+// On a path that comes back to where it began the text goes on past that point. What is too long for its path goes on
+// straight past the end, or past the start, and a warning says so.
+private textOnPath(t: Typesetting, place: Option[Position]) -> Outcome
+  val name = "textonpath"
+  val drawing = t.painting(name, place)?
+  val report = t.engine.reporter(t.engine.position)
+  val options = t.callOptions(name, place)?
+  val given = Buffer[(real, real)]()
+  for (option, share) in [("start", 0.0), ("center", 0.5), ("end", 1.0)]
+    if t.amountOption(name, options, option, place, "a number")? is Some(fraction)
+      given += (heldFraction(fraction, s"\\$name $option:", place)?, share)
+  if given.length > 1
+    return failure(s"\\$name takes only one of start:, center: and end:", place)
+  val (fraction, share) = given.headOption.getOrElse((0.5, 0.5))
+  val offset = t.amountOption(name, options, "offset", place)?.getOrElse(0.0)
+  val path = pathArgument(t, place)?
+  val body = t.processor.readBareArgument(place)?
+  val box = t.engine.hbox(body = () -> t.setTokens(body))?
+  if path.isEmpty then return Err(emptyPath(name, place))
+  val step = path.stepAt(fraction * path.length).okOrElse(() ->
+    TexishError(s"\\$name: the path has no length, and so no direction", place))?
+  val line = path beside offset
+  val begin = line.distanceOf(step) - share * box.width
+  val round = line.closed and box.width <= line.length
+  if not round
+    val over = [("start", -begin), ("end", begin + box.width - line.length)]
+      .filter((_, by) -> by > pictureTolerance)
+      .map((side, by) -> f"${by}%.2fpt past the $side")
+    if over.nonEmpty
+      report(s"the text of \\$name is longer than its path has room for: it goes on straight "
+        + s"${over.mkString(" and ")} of it")
+  for piece in textPieces(box)
+    val along = begin + piece.x + piece.box.width / 2.0
+    val at = line.along(if round then aroundTo(along, line.length) else along).get
+    drawing.groupAt(
+      at.x,
+      at.y,
+      at.way.get,
+      drawing.place(piece.box, Anchor.Baseline, -piece.box.width / 2.0, 0.0),
+    )
+  Ok(())
+
+// The place from 0.0 to `length` that is `distance` along a line so long that comes back to its start.
+private aroundTo(distance: real, length: real) -> real =
+  distance - length * math.floor(distance / length)
+
+// A part of a line of text that is not bent, and where its left edge is from that of the line.
+private data TextPiece(box: Box, x: real)
+
+// The parts of `box` that mark the page, each letter with its marks by itself. What is no text, as a formula or a
+// picture is, stays whole. A line under text, and a link, are in pieces with it.
+private textPieces(box: Box) -> Vector[TextPiece] = box.content match
+  Content.Glyphs(run) -> clusterRuns(run).map(cut -> TextPiece(glyphRun(cut.run, cut.width), cut.x))
+  Content.HBox(boxes) -> piecesInRow(boxes)
+  Content.Discretionary(_, _, noBreak) -> piecesInRow(noBreak)
+  Content.Link(inner, target) ->
+    allPieces(inner).map(piece -> piece with {box = link(piece.box, target)})
+  Content.Underline(inner, thickness, color) ->
+    allPieces(inner).map(piece -> piece with {box = underline(piece.box, color, thickness)})
+  Content.HSpace | Content.VSpace | Content.Flex | Content.Penalty -> []
+  _ -> [TextPiece(box, 0.0)]
+
+// As [textPieces], with the spaces, which a line under them marks.
+private allPieces(box: Box) -> Vector[TextPiece] = box.content match
+  Content.HBox(boxes) -> inRow(boxes, allPieces)
+  Content.HSpace -> [TextPiece(box, 0.0)]
+  _ -> textPieces(box)
+
+private piecesInRow(boxes: Vector[Box]) -> Vector[TextPiece] = inRow(boxes, textPieces)
+
+// The pieces that `cut` makes of boxes side by side.
+private inRow(boxes: Vector[Box], cut: Box -> Vector[TextPiece]) -> Vector[TextPiece]
+  val pieces = Vector.newBuilder[TextPiece]()
+  var x = 0.0
+  for box in boxes
+    pieces.addAll(cut(box).map(piece -> piece with {x = x + piece.x}))
+    x += box.width
+  pieces.result()
