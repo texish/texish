@@ -234,7 +234,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `labelsep` | `itemlabelsep` |
 | `\itemlabelstyle` | `\descriptionlabelstyle`; `\itemlabelstyle` is then for bullets and numbers |
 | `\labelitemi` to `iv`, `\labelenumi` to `iv` | `\itemizelabeli` to `iv`, `\enumeratelabeli` to `iv` |
-| `abovecaptionskip` | `captionabove`; new `captionbelow` |
+| `abovecaptionskip` | `captionabove`; new `captionbelow`, and `tablecaptionabove`, `tablecaptionbelow` that follow them. A caption at the top of its float has no space above it, and one at the foot none below |
 | `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
 | `marginparwidth`, `marginparsep`, `\marginparstyle` | the same |
 | `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages`; new `\indexentrystyle` |
