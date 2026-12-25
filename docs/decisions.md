@@ -416,3 +416,4 @@ ewtheorem*` has the same | new |
 | 2026-12-25 | `center`, `flushleft` and `flushright` have `centerabove` and `centerbelow` around them | they touched the text; the values are those of a quotation, as in LaTeX | yes |
 | 2026-12-25 | `captionabove` and `captionbelow` are both 10, for a caption over a picture or table as for one under it; `tablecaptionabove` and `tablecaptionbelow` follow them | there is no space at an end of a float, so one pair is right in either place | yes, below a caption that has something under it |
 | 2026-12-25 | In a float, `\label` before `\caption` is warned of and has no number | it had that of the section, or none, in silence | yes |
+| 2026-12-25 | `\numeral{x}` is a number as it is printed, with a minus and not a hyphen. `plot` prints its ticks and values so | the one place for it; what is computed keeps the hyphen, so it can be read back as a number | yes, the minus of a plot |
