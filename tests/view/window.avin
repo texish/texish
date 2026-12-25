@@ -6,10 +6,22 @@ module tests.view
 import avin.fs
 import avin.math
 import avin.process
-import avin.threads.{Channel, spawn}
+import avin.threads.{Atomic, Channel, sleep, spawn}
 import avin.time.millis
 import dev.avinlang.cairo
-import dev.avinlang.ui.{Inbox, app, density as densityNow, inbox, run, windowSize, saveFrame, stop}
+
+import dev.avinlang.ui.{
+  Inbox,
+  app,
+  density as densityNow,
+  inbox,
+  redraw,
+  run,
+  windowSize,
+  saveFrame,
+  stop,
+}
+
 import texish.layout.{Box, Color, Metrics, Part, Within, landmark, link, placed as sheetOf, rule}
 import texish.render.{PageImage, drawImage, linksOf, pointsPerInch}
 import texish.typeset.TypesetDocument
@@ -245,30 +257,57 @@ events()
   assertEq((failed, done), ([], steps.length))
   desk.close()
 
-@test("a window at rest is not built again")
-atRest()
+// Shows a document in a window whose frames and whose builds are counted, `ground` being asked once a frame.
+private counted(builds: Atomic[int], ground: Desk -> unit)
   val desk = Desk("a.texish", opening, Channel[unit]())
   val drawer = Drawer([patterned])
   assert(setHint("SDL_VIDEO_DRIVER", "dummy"))
-  var builds = 0
-  var frame = 0
-  val settled = Buffer[int]()
+  var opened = false
   val tree = () ->
-    builds += 1
+    _ = builds.add(1)
     val (across, down) = windowSize()
     desk.fit(across, down, densityNow())
     windowView(desk.session, desk.image, desk.does)
-  val ground = () ->
-    frame += 1
-    if frame == 1 then drawer.open(desk)
+  val drawn = () ->
+    if not opened then drawer.open(desk)
+    opened = true
     drawer.draw(desk)
-    if frame == 10 or frame == 60 then settled += builds
-    if frame == 60 then stop()
+    ground(desk)
     0
-  assertEq(run(app("rest", tree, ground, width = 820, height = 1040)), Ok(()))
+  assertEq(run(app("rest", tree, drawn, width = 820, height = 1040)), Ok(()))
   assert(desk.image.isDefined)
-  assertEq(settled(1), settled(0))
   desk.close()
+
+@test("a window drawn again with nothing changed is not built again")
+notBuiltAgain()
+  val builds = Atomic(0)
+  val settled = Buffer[int]()
+  var frame = 0
+  counted(builds, _ ->
+    frame += 1
+    if frame == 10 or frame == 60 then settled += builds.load()
+    if frame < 60 then redraw() else stop())
+  assertEq(settled(1), settled(0))
+
+@test("a window at rest draws nothing")
+atRest()
+  val frames = Atomic(0)
+  val shown = Atomic(false)
+  val quiet = Atomic(false)
+  _ = spawn(() ->
+    while not shown.load() do sleep(millis(1))
+    // it is at rest once it has drawn nothing for a second, for which it has forty tries
+    var tries = 0
+    while tries < 40 and not quiet.load()
+      val before = frames.load()
+      sleep(millis(1000))
+      quiet.store(frames.load() == before)
+      tries += 1
+    stop())
+  counted(Atomic(0), desk ->
+    _ = frames.add(1)
+    if desk.image.isDefined then shown.store(true))
+  assert(quiet.load())
 
 // The memory this process holds, in megabytes.
 private memory() -> int = int(process.residentBytes(process.pid()).ok.get / 1048576)

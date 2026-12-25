@@ -1,0 +1,178 @@
+module texish.opentype
+
+import avin.binary.BinaryReader
+
+// A glyph that stands for a run of others: the one its set is for, and then `rest`.
+private data Ligature(rest: Array[int], glyph: int)
+
+// Glyphs to be found side by side, each a number a `Wanted` knows the meaning of: those before the ones
+// that are changed, the nearest first; those that are changed, less the first; and those after them.
+// `steps` are pairs, the index of a glyph among those changed and the lookup used on it, in order.
+private data Rule(before: Array[int], rest: Array[int], after: Array[int], steps: Array[int])
+
+// What the numbers in a rule say of the glyph in their place.
+private data Wanted
+  // It is the glyph of that number.
+  Glyphs
+  // It is of the class of that number.
+  Classes(classes: ClassDef)
+  // The coverage at that index has it.
+  Covered(coverages: Vector[Coverage])
+
+impl Wanted
+  matches(number: int, glyph: int) -> bool = self match
+    Glyphs -> number == glyph
+    Classes(classes) -> classes.classOf(glyph) == number
+    Covered(coverages) -> coverages(number) contains glyph
+
+// What a lookup puts in the place of the glyphs `covered` has.
+private data Change
+  // The glyph whose number is greater by so many.
+  Shifted(covered: Coverage, by: int)
+  Replaced(covered: Coverage, glyphs: Array[int])
+  Expanded(covered: Coverage, sequences: Vector[Array[int]])
+  Ligated(covered: Coverage, sets: Vector[Vector[Ligature]])
+
+  // What other lookups make of the glyphs of a rule. Which set of rules a glyph has goes by its index,
+  // its class, or is the only one, as `rest` wants glyphs, classes or coverages.
+  InContext(
+      covered: Coverage,
+      before: Wanted,
+      rest: Wanted,
+      after: Wanted,
+      sets: Vector[Vector[Rule]],
+  )
+
+  // One glyph for another where `rule` has what is around it, the text gone over from its end.
+  FromEnd(covered: Coverage, wanted: Wanted, rule: Rule, glyphs: Array[int])
+
+// A lookup of a `GSUB` table: the first of its changes that applies is made.
+private data SubstitutionLookup(flag: int, markSet: int, changes: Vector[Change])
+
+impl SubstitutionLookup
+  // Whether it goes over the text from its end.
+  fromEnd -> bool = changes.headOption match
+    Some(FromEnd(_, _, _, _)) -> true
+    _ -> false
+
+private val substitutionExtension = 7
+
+// Reads the lookups of `table`.
+private class SubstitutionReader(table: LayoutTable)
+  lookups -> Vector[SubstitutionLookup] = table.lookups.map(lookup ->
+    SubstitutionLookup(
+      lookup.flag,
+      lookup.markSet,
+      lookup.subtables.flatMap(r -> change(lookup.kind, r)),
+    )
+  )
+
+  // The change at the start of `r`; `None` where it is of a kind or a format there is none of.
+  private change(kind: int, r: BinaryReader) -> Option[Change] = (kind, r.u16()) match
+    (1, 1) -> Some(Shifted(coverage(r), r.i16()))
+    (1, 2) -> Some(Replaced(coverage(r), listed(r)))
+    (2, 1) -> Some(Expanded(coverage(r), parts(r).map(listed)))
+    // Of the other forms of a glyph the first is used.
+    (3, 1) ->
+      val covered = coverage(r)
+      val forms = parts(r).map(set -> listed(set).headOption.getOrElse(noGlyph))
+      Some(Replaced(covered, forms.toArray()))
+    (4, 1) -> Some(Ligated(coverage(r), parts(r).map(set -> parts(set).map(ligature))))
+    (5, 1) -> Some(InContext(coverage(r), Glyphs, Glyphs, Glyphs, ruleSets(r, rule)))
+    (5, 2) ->
+      val covered = coverage(r)
+      val wanted = Classes(classes(r))
+      Some(InContext(covered, wanted, wanted, wanted, ruleSets(r, rule)))
+    (5, 3) ->
+      val (count, steps) = (r.u16(), r.u16())
+      byCoverage(r, [].toArray(), numbers(r, count), [].toArray(), numbers(r, steps * 2))
+    (6, 1) -> Some(InContext(coverage(r), Glyphs, Glyphs, Glyphs, ruleSets(r, chainedRule)))
+    (6, 2) ->
+      val covered = coverage(r)
+      val (before, rest, after) = (Classes(classes(r)), Classes(classes(r)), Classes(classes(r)))
+      Some(InContext(covered, before, rest, after, ruleSets(r, chainedRule)))
+    (6, 3) ->
+      val (before, changed, after) = (listed(r), listed(r), listed(r))
+      byCoverage(r, before, changed, after, numbers(r, r.u16() * 2))
+    (8, 1) ->
+      val covered = coverage(r)
+      val (before, after) = (listed(r), listed(r))
+      val (wanted, rule) = covering(r, before, [].toArray(), after, [].toArray())
+      Some(FromEnd(covered, wanted, rule, listed(r)))
+    _ -> None
+
+  // A rule whose glyphs are given by coverages, at these offsets in `r`. One that changes no glyph is none.
+  private byCoverage(
+    r: BinaryReader,
+    before: Array[int],
+    changed: Array[int],
+    after: Array[int],
+    steps: Array[int],
+  ) -> Option[Change] = changed.headOption.map(first ->
+    val (wanted, rule) = covering(r, before, changed.slice(1, changed.length), after, steps)
+    InContext(coverageAt(r, first), wanted, wanted, wanted, [[rule]])
+  )
+
+  private covering(
+      r: BinaryReader,
+      before: Array[int],
+      rest: Array[int],
+      after: Array[int],
+      steps: Array[int],
+  ) -> (Wanted, Rule)
+    val offsets = before.toVector ++ rest ++ after
+    val from = before.length + rest.length
+    val rule = Rule(
+      Array.tabulate(before.length, i -> i),
+      Array.tabulate(rest.length, i -> before.length + i),
+      Array.tabulate(after.length, i -> from + i),
+      steps,
+    )
+    (Covered(offsets.map(at -> coverageAt(r, at))), rule)
+
+  private ligature(r: BinaryReader) -> Ligature
+    val glyph = r.u16()
+    Ligature(numbers(r, r.u16() - 1 max 0), glyph)
+
+  private ruleSets(r: BinaryReader, read: BinaryReader -> Rule) -> Vector[Vector[Rule]] =
+    parts(r).map(set -> parts(set).map(read))
+
+  private rule(r: BinaryReader) -> Rule
+    val (count, steps) = (r.u16(), r.u16())
+    val rest = numbers(r, count - 1 max 0)
+    Rule([].toArray(), rest, [].toArray(), numbers(r, steps * 2))
+
+  private chainedRule(r: BinaryReader) -> Rule
+    val before = listed(r)
+    val rest = numbers(r, r.u16() - 1 max 0)
+    val after = listed(r)
+    Rule(before, rest, after, numbers(r, r.u16() * 2))
+
+  // The coverage and the classes whose offset is next in `r`.
+  private coverage(r: BinaryReader) -> Coverage = coverageAt(r, r.u16())
+
+  private coverageAt(r: BinaryReader, at: int) -> Coverage
+    if not table.allows(1) then return Listed([].toArray())
+    val read = Coverage.read(r section at)
+    table allows read.size
+    read
+
+  private classes(r: BinaryReader) -> ClassDef
+    if not table.allows(1) then return ClassDef.empty
+    val read = ClassDef.read(r section r.u16())
+    table allows read.size
+    read
+
+  // The tables whose offsets are next in `r`, after their count. An offset of 0 is an empty table.
+  private parts(r: BinaryReader) -> Vector[BinaryReader] =
+    listed(r).toVector.map(at -> if at == 0 then nothing else r section at)
+
+  private listed(r: BinaryReader) -> Array[int] = numbers(r, r.u16())
+
+  private numbers(r: BinaryReader, count: int) -> Array[int] = table.numbers(r, count)
+
+  // A table whose lists are all empty.
+  private val nothing = BinaryReader(Array.fill(2, byte(0)))
+
+// What stands for a glyph where there is none to take.
+private val noGlyph = -1

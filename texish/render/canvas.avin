@@ -1,9 +1,9 @@
 module texish.render
 
 import dev.avinlang.cairo
-import texish.layout.{Canvas, Color, FillRule, GlyphRun, Image, LineCap, LineJoin, LinkTarget}
-import texish.layout.{Matrix, Paint, Pen, Segment, Stop, miterLimit}
-import texish.layout.{Close, CurveTo, LineTo, Linear, MoveTo, NonZero, Radial, Solid}
+import texish.layout.{Bounds, Canvas, Color, FillRule, GlyphRun, Hatch, Image, LineCap, LineJoin}
+import texish.layout.{LinkTarget, Matrix, Paint, Pen, Segment, Stop, miterLimit}
+import texish.layout.{Close, CurveTo, Hatched, LineTo, Linear, MoveTo, NonZero, Radial, Solid}
 
 // A canvas drawing on a Cairo surface: an image, a page of a PDF, a window. It draws only runs set in
 // a [CairoFont], and only images that are each a [CairoImage]. `marks` has the links and the outline of a PDF; on
@@ -59,9 +59,11 @@ class CairoCanvas private (
   ) -> unit = strokePath([MoveTo(x1, y1), LineTo(x2, y2)], Pen(thickness), color)
 
   // The run's text goes with its glyphs onto a surface that keeps text, so that it can be searched for
-  // in a PDF and copied out: character by character where each has one glyph, and otherwise as a whole.
+  // in a PDF and copied out: character by character where each has one glyph, by its parts where it has them, and
+  // otherwise as a whole. Letters cut as one are the letters there. Text that runs from the right is put there from the
+  // left all the same, which is how what reads a PDF expects it.
   override drawGlyphs(run: GlyphRun, x: real, y: real) -> unit =
-    for part in run.byFont do drawInFont(part, x, y)
+    for part in run.asSeen.byFont do drawInFont(part, x, y)
 
   // Draws a run whose glyphs are all of its own font.
   private drawInFont(run: GlyphRun, x: real, y: real) = run.font match
@@ -84,10 +86,35 @@ class CairoCanvas private (
     other ->
       fail(s"a Cairo canvas cannot draw the font ${other.typeface}, which is not a Cairo font")
 
-  override fillPath(path: Vector[Segment], rule: FillRule, paint: Paint) -> unit
-    if setPaint(paint) then
-      trace(path, rule)
-      context.fill()
+  override fillPath(path: Vector[Segment], rule: FillRule, paint: Paint) -> unit = paint match
+    Hatched(hatch) -> fillHatched(path, rule, hatch)
+    _ ->
+      if setPaint(paint) then
+        trace(path, rule)
+        context.fill()
+
+  // The marks are lines, clipped to the path, and not a tile repeated: there are no seams, and a PDF has them as
+  // lines.
+  private fillHatched(path: Vector[Segment], rule: FillRule, hatch: Hatch)
+    if hatch.opacity < 1.0 and hatch.background.alpha > 0.0
+      // marks and background are made one before that is made translucent
+      context.pushGroup()
+      fillHatched(path, rule, hatch with {opacity = 1.0})
+      context.popGroupToSource()
+      context.paintWithAlpha(hatch.opacity)
+      return ()
+    if hatch.background.alpha > 0.0 then fillPath(path, rule, Solid(hatch.background))
+    val m = context.matrix()
+    val finest = if marks.isEmpty then finestOnImage else finestInPdf
+    hatch.tint(Matrix(m.xx, m.xy, m.yx, m.yy), finest) match
+      Some(even) -> fillPath(path, rule, Solid(even faded hatch.opacity))
+      None ->
+        context.save()
+        clipPath(path, rule)
+        val (left, top, right, bottom) = context.clipExtents()
+        val lines = hatch.marks(path, Bounds(left, top, right, bottom))
+        strokePath(lines, hatch.pen, hatch.color faded hatch.opacity)
+        context.restore()
 
   override strokePath(path: Vector[Segment], pen: Pen, color: Color) -> unit
     setColor(color)
@@ -141,6 +168,9 @@ class CairoCanvas private (
     Linear(x1, y1, x2, y2, stops) -> setGradient(cairo.linearGradient(x1, y1, x2, y2), stops)
     Radial(x1, y1, r1, x2, y2, r2, stops) ->
       setGradient(cairo.radialGradient(x1, y1, r1, x2, y2, r2), stops)
+    Hatched(hatch) ->
+      setColor(hatch.color faded hatch.opacity)
+      true
 
   private setGradient(
       made: Result[cairo.Pattern, cairo.CairoError],
@@ -166,12 +196,10 @@ class CairoCanvas private (
       CurveTo(x1, y1, x2, y2, x, y) -> context.curveTo(x1, y1, x2, y2, x, y)
       Close -> context.closePath()
 
-  // Shows the glyphs of `run`, each where `glyphs` has it. They go onto the surface from the left to the right, which is
-  // how what reads a PDF expects them, whichever way the text runs.
+  // Shows the glyphs of `run`, each where `glyphs` has it.
   private showGlyphs(run: GlyphRun, glyphs: Array[cairo.Glyph]) = forC(run.text) match
     Some(kept) if not kept.isEmpty ->
-      val seen = if run.fromRight then glyphs.reverse.toArray() else glyphs
-      context.showTextGlyphs(kept, seen, clusters(kept, glyphs.length), run.fromRight)
+      context.showTextGlyphs(spelled(kept), glyphs, clusters(run))
     _ -> context.showGlyphs(glyphs)
 
   // The glyphs filled, and a line `width` wide drawn round each, its corners round so that they
@@ -211,11 +239,34 @@ object CairoCanvas
     context.scale(scale, scale)
     Ok(CairoCanvas(context, marks))
 
-// Which bytes of `text` each of `count` glyphs draws.
-private clusters(text: string, count: int) -> Array[cairo.TextCluster] =
-  if text.charCount == count then
-    text.chars.map(c -> cairo.TextCluster(c.toString.byteLength, 1)).toArray()
-  else [cairo.TextCluster(text.byteLength, count)]
+// The marks of a hatching that are closer together than this are an even tint: on an image a pixel, and in a PDF a
+// tenth of a point, which no printer draws apart.
+private val finestOnImage = 1.0
+private val finestInPdf = 0.1
+
+// Which bytes of the text of `run`, as it is spelled, each of its glyphs draws.
+private clusters(run: GlyphRun) -> Array[cairo.TextCluster] = run.cuts match
+  Some(cuts) ->
+    val cs = run.text.chars
+    cuts.zip(cuts.drop(1)).map((from, until) ->
+      val bytes = (from.chars..<until.chars).map(i -> spelled(cs(i).toString).byteLength).sum
+      cairo.TextCluster(bytes, until.glyphs - from.glyphs)
+    ).toArray()
+  None -> [cairo.TextCluster(spelled(run.text).byteLength, run.glyphs.length)]
+
+// `text` with the letters that a character for several of them stands for, so that a word is found by its letters.
+private spelled(text: string) -> string =
+  if not text.exists(c -> '\u{fb00}' <= c <= '\u{fb06}') then text
+  else text.chars.map(lettersOf).mkString("")
+
+private lettersOf(c: char) -> string = c match
+  '\u{fb00}' -> "ff"
+  '\u{fb01}' -> "fi"
+  '\u{fb02}' -> "fl"
+  '\u{fb03}' -> "ffi"
+  '\u{fb04}' -> "ffl"
+  '\u{fb05}' | '\u{fb06}' -> "st"
+  _ -> c.toString
 
 private ruleOf(rule: FillRule) -> cairo.FillRule = rule match
   FillRule.NonZero -> cairo.FillRule.Winding

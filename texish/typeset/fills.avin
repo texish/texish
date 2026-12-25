@@ -1,0 +1,175 @@
+module texish.typeset
+
+import avin.math
+import texish.lang.{Position, TexishError, Value, failure}
+import texish.layout.{Color, Hatch, HatchKind, Hatched, Linear, Paint, Radial, Stop}
+
+// What shapes are filled with besides one colour. As with `\fill`, each is for the shapes after it, to the end of the
+// `\group`, and is in the coordinates in force where a shape is drawn.
+private registerFills(t: Typesetting)
+  // `\hatch angle:… spacing:… width:… color:… background:… {…}`: `lines`, `cross` or `dots`.
+  t.bindDrawing("hatch", (drawing, place) -> Ok(drawing setFill hatching(t, drawing.ink, place)?))
+
+  // `\lineargradient from:… to:… {…}`: colours changing from one point to another.
+  t.bindDrawing("lineargradient", (drawing, place) ->
+    val name = "lineargradient"
+    val options = t.onlyOptions(name, ["from", "to"], place)?
+    val from = t.pointOption(name, options, "from", place)?
+    val to = t.pointOption(name, options, "to", place)?
+    val stops = t.stops(name, place)?
+    (from, to) match
+      (Some((x1, y1)), Some((x2, y2))) ->
+        if x1 == x2 and y1 == y2
+          return failure(s"\\$name from: and to: are the same point", place)
+        Ok(drawing setFill Linear(x1, y1, x2, y2, stops))
+      _ -> failure(s"\\$name needs two points, from: and to:", place))
+
+  // `\radialgradient center:… radius:… focus:… {…}`: colours changing from the focus, which is the centre unless
+  // another point is given, out to the circle.
+  t.bindDrawing("radialgradient", (drawing, place) ->
+    val name = "radialgradient"
+    val options = t.onlyOptions(name, ["center", "radius", "focus"], place)?
+    val center = t.pointOption(name, options, "center", place)?
+    val radius = t.positiveOption(name, options, "radius", place)?
+    val focus = t.pointOption(name, options, "focus", place)?
+    val stops = t.stops(name, place)?
+    (center, radius) match
+      (Some((x, y)), Some(r)) ->
+        val (fx, fy) = focus.getOrElse((x, y))
+        if math.hypot(fx - x, fy - y) >= r
+          return failure(s"\\$name focus: is not inside the circle", place)
+        Ok(drawing setFill Radial(fx, fy, 0.0, x, y, r, stops))
+      _ -> failure(s"\\$name needs a circle, center: and radius:", place))
+
+// Reads the options and the kind of a hatching, whose marks are in `ink` where they are given no colour.
+private hatching(
+    t: Typesetting,
+    ink: Color,
+    place: Option[Position],
+) -> Result[Paint, TexishError]
+  val known = ["angle", "spacing", "width", "color", "background"]
+  val options = t.onlyOptions("hatch", known, place)?
+  val name = t.textArgument(place)?
+  val kind = HatchKind.parse(name).okOrElse(() ->
+    TexishError(s"unknown hatching '$name' (expected lines, cross, or dots)", place))?
+  val angle = t.amountOption("hatch", options, "angle", place, "a number of degrees")?
+  val spacing = t.positiveOption("hatch", options, "spacing", place)?
+  val width = t.positiveOption("hatch", options, "width", place)?
+  val color = t.colorOption("hatch", options, "color", place)?
+  val background = t.colorOption("hatch", options, "background", place)?
+  Ok(Hatched(Hatch(
+    kind,
+    radians(angle.getOrElse(45.0)),
+    spacing.getOrElse(4.0),
+    width.getOrElse(if kind == HatchKind.Dots then 1.0 else 0.4),
+    color.getOrElse(ink),
+    background.getOrElse(Color.transparent),
+  )))
+
+impl Typesetting
+  // As [callOptions], where any but those `known` is an error.
+  private onlyOptions(
+      command: string,
+      known: Vector[string],
+      place: Option[Position],
+  ) -> Result[Map[string, Value], TexishError]
+    val options = callOptions(command, place)?
+    options.keys.find(not known.contains(_)) match
+      Some(other) ->
+        val names = known.map(_ + ":").mkString(", ")
+        failure(s"\\$command: unknown option '$other:' (it takes $names)", place)
+      None -> Ok(options)
+
+  // As [amountOption], for a size, which is more than zero.
+  private positiveOption(
+      command: string,
+      given: Map[string, Value],
+      name: string,
+      place: Option[Position],
+  ) -> Result[Option[real], TexishError] =
+    amountOption(command, given, name, place, "a dimension")? match
+      Some(size) if size <= 0.0 ->
+        failure(s"\\$command $name: expects more than zero, not '${given(name)}'", place)
+      size -> Ok(size)
+
+  // The colour among the options `given` to `command` under `name`; `None` where it is left out.
+  private colorOption(
+      command: string,
+      given: Map[string, Value],
+      name: string,
+      place: Option[Position],
+  ) -> Result[Option[Color], TexishError] = given.get(name) match
+    None -> Ok(None)
+    Some(value) -> Color.parse(value.toString.trim) match
+      Ok(color) -> Ok(Some(color))
+      Err(message) -> failure(s"\\$command $name: $message", place)
+
+  // The point among the options `given` to `command` under `name`, written as any point of a picture is; `None` where
+  // it is left out. The current point stays where it is.
+  private pointOption(
+      command: string,
+      given: Map[string, Value],
+      name: string,
+      place: Option[Position],
+  ) -> Result[Option[Coordinate], TexishError]
+    if given.get(name) is not Some(value) then return Ok(None)
+    val (x, y) = currentPoint
+    val read = value match
+      Value.Text(s) ->
+        val numbers = Vector.newBuilder[real]()
+        addWritten(command, s, numbers, place)?
+        numbers.result()
+      _ -> numbersIn(value).getOrElse([])
+    setCurrentPoint(x, y)
+    read match
+      [across, up] -> Ok(Some((across, up)))
+      _ -> failure(s"\\$command $name: expects a point, not '$value'", place)
+
+  // Reads the colours of a gradient for `command`, parted by spaces: two or more. After any of them may stand its
+  // place along the gradient, from 0 to 1. The first is otherwise at 0, the last at 1, and those between are spread
+  // evenly between their neighbours.
+  private stops(command: string, place: Option[Position]) -> Result[Vector[Stop], TexishError]
+    val written = Buffer[(Color, Option[real])]()
+    for word in textArgument(place)?.words
+      // a code of six digits is a colour and not a number
+      Color.parse(word) match
+        Ok(color) -> written += (color, None)
+        Err(message) -> word.toRealOption match
+          None -> return failure(s"\\$command: $message", place)
+          Some(at) ->
+            if written.isEmpty or written.last.1.isDefined
+              return failure(s"\\$command: the place $word comes after no colour", place)
+            val before = written.flatMap(_.1).lastOption.getOrElse(0.0)
+            if not (before <= at <= 1.0)
+              return failure(
+                s"\\$command: places go up from 0 to 1, and $word is not from $before to 1",
+                place,
+              )
+            written(written.length - 1) = (written.last.0, Some(at))
+    if written.length < 2 then failure(s"\\$command expects two colours or more", place)
+    else Ok(faded(spread(written.toVector)))
+
+// The colours at their places, those with none spread evenly between their neighbours.
+private spread(written: Vector[(Color, Option[real])]) -> Vector[Stop]
+  val last = written.length - 1
+  placeOf(i: int) -> Option[real] = written(i).1 match
+    None if i == 0 -> Some(0.0)
+    None if i == last -> Some(1.0)
+    given -> given
+  val placed = (0..last).filter(i -> placeOf(i).isDefined).toVector
+  written.zipWithIndex.map((entry, i) ->
+    val before = placed.filter(_ <= i).last
+    val after = placed.filter(_ >= i).head
+    val from = placeOf(before).get
+    val to = placeOf(after).get
+    val share = if before == after then 0.0 else real(i - before) / real(after - before)
+    Stop(from + (to - from) * share, entry.0))
+
+// The same stops with each that is clear given the colour of its neighbour, on either side its own, so that a colour
+// next to it only fades and does not go dark on the way.
+private faded(stops: Vector[Stop]) -> Vector[Stop] =
+  stops.zipWithIndex.flatMap((stop, i) ->
+    if stop.color.alpha > 0.0 then [stop]
+    else
+      val neighbours = [stops.lift(i - 1), stops.lift(i + 1)].flatten
+      neighbours.map(next -> stop with {color = next.color with {alpha = 0.0}}))

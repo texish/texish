@@ -1,0 +1,223 @@
+module texish.layout
+
+import avin.math
+
+// A place on a path: where it is, and the way the path goes there, as a direction of the length 1. A path that has
+// no length goes no way.
+data PathPlace(x: real, y: real, way: Option[(real, real)])
+
+// A place on a path by the edge it is on, of those that have a length, and how far through the parameter of that edge
+// it is, from 0.0 to 1.0.
+data PathStep(edge: int, t: real)
+
+// A stretch of one edge of a path, between two values of its parameter, and how long it is.
+private data Stretch(edge: int, from: real, to: real, length: real)
+
+// One edge of a path as a cubic Bézier curve from `a` to `d`, which leaves toward `b` and arrives from `c`.
+data PathCurve(a: (real, real), b: (real, real), c: (real, real), d: (real, real))
+
+impl PathCurve
+  private at(t: real) -> (real, real)
+    val s = 1.0 - t
+    mix(p: real, q: real, r: real, u: real) -> real =
+      s * s * s * p + 3.0 * s * s * t * q + 3.0 * s * t * t * r + t * t * t * u
+    (mix(a.0, b.0, c.0, d.0), mix(a.1, b.1, c.1, d.1))
+
+  // How fast the point moves with the parameter.
+  private velocity(t: real) -> (real, real)
+    val s = 1.0 - t
+    mix(p: real, q: real, r: real, u: real) -> real =
+      3.0 * (s * s * (q - p) + 2.0 * s * t * (r - q) + t * t * (u - r))
+    (mix(a.0, b.0, c.0, d.0), mix(a.1, b.1, c.1, d.1))
+
+  // How fast that changes.
+  private acceleration(t: real) -> (real, real)
+    mix(p: real, q: real, r: real, u: real) -> real =
+      6.0 * ((1.0 - t) * (r - 2.0 * q + p) + t * (u - 2.0 * r + q))
+    (mix(a.0, b.0, c.0, d.0), mix(a.1, b.1, c.1, d.1))
+
+  // Whether all of the curve is one point.
+  private isPoint -> bool = [b, c, d].forall(p -> not hasLength(from(a, p)))
+
+  // The direction of the curve at `t`. Where the point stands still for a moment, as at an end that is its own
+  // control point or at a cusp, it is that of the curve beside it: after the place at the start, else before it.
+  private way(t: real) -> (real, real)
+    val ways =
+      if t <= 0.0 then [from(a, b), from(a, c), from(a, d)]
+      else if t >= 1.0 then [from(c, d), from(b, d), from(a, d)]
+      else [velocity(t), from(at(math.max(0.0, t - 0.0001)), at(t))]
+    val (x, y) = ways.find(hasLength).getOrElse((1.0, 0.0))
+    val length = math.hypot(x, y)
+    (x / length, y / length)
+
+private from(p: (real, real), q: (real, real)) -> (real, real) = (q.0 - p.0, q.1 - p.1)
+
+// Measures of `path` by its length. What is moved over without drawing has none.
+measured(path: Vector[Segment]) -> PathMeasure
+  val curves = Vector.newBuilder[PathCurve]()
+  var first: Option[(real, real)] = None
+  var begun = (0.0, 0.0)
+  var here = (0.0, 0.0)
+  // how many subpaths have an edge, and whether the one the path is in has
+  var drawn = 0
+  var drawing = false
+  add(curve: PathCurve)
+    if not curve.isPoint
+      if not drawing then drawn += 1
+      drawing = true
+      curves.addOne(curve)
+    here = curve.d
+  straight(to: (real, real))
+    val (dx, dy) = from(here, to)
+    add(PathCurve(
+      here,
+      (here.0 + dx / 3.0, here.1 + dy / 3.0),
+      (to.0 - dx / 3.0, to.1 - dy / 3.0),
+      to,
+    ))
+  for segment in path
+    segment match
+      MoveTo(x, y) ->
+        first = first orElse Some((x, y))
+        begun = (x, y)
+        here = begun
+        drawing = false
+      LineTo(x, y) -> straight((x, y))
+      CurveTo(x1, y1, x2, y2, x, y) -> add(PathCurve(here, (x1, y1), (x2, y2), (x, y)))
+      Close ->
+        straight(begun)
+        drawing = false
+  val all = curves.result()
+  val closed = drawn == 1 and not hasLength(from(all.head.a, all.last.d))
+  PathMeasure(all, first, closed)
+
+// The line that runs beside these curves, `side` to their left, as [PathMeasure] says.
+private data SideLine(curves: Vector[PathCurve], side: real)
+
+impl SideLine
+  // The stretches of all the edges, in order.
+  stretches -> Vector[Stretch]
+    val found = Buffer[Stretch]()
+    for i in curves.indices do divide(i, 0.0, 1.0, span(i, 0.0, 1.0), 0, found)
+    found.toVector
+
+  // How fast the length grows with the parameter of an edge.
+  private pace(edge: int, t: real) -> real
+    val (vx, vy) = curves(edge) velocity t
+    val speed = math.hypot(vx, vy)
+    if side == 0.0 or speed == 0.0 then speed
+    else
+      val (ax, ay) = curves(edge) acceleration t
+      math.max(0.0, speed - side * (vx * ay - vy * ax) / (speed * speed))
+
+  // About how long the edge is between two values of its parameter, by Gauss's rule of five points.
+  private span(edge: int, from: real, to: real) -> real
+    val middle = (from + to) / 2.0
+    val half = (to - from) / 2.0
+    half * gaussPoints.map((at, weight) -> weight * pace(edge, middle + half * at)).sum
+
+  // Adds to `found` the stretches of an edge, each so short that [span] is right for it. `whole` is what it says of
+  // all of them.
+  private divide(
+      edge: int,
+      from: real,
+      to: real,
+      whole: real,
+      depth: int,
+      found: Buffer[Stretch],
+  ) -> unit
+    val middle = (from + to) / 2.0
+    val before = span(edge, from, middle)
+    val after = span(edge, middle, to)
+    if depth >= 14 or math.abs(before + after - whole) <= 0.0000001 * whole
+      found += Stretch(edge, from, middle, before)
+      found += Stretch(edge, middle, to, after)
+    else
+      divide(edge, from, middle, before, depth + 1, found)
+      divide(edge, middle, to, after, depth + 1, found)
+
+// Places along a path, or along the line that runs beside it `side` to its left, by how far along it they are.
+//
+// - `curves`: the edges that have a length, in order; `start` is the point the path begins at, `None` for one with
+//   nothing in it.
+// - `closed`: whether it is a single line that comes back to where it began.
+//
+// Beside a bend the line is shorter on the inner side and longer on the outer one. Where the bend is tighter than
+// `side` it has no length there, and at a corner it goes on from the one edge to the other without any.
+class PathMeasure(
+    curves: Vector[PathCurve],
+    start: Option[(real, real)],
+    val closed: bool,
+    side: real = 0.0,
+)
+  private val line = SideLine(curves, side)
+  private val stretches: Vector[Stretch] = line.stretches
+
+  val length: real = stretches.map(_.length).sum
+
+  // Whether there is nothing in the path, not even a point.
+  isEmpty -> bool = start.isEmpty
+
+  // The line `side` to the left of the path.
+  beside(side: real) -> PathMeasure = PathMeasure(curves, start, closed, side)
+
+  // The step `distance` along, or the first or the last where that is not on the path. `None` where it has no edge.
+  stepAt(distance: real) -> Option[PathStep]
+    if curves.isEmpty then return None
+    var before = 0.0
+    for stretch in stretches
+      if stretch.length > 0.0 and distance <= before + stretch.length
+        return Some(PathStep(stretch.edge, parameterAt(stretch, distance - before)))
+      before += stretch.length
+    Some(PathStep(curves.length - 1, 1.0))
+
+  // The parameter `distance` along a stretch.
+  private parameterAt(stretch: Stretch, distance: real) -> real
+    if distance <= 0.0 then return stretch.from
+    if distance >= stretch.length then return stretch.to
+    var low = stretch.from
+    var high = stretch.to
+    for _ in 1..48
+      val middle = (low + high) / 2.0
+      if line.span(stretch.edge, stretch.from, middle) < distance
+        low = middle
+      else
+        high = middle
+    (low + high) / 2.0
+
+  // How far along `step` is. It may be a step of the path that this line is beside.
+  distanceOf(step: PathStep) -> real
+    var distance = 0.0
+    for stretch in stretches
+      if stretch.edge < step.edge or (stretch.edge == step.edge and stretch.to <= step.t)
+        distance += stretch.length
+      else if stretch.edge == step.edge and stretch.from < step.t
+        distance += line.span(step.edge, stretch.from, step.t)
+    distance
+
+  // The place `distance` along. Before the start and past the end it is on the straight line that goes on from there.
+  // At a corner the direction is that of the edge that ends there. `None` where the path is empty.
+  along(distance: real) -> Option[PathPlace] = stepAt(distance) match
+    None -> start.map((x, y) -> PathPlace(x, y, None))
+    Some(step) ->
+      val curve = curves(step.edge)
+      val (ux, uy) = curve way step.t
+      val (x, y) = curve at step.t
+      val beyond =
+        if distance < 0.0 then distance
+        else if distance > length then distance - length
+        else 0.0
+      Some(PathPlace(
+        x + beyond * ux - side * uy,
+        y + beyond * uy + side * ux,
+        Some((ux, uy)),
+      ))
+
+// Where Gauss's rule of five points measures, between -1.0 and 1.0, and what each point counts.
+private val gaussPoints: Vector[(real, real)] = [
+  (-0.9061798459386640, 0.2369268850561891),
+  (-0.5384693101056831, 0.4786286704993665),
+  (0.0, 0.5688888888888889),
+  (0.5384693101056831, 0.4786286704993665),
+  (0.9061798459386640, 0.2369268850561891),
+]
