@@ -1,27 +1,28 @@
 module texish.typeset
 
-import texish.engine.Engine
+import texish.engine.{Engine, HorizontalMode, Param, ParagraphMode}
 
 import texish.lang.{
-  Outcome, Position, Primitive, Processor, TexishError, Token, Value, failure, isWrappingGroup,
-  stripOuterBraces
+  FormulaForm, Outcome, Position, Primitive, Processor, Sets, TexishError, Token, Value, failure,
+  isWrappingGroup, stripOuterBraces
 }
 
 import texish.layout.{
-  Box, Enlargement, Flex, Float, Glue, HBox, HSpace, Insert, Landmark, Mark, Penalty, VSpace, flex,
-  hbox, inhibitBreak
+  Box, Enlargement, Flex, Float, Glue, HSpace, Insert, Landmark, Mark, Penalty, VSpace, formulaEdge,
+  hbox
 }
 
 import texish.math.{
-  Atom, Bin, BinaryName, Inert, ListOpener, MathAlphabet, MathAtom, MathBuilder, MathClass,
-  MathStyle, MathSymbol, Op, OperatorName, Space, Spaced, Symbol, alphabetChar, mathChar,
-  mathCommand,
+  Atom, Bin, BinaryName, Inert, ListOpener, MathAlphabet, MathAtom, MathBreaks, MathBuilder,
+  MathClass, MathStyle, MathSymbol, Op, OperatorName, Space, Spaced, Symbol, alphabetChar, mathChar,
+  mathCommand, typedScript,
 }
 
 // A formula being read, or a part of one that is a list of its own.
 //
 // `isDisplay` says that it is a whole displayed formula, and `begun` is where a whole one began. Its letters
-// are set in `alphabet`, where there is one. `inDisplay` says that it is a displayed formula or a part of one.
+// are set in `alphabet`, where there is one. `start` is where the whole formula began that it is or is a part of.
+// `isFenced` says that it is all that is between a `\left` and its `\right`. `inDisplay` says that it is a displayed formula or a part of one.
 class FormulaMode(
     t: Typesetting,
     list: MathBuilder,
@@ -29,6 +30,8 @@ class FormulaMode(
     val begun: Option[Position] = None,
     var alphabet: Option[MathAlphabet] = None,
     val inDisplay: bool = false,
+    val start: Option[Position] = None,
+    val isFenced: bool = false,
 ): ReadingMode
   // What builds it, in the colour now in force.
   builder -> MathBuilder
@@ -38,11 +41,37 @@ class FormulaMode(
   override isFormula -> bool = true
 
   override text(engine: Engine, s: string) -> Outcome
-    for c in s.chars
-      alphabet.flatMap(letters -> alphabetChar(letters, c)) match
-        Some(letter) -> builder.addSymbol(MathSymbol(letter, MathClass.Ordinary), alphabet)
-        None -> builder.addChar(c)
+    val chars = s.chars
+    var at = 0
+    while at < chars.length
+      typedScript(chars(at)) match
+        Some((raised, _)) ->
+          // `x¹²` has one script, of all that is raised together
+          val script = chars.drop(at).map(typedScript).takeWhile(_.exists(_.0 == raised)).flatten
+          located(addScript(raised, script.map(_.1)), None)?
+          at += script.length
+        None ->
+          val c = chars(at)
+          alphabet.flatMap(letters -> alphabetChar(letters, c)) match
+            Some(letter) -> builder.addSymbol(MathSymbol(letter, MathClass.Ordinary), alphabet)
+            None -> builder.addChar(c)
+          at += 1
     Ok(())
+
+  // Puts the characters `chars` on what is before them as a script.
+  private addScript(raised: bool, chars: Vector[char]) -> Result[unit, string]
+    val script = if raised then builder.superscript else builder.nested(builder.style.sub)
+    for c in chars do script.addChar(c)
+    if raised then builder.addSuperscript(script.result) else builder.addSubscript(script.result)
+
+  // A formula has no blank line, so one shows that a sign to end it was forgotten.
+  override newline(blank: bool) -> Outcome =
+    if blank and not t.handler.outputSuppressed then
+      failure(
+        "a formula cannot have a blank line in it: the sign that ends the one that begins here is missing",
+        start,
+      )
+    else Ok(())
 
   // A box is an ordinary atom. What has no size, as the place of a label has none, is none.
   override add(box: Box) -> Outcome
@@ -51,7 +80,10 @@ class FormulaMode(
         Flex(glue) -> list.add(Space(glue))
         HSpace -> list.add(Space(Glue(box.width)))
         VSpace -> ()
-        Mark | Landmark | Enlargement | Insert | Float | Penalty -> list.add(Inert(box))
+        Penalty | Mark | Landmark | Enlargement | Insert -> list.add(Inert(box))
+        Float ->
+          val warn = t.engine.reporter(t.engine.position)
+          warn("a float in a formula is not set")
         _ -> list.add(box)
     Ok(())
 
@@ -74,7 +106,13 @@ class FormulaMode(
 
   // A `{` begins a list of its own, which is one atom of this one.
   override group() -> Option[ReadingMode] =
-    Some(FormulaMode(t, builder.group, alphabet = alphabet, inDisplay = inDisplay))
+    Some(FormulaMode(
+      t,
+      builder.group,
+      alphabet = alphabet,
+      inDisplay = inDisplay,
+      start = start,
+    ))
 
   override active(
       processor: Processor,
@@ -109,8 +147,14 @@ class FormulaMode(
   override command(name: string, place: Option[Position]) -> Result[Option[Value], TexishError]
     if not t.handler.outputSuppressed
       val symbol = if name == "dots" and operatorFollows() then "cdots" else name
-      located(builder.addCommand(symbol), place)?
+      mathCommand(symbol) match
+        Some(Symbol(MathSymbol(c, _))) if lettered(c).isDefined ->
+          builder.addSymbol(MathSymbol(lettered(c).get, MathClass.Ordinary), alphabet)
+        _ -> located(builder.addCommand(symbol), place)?
     Ok(Some(Value.Nil))
+
+  // A letter in the alphabet that is asked for, where there is one and it has the letter.
+  private lettered(c: char) -> Option[char] = alphabet.flatMap(letters -> alphabetChar(letters, c))
 
   // Whether what comes next is a binary operator or a relation, between which `\dots` are centred.
   private operatorFollows() -> bool
@@ -133,6 +177,10 @@ class FormulaMode(
     if begun then inner.add(hbox([]))
     read(inner, tokens, unwrap = not begun).map(_.result)
 
+  // The list of what is between `\left` and `\right`.
+  fencedList(tokens: Vector[Token]) -> Result[MathBuilder, TexishError] =
+    read(builder.nested(builder.style), tokens, unwrap = false, fenced = true)
+
   // Reads an argument that is a part of this formula.
   argument(style: MathStyle, place: Option[Position]) -> Result[Box, TexishError] =
     argumentList(style, place).map(_.result)
@@ -147,8 +195,19 @@ class FormulaMode(
       inner: MathBuilder,
       tokens: Vector[Token],
       unwrap: bool = true,
+      fenced: bool = false,
   ) -> Result[MathBuilder, TexishError]
-    val mode = FormulaMode(t, inner, alphabet = alphabet, inDisplay = inDisplay)
+    val mode = FormulaMode(
+      t,
+      inner,
+      alphabet = alphabet,
+      inDisplay = inDisplay,
+      start = start,
+      isFenced = fenced,
+    )
+    // the part begins on a line with something on it, and what follows it goes on with the one it ends on
+    t.handler.lineContent()
+    defer t.handler.lineContent()
     val braced = unwrap and isWrappingGroup(tokens)
     if braced then t.engine.enterGroup()
     t.engine.push(mode)
@@ -158,30 +217,6 @@ class FormulaMode(
     t.engine.take()?
     if braced then t.engine.exitGroup()
     Ok(inner)
-
-// The formula `box` as it stands in a line: where a penalty in it allows a line to end, that is between the parts on either
-// side, each a box of its own. The space after the penalty goes with the break, as any space there does. Between braces
-// no line ends.
-private partedFormula(box: Box) -> Vector[Box] = box.content match
-  HBox(boxes) if box.setting.isEmpty and boxes.exists(allowsBreak) ->
-    val out = Vector.newBuilder[Box]()
-    var rest = boxes
-    while rest.nonEmpty
-      val part = rest.takeWhile(inner -> not allowsBreak(inner))
-      if part.nonEmpty then out.addOne(hbox(part))
-      rest = rest.drop(part.length)
-      if rest.nonEmpty
-        out.addOne(rest.head)
-        rest = rest.tail
-        while rest.headOption.map(_.content) is Some(Flex(glue)) do
-          out.addOne(flex(Glue(glue.natural).unbreakable))
-          rest = rest.tail
-    out.result()
-  _ -> [box]
-
-private allowsBreak(box: Box) -> bool = box.content match
-  Penalty(value) -> value < inhibitBreak
-  _ -> false
 
 // What the command `name` sets in a formula, as a text: a symbol its character, the name of an operator that name, and
 // a space nothing.
@@ -207,8 +242,8 @@ private registerFormulas(t: Typesetting)
       )
     _ -> Ok(()))
 
-// Begins a formula or ends one. Where text is collected, as a title is, the formula is collected as it is
-// written, to be set when the text is; where it is dropped, so is the formula.
+// Begins a formula or ends one. Where output is collected, as a title is, the formula is collected, to be set where
+// the value is; where it is dropped, so is the formula.
 private dollar(t: Typesetting, p: Processor, place: Option[Position]) -> Outcome
   val handler = t.handler
   val diverted = handler.outputSuppressed or handler.capturing
@@ -220,10 +255,7 @@ private dollar(t: Typesetting, p: Processor, place: Option[Position]) -> Outcome
   if display then p.nextToken()
   if not diverted then return t.beginFormula(display, place)
   val body = p.collectMathBody(display, place)?
-  if handler.capturing
-    val dollars = if display then "$$" else "$"
-    handler.text(dollars + p.expandToSource(body, place, formula = true)? + dollars)
-  else Ok(())
+  p.collectFormula(body, if display then FormulaForm.Displayed else FormulaForm.Inline, place)
 
 impl Typesetting
   // Begins a formula, in a group of its own: in the line, or between the lines as a display.
@@ -235,17 +267,27 @@ impl Typesetting
     val style = if display then MathStyle.Display else MathStyle.Text
     val builder = MathBuilder(mathFamily()?, style, engine.color, ListOpener.Shift)
     engine.enterGroup()
-    engine.push(FormulaMode(self, builder, display, place, inDisplay = display))
+    engine.push(FormulaMode(self, builder, display, place, inDisplay = display, start = place))
     Ok(())
 
-  // Ends `formula`, the mode on top, and sets it.
+  // Ends `formula`, the mode on top, and sets it. One in a line gives the line its spaces, and a paragraph also the
+  // places it may be broken at.
   endFormula(formula: FormulaMode) -> Outcome
     val box = engine.take()?.get
+    val params = engine.params
+    val surround = params.number(Param.mathSurround)
+    val breaks =
+      MathBreaks(params.number(Param.relPenalty).toInt, params.number(Param.binOpPenalty).toInt)
     engine.exitGroup()
-    if formula.isDisplay then placeDisplay(box, formula.builder.equationNumber)
-    else
-      for piece in partedFormula(box) do engine.add(piece)?
-      Ok(())
+    if formula.isDisplay then return placeDisplay(box, formula.builder.equationNumber)
+    engine.mode match
+      line: HorizontalMode ->
+        val parts = formula.builder.row(if line is ParagraphMode then Some(breaks) else None)
+        if parts.length <= 1 and surround == 0.0 then return engine.add(box)
+        engine.add(formulaEdge(true, surround))?
+        for part in parts do engine.add(part)?
+        engine.add(formulaEdge(false, surround))
+      _ -> engine.add(box)
 
   // Runs `action` in `formula`, which is being built. Where a value is being read in that, it is run in a formula of its
   // own in the same style, whose box the value has.
@@ -261,6 +303,7 @@ impl Typesetting
       builder.nested(builder.style),
       alphabet = formula.alphabet,
       inDisplay = formula.inDisplay,
+      start = formula.start,
     )
     engine.add(engine.build(own, () -> handler.setApart(() -> action(own, place)))?)
 
@@ -276,5 +319,11 @@ impl Typesetting
         None -> failure(s"\\$name is only allowed in math mode", place)
     processor.registerPrimitive(
       name,
-      Primitive(command, inText.flatMap(_.fixedText), inText.exists(_.givesValue)),
+      Primitive(
+        command,
+        effect = inText.fold(Sets, _.effect),
+        fixedText = inText.flatMap(_.fixedText),
+        givesValue = inText.exists(_.givesValue),
+        recording = inText.flatMap(_.recording),
+      ),
     )

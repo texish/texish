@@ -74,6 +74,12 @@ class Processor(
   // Where each group open now was opened, outermost first.
   private val openGroups = Buffer[Option[Position]]()
 
+  // What stands before the token that is read next.
+  private var before: Before = Blank(false)
+
+  // How many things that are set have been read.
+  private var printed = 0
+
   // The names of the environments open now, outermost first. The commands that open and close one keep it,
   // and input that ends inside one is reported by its name.
   val openEnvironments = Buffer[string]()
@@ -92,6 +98,9 @@ class Processor(
   val literalEnvironments = mutable.Set[string]()
 
   private val loadedModules = mutable.Set[string]()
+
+  // The texts of the packages that have been loaded to their end.
+  private val finishedModules = Buffer[Source]()
 
   // Whether a package is being loaded. A package is code: the layout of a body it defines is dropped, so
   // that code can be indented freely without its line breaks becoming spaces in what a macro sets.
@@ -120,11 +129,20 @@ class Processor(
   registerLanguage(self)
 
   // Binds a command to a name, in place of what the name was bound to.
-  register(name: string, command: Command) = registerPrimitive(name, Primitive(command))
+  register(name: string, command: Command, effect: Effect = Sets) =
+    registerPrimitive(name, Primitive(command, effect = effect))
 
   // Binds a command whose result is a value, one that stands for the text it writes.
-  registerValue(name: string, command: Command) =
-    registerPrimitive(name, Primitive(command, givesValue = true))
+  registerValue(name: string, command: Command, effect: Effect = Sets) =
+    registerPrimitive(name, Primitive(command, effect = effect, givesValue = true))
+
+  // Binds a command that only acts on the document's names or on what is read next, and sets nothing itself.
+  registerAction(name: string, command: Command, effect: Effect = Notes) =
+    registerPrimitive(name, Primitive(command, effect = effect, acts = true))
+
+  // Binds a command that sets nothing where it stands, and is no [registerAction]: it keeps something for later, or says
+  // something of the page or the document.
+  registerNote(name: string, command: Command) = register(name, command, Notes)
 
   registerPrimitive(name: string, primitive: Primitive) = primitives(name) = primitive
 
@@ -217,9 +235,62 @@ class Processor(
     while hasMoreTokensAbove(below)
       if top === source then expansions = 0
       val token = take()
-      if top.authorText.isDefined then lines.begin(token) else lines.locate(token, top.home)
+      if top.authorText.isDefined
+        lines.begin(token)
+      else
+        lines.locate(token, top.home, top.origin)
       dispatch(token)?
     Ok(())
+
+  // Processes tokens that are whole by themselves: nothing in them reads what comes after them.
+  processWhole(tokens: Vector[Token]) -> Outcome
+    before = Blank(false)
+    walled(() -> processTokenList(tokens))
+
+  // Processes tokens in which all that has a meaning of its own in the language was settled where they were written: a
+  // part of a value, or the source of a title. A built-in command that is left in them is that command, though a macro
+  // or a variable has its name now.
+  processSettled(tokens: Vector[Token]) -> Outcome =
+    keepingBuiltIn(tokens, () -> processWhole(tokens))
+
+  // As [processSettled], for a source.
+  processSettledContent(content: string) -> Outcome
+    val tokens = Vector.newBuilder[Token]()
+    val tokenizer = Tokenizer(Source(content), active)
+    while not tokenizer.atEnd() do tokens.addOne(tokenizer.next())
+    keepingBuiltIn(tokens.result(), () -> processContent(content))
+
+  // Runs `body` with every built-in command in `tokens` kept from what has been given its name.
+  private keepingBuiltIn[A](tokens: Vector[Token], body: () -> A) -> A
+    val outer = handler.builtInNames
+    var names = outer
+    for token in tokens
+      if token is ControlSeq(name, _) and hidesBuiltIn(name) then names = names.incl(name)
+    handler.builtInNames = names
+    defer handler.builtInNames = outer
+    body()
+
+  // Whether the document has given `name` a meaning that comes before a built-in one: a macro comes before every command,
+  // and a variable before one that only the handler has, or that yields to it.
+  private hidesBuiltIn(name: string) -> bool = handler.get(name) match
+    Undefined -> false
+    Macro(_, _, _) -> primitives.contains(name) or handler.hasCommand(name)
+    value ->
+      (primitiveBefore(value, name).isEmpty
+        and (primitives.contains(name) or handler.hasCommand(name)))
+
+  // Runs `body`, which can read nothing of what is in the input now.
+  private walled[A](body: () -> A) -> A
+    val below = sources.length
+    val (outerWall, outerFloor) = (wall, floor)
+    pushSource(ListSource([]))
+    wall = sources.length
+    floor = wall
+    defer
+      wall = outerWall
+      floor = outerFloor
+      dropSourcesAbove(below)
+    body()
 
   private checkNesting() -> Outcome =
     if nesting < nestingLimit
@@ -227,44 +298,126 @@ class Processor(
     else
       failure(s"values are computed more than $nestingLimit deep inside one another", None)
 
-  // Gives a token to the handler or runs what it stands for. An error without a position gets the token's.
+  // Deals with a token: takes it for the formula that is being collected, if one is, or else sets it. An error
+  // without a position gets the token's, and one in the body of a package's macro is the mistake of whoever used the
+  // macro, and is placed where that was.
+  private dispatch(token: Token) -> Outcome
+    val outcome = handler.recorder match
+      Some(formula) -> record(token, formula)
+      None -> perform(token)
+    outcome match
+      Ok(_) -> outcome
+      Err(error) -> Err(whereWritten(error.at(token.position)))
+
+  // Gives a token to the handler or runs what it stands for.
   //
   // Anything but white space makes its source line one that is not blank, so that the line break after it
   // does not end a paragraph. A closing brace does not: a line of only `}` still ends it, since a group
   // that changes the font or direction is closed on its own line before the next one changes it back.
-  private dispatch(token: Token) -> Outcome
-    val outcome = token match
-      Text(s, _) ->
-        handler.lineContent()
-        handler.text(s)
-      ControlSeq(name, place) ->
-        handler.lineContent()
-        runControlSeq(name, place)
-      Space(_, _) ->
-        if token.isLayoutSpace then Ok(()) else handler.space()
-      BeginGroup(place) ->
-        handler.lineContent()
-        openGroups.addOne(place)
-        handler.enterScope()
-      EndGroup(place) ->
-        closeGroup(place)
-      Newline(_) ->
-        handler.newline()
-      Literal(s, _, _) ->
-        handler.lineContent()
-        handler.text(s)
-      Active(c, place) ->
-        handler.lineContent()
-        runActive(c, place)
-      EndOfInput(_) -> Ok(())
-    outcome match
-      Ok(_) -> outcome
-      Err(error) -> Err(error.at(token.position))
+  private perform(token: Token) -> Outcome = token match
+    Text(s, _) ->
+      handler.lineContent()
+      hasPrinted()
+      handler.text(s)
+    ControlSeq(name, place) ->
+      handler.lineContent()
+      top.printedBefore = printed
+      runControlSeq(name, place)
+    Space(_, _) ->
+      if token.isLayoutSpace then Ok(()) else space()
+    BeginGroup(place) ->
+      handler.lineContent()
+      before = Blank(false)
+      openGroups.addOne(place)
+      enterScope()
+    EndGroup(place) ->
+      hasPrinted()
+      closeGroup(place)
+    Newline(_) ->
+      newline()
+    Literal(s, _, _) ->
+      handler.lineContent()
+      hasPrinted()
+      handler.text(s)
+    Active(c, place) ->
+      handler.lineContent()
+      runActive(c, place)
+    EndOfInput(_) -> Ok(())
+
+  // `error` at the command of the document that led to it, where it is in a package that was loaded before. In a
+  // package that is being loaded it stays where it is.
+  private whereWritten(error: TexishError) -> TexishError = error.position match
+    Some(place) if finishedModules.exists(_ === place.source) and lines.command.isDefined ->
+      error with {position = lines.command, within = Some(place)}
+    _ -> error
+
+  // Says that something has been set, after which white space is a space.
+  hasPrinted()
+    printed += 1
+    before = Printed
+
+  // Says that what is read next begins a text of its own, whatever is set before it.
+  beginText() = before = Blank(false)
+
+  // Sets a space, but where the command before it takes it.
+  private space() -> Outcome
+    if isTaken or before is LineEnd then return Ok(())
+    before = Blank(false)
+    handler.space()
+
+  // As [space], for the end of a line. A blank line that follows ends the paragraph all the same.
+  private newline() -> Outcome
+    if isTaken
+      before = LineEnd
+      return handler.passLineEnd()
+    before = Blank(false)
+    handler.newline()
+
+  // Whether white space read now sets nothing, because of the commands before it.
+  //
+  // Where a macro ended with a change, the white space after the macro is taken only if the macro has set nothing: one
+  // that sets a text and then goes back to another font is a text.
+  private isTaken -> bool = before match
+    Changed -> top.printedBefore == printed
+    Blank(noted) -> noted
+    Printed | LineEnd -> false
+
+  // Runs `body`, which reads something that is not in the text here, as an argument is, and leaves what stands before
+  // the next token as it was.
+  private apart[A](body: () -> A) -> A
+    val (outer, count) = (before, printed)
+    before = Blank(false)
+    defer
+      before = outer
+      printed = count
+    body()
+
+  // Runs a primitive that stands in the text, and sees to what the white space after it is.
+  private runInText(name: string, primitive: Primitive, place: Option[Position]) -> Outcome
+    if primitive.effect == Steers then return runPrimitive(name, primitive, place)
+    apart(() -> runPrimitive(name, primitive, place))?
+    primitive.effect match
+      Changes -> before = Changed
+      Notes -> if before is Blank(_) | LineEnd then before = Blank(true)
+      _ -> hasPrinted()
+    Ok(())
 
   // A stray `}` is reported where it stands, and never reaches the handler, whose groups it would unbalance.
   private closeGroup(place: Option[Position]) -> Outcome
     if openGroups.isEmpty then return failure("Unmatched '}'", place)
     openGroups.remove(openGroups.length - 1)
+    exitScope()
+
+  // Opens a group, which where output is collected is one of what is collected, or of the formula there.
+  enterScope() -> Outcome
+    if handler.recorder is Some(formula) then formula.add(BeginGroup(None))
+    elif handler.sink is Some(collector) then collector.openGroup()
+    handler.enterScope()
+
+  // Closes the innermost group.
+  exitScope() -> Outcome
+    if handler.recorder is Some(formula) then formula.add(EndGroup(None))
+    elif handler.sink is Some(collector) then collector.closeGroup()
     handler.exitScope()
 
   // Fails if a group opened since there were `base` is still open, at the outermost. The group an open
@@ -283,24 +436,35 @@ class Processor(
     val value = handler.get(name)
     if value is Macro(params, body, _) then return expandMacro(name, params, body, place)
     primitiveBefore(value, name) match
-      Some(primitive) -> primitive.run(self, place)
-      None -> value match
-        Undefined -> outputValue(handler.command(name, place)?)
-        Mapping(entries) -> takeField(peekToken()) match
-          Some((field, rest)) ->
-            outputValue(entries.getOrElse(field, Undefined))?
-            if rest.isEmpty then Ok(()) else handler.text(rest)
-          None -> outputValue(value)
-        _ -> handler.showVariable(self, name, value, asked = false)
+      Some(primitive) -> runInText(name, primitive, place)
+      None ->
+        apart(() -> runValue(name, value, place))?
+        hasPrinted()
+        Ok(())
+
+  // Sets the value of a variable, or runs a command that only the handler has.
+  private runValue(name: string, value: Value, place: Option[Position]) -> Outcome =
+    value match
+      Undefined -> outputValue(handler.command(name, place)?)
+      Mapping(entries) -> takeField(peekToken()) match
+        Some((field, rest)) ->
+          outputValue(entries.getOrElse(field, Undefined))?
+          if rest.isEmpty then Ok(()) else handler.text(rest)
+        None -> outputValue(value)
+      _ -> outputValue(value)
 
   private runActive(c: char, place: Option[Position]) -> Outcome = actives.get(c) match
     Some(command) ->
-      command(self, c, place)
+      apart(() -> command(self, c, place))?
+      hasPrinted()
+      Ok(())
     None ->
       val name = activeName(c)
       handler.get(name) match
         Macro(params, body, _) -> expandMacro(name, params, body, place)
-        _ -> if c == '~' then handler.tie() else handler.text(c.toString)
+        _ ->
+          hasPrinted()
+          if c == '~' then handler.tie() else handler.text(c.toString)
 
   // Takes the next token, which is `ahead`, if it is a `.name`, as in `\forloop.index`: the name, and the
   // text after it in the same token.
@@ -343,20 +507,16 @@ class Processor(
     setResult(value, value.toString)
     showValue(value)
 
-  // Writes a value in the document: a box that it holds is set, and all else is the text it shows as.
+  // Writes a value in the document: a formula or a box that it holds is set, and all else is the text it shows as.
   showValue(value: Value) -> Outcome = value match
-    Native(content: SetContent) ->
-      for piece in content.pieces
-        piece match
-          Words(text) -> handler.valueText(text)?
-          Thing(host) -> showObject(host)?
-      Ok(())
+    Material(text, content) -> handler.material(self, text, content)
     Native(host) -> showObject(host)
     _ ->
       val shown = value.toString
       if shown.isEmpty then Ok(()) else handler.valueText(shown)
 
-  private showObject(host: HostObject) -> Outcome =
+  // Sets an object that a value holds, or its text where it is only shown as that.
+  showObject(host: HostObject) -> Outcome =
     if handler.show(host)? then Ok(()) else handler.valueText(host.toString)
 
   // As `outputValue`, for a command that computes its value: the text is written as typed text is.
@@ -433,6 +593,7 @@ class Processor(
 
   private pushSource(source: TokenSource)
     source.home = lines.line
+    source.origin = lines.command
     if source.authorText is Some(text) then lines.enter(text)
     sources.addOne(source)
     top = source
@@ -473,9 +634,10 @@ class Processor(
   // Puts tokens back, to be read next. White space among them stands after what was read last, as it did.
   pushBack(tokens: Vector[Token])
     if tokens.isEmpty then return ()
-    val word = top.wordAt
+    val (word, count) = (top.wordAt, top.printedBefore)
     pushSource(ListSource(tokens))
     top.wordAt = word
+    top.printedBefore = count
 
   // Puts what a tokenizer reads next in the input. `dir` is the directory of the file it reads.
   pushTokenizer(tokenizer: Tokenizer, dir: Option[string] = None)
@@ -517,8 +679,11 @@ class Processor(
       inModuleLoad = outerModule
       codeSyntax = outerSyntax
       directories.remove(directories.length - 1)
-    val source = TextSource(Tokenizer(Source(content, name), active), lines, Some(dir))
-    handler.suppressing(true, () -> processSource(source))
+    val text = Source(content, name)
+    val source = TextSource(Tokenizer(text, active), lines, Some(dir))
+    handler.suppressing(true, () -> processSource(source))?
+    finishedModules += text
+    Ok(())
 
 // The name a macro bound to an active character has.
 private activeName(c: char) -> string = s"active:$c"

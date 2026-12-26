@@ -1,8 +1,9 @@
 module texish.typeset
 
-import texish.lang.{Outcome, Position, Primitive, TexishError, Token, failure}
+import texish.engine.ParagraphMode
+import texish.lang.{Outcome, Position, Primitive, TexishError, Token, Value, failure}
 import texish.lang.{Active, BeginGroup, ControlSeq, EndGroup, Newline, Space}
-import texish.layout.{AlignmentBuilder, Box, Target, Natural, raise}
+import texish.layout.{AlignmentBuilder, Natural, To, raise}
 
 // Tables: `\halign`, which is TeX's own, and `\tabular`, whose columns are described by letters.
 private registerTables(t: Typesetting)
@@ -25,8 +26,8 @@ private registerTables(t: Typesetting)
     backslash,
     Primitive(
       (_, _) -> tablePart(t) match
-        Some(part) if part.table.entryHasEnded -> part.table.endRow()
-        _ -> t.handler.text(if t.handler.sink.isDefined then p.literalText(backslash) else backslash),
+        Some(part) if part.table.entryHasEnded -> part.table.endSpacedRow()
+        _ -> t.handler.text(backslash),
       fixedText = Some(backslash),
     ),
   )
@@ -34,17 +35,19 @@ private registerTables(t: Typesetting)
   // A table takes these where they belong, so one that is run is out of place.
   for name in ["omit", "multispan", "multicolumn"] do
     p.register(name, (_, place) -> failure(s"\\$name must come first in a cell", place))
-  for name in ["noalign", "cline"] ++ tableRules do
+  for name in rowCommands ++ tableRules do
     p.register(name, (_, place) -> failure(s"\\$name must come at the start of a row", place))
+
+  registerCells(t)
 
 // The names of the commands that end an entry.
 private val rowEnd = "cr"
 private val spanner = "span"
 private val backslash = "\\"
 
-// The part of a table that is being built, itself or in formulas that are open in it.
+// The part of a table that is being built, itself, in formulas that are open in it or in a paragraph of its own.
 private tablePart(t: Typesetting) -> Option[TablePart] =
-  t.engine.modeUnder(_ is FormulaMode) match
+  t.engine.modeUnder(mode -> mode is FormulaMode or mode is ParagraphMode) match
     part: TablePart -> Some(part)
     _ -> None
 
@@ -64,7 +67,7 @@ private openTable(
 private alignment(t: Typesetting, place: Option[Position]) -> Outcome
   val target = t.boxTarget("halign", t.optionsOf("halign", ["to", "spread"], place)?, place)?
   val body = t.processor.readBareArgument(place)?
-  val (line, rows) = splitPreamble(body)
+  val (line, rows) = splitPreamble(body, place)?
   val preamble = readPreamble(t, line, place)?
   t.engine.endParagraph()?
   val builder = AlignmentBuilder.of(preamble.templates.length, grows = preamble.repeated.isDefined)?
@@ -80,15 +83,22 @@ private setTable(t: Typesetting, table: TableMode, rows: Vector[Token]) -> Outco
     table.close().mapErr(_.at(rows.lastOption.flatMap(_.position))))
 
 // The template line of a table, up to the first `\cr` outside every brace, and what follows that.
-private splitPreamble(body: Vector[Token]) -> (Vector[Token], Vector[Token])
+private splitPreamble(
+    body: Vector[Token],
+    place: Option[Position],
+) -> Result[(Vector[Token], Vector[Token]), TexishError]
   var depth = 0
   for (token, i) in body.zipWithIndex
     token match
       BeginGroup(_) -> depth += 1
       EndGroup(_) -> depth -= 1
-      ControlSeq("cr", _) if depth == 0 -> return (body.take(i), body.drop(i + 1))
+      ControlSeq("cr", _) if depth == 0 -> return Ok((body.take(i), body.drop(i + 1)))
       _ -> ()
-  (body, [])
+  failure(
+    if body.exists(_ is Active('#', _)) then raw"missing \cr after the columns of \halign"
+    else "missing # in column format",
+    place,
+  )
 
 // Reads the template line `line`. The first `&` that stands where a template would begin, at the start of the line or
 // after another, says that the columns from there on are repeated.
@@ -133,28 +143,58 @@ private readTemplate(
       val at = column.indexWhere(isPlaceholder)
       val before = column.take(at).dropWhile(isBlank)
       val after = column.drop(at + 1)
-      Ok(Tokens(before, after))
+      Ok(Template(before, after))
     _ -> failure("only one # in column format", place)
 
 private isBlank(token: Token) -> bool = token is Space(_, _) or token is Newline(_)
 
-// How a `\tabular` stands on the line it is in, and its columns.
-private data TabularHead(where: string, templates: Vector[Template])
+// How a `\tabular` stands on the line it is in, its columns, and how wide it is to be, if that is said.
+private data TabularHead(where: string, columns: Vector[Column], spec: string, width: Option[real])
 
-// Reads `pos:t`, or `[t]`, and the column specification. The table hangs from its first row with `t` and stands on
-// its last with `b`; with `c`, as where there is none, its middle is as high as that of a formula.
+// Reads `pos:t`, or `[t]`, and `width:4in`, and the column specification. The table hangs from its first row with `t`
+// and stands on its last with `b`; with `c`, as where there is none, its middle is as high as that of a formula.
 private tabularHead(
     t: Typesetting,
     place: Option[Position],
 ) -> Result[TabularHead, TexishError]
-  val given = t.optionsOf("tabular", ["pos"], place)?.get("pos").map(_.toString.trim)
+  val (options, width) = tabularOptions(t, place)?
+  val given = options.get("pos").map(_.toString.trim)
   val where = given.orElse(t.optionalWord()).getOrElse("c")
   if not (["t", "c", "b"] contains where)
     return failure(s"\\tabular pos: is t, c or b, not '$where'", place)
-  val spec = sourceText(t.processor.readBareArgument(place)?)
-  val templates = columnTemplates(t, spec, "tabular", place)?
-  if templates.isEmpty then return failure(raw"\tabular needs at least one column", place)
-  Ok(TabularHead(where, templates))
+  val spec = t.processor.readBareArgument(place)?
+  val columns = readColumns(t, spec, "tabular", place)?
+  if width.isEmpty and columns.exists(_.share > 0.0)
+    return failure(
+      raw"\tabular: a column X needs the width of the table, as width:\linewidth",
+      place,
+    )
+  Ok(TabularHead(where, columns, asWritten(spec), width))
+
+// Reads the options of a table, and how wide one of them says it is to be. That may be a part of the line, as
+// `width:0.5\linewidth`, or any other length.
+private tabularOptions(
+    t: Typesetting,
+    place: Option[Position],
+) -> Result[(Map[string, Value], Option[real]), TexishError]
+  val p = t.processor
+  val before = p.readOptionalParams(place, _ != "width")?
+  p.skipSpaces()
+  val ofLine = p.peekToken() match
+    Token.Text(s, at) if s.startsWith("width:") ->
+      p.nextToken()
+      p.peekToken() match
+        ControlSeq("linewidth" | "textwidth", _) ->
+          val part = Token.Text(s.stripPrefix("width:"), at)
+          Some(t.lengthIn([part, p.nextToken()], raw"\tabular width:", place)?)
+        _ ->
+          p.pushBack([Token.Text(s, at)])
+          None
+    _ -> None
+  val after = p.readOptionalParams(place)?
+  val options = t.onlyKnown("tabular", before ++ after, ["pos", "width"], place)?
+  val given = t.amountOption("tabular", options, "width", place)?
+  Ok((options, ofLine orElse given))
 
 // `\tabular{columns}{rows}`: a table in a line, whose rows end with `\\`. Every row has the height and depth of a
 // strut at least, and rows touch, so that they are evenly spaced and vertical rules run on from row to row.
@@ -167,11 +207,48 @@ private setTabular(
   val engine = t.engine
   engine.leaveVertical()
   t.handler.flushSpace()?
-  val strut = engine.strut
   // a quarter of the em, as high as the axis of a formula is in most faces
   val axis = engine.font.size * 0.25
-  setAll() -> Outcome
-    val builder = AlignmentBuilder.of(head.templates.length, strut.ascent, strut.descent)?
-    setTable(t, TableMode(t, Preamble(head.templates), builder, Natural, tabular = true), body)
+  val oneShare = shareUnit(t, head, body, place)?
+  setAll() -> Outcome =
+    setTable(t, tabularMode(t, head, oneShare)?, body)
   val box = if head.where == "t" then engine.vtop(body = setAll)? else engine.vbox(body = setAll)?
   engine.add(if head.where == "c" then raise(box, axis - (box.ascent - box.descent) / 2.0) else box)
+
+// The table of `head`, where a share of the width that is left is `oneShare` wide.
+private tabularMode(
+    t: Typesetting,
+    head: TabularHead,
+    oneShare: real,
+) -> Result[TableMode, TexishError]
+  val strut = t.engine.strut
+  val templates = head.columns.map(_.template(t, oneShare))
+  val builder = AlignmentBuilder.of(templates.length, strut.ascent, strut.descent)?
+  val target = head.width.fold(Natural, To)
+  Ok(TableMode(t, Preamble(templates), builder, target, tabular = true))
+
+// How wide a share is of what the other columns leave of the table's width. The rows are set once to see how wide
+// these are, and nothing of that is kept.
+private shareUnit(
+    t: Typesetting,
+    head: TabularHead,
+    body: Vector[Token],
+    place: Option[Position],
+) -> Result[real, TexishError]
+  val shares = head.columns.map(_.share).sum
+  if shares == 0.0 then return Ok(0.0)
+  val width = head.width.getOrElse(0.0)
+  // as wide as a share can be, so that no entry that goes over several columns widens a free one
+  val trial = width / shares
+  val taken = t.processor.rehearse(() ->
+    // at its own width: that it is wider than it is to be is no mistake of the document
+    val table = tabularMode(t, head with {width = None}, trial)?
+    t.engine.vbox(body = () -> setTable(t, table, body))?
+    Ok(table.naturalWidth))?
+  val oneShare = (width - (taken - width)) / shares
+  if oneShare > 0.0 then Ok(oneShare)
+  else
+    failure(
+      s"\\tabular: the other columns of {${head.spec}} leave nothing of its width for a column X",
+      place,
+    )

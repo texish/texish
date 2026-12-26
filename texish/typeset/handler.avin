@@ -1,15 +1,15 @@
 module texish.typeset
 
 import avin.collections.mutable
-import texish.engine.{Engine, HorizontalMode, Mode, VerticalMode, isParameter}
+import texish.engine.{Engine, HorizontalMode, Mode, ParagraphMode, VerticalMode, isParameter}
 
 import texish.lang.{
-  EnvironmentStanding, FontUnit, Handler, HostObject, Outcome, Position, Processor, SetContent,
-  Source, TexishError, Value
+  Content, EnvironmentStanding, FontUnit, FormulaForm, Handler, HostObject, Outcome, Position,
+  Processor, Source, TexishError, Token, Value
 }
 
 import texish.lang.asQuantity
-import texish.document.{Formula, Words, titlePieces, titleValue}
+import texish.document.{Formula, MarkedUp, Words, titlePieces}
 import texish.lang.tieText
 import texish.layout.{Box, Reporter}
 
@@ -30,6 +30,9 @@ private data Pause
   // A space, to be set when something follows in the same list, the one in `mode`.
   Due(mode: Mode)
 
+  // The end of a line that a command has taken, which sets no space.
+  Taken(mode: Mode)
+
   // The end of a paragraph, which has been ended.
   Ended(mode: Mode)
 
@@ -39,10 +42,18 @@ private data Pause
 // makes what follows a new paragraph.
 private data BlockWatch(begun: int, lineEnded: bool = false)
 
-// The variables that hold a title: that of the last heading, and the marks of a page.
-private val titleVariables = Set(
-  "currentlabelname", "topmark", "firstmark", "botmark", "headmark", "topsubmark", "firstsubmark",
-  "botsubmark", "headsubmark",
+// The variables that hold the marks of a page, each a title as source.
+private val markVariables = Set(
+  "topmark", "firstmark", "botmark", "headmark", "topsubmark", "firstsubmark", "botsubmark",
+  "headsubmark",
+)
+
+// The variables that what is set in a line goes by: the parameters of its spaces and the settings of commands that are
+// recorded for a value.
+private val steering = Set(
+  "baselineskip", "lineskip", "lineskiplimit", "spaceskip", "xspaceskip", "frenchspacing",
+  "emdashtie", "pardir", "hsize", "fboxsep", "fboxrule", "linkcolor", "urlcolor", "monofont",
+  "monoscale", "monobreaklimit", "shapebreaklimit",
 )
 
 // A group a document has begun: the mode it is read in, where that is its own, and how many groups were open in the
@@ -99,25 +110,63 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
   override valueText(s: string) -> Outcome
     if diverted(s) then return Ok(())
     if inFormula or not s.exists(c -> c == ' ' or c == '\n') then return text(s)
-    for (word, n) in s.replace("\n", " ").split(' ').zipWithIndex
-      if n > 0 then wordSpace()?
-      if word.nonEmpty then text(word)?
+    for (line, m) in s.split('\n').zipWithIndex
+      if m > 0 then wordSpace(lineEnd = true)?
+      for (word, n) in line.split(' ').zipWithIndex
+        if n > 0 then wordSpace()?
+        if word.nonEmpty then text(word)?
+    Ok(())
+
+  // Each formula and each command that was recorded is set as if it had been typed here, and a formula in a formula as a
+  // part of that.
+  override material(
+      processor: Processor,
+      text: string,
+      content: Vector[Content],
+  ) -> Outcome = if collects(content) then Ok(()) else setParts(processor, content)
+
+  private setParts(processor: Processor, content: Vector[Content]) -> Outcome
+    for part in content
+      part match
+        Content.Recorded(tokens, _, _) -> processor.processSettled(tokens)?
+        Content.Group(parts) ->
+          processor.enterScope()?
+          val outcome = setParts(processor, parts)
+          val closed = processor.exitScope()
+          outcome?
+          closed?
+        Content.Words(words) -> valueText(words)?
+        Content.AsSource(source) -> valueText(source)?
+        Content.Held(host) -> processor.showObject(host)?
+        Content.Symbol(name, _, place) ->
+          val command = [Token.ControlSeq(name, place)]
+          val tokens = if inFormula then command else FormulaForm.Inline.around(command, place)
+          processor.processSettled(tokens)?
+        Content.Formula(body, FormulaForm.Inline | FormulaForm.Displayed, _, _) if inFormula ->
+          processor.processSettled(body)?
+        Content.Formula(body, form, _, place) ->
+          processor.processSettled(form.around(body, place))?
     Ok(())
 
   // White space in a cell of a table is none after a command that is there for what follows it.
-  override space() -> Outcome = engine.mode match
-    cell: CellMode if cell.passesBlank and not outputSuppressed and not capturing -> Ok(())
-    _ -> wordSpace()
+  override space() -> Outcome = spaceInCell(false)
 
-  // A space between two words.
-  private wordSpace() -> Outcome
+  private spaceInCell(lineEnd: bool) -> Outcome = engine.mode match
+    cell: CellMode if cell.passesBlank and not outputSuppressed and not capturing -> Ok(())
+    _ -> wordSpace(lineEnd)
+
+  // A space between two words, or the `lineEnd` that stands for one.
+  private wordSpace(lineEnd: bool = false) -> Outcome
     if diverted(" ") then return Ok(())
     // a line break is a space already, or the end of a paragraph, in the list it was in, and nothing in any other
     val broken = pause match
       Over -> false
       Due(seen) -> seen == engine.mode
+      Taken(seen) -> seen == engine.mode
       Ended(seen) -> seen == engine.mode
-    if broken and engine.mode is not ReadingMode then Ok(()) else engine.space(tying)
+    if broken and engine.mode is not ReadingMode then Ok(())
+    else if lineEnd then engine.lineEnd(tying)
+    else engine.space(tying)
 
   override tie() -> Outcome
     if diverted(tieText) then return Ok(())
@@ -147,23 +196,39 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     val blank = not lineHasContent
     lineHasContent = false
     engine.mode match
-      _: CellMode -> space()
-      reading: ReadingMode -> reading.newline()
+      _: CellMode -> spaceInCell(true)
+      reading: ReadingMode -> reading.newline(blank)
       _: VerticalMode ->
         watchBlock(blank)
         Ok(())
       line: HorizontalMode -> pause match
-        Due(seen) if seen == line ->
-          if blank
-            pause = Ended(line)
-            engine.endParagraph()
-          else Ok(())
+        Due(seen) if seen == line -> endLine(line, blank)
+        Taken(seen) if seen == line -> endLine(line, blank)
         Ended(seen) if seen == line -> Ok(())
         _ ->
           watch = None
           pause = Due(line)
           Ok(())
       _ -> Ok(())
+
+  // The end of a line whose space is settled: a blank one ends the paragraph.
+  private endLine(line: HorizontalMode, blank: bool) -> Outcome =
+    if blank then
+      pause = Ended(line)
+      engine.endParagraph()
+    else Ok(())
+
+  // A space that is due from the line before stays so.
+  override passLineEnd() -> Outcome = engine.mode match
+    _ if outputSuppressed or capturing -> Ok(())
+    _: CellMode ->
+      lineHasContent = false
+      Ok(())
+    line: HorizontalMode ->
+      lineHasContent = false
+      if pause is not Due(seen) or seen != line then pause = Taken(line)
+      Ok(())
+    _ -> newline()
 
   // Looks, at the end of a line in a vertical list, for the blank line that makes what follows a block a new
   // paragraph. One begun since the block ends the watch, though it has ended too.
@@ -184,7 +249,7 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
       Due(line: HorizontalMode) -> line == engine.mode and not line.isOpening
       _ -> false
     pause = Over
-    if due then engine.space(tying) else Ok(())
+    if due then engine.lineEnd(tying) else Ok(())
 
   // Adds `box` to what is being built, unless output is being dropped.
   addBox(box: Box) -> Outcome
@@ -260,6 +325,13 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
 
   override buildsApart -> bool = engine.mode is not ValueMode
 
+  // In a formula a command is a part of the formula, and has its own meaning there.
+  override records -> bool = capturing and not inFormula
+
+  override steers(name: string) -> bool = steering contains name
+
+  override rememberLook() -> () -> unit = engine.rememberLook()
+
   // What `body` adds goes to a [ValueMode]. A line break or a blank line in it says nothing about the text around it,
   // which goes on as if `body` had not been read.
   override forValue[A](body: () -> A) -> A
@@ -270,16 +342,6 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
       lineHasContent = outer.2
       engine.indentNext = outer.3
     engine.within(ValueMode(builtIn(engine), if outputSuppressed then None else sink), body)
-
-  override captureContent(
-      body: () -> Outcome,
-  ) -> Result[(string, Option[SetContent]), TexishError]
-    var content: Option[SetContent] = None
-    val text = capture(() ->
-      val outcome = body()
-      if engine.mode is value: ValueMode then content = value.content
-      outcome)?
-    Ok((text, content))
 
   // Sets a box that a value holds, one built for it or that of a register, as it would have been set where it was
   // built.
@@ -313,14 +375,19 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     reading: ReadingMode -> reading.isFormula
     _ -> false
 
-  // Sets a title that was recorded as its heading set it: the text, and each formula in it as a formula. Read into
-  // another title it stays the source it is.
+  // Sets a title that was recorded as its heading set it: the text, and each formula and command in it. Its value is its
+  // text.
   titleText(processor: Processor, title: string) -> Outcome
-    if outputSuppressed then return Ok(())
-    if capturing and processor.readingTitle then return text(title)
+    if not outputSuppressed then setTitle(processor, title)?
+    val read = suppressing(false, () -> collect(() -> setTitle(processor, title)))?
+    processor.setResult(Value.Text(read.text))
+    Ok(())
+
+  private setTitle(processor: Processor, title: string) -> Outcome
     for piece in titlePieces(title)
       piece match
-        Formula(source) -> processor.processContent(source)?
+        MarkedUp(source) -> processor.processSettledContent("{" + source + "}")?
+        Formula(source) -> processor.processSettledContent(source)?
         Words(words) -> valueText(words)?
     Ok(())
 
@@ -335,26 +402,15 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     tie()?
     text(rest)
 
-  // The variables that hold a heading's title as it was recorded are set as titles. The value of one is its text.
-  override showVariable(
-      processor: Processor,
-      name: string,
-      value: Value,
-      asked: bool,
-  ) -> Outcome
-    val isTitle =
-      if asked then titleVariables contains name
-      else name == "currentlabelname" and not capturing
-    if not isTitle then return processor.outputValue(value)
-    val title = value.toString
-    titleText(processor, title)?
-    processor.setResult(if processor.readingTitle then value else Value.Text(titleValue(title)))
-    Ok(())
+  // The marks of a page, which hold a heading's title as it was recorded, are set as titles.
+  override showVariable(processor: Processor, name: string, value: Value) -> Outcome =
+    if markVariables contains name then titleText(processor, value.toString)
+    else processor.outputValue(value)
 
   // Takes one of the characters that mean something in a formula or a table. Where text is collected or
   // dropped, and in a mode it means nothing to, it is itself.
   active(processor: Processor, c: char, place: Option[Position]) -> Outcome
-    val taken = engine.mode match
+    val taken = engine.modeUnder(_ is ParagraphMode) match
       reading: ReadingMode if not outputSuppressed and not capturing ->
         reading.active(processor, c, place)?
       _ -> false
@@ -370,7 +426,11 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
       Ok(reading.command(name, place)?.isDefined)
     _ -> Ok(false)
 
-  override get(name: string) -> Value = engine.params.get(name)
+  override get(name: string) -> Value =
+    if builtInNames.nonEmpty and builtInNames.contains(name) then Value.Undefined
+    else engine.params.get(name)
+
+  override hasCommand(name: string) -> bool = symbolText(name).isDefined
 
   override set(name: string, value: Value) -> Outcome =
     engine.params.set(name, assignable(name, value))
@@ -389,13 +449,13 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     val depth = engine.params.depth
     engine.enterGroup()
     val own = engine.mode match
-      reading: ReadingMode -> reading.group()
+      reading: ReadingMode if not outputSuppressed and not capturing -> reading.group()
       _ -> None
     own.foreach(engine.push)
     groups += OpenGroup(own, depth)
     Ok(())
 
-  // A group with a mode of its own gives what it built while its settings still hold. After an error in a box, the
+  // A group with a mode of its own, which one has where its content is set, gives what it built while its settings still hold. After an error in a box, the
   // engine has closed the groups that were begun in it.
   override exitScope() -> Outcome
     val group = groups.remove(groups.length - 1)
@@ -405,6 +465,8 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
         else Err(TexishError("a group ended in a different mode than it began in"))
       None -> Ok(())
     if engine.params.depth > group.depth then engine.exitGroup()
+    // a line of only `}` ends a paragraph, but in a formula it is a line of the formula
+    if inFormula then lineContent()
     ended
 
   override rawEnvironment(name: string) -> bool = rawEnvironments contains name
@@ -428,12 +490,16 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     Some(build) -> build(processor, place)
     None -> Ok(false)
 
-  // A symbol of a formula is its character where it is read for its value.
+  override symbol(name: string, place: Option[Position]) -> Option[Value] =
+    if not readsFormula then None
+    else symbolText(name).map(text -> Value.Material(text, [Content.Symbol(name, text, place)]))
+
+  // A symbol of a formula is kept as that where it is read for its value.
   override command(name: string, place: Option[Position]) -> Result[Value, TexishError]
     val known = engine.mode match
       reading: ReadingMode -> reading.command(name, place)?
-      _: ValueMode if inFormula and outputSuppressed -> Some(Value.Nil)
-      _: ValueMode if inFormula -> symbolText(name).map(text -> Value.Text(text))
+      _: ValueMode if readsFormula and outputSuppressed -> Some(Value.Nil)
+      _: ValueMode -> symbol(name, place)
       _ -> None
     known.okOrElse(() -> TexishError(s"Unknown command: \\$name", place))
 
@@ -455,9 +521,7 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     val say = tell
     if not isRehearsal then say(text)
 
-  override warnHere(message: string, place: Option[Position])
-    val report = engine.reporter(engine.position)
-    report(message)
+  override warnHere(message: string, place: Option[Position]) = engine.warnHere(message)
 
   override warning(message: string, place: Option[Position])
     val report = warn

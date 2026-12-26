@@ -5,7 +5,7 @@ import avin.math
 import avin.unicode.combiningClass
 import texish.layout.{Box, Color, Font, GlyphRun, GlyphExtents, Glyphs}
 import texish.layout.{PlacedGlyph, Surroundings, glyphRun}
-import texish.opentype.{Attachment, Sfnt, Shift}
+import texish.opentype.{Placement, Sfnt}
 import texish.shaping.IndicScript
 
 // The characters of a text that are set in one font, by their places in it.
@@ -236,8 +236,9 @@ impl DocumentFonts
   private smaller(font: Font, factor: real) -> Font =
     settingOf(font).flatMap(setting -> self.font(setting.choice scaled factor).ok).getOrElse(font)
 
-  // The characters of `passage` at `places` one after another in `font`, each pair of glyphs that is `kerned` at all
-  // brought together or apart as the font has it.
+  // The characters of `passage` at `places` one after another in `font`, spaced as the font has it, and where they are
+  // `kerned` brought together or apart. Text that is read from the right is as a mirror shows it: a glyph is as far from
+  // the left as it is to be from the right.
   //
   // A mark is put on its letter where the font says, and does not move the pen. Where it says nothing, a mark is over
   // the letter before it by its own design if it is drawn to the left of the pen; and one that is not, being made to
@@ -258,52 +259,33 @@ impl DocumentFonts
       font.glyphIndex,
       usage,
     )
-    // Whether the glyph at `at` is not the first of those its character was taken apart into.
-    follows(at: int) -> bool = at > 0 and run.source(at) == run.source(at - 1)
-    val attachments: Vector[Option[Attachment]] =
-      if passage.hasMarks or (0..<run.length).exists(follows) then
-        tables.markPositioning.map(_ attachments run.glyphs).getOrElse([])
-      else []
-    val kerns = kerned and usage.has("kern")
-    val shifts = passage.shifts(run, tables, kerns)
-    val kerning = if kerns then tables.pairKerning else None
+    val placements = passage.placements(run, tables, kerned and usage.has("kern"))
+    val placesMarks = tables.positioning.exists(_.placesMarks)
     val point = font.size / real(tables.unitsPerEm)
     val glyphs = Buffer[PlacedGlyph]()
     var pen = 0.0
     // The letter that marks go on: where its middle is, and how high it reaches.
     var bearer: Option[(real, real)] = None
     var marked = false
-    // The glyph before, where it is kerned with the next; -1 where it is not.
-    var left = -1
     var begins: Option[real] = None
     for at in 0..<run.length
       val c = passage.chars(run source at)
-      if begins.isEmpty and passage.isPastStart(run source at) then
-        begins = Some(pen)
-        // this and the letter before are not of one run
-        if passage.start > 0 then left = -1
+      if begins.isEmpty and passage.isPastStart(run source at) then begins = Some(pen)
       val index = run glyph at
       val e = font glyphExtents index
-      val follower = follows(at)
-      val Shift(along, up, further) = shifts.lift(at).getOrElse(Shift(0, 0, 0))
-      attachments.lift(at).flatten match
-        Some(Attachment(to, dx, dy)) ->
+      val Placement(along, up, further, on) = placements.lift(at).getOrElse(Placement(0, 0, 0))
+      on match
+        Some(to) ->
           val base = glyphs(to)
-          val (x, y) = (base.x + real(dx + along) * point, base.y - real(dy + up) * point)
-          glyphs += PlacedGlyph(index, x, y, Some(font), attached = true)
+          val (x, y) = (base.x + real(along) * point, base.y - real(up) * point)
+          glyphs += PlacedGlyph(index, x, y, Some(font), at - to)
           marked = true
-          // a letter in pieces is kerned as one that is whole
-          if not follower then left = -1
         None ->
-          val right = if kerning.isDefined and isKerned(c) then index else -1
+          // an accent over two letters stands across the end of the first and takes no room
           val spans = isDouble(c) and bearer.isDefined
-          var advance = if spans then 0.0 else e.advance
-          if left >= 0 and right >= 0 then
-            kerning foreach (pairs ->
-              val kern = pairs.pair(left, right)
-              pen += real(kern.first) * point
-              advance += real(kern.second) * point
-            )
+          val advance = if spans then 0.0 else e.advance
+          // what is before the start is of another run, and is not spaced by what comes after it here
+          val more = if begins.isEmpty and passage.start > 0 then 0.0 else real(further) * point
           val over = bearer match
             Some((_, top)) if spans ->
               Some((pen - (e.inkLeft + e.inkRight) / 2.0, -raised(c, e, top, font.size)))
@@ -311,15 +293,28 @@ impl DocumentFonts
               Some((middle - (e.inkLeft + e.inkRight) / 2.0, -raised(c, e, top, font.size)))
             _ -> None
           if over.isDefined then marked = true
-          val (x, y) = over.getOrElse((pen, 0.0))
-          val still = (e.advance == 0.0 or spans) and at > 0
-          val (across, down) = (x + real(along) * point, y - real(up) * point)
-          glyphs += PlacedGlyph(index, across, down, Some(font), still)
-          advance += real(further) * point
+          val still = advance == 0.0 and at > 0
+          // In text read from the right the pen is left of a letter that it has gone past, so a mark that is drawn at the
+          // pen, as the font means it to be, has the origin of its letter.
+          val letter =
+            if still and passage.isFromRight and over.isEmpty and placesMarks then
+              glyphs.lastIndexWhere(not _.attached)
+            else -1
+          val (x, y) = over.getOrElse((if letter >= 0 then glyphs(letter).x else pen, 0.0))
+          val moved = real(along) * point
+          val across = x + (if passage.isFromRight and letter < 0 then more - moved else moved)
+          glyphs += PlacedGlyph(
+            index,
+            across,
+            y - real(up) * point,
+            Some(font),
+            if not still then 0 else if letter >= 0 then at - letter else 1,
+          )
+          // not the first of the glyphs its character was taken apart into
+          val follower = at > 0 and run.source(at) == run.source(at - 1)
           if not joinsPrevious(c) and not follower then
             bearer = Some((pen + e.advance / 2.0, e.ascent))
-          pen += advance
-          if not (still and follower) then left = right
+          pen += advance + more
     val spans = (0..<run.length).map(at ->
       val sources = run sources at
       Span(sources.map(i -> passage.whole(i).first).min, sources.map(i -> passage.whole(i).last).max))

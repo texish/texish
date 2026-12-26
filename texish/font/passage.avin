@@ -1,8 +1,8 @@
 module texish.font
 
-import avin.unicode.{Script, script}
+import avin.unicode.{BidiClass, Script, bidiClass, script}
 import texish.layout.{RunPart, Surroundings}
-import texish.opentype.{GlyphBuffer, Sfnt, Shift, Substitution}
+import texish.opentype.{GlyphBuffer, Placement, Sfnt, Substitution}
 
 import texish.shaping.{
   IndicScript, IndicShaper, JoiningForm, Syllable, arabicOrder, hasHebrew, hasJoiningLetters,
@@ -116,9 +116,10 @@ private class Passage(
   val hasMarks: bool = involved and chars.exists(isMark)
 
   // The script of the first letter of one, that of the text; `None` where it is all signs, digits and spaces.
-  lazy val textScript: Option[Script] =
-    chars.iterator().map(c -> if 'A' <= c <= 'z' then Script.Latin else script(c)).find(found ->
-      found != Script.Common and found != Script.Inherited and found != Script.Unknown)
+  lazy val textScript: Option[Script] = scriptOf(chars)
+
+  // Whether the letters are read from the right.
+  lazy val isFromRight: bool = involved and runsFromRight(chars)
 
   // What the font with the tables `tables` substitutes in text of this script and language; `None` where that is nothing.
   substitutionOf(tables: Sfnt) -> Option[Substitution] =
@@ -138,7 +139,7 @@ private class Passage(
     val drawn = inOrder(places)
     plain() -> GlyphBuffer
       val run = GlyphBuffer()
-      for at in drawn do run.add(glyphOf(chars(at)), at)
+      for at in drawn do run.add(glyphOf(chars(at)), at, isJoiner(chars(at)))
       run
     substitutionOf(tables) match
       None -> plain()
@@ -198,26 +199,47 @@ private class Passage(
           )
             .glyphs(own.map(_ - part.from), tables, glyphOf, use)
       val moved = if part.script.isDefined then 0 else part.from
-      for at in 0..<shaped.length do run.add(shaped glyph at, shaped.sources(at).map(_ + moved))
+      for at in 0..<shaped.length
+        run.add(shaped glyph at, shaped.sources(at).map(_ + moved), shaped isJoiner at)
     run
 
-  // How the font with the tables `tables` moves each glyph of `run`, which are of this text, in the parts that are of an
-  // Indic script, and `kerned` or not; nothing where there are none, or the font moves nothing.
-  shifts(run: GlyphBuffer, tables: Sfnt, kerned: bool) -> Vector[Shift]
-    if parts.isEmpty then return []
-    val spacing = tables.spacing match
-      Some(spacing) -> spacing
+  // Where the font with the tables `tables` puts each glyph of `run`, which are of this text, by the rules it has for the
+  // script of each, `kerned` or not; nothing where it has no such rules.
+  placements(run: GlyphBuffer, tables: Sfnt, kerned: bool) -> Vector[Placement]
+    val font = tables.positioning match
+      Some(font) -> font
       None -> return []
-    val moved = Array.fill(run.length, Shift(0, 0, 0))
+    // a letter that is taken apart may have become a letter with a mark
+    val marked = hasMarks or (1..<run.length).exists(at -> run.source(at) == run.source(at - 1))
+    if parts.isEmpty then
+      return font.placementsIn(
+        run,
+        kerned,
+        marked,
+        isFromRight,
+        tagsOf(textScript),
+        languages,
+      )
+    val placed = Array.fill(run.length, Placement(0, 0, 0))
     for part in parts
-      val script = part.script match
-        Some(script) -> script
-        None -> continue
       val own = (0..<run.length).filter(at -> part.from <= run.source(at) < part.until).toVector
-      val shifts = spacing.shiftsIn(own.map(run.glyph), kerned, script.tags, languages)
-      for (shift, at) in shifts.zip(own)
-        moved(at) = shift
-    moved.toVector
+      val glyphs = GlyphBuffer()
+      for at in own do glyphs.add(run glyph at, run sources at, run isJoiner at)
+      val (fromRight, tags) = part.script match
+        Some(script) -> (false, script.tags)
+        None ->
+          val letters = chars.slice(part.from, part.until)
+          (runsFromRight(letters), tagsOf(scriptOf(letters)))
+      for (placement, at) in font.placementsIn(
+        glyphs,
+        kerned,
+        marked,
+        fromRight,
+        tags,
+        languages,
+      ).zip(own)
+        placed(at) = placement with {to = placement.to.map(own)}
+    placed.toVector
 
   // The letters are taken apart, given the forms they join in, one form after another, and only then made ligatures,
   // which a font makes of such forms.
@@ -232,6 +254,17 @@ private class Passage(
     if joins then arabicOrder(places.map(chars)).map(places)
     else if hebrew then hebrewOrder(places.map(chars)).map(places)
     else places
+
+// The script of the first letter among `chars`; `None` where there is none.
+private scriptOf(chars: Vector[char]) -> Option[Script] =
+  chars.iterator().map(c -> if 'A' <= c <= 'z' then Script.Latin else script(c)).find(found ->
+    found != Script.Common and found != Script.Inherited and found != Script.Unknown)
+
+// Whether the first of `chars` that has a way it is read is read from the right.
+private runsFromRight(chars: Vector[char]) -> bool =
+  chars.iterator().map(c -> bidiClass(c)).find(found ->
+    found == BidiClass.LeftToRight or found == BidiClass.RightToLeft
+      or found == BidiClass.ArabicLetter).exists(_ != BidiClass.LeftToRight)
 
 // A part of a text that is of one Indic script, or of no such script, from a place in it up to another.
 private data TextPart(
