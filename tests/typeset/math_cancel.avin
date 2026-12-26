@@ -1,0 +1,177 @@
+module tests.typeset
+
+// Strokes through what is cancelled: `\cancel`, `\bcancel`, `\xcancel` and `\cancelto`, in formulas and in text.
+import tests.layout.{FilledPath, Recorder, Restore, Save, Stroked, Transformed, assertNear}
+import texish.layout.{Box, Color, LineTo, Matrix, MoveTo, Segment}
+
+// A line that is drawn, from one end to the other, on the page, where the y axis points down.
+private data PageLine(from: (real, real), to: (real, real), thickness: real, color: Color)
+
+// The lines and, by the first corner of each, the shapes that are filled.
+private linesOf(canvas: Recorder) -> (Vector[PageLine], Vector[(real, real)])
+  val lines = Buffer[PageLine]()
+  val tips = Buffer[(real, real)]()
+  val outer = Buffer[Matrix]()
+  var now = Matrix.identity
+  for op in canvas.ops
+    op match
+      Save -> outer += now
+      Restore -> now = outer.remove(outer.length - 1)
+      Transformed(matrix) -> now = now times matrix
+      Stroked([MoveTo(x, y), LineTo(toX, toY)], pen, color) ->
+        lines += PageLine(now.map(x, y), now.map(toX, toY), pen.width, color)
+      FilledPath(path, _, _) -> path.head match
+        MoveTo(x, y) -> tips += now.map(x, y)
+        _ -> ()
+      _ -> ()
+  (lines.toVector, tips.toVector)
+
+private strokes(formula: string) -> Vector[PageLine] = linesOf(formulaDrawn(formula)).0
+
+private assertPlace(found: (real, real), x: real, y: real)
+  assertNear(found.0, x, 0.0001)
+  assertNear(found.1, y, 0.0001)
+
+private assertLine(found: PageLine, from: (real, real), to: (real, real))
+  assertPlace(found.from, from.0, from.1)
+  assertPlace(found.to, to.0, to.1)
+
+// A letter is 6 wide, 8 high and 2 deep, so its middle is 3 above the baseline.
+@test("a stroke goes through the middle of a letter, as steep as the package cancel has it")
+struckLetter()
+  assertLine(strokes(raw"$$\cancel{x}$$").head, (0.0, 3.0), (6.0, -9.0))
+  assertLine(strokes(raw"$$\bcancel{x}$$").head, (0.0, -9.0), (6.0, 3.0))
+  val both = strokes(raw"$$\xcancel{x}$$")
+  assertEq(both.length, 2)
+  assertLine(both(0), (0.0, 3.0), (6.0, -9.0))
+  assertLine(both(1), (0.0, -9.0), (6.0, 3.0))
+
+@test("a stroke through something wide is flatter, and a point longer at each end")
+struckWide()
+  assertLine(strokes(raw"$$\cancel{xxxxx}$$").head, (-1.0, 1.0), (31.0, -7.0))
+  assertLine(
+    strokes(raw"$$\cancel{xxxxxxxxxx}$$").head,
+    (-1.0, -3.0 + 31.0 / 6.0),
+    (61.0, -3.0 - 31.0 / 6.0),
+  )
+  // as wide as high enough for a stroke of 45 degrees
+  assertLine(strokes(raw"$$\cancel{xx}$$").head, (-1.0, 4.0), (13.0, -10.0))
+
+@test("a struck expression is as wide as it was and as high as the stroke, and its letters stay")
+struckSizes()
+  for name in ["cancel", "bcancel", "xcancel"]
+    val box = formulaBox(s"$$\\$name{x}$$")
+    assertNear(box.width, 6.0)
+    assertNear(box.ascent, 9.0)
+    assertNear(box.descent, 2.0)
+    val wide = formulaBox(s"$$\\$name{xxxxx}$$")
+    assertNear(wide.width, 30.0)
+    assertNear(wide.ascent, 8.0)
+    assertNear(wide.descent, 2.0)
+    assertEq(formulaPlaces(s"$$a\\$name{x}b$$", 'b'), formulaPlaces("$axb$", 'b'))
+    assertEq(formulaPlaces(s"$$a\\$name{x}b$$", 'x'), formulaPlaces("$axb$", 'x'))
+
+@test("a symbol that is struck keeps the space around it")
+struckClasses()
+  for symbol in ["+", "=", raw"\leq", ",", raw"\times", "(", ")"]
+    assertNear(
+      formulaWidth(s"$$a\\cancel{$symbol}b$$"),
+      formulaWidth(s"$$a{}$symbol{}b$$"),
+      0.0001,
+    )
+  assertNear(formulaWidth(raw"$$a\cancel{b+c}d$$"), formulaWidth("$a{b+c}d$"))
+
+@test("a stroke is through its expression in every style, with scripts on the whole")
+struckInStyles()
+  for (before, size) in [
+    (raw"\displaystyle ", 10.0),
+    (raw"\textstyle ", 10.0),
+    (raw"\scriptstyle ", 7.0),
+    (raw"\scriptscriptstyle ", 5.0),
+  ]
+    val source = s"$$$before\\cancel{x}$$"
+    val stroke = strokes(source).head
+    val plain = formulaBox(s"$$${before}x$$")
+    assertNear((stroke.from.0 + stroke.to.0) / 2.0, plain.width / 2.0, 0.0001)
+    assertNear((stroke.from.1 + stroke.to.1) / 2.0, (plain.descent - plain.ascent) / 2.0, 0.0001)
+    assertNear(formulaWidth(source), plain.width, 0.0001)
+    assertEq(typeSizes(source), [size])
+  assertEq(formulaGlyphs(raw"$$\cancel{x}^2$$"), "x2")
+  assertEq(formulaPlaces(raw"$$\cancel{x}_i$$", 'i'), formulaPlaces(raw"$$\smash[t]{x}_i$$", 'i'))
+  assertEq(strokes(raw"$$\frac{\cancel{x}y}{\cancel{x}z}+a^{\cancel{b}}$$").length, 3)
+  assertEq(strokes(raw"$$\cancel{x\bcancel{y}}$$").length, 2)
+
+@test(
+  "a stroke is 0.4 points thick and in the colour of the text, but where settings say otherwise"
+)
+strokeSettings()
+  val red = Color.parse("red").ok.get
+  val blue = Color.parse("blue").ok.get
+  of(source: string) -> (real, Color)
+    val stroke = strokes(source).head
+    (stroke.thickness, stroke.color)
+  assertEq(of(raw"$$\cancel{x}$$"), (0.4, Color.black))
+  assertEq(of(raw"$$\color{red}\cancel{x}$$"), (0.4, red))
+  for source in [raw"$$\cancel{x}$$", raw"\cancel{x}", raw"$$\cancelto{0}{x}$$"]
+    assertEq(
+      of(raw"\set cancelcolor {blue}\set cancelrule {1.5pt}\color{red}" + source),
+      (1.5, blue),
+    )
+    assertEq(of(raw"\set cancelcolor {}\color{red}" + source), (0.4, red))
+    assertEq(strokes(raw"\set cancelrule {0}" + source), [])
+  assertEq(
+    errorOf(raw"\set cancelrule {wide}\cancel{x}").0,
+    "cancelrule: 'wide' is not a number or a dimension",
+  )
+  assertEq(
+    errorOf(raw"\set cancelcolor {nocolour}\cancel{x}").0,
+    errorOf(raw"\color{nocolour}").0,
+  )
+
+@test("text is struck as a formula is, in the width it had")
+struckText()
+  val box = formulaBox(raw"\cancel{ABCDE}")
+  assertNear(box.width, 30.0)
+  assertLine(strokes(raw"\cancel{ABCDE}").head, (-1.0, 1.0), (31.0, -7.0))
+  assertEq(strokes(raw"\xcancel{AB}").length, 2)
+  assertNear(widthOf(raw"one \cancel{two} three"), widthOf("one two three"))
+  assertEq(drawnText(raw"\noindent A\cancel{B}C"), "ABC")
+
+// The arrow goes 8 across and 16 up, 1.2 further beyond the middle than before it. The middle of the letter is at (3, -3).
+@test("an arrow goes through the expression to its value, which takes no room across")
+cancelArrow()
+  val (lines, tips) = linesOf(formulaDrawn(raw"$$\cancelto{0}{x}$$"))
+  assertEq((lines.length, tips.length), (1, 1))
+  assertPlace(tips.head, 7.6, -12.2)
+  assertPlace(lines.head.from, -0.4, 3.8)
+  // the line stops inside the head
+  assert(-12.2 < lines.head.to.1 < -8.0)
+  assertNear(formulaWidth(raw"$$a\cancelto{0}{x}b$$"), 18.0)
+  assertEq(formulaGlyphs(raw"$$\cancelto{0}{x}$$").chars.toSet, "0x".chars.toSet)
+  assertNear(formulaPlaces(raw"$$\cancelto{0}{x}$$", '0').head.0, 6.9, 0.0001)
+  assertEq(formulaPlaces(raw"$$\cancelto{0}{x}$$", 'x'), [(0.0, 0.0)])
+
+@test("the value of an arrow is above its tip, inside the height of the whole, and a size smaller than what is struck")
+cancelValue()
+  valueSize(before: string) -> real = typeSizes(s"$$$before\\cancelto{0}{x}$$").min
+  assertEq(valueSize(raw"\displaystyle "), 10.0)
+  assertEq(valueSize(""), 7.0)
+  assertEq(valueSize(raw"\scriptstyle "), 5.0)
+  assertEq(valueSize(raw"\scriptscriptstyle "), 5.0)
+  val box = formulaBox(raw"$$\displaystyle\cancelto{0}{x}$$")
+  val up = -formulaPlaces(raw"$$\displaystyle\cancelto{0}{x}$$", '0').head.1
+  assert(up > 8.0)
+  assertNear(box.ascent, up + 8.0, 0.0001)
+
+@test("an arrow through something wide rises less than it goes across")
+cancelWideArrow()
+  // 30 wide and 10 high: 36 across and a quarter as high, 3 further beyond the middle
+  val (lines, tips) = linesOf(formulaDrawn(raw"$$\cancelto{0}{xxxxx}$$"))
+  assertPlace(tips.head, 15.0 + 19.5, -3.0 - 19.5 / 4.0)
+  assertPlace(lines.head.from, 15.0 - 16.5, -3.0 + 16.5 / 4.0)
+
+@test("nothing at all may be struck")
+struckNothing()
+  assertNear(formulaWidth(raw"$$a\cancel{}b$$"), 12.0)
+  assertNear(formulaWidth(raw"$$a\cancelto{0}{}b$$"), 12.0)
+  assertNear(formulaBox(raw"\cancel{}").width, 0.0)

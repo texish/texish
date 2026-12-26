@@ -1,0 +1,159 @@
+module texish.typeset
+
+import avin.math
+import texish.lang.{Body, Outcome, Position, TexishError}
+import texish.layout.{Box, Color, Metrics, Part, PictureBuilder, pictureBox, placed}
+import texish.math.{MathClass, MathStyle}
+
+// How thick a stroke through something is where the variable `cancelrule` does not say: LaTeX's `\thinlines`.
+private val usualThickness = 0.4
+
+// The colour and the thickness of the strokes through something.
+private data StrokeLook(color: Color, thickness: real)
+
+// The slopes a stroke may have, as the shorter of its two sides to the longer. There are few, so that the strokes through
+// things of nearly one size are parallel.
+private val slopes = [1.0 / 6.0, 1.0 / 4.0, 1.0 / 2.0, 3.0 / 4.0, 1.0]
+
+// A slope an arrow may have, how much further it goes beyond the middle than it begins before it, and how far its value is
+// right of its tip and above the place of a superscript there. An arrow that is wider than it is high is also longer than
+// what it goes through, by `more`.
+private data ArrowSlope(ratio: real, beyond: real, right: real, up: real, more: real = 0.0)
+
+private val wideArrows = [
+  ArrowSlope(1.0 / 4.0, 3.0, 2.5, 2.0, 5.0),
+  ArrowSlope(1.0 / 4.0, 3.0, 2.5, 2.0, 5.0),
+  ArrowSlope(1.0 / 2.0, 3.0, 2.5, 2.0, 4.0),
+  ArrowSlope(3.0 / 4.0, 3.0, 2.0, 2.0, 3.0),
+  ArrowSlope(1.0, 3.0, 1.5, 3.0, 2.0),
+]
+
+private val highArrows = [
+  ArrowSlope(1.0 / 4.0, 0.8, 0.0, 4.0),
+  ArrowSlope(1.0 / 4.0, 0.8, 0.0, 4.0),
+  ArrowSlope(1.0 / 2.0, 1.2, 0.5, 4.0),
+  ArrowSlope(3.0 / 4.0, 1.5, 1.0, 3.5),
+  ArrowSlope(1.0, 2.0, 1.5, 3.0),
+]
+
+// How far a value is moved back to the tip of its arrow, and how far it may go below its place.
+private val valueBack = 1.2
+private val valueDepth = 0.5
+
+// Which of five slopes goes with a side `short` and one `longer`.
+private step(short: real, longer: real) -> int = math.min(4, math.floor(5.0 * short / longer).toInt)
+
+// How far a stroke through `box` goes across and how far up, by the rules of LaTeX's package cancel: about as far as the
+// box, and a point beyond it at each end of its longer side.
+private strokeSize(box: Box) -> (real, real)
+  val width = math.max(box.width, 2.0)
+  val height = math.max(box.height, 6.0)
+  if height < width
+    val length = math.max(width, 8.0)
+    (length + 2.0, slopes(step(height, length)) * (length + 2.0))
+  else
+    val length = math.max(height, 8.0) + 2.0
+    (slopes(step(width, length)) * length, length)
+
+// The strokes through something: one that rises to the right, one that falls, or both.
+private data Strokes(rising: bool, falling: bool)
+
+private val strokeCommands = [
+  ("cancel", Strokes(rising = true, falling = false)),
+  ("bcancel", Strokes(rising = false, falling = true)),
+  ("xcancel", Strokes(rising = true, falling = true)),
+]
+
+// How far the middle of `box` is above its baseline.
+private middleOf(box: Box) -> real = (box.ascent - box.descent) / 2.0
+
+// `box` with `strokes` through its middle. It is as wide and as deep as it was, so that a subscript stays where it is, and
+// as high as the strokes where they go beyond it.
+private struck(box: Box, strokes: Strokes, look: StrokeLook) -> Box
+  val (across, up) = strokeSize(box)
+  val (x, y) = (across / 2.0, up / 2.0)
+  val drawing = lineDrawing(look)
+  if look.thickness > 0.0
+    if strokes.rising then drawing.line(-x, -y, x, y)
+    if strokes.falling then drawing.line(-x, y, x, -y)
+  val middle = middleOf(box)
+  val metrics = box.metrics with {ascent = math.max(box.ascent, middle + y)}
+  placed([acrossMiddle(drawing, box), Part(box)], metrics)
+
+// A drawing of lines that look so.
+private lineDrawing(look: StrokeLook) -> PictureBuilder
+  val drawing = PictureBuilder(look.color)
+  drawing.setStroke(look.color)
+  drawing.setLineWidth(look.thickness)
+  drawing
+
+// `drawing` with its origin on the middle of `box`.
+private acrossMiddle(drawing: PictureBuilder, box: Box) -> Part =
+  Part(pictureBox(drawing.picture, 0.0, 0.0), box.width / 2.0, -middleOf(box))
+
+// `box`, a part of `formula`, with an arrow through its middle to `value`, by the rules of LaTeX's package cancel. The
+// value stands at the tip as a superscript does, and takes room above and none across.
+private cancelledTo(formula: FormulaMode, box: Box, value: Box, look: StrokeLook) -> Box
+  val width = math.max(box.width, 2.0)
+  val height = math.max(box.height, 4.0)
+  val isWide = height < width
+  val slope =
+    if isWide then wideArrows(step(height, width)) else highArrows(step(width, height + 3.0))
+  val (across, up) =
+    if isWide
+      val length = math.max(width + slope.more, 9.0) + 1.0
+      (length, slope.ratio * length)
+    else (slope.ratio * (height + 6.0), height + 6.0)
+  val rise = up / across
+  val (tipX, tipY) = ((across + slope.beyond) / 2.0, (across + slope.beyond) / 2.0 * rise)
+  val (startX, startY) = (tipX - across, tipY - up)
+
+  val drawing = lineDrawing(look)
+  if look.thickness > 0.0
+    val head = Arrowhead(Stealth, headLength(look.thickness))
+    val length = math.hypot(across, up)
+    val short = drawing.arrowhead(head, (startX, startY), (tipX, tipY)) / length
+    drawing.line(startX, startY, tipX - short * across, tipY - short * up)
+
+  val lift = math.max(0.0, value.descent - valueDepth)
+  val raised = formula.builder.raiseAt(tipY, value) + slope.up + lift
+  val middle = middleOf(box)
+  val note = Part(value, box.width / 2.0 + tipX + slope.right - valueBack, -middle - raised)
+  val metrics = box.metrics with {
+    ascent = math.max(math.max(box.ascent, middle + tipY), middle + raised + value.ascent),
+  }
+  placed([acrossMiddle(drawing, box), note, Part(box)], metrics)
+
+// How long the head of an arrow is on a line so thick, as LaTeX's picture mode has it (`pict2e`).
+private headLength(thickness: real) -> real = 1.52 * (1.5 + 3.2 * thickness)
+
+// Strokes through what is cancelled, as LaTeX's package `cancel` has them: `\cancel{…}`, `\bcancel{…}` and `\xcancel{…}`
+// in the text, `cancelrule` thick and in the colour `cancelcolor`, or in that of the text.
+private registerCancelling(t: Typesetting)
+  for (name, strokes) in strokeCommands
+    t.processor.registerInLine(name, [Body()], (_, place) ->
+      val look = strokeLook(t)?
+      t.engine.add(struck(t.lineBox(place, asRead = true)?, strokes, look)))
+
+// The same in a formula, and `\cancelto{value}{…}`, an arrow to what is left. What is struck keeps its style, and a single
+// symbol the space it has around it.
+private registerMathCancelling(t: Typesetting)
+  for (name, strokes) in strokeCommands
+    t.formulaCommand(name, (formula, place) ->
+      val look = strokeLook(t)?
+      cancelled(formula, place, box -> struck(box, strokes, look)))
+  t.formulaCommand("cancelto", (formula, place) ->
+    val look = strokeLook(t)?
+    val value = formula.argument(formula.builder.style.num, place)?
+    cancelled(formula, place, box -> cancelledTo(formula, box, value, look)))
+
+// Reads a part of `formula` and adds what `draw` makes of it.
+private cancelled(formula: FormulaMode, place: Option[Position], draw: Box -> Box) -> Outcome
+  val inner = formula.argumentList(formula.builder.style, place)?
+  val cls = inner.onlyAtom.fold(MathClass.Ordinary, _.cls)
+  Ok(formula.put(draw(inner.result), cls))
+
+private strokeLook(t: Typesetting) -> Result[StrokeLook, TexishError]
+  val color = t.colorNamed("cancelcolor")?.getOrElse(t.engine.color)
+  val thickness = t.amountNamed("cancelrule")?.getOrElse(usualThickness)
+  Ok(StrokeLook(color, thickness))

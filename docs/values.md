@@ -69,11 +69,11 @@ value is set, `Processor.processSettled` reads those names past the document's v
 **A command that is a part of a line is recorded**, outside a formula too, and carried out where the material is used:
 changes of the font, its features, the size and the colour; `\hbox`, `\mbox`, `\makebox`, `\raise`, `\lower`, `\phantom`
 and `\smash`; the language of the text, `\foreign` and `\breakanywhere`; places to break; the frames, lines, turns and
-scalings of `framing.avin`; spaces and kerns, `\vrule`, leaders of dots and
+scalings of `framing.avin`; the strokes of `cancel.avin`; spaces and kerns, `\vrule`, leaders of dots and
 rules; links. So `\set badge {\fbox{\bfseries New}}` is large in a large title and small in the contents. Its arguments
 are settled where it is written, and its content is a material itself. What depends on the font, as a kern of `.5em`, is measured where it
 is used. A change is carried out where it is written as well, for what is held as a box after it, and ends with the value.
-A setting that such commands go by, as `fboxsep`, is recorded where it is set in a value. The space after a change is
+A setting that such commands go by, as `fboxsep` or `cancelcolor`, is recorded where it is set in a value. The space after a change is
 dropped in a value as it is in the text, so `\set new {\bfseries New}` begins with its N.
 
 **A thing with a layout of its own is made where it is written** and held as its box: a `\vbox`, a table, a picture, an

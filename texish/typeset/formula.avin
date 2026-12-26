@@ -15,7 +15,7 @@ import texish.layout.{
 import texish.math.{
   Atom, Bin, BinaryName, Inert, ListOpener, MathAlphabet, MathAtom, MathBreaks, MathBuilder,
   MathClass, MathStyle, MathSymbol, Op, OperatorName, Space, Spaced, Symbol, alphabetChar,
-  delimiterForName, mathChar, mathCommand, typedScript,
+  delimiterForName, endsDots, mathChar, mathCommand, signsAfterDots, typedScript,
 }
 
 // A formula being read, or a part of one that is a list of its own.
@@ -23,6 +23,7 @@ import texish.math.{
 // `isDisplay` says that it is a whole displayed formula, and `begun` is where a whole one began. Its letters
 // are set in `alphabet`, where there is one. `start` is where the whole formula began that it is or is a part of.
 // `isFenced` says that it is all that is between a `\left` and its `\right`. `inDisplay` says that it is a displayed formula or a part of one.
+// `closedRun` is the depth of the run of tokens it is read from, where something that closes it comes after those.
 class FormulaMode(
     t: Typesetting,
     list: MathBuilder,
@@ -32,6 +33,7 @@ class FormulaMode(
     val inDisplay: bool = false,
     val start: Option[Position] = None,
     val isFenced: bool = false,
+    closedRun: Option[int] = None,
 ): ReadingMode
   // What builds it, in the colour now in force.
   builder -> MathBuilder
@@ -158,11 +160,13 @@ class FormulaMode(
   // A command that nothing defines is a symbol.
   override command(name: string, place: Option[Position]) -> Result[Option[Value], TexishError]
     if not t.handler.outputSuppressed
+      val spaced = signsAfterDots(name).exists(spaceFollows)
       val symbol = if name == "dots" and operatorFollows() then "cdots" else name
       mathCommand(symbol) match
         Some(Symbol(MathSymbol(c, _))) if lettered(c).isDefined ->
           builder.addSymbol(MathSymbol(lettered(c).get, MathClass.Ordinary), alphabet)
         _ -> located(builder.addCommand(symbol), place)?
+      if spaced then located(builder.addCommand(","), place)?
     Ok(Some(Value.Nil))
 
   // A letter in the alphabet that is asked for, where there is one and it has the letter.
@@ -170,8 +174,7 @@ class FormulaMode(
 
   // Whether what comes next is a binary operator or a relation, between which `\dots` are centred.
   private operatorFollows() -> bool
-    t.processor.skipSpaces()
-    val cls = t.processor.peekToken() match
+    val cls = t.processor.peekInRun() match
       Token.Text(s, _) -> s.headOption.map(c -> mathChar(c).cls)
       Token.ControlSeq(name, _) -> mathCommand(name) match
         Some(Symbol(symbol)) -> Some(symbol.cls)
@@ -182,12 +185,27 @@ class FormulaMode(
       _ -> None
     cls.exists(c -> c == MathClass.Bin or c == MathClass.Rel)
 
+  // Whether dots have a thin space before what comes next: one of `signs`, a closing fence, or the end of the formula or
+  // of a part that is closed.
+  private spaceFollows(signs: string) -> bool = t.processor.peekInRun() match
+    Token.Text(s, _) -> s.headOption.exists(c -> signs.contains(c) or endsDots(c))
+    Token.ControlSeq(name, _) -> endsDots(name) or delimiterForName(name).exists(c -> endsDots(c))
+    Token.Active('$', _) -> true
+    Token.EndOfInput(_) -> closedRun == Some(t.processor.depth)
+    _ -> false
+
   // The box of a part of this formula, set in `style`. With `begun` it is a list that has an empty atom before
-  // `tokens`, in which braces around all of them are a list of their own.
-  part(style: MathStyle, tokens: Vector[Token], begun: bool = false) -> Result[Box, TexishError]
+  // `tokens`, in which braces around all of them are a list of their own. With `closed` something comes after it that
+  // closes it, as the next cell of a matrix does.
+  part(
+      style: MathStyle,
+      tokens: Vector[Token],
+      begun: bool = false,
+      closed: bool = false,
+  ) -> Result[Box, TexishError]
     val inner = builder.nested(style)
     if begun then inner.add(hbox([]))
-    read(inner, tokens, unwrap = not begun).map(_.result)
+    read(inner, tokens, unwrap = not begun, closed = closed).map(_.result)
 
   // As [FormulaMode.part] of a list that is `begun`, with how much wider it is for its empty atom.
   begunPart(style: MathStyle, tokens: Vector[Token]) -> Result[(Box, real), TexishError]
@@ -198,7 +216,7 @@ class FormulaMode(
 
   // The list of what is between `\left` and `\right`.
   fencedList(tokens: Vector[Token]) -> Result[MathBuilder, TexishError] =
-    read(builder.nested(builder.style), tokens, unwrap = false, fenced = true)
+    read(builder.nested(builder.style), tokens, unwrap = false, fenced = true, closed = true)
 
   // Reads an argument that is a part of this formula.
   argument(style: MathStyle, place: Option[Position]) -> Result[Box, TexishError] =
@@ -215,7 +233,9 @@ class FormulaMode(
       tokens: Vector[Token],
       unwrap: bool = true,
       fenced: bool = false,
+      closed: bool = false,
   ) -> Result[MathBuilder, TexishError]
+    val braced = unwrap and isWrappingGroup(tokens)
     val mode = FormulaMode(
       t,
       inner,
@@ -223,11 +243,11 @@ class FormulaMode(
       inDisplay = inDisplay,
       start = start,
       isFenced = fenced,
+      closedRun = if closed and not braced then Some(t.processor.depth + 1) else None,
     )
     // the part begins on a line with something on it, and what follows it goes on with the one it ends on
     t.handler.lineContent()
     defer t.handler.lineContent()
-    val braced = unwrap and isWrappingGroup(tokens)
     if braced then t.engine.enterGroup()
     t.engine.push(mode)
     t.processor.processTokenList(if braced then stripOuterBraces(tokens) else tokens)?
