@@ -62,7 +62,8 @@ large in a heading and small in a footnote.
 
 **A command that is a part of a line is recorded**, outside a formula too, and carried out where the material is used:
 changes of the font, its features, the size and the colour; `\hbox`, `\mbox`, `\makebox`, `\raise`, `\lower`, `\phantom`
-and `\smash`; the frames, lines, turns and scalings of `framing.avin`; spaces and kerns, `\vrule`, leaders of dots and
+and `\smash`; the language of the text, `\foreign` and `\breakanywhere`; places to break; the frames, lines, turns and
+scalings of `framing.avin`; spaces and kerns, `\vrule`, leaders of dots and
 rules; links. So `\set badge {\fbox{\bfseries New}}` is large in a large title and small in the contents. Its arguments
 are settled where it is written, and its content is a material itself. What depends on the font, as a kern of `.5em`, is measured where it
 is used. A change is carried out where it is written as well, for what is held as a box after it, and ends with the value.
