@@ -216,8 +216,8 @@ Rebuilt the bells of nine stations.
 **`units`.** `\quantity{4.5}{V}`, `\quantity{10..20}{°C}`, `\unit{m/s^2}`, `\number{12345.6}`: siunitx's idea without its macros for
 units. A real minus, a thin space that does not break, digits in groups, the same in text and in formulas.
 
-**`chemistry`** gets one command in place of three: `\chemical{Zn + 2 OH^- -> ZnO + H2O + 2 e^-}`, in text and in formulas; `->[heat]`
-labels an arrow, as in chemformula. Aligned, it is `\chemical{Zn} &\chemical{-> Zn^2+}`, since `&` cannot stand in the braces.
+**`chemistry`** gets one command in place of three: `\ce{Zn + 2 OH^- -> ZnO + H2O + 2 e^-}`, in text and in formulas; `->[heat]`
+labels an arrow, as in chemformula. Aligned, it is `\ce{Zn} &\ce{-> Zn^2+}`, since `&` cannot stand in the braces.
 `\structure{CH3-CH2-CH3}` draws a chain; `=` and `#` are double and triple bonds.
 
 ## Every command
@@ -236,7 +236,7 @@ labels an arrow, as in chemformula. Aligned, it is `\chemical{Zn} &\chemical{-> 
 | | `\npn`, `\pnp`, `\nmos`, `\pmos`; `\opamp`; `\ic{U}{p}{label}{left}{right}` | `\transistor kind:npn …`; `\amplifier`, `\comparator`; `\chip leftpins:{…} rightpins:{…} {U}{label}` |
 | | new signs | `\thermistor`, `\photoresistor`, `\loudspeaker`, `\pushbutton` |
 | `logic` | `\andgate`, `or`, `xor`, `nand`, `nor`, `xnor`, `not`, `buffer` | stay, in `\circuit` |
-| `chemistry` | `\ce`, `\dn`, `\up`; `\atom`, `\bond`; `\dbond`, `\tbond` | `\chemical`; stay, in `\molecule`; `\bond kind:double`, `triple` |
+| `chemistry` | `\ce`, `\dn`, `\up`; `\atom`, `\bond`; `\dbond`, `\tbond` | `\ce` stays and does all three; stay, in `\molecule`; `\bond kind:double`, `triple` |
 | `plot` | `\plot`; `\xrange`, `\xstep`, `\xlabel`, `\xtickformat`, `\xcategories` and those of y; `\autorange`, `\histrange` | stays; `\xaxis`, `\yaxis`; nothing |
 | | `\lineplot`, `\scatter`, `\fnplot`, `\stepplot`, `\areaplot`, `\bandplot`, `\bubble` | `\curve`, `\points`, `\function`, `\steps`, `\area`, `\band`, `\bubbles` |
 | | `\bars`, `\errorbars`, `\histogram`, `\annotate`, `\legend[ne]`; `\trendline`; `\xline`, `\yline`; `\plottitle` | stay, `\legend at:above-right`; `\trend`; `\reference x:`, `y:`; `\plot title:{…}` |
@@ -283,11 +283,13 @@ to Back". Each chapter is best done the day after its package.
 3. A reader of tables, later of GeoJSON. 4. A place inside text read as written, for a grammar or a score. 5. An environment
 that hands its body to a macro, for `slides`. 6. `\keep\def`, planned with the scopes, for the words of a drawing.
 
-## For you to decide
+## Decided
 
-| Question | I recommend |
-|---|---|
-| Braces or environments for drawings; does the compass leave the engine | braces; yes (sections 1 and 2) |
-| `\chemical` or `\ce` | `\chemical`, though `\ce` is what chemists type |
-| Do LaTeX's names (`\cite`, `\ref`) stay | yes, they are known; `\gls` is known to few, and goes |
-| Drawings in the text's typeface | yes; all in the book change their look |
+By the user, 2026-12-26:
+
+- Drawings take braces, in every package.
+- Sides are `above`, `below`, `left` and `right`. The compass stays only in maps, where it means directions.
+- The command for a formula of chemistry stays `\ce`, which is what chemists type. The package is still `chemistry`.
+- A drawing is in the typeface of the text around it.
+
+As recommended: LaTeX's names that everyone knows (`\cite`, `\ref`) stay. `\gls` and its kin, known to few, go.
