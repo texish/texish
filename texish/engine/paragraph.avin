@@ -7,12 +7,16 @@ import texish.layout.{
   Band, Below, Box, Content, Finite, Glue, LineBreaker, ParagraphStyle, bandInsets, bandsOf
 }
 
-import texish.layout.{TextLine, below, filGlue, flex, forceBreak, hbox}
+import texish.layout.{Reporter, TextLine, below, filGlue, flex, forceBreak, hbox}
 import texish.layout.penalty
 
 // A paragraph. When it ends it is broken into lines, which go on the vertical list it was begun in with
 // what migrates out of them, and with penalties against breaking a page where one would be bad. The footnotes of a
 // line that has one in a box stay in it, where the page finds them all in the order they are read.
+//
+// Beside a figure at a margin its lines are as wide as the room there is. Something that cannot be broken and has no
+// room there, as a table, a wide formula or a long word, is not set across the figure: its line and all after it stand
+// below the figure, `inTextSep` from it, and the lines before stay beside it.
 //
 // The parameters that shape it are those in force where it ends, but for `parskip`, the space above it, which is that
 // where it begins; each piece of its text has its own language. `origin` is where in
@@ -100,18 +104,8 @@ class ParagraphMode(
     if not goesOn then galley.spaceParagraph(spaceAbove)?
     val place = placeIn(galley)
     val fromRight = params.number(Param.parDir) == 1.0
-    val content = settled
-    val justifying = LineBreaker(
-      params.number(Param.hsize),
-      styleOf(params),
-      engine.hyphenators(),
-      engine.textSetter,
-      bandInsets(place.bands, place.start, place.leading),
-    )
-    val breaker =
-      if params.isOn(Param.raggedFallback) then justifying.orRagged(content) else justifying
     val report = engine.paragraphReporter(origin)
-    val lines = breaker.lines(content, report)
+    val (breaker, lines, below) = brokenBeside(engine, place, settled, report)
     val last = lines.length - 1
     val parted = lines.map(partsOf)
     // the order is that of the paragraph as a whole: a line may begin inside text that runs the other way
@@ -122,17 +116,52 @@ class ParagraphMode(
       // a page is made higher before the line that says so comes to it
       val (enlarging, others) = parted(n).0.partition(_.content is Content.Enlargement)
       for box in enlarging do galley.add(box)?
+      if below is Some(first) and n == first
+        galley.goPast(if n == 0 then 0 else lineBreakCost(n == 1, n == last))?
       val placed = line with {boxes = ordered(n), asRead = Some(line.boxes)}
       galley.addLine(breaker.set(placed, n, n == last, report, follows))?
       // these come before the penalty, which has to stand right before the glue it is about
       val (spaces, migrating) = others.partition(_.content is Below)
       for box in migrating do galley.add(box)?
       if n < last
-        val cost = math.max(lineBreakCost(n == 0, n == last - 1), place.below(n).wrapCost(params))
+        val beside = if below.exists(_ <= n) then 0 else place.below(n).wrapCost(params)
+        val cost = math.max(lineBreakCost(n == 0, n == last - 1), beside)
         if cost != 0 then galley.add(penalty(cost))?
       for box in spaces
         if box.content is Below(glue) then galley.add(flex(glue))?
     Ok(())
+
+  // The lines of `content` at `place`, what they were broken by, and the first of those that go below the figures there,
+  // where one does. A line with too little room beside them is broken again with the whole measure, and those after it.
+  private brokenBeside(
+      engine: Engine,
+      place: Place,
+      content: Vector[Box],
+      report: Reporter,
+  ) -> (LineBreaker, Vector[TextLine], Option[int])
+    val insets = bandInsets(place.bands, place.start, place.leading)
+    var below: Option[int] = None
+    loop
+      val until = below
+      val justifying = LineBreaker(
+        params.number(Param.hsize),
+        styleOf(params),
+        engine.hyphenators(),
+        engine.textSetter,
+        n -> if until.exists(_ <= n) then (0.0, 0.0) else insets(n),
+      )
+      val breaker =
+        if params.isOn(Param.raggedFallback) then justifying.orRagged(content) else justifying
+      val said = Buffer[string]()
+      val lines = breaker.lines(content, message -> said += message)
+      val isCramped = (n: int) ->
+        (until.isEmpty
+          or until.exists(n < _)) and insets(n) != (0.0, 0.0) and not breaker.fits(lines, n)
+      lines.indices.find(isCramped) match
+        Some(n) if place.bands.nonEmpty -> below = Some(n)
+        _ ->
+          said foreach report
+          return (breaker, lines, below)
 
   // Where the paragraph stands on `galley`. It is found once, before any line is added: a line may ship a
   // page and move the figures, and all the lines are to keep the place beside them they were broken for.
