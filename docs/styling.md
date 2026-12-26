@@ -214,6 +214,10 @@ Each has settings of its own beside these, `\def circuitcolor {\drawingcolor}`, 
 
 A package draws with `\drawingInk{\circuitcolor}` and `\drawingPaint{\circuitfill}`, which give the colors that `auto` stands for.
 
+`\levelwords at:above align:left {x}{y}{\drawinglabelstyle}{words}` sets words in a drawing on a baseline that does not
+depend on their letters, so that those in a row stand on one line. `at:` says what of them is at y, `align:` what is at x, and
+`\\` parts their lines.
+
 **Sides** are `above`, `below`, `left` and `right`, and the corners `above-left`, `above-right`, `below-left` and `below-right`, for
 every anchor, point of a border and loop: `\at anchor:above-right`, `(a.below 24)`, `loop:left`. The baseline has `baseline`,
 `baseline-center` and `baseline-right`. Only the package `map` has the compass, `\place[north]`, where it is a direction.
@@ -353,8 +357,11 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesscoordstyle`; `\chessfigurinestyle`, a part of the size of the text; new `\chessmovestyle` for the whole of a printed move |
 | | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chesshighlightfill`, `chessbordercolor`, `chesspiececolor`; new `chessborderrule` |
 | `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordgridrule`, `chordnutrule` |
-| `circuit`, `logic` | `ckstyle` | `ckstandard`: it is ansi or iec |
-| | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
+| `circuit`, `logic` (now one, `circuit`) | `ckstyle`; `ckcolor`, `cklinewidth` | `circuitstandard`: it is ansi or iec; `circuitcolor`, `circuitrule`, which follow those of `drawing` |
+| | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\circuitlabelstyle`, `\circuitsignstyle` for the letter in a meter and the signs of IEC; `\circuitpinstyle`; `circuitlabelsep` |
+| | `ckresistor`, `ckinductor`, `ckdiode`, `ckfuse`, `ckswitch`; `ckheight`, `ckplate`, `cksource`, `ckdot`, `ckterminal`, halves | `circuitresistorwidth` and so on; `circuitpartheight`, `circuitplateheight`, `circuitcirclesize`, `circuitjunctionsize`, `circuitterminalsize`, wholes; all in `em` |
+| | `ckcapgap`, `ckpitch`, `ckpinlength`; `ckenvelope` | `circuitplategap`, `circuitpingap`, `circuitpinwidth`; `circuitenvelope`, `on` or `off`; new `circuitgap` |
+| | `lgwidth`, `lgpitch`, `lglead`, `lgbubble` | `gatewidth`, `gateinputgap`, `gateleadwidth`, `gatebubblesize` |
 | `diagram` and its family | `\dgface`, `dgfont`; `\dglabelface`, `dglabelfont`; `dglabelgap` | `\dgnodestyle`; `\dglabelstyle`; `dglabelsep` |
 | | `dgfill`, `dglinecolor` | the same |
 | | `\edgehv`, `\edgevh`, `\cedge[30]{a}{b}{x}`, `\loop{a}{x}`, `\dgentry{a}{west}{24}` | options and ends of `\edge`: `route:hv`, `route:vh`, `bend:30 [x]{a}{b}` (in degrees), `[x]{a}{a}`, `{(a.left 24)}{a}`; new `\node double:` |
