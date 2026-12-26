@@ -32,3 +32,11 @@ HarfBuzz is told no language, and the direction of the text.
 | `arabic-genesis-1` | Genesis 1 with all its vowels | Smith and Van Dyck, 1865, in the public domain |
 | `greek-genesis-1` | Genesis 1, each accent and breathing a character of its own | Brenton's Septuagint, 1851, in the public domain |
 | the scripts of India | the first 600 words or so | the Universal Declaration of Human Rights, free to copy |
+
+## Where HarfBuzz is not the measure
+
+- **The apostrophe U+02BC in Noto Serif**, five words of the Greek chapter. The font calls the glyph a mark, and HarfBuzz
+  takes the advance of every mark away, so the next letter would be set over it. texish keeps the advance, since the
+  character is a letter.
+
+In Amiri two spaces of the Arabic chapter are narrower in HarfBuzz when it sets whole lines: the font kerns across a space.
