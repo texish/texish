@@ -4,12 +4,16 @@ import avin.math
 import texish.lang.{Outcome, TexishError}
 
 import texish.layout.{
-  Aligned, BelowDisplaySkip, Box, CutoutShape, Finite, Flex, Glue, HeadingSkip, Order, ParSkip,
-  Reporter, Rule, Side
+  Aligned, BelowDisplaySkip, BlockSkip, Box, CutoutShape, Finite, Flex, Float, Glue, HeadingSkip,
+  Here, Order, ParSkip, Reporter, Rule, Side
 }
 
-import texish.layout.{Target, VSpace}
-import texish.layout.{aboveSpace, aligned, bandsOf, cutout, flex, inhibitBreak, kept, penalty}
+import texish.layout.{Natural, Target, VSpace}
+
+import texish.layout.{
+  aboveSpace, aligned, bandInsets, bandsOf, cutout, flex, inhibitBreak, kept, penalty
+}
+
 import texish.layout.{vpack, vspace, vtopPack, wrapped}
 
 // Less than any difference between lengths that matters.
@@ -20,10 +24,62 @@ naturalHeight(items: Seq[Box]) -> real = items.foldLeft(0.0, (sum, item) -> sum 
 
 // A mode that builds a vertical list. Between one box and the next it puts the glue that sets lines a
 // baseline's distance apart.
+//
+// Where a figure stands at a margin, what comes next goes beside it or past its foot, by what it is. The lines of
+// paragraphs are broken to the room there is, and so all that is made of paragraphs flows around the figure. A
+// box, a table or a displayed formula stands beside it if it fits whole into that room, and otherwise goes down
+// past it. What takes the whole measure whatever is in it always goes down: a listing, columns, and a float that is
+// set here. A package does the same with `\clearwrap` for its headings and frames.
 abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
   items -> Seq[Box] = list.items
 
-  override add(box: Box) -> Outcome = list.add(box)
+  override add(box: Box) -> Outcome = box.content match
+    Float(inner, _) if setsFloats -> setHere(inner)
+    Float(
+      inner,
+      places,
+    ) if places.headOption.exists(place -> place is Here) and hasRoomFor(inner) ->
+      clearWrap()?
+      list.add(box)
+    _ if isBlock(box) -> addBeside(box, roomFor(box.width, box.height)?)
+    _ -> list.add(box)
+
+  // Adds a line of a paragraph, which was broken for its place.
+  addLine(line: Box) -> Outcome = list.add(line)
+
+  // Whether a float is set where it stands, since no page is cut from this list for it to go to an edge of.
+  setsFloats -> bool = false
+
+  // Whether a float `box` high, set here, would still be on this page.
+  hasRoomFor(box: Box) -> bool = true
+
+  // Sets a float in the list, `inTextSep` from what is above and below it.
+  private setHere(float: Box) -> Outcome
+    goPast()?
+    val gap = params.glue(Param.inTextSep) from BlockSkip
+    addBetween(gap)?
+    list.add(float)?
+    addBetween(gap)
+
+  // How much of the measure the figures at the left and the right margin take, for a block of this size that comes
+  // next. Where they do not leave it room they are first gone down past, and take none.
+  roomFor(width: real, height: real) -> Result[(real, real), TexishError]
+    val start = naturalHeight(items)
+    val bands = bandsOf(items).filter(_.bottom > start + hairsbreadth)
+    if bands.isEmpty then return Ok((0.0, 0.0))
+    val taken = bandInsets(bands, start, height)
+    val (left, right) = taken(0)
+    if width <= params.number(Param.hsize) - left - right + hairsbreadth
+      return Ok((left, right))
+    goPast()?
+    Ok((0.0, 0.0))
+
+  // Adds a box where figures take `taken` at the left and the right, as [roomFor] answers.
+  addBeside(box: Box, taken: (real, real)) -> Outcome =
+    list.add(if isBlock(box) then placedBeside(box, taken.0, taken.1) else box)
+
+  // `box` where it stands between what is taken at the left and the right of the measure.
+  placedBeside(box: Box, left: real, right: real) -> Box = shifted(box, left)
 
   override noInterlineSkip() -> Outcome
     list.suppressLeading()
@@ -38,35 +94,41 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
   // Puts a penalty of `value` above the space at the end of the list, so that it decides whether a page may end
   // there and the space stays as it was.
   addPenalty(value: int)
-    list.insert(aboveSpace(items), penalty(value))
+    insertAboveSpace(penalty(value))
 
   // Puts `box`, which takes no room, above the space at the end of the list.
-  insertAboveSpace(box: Box) = list.insert(aboveSpace(items), box)
+  insertAboveSpace(box: Box)
+    val at = aboveSpace(items)
+    list.insert(at, box)
 
   // Makes the space at the end of the list at least `skip`, which is a space between blocks: where one block ends as
   // the next begins, the larger of their spaces is what parts them, and not the sum. Marks among the space are passed
-  // over. What stretch and shrink `skip` has beyond that of the space already there is added with it. At the head of the
-  // list there is nothing to be parted from, and so no space, and under a heading there is the heading's own and no more.
+  // over. What stretch and shrink `skip` has beyond that of the space already there is added with it. The first block of a
+  // list has none above it to be parted from, and so no space, and under a heading there is the heading's own and no more.
   addBetween(skip: Glue) -> Outcome
+    if beginsBlocks then return Ok(())
     val glues = items.drop(aboveSpace(items)).flatMap(glueIn)
-    if atHead or glues.exists(_.source == HeadingSkip) then return Ok(())
+    if glues.exists(_.source == HeadingSkip) then return Ok(())
     val natural = glues.map(_.natural).sum
-    if natural <= 0.0 then return add(flex(skip))
+    if natural <= 0.0 then return list.add(flex(skip))
     if skip.natural <= natural then return Ok(())
     more(order: Order, own: real, there: Glue -> (Order, real)) -> real
       val has = glues.map(there).filter(_.0 == order).map(_.1).sum
       math.max(0.0, own - has)
-    add(flex(skip with {
+    list.add(flex(skip with {
       natural = skip.natural - natural,
       stretch = more(skip.stretchOrder, skip.stretch, g -> (g.stretchOrder, g.stretch)),
       shrink = more(skip.shrinkOrder, skip.shrink, g -> (g.shrinkOrder, g.shrink)),
     }))
 
+  // Whether a block that comes next is the first, with nothing set above it.
+  beginsBlocks -> bool = atHead or not items.exists(_.isMaterial)
+
   // Adds `skip`, the space above a display. It is added to a space that the document wrote, and where a block or another
   // display ends just before it the larger of their spaces parts the two.
   addAboveDisplay(skip: Glue) -> Outcome
     val afterBlock = items.drop(aboveSpace(items)).flatMap(glueIn).exists(_.partsBlocks)
-    if atHead then Ok(()) elif afterBlock then addBetween(skip) else add(flex(skip))
+    if beginsBlocks then Ok(()) elif afterBlock then addBetween(skip) else add(flex(skip))
 
   // Whether the space at the end of the list is that below a display.
   endsInDisplay -> bool =
@@ -86,80 +148,106 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
 
   // Goes down past the foot of every figure the text flows around, where a page may break.
   clearWrap() -> Outcome
-    val foot = bandsOf(items).map(_.bottom).maxOption.getOrElse(0.0)
-    val gap = foot - naturalHeight(items)
+    val gap = depthToFoot
     if gap <= 0.0 then return Ok(())
     add(vspace(gap))?
     add(penalty(0))
 
-  // Puts the space above a paragraph whose lines come next. There is none at the head of a box, nor of a
-  // page, where it would be dropped with the space a page breaks at.
-  private spaceParagraph() -> Outcome =
-    if atHead then Ok(()) else add(flex(params.glue(Param.parSkip) from ParSkip))
+  // As [clearWrap], for what is not text and brings no space of its own: it stands `inTextSep` below the figure.
+  goPast() -> Outcome
+    if depthToFoot <= 0.0 then return Ok(())
+    clearWrap()?
+    add(flex(params.glue(Param.inTextSep)))
 
-// The contents of a `\vbox` or, with `top`, a `\vtop`, set to `target`. A display or a block that ends it has no space
-// below it, as one that begins it has none above: it is as far from the edge as a line of text would be, and what
-// is put around the box is as far from its content on every side.
+  // How far below the end of the list the lowest of the figures ends that the text flows around.
+  private depthToFoot -> real
+    val foot = bandsOf(items).map(_.bottom).maxOption.getOrElse(0.0)
+    foot - naturalHeight(items)
+
+  // Puts `space` above a paragraph whose lines come next. There is none at the head of a box, nor of a
+  // page, where it would be dropped with the space a page breaks at.
+  private spaceParagraph(space: Glue) -> Outcome =
+    if atHead then Ok(()) else add(flex(space from ParSkip))
+
+// The contents of a `\vbox` or, with `top`, a `\vtop`, set to `target`. A float in it is set where it stands. A display or a
+// block that ends it has no space below it, as one that begins it has none above: it is as far from the edge as a line of
+// text would be, and what is put around the box is as far from its content on every side.
 open class VBoxMode(
     params: Parameters,
     target: Target,
     top: bool,
     report: Reporter,
 ): VerticalMode(GrowingList(() -> leadingOf(params)), params)
+  override setsFloats -> bool = true
+
   override box() -> Result[Option[Box], TexishError]
     val boxes = withoutLastSpace(items.toVector)
     Ok(Some(if top then vtopPack(boxes, target, report) else vpack(boxes, target, report)))
 
-// `items` without the space below the block or the display that ends them. Marks after it stay, and so does space that the
-// document wrote.
+// `items` without the space below the block or the display that comes last, which has no other to be parted from. Marks
+// after it stay, and so does space that the document wrote.
 private withoutLastSpace(items: Vector[Box]) -> Vector[Box]
-  val from = aboveSpace(items)
-  val written = items.lastIndexWhere(item -> glueIn(item).exists(not _.partsBlocks))
-  val (kept, last) = items.splitAt([from, written + 1].max)
-  kept ++ last.filter(item -> glueIn(item).isEmpty)
+  val (kept, after) = items.splitAt(items.lastIndexWhere(_.isMaterial) + 1)
+  kept ++ after.filterNot(item -> glueIn(item).exists(_.partsBlocks))
+
+// The contents of columns, whose floats go to an edge of the column they come to.
+class ColumnMode(params: Parameters, report: Reporter): VBoxMode(params, Natural, false, report)
+  override setsFloats -> bool = false
 
 // The contents of a `\keeptogether`, which go to the list it is in as a group no page breaks inside.
-// `atHead` is whether that list is at its head, which this is then a part of.
-class KeptMode(params: Parameters, head: bool): VerticalMode(
+// `head` is whether that list is at its head, which this is then a part of, and `floatsHere` whether it sets floats.
+class KeptMode(params: Parameters, head: bool, floatsHere: bool): VerticalMode(
   GrowingList(() -> leadingOf(params)),
   params,
 )
   override atHead -> bool = head and super.atHead
+  override setsFloats -> bool = floatsHere
+  override beginsBlocks -> bool = head and super.beginsBlocks
 
   override box() -> Result[Option[Box], TexishError] = Ok(Some(kept(items.toVector)))
 
 // The main vertical list, which `page` cuts into pages. A box put between paragraphs stands where a line
 // of its width would.
 class PageMode(page: PageSink, params: Parameters): VerticalMode(page, params)
-  override add(box: Box) -> Outcome = super.add(alignedAsText(box, params))
+  override hasRoomFor(box: Box) -> bool =
+    page.room >= box.height + 2.0 * params.glue(Param.inTextSep).natural
+
+  override placedBeside(box: Box, left: real, right: real) -> Box =
+    alignedAsText(box, params, left, right)
 
   override box() -> Result[Option[Box], TexishError] =
     Err(TexishError("the document was closed as if it were a box (a mode was ended out of order)"))
 
-// `box` moved right to where the margins put a line of its width, when that where reading begins stretches without
-// limit, as it does in text that is centred or set to the far side. The room left over is shared between
-// the margins as in a line. Else it stands at the edge of the text where reading begins, the left one or, in text read
-// from the right, the right one. A rule stays, and so does a box as wide as the text.
-private alignedAsText(box: Box, params: Parameters) -> Box
+// `box` moved right past what figures take of the measure at the left, `atLeft`, and then to where the margins put a line
+// of its width in what the figures at both sides leave, when the margin where reading begins stretches without limit, as
+// it does in text that is centred or set to the far side. The room left over is shared between the margins as in a line.
+// Else it stands at the edge where reading begins, the left one or, in text read from the right, the right one. A rule
+// stays at the left, and so does a box as wide as the text.
+private alignedAsText(box: Box, params: Parameters, atLeft: real, atRight: real) -> Box
   val start = params.glue(Param.leftSkip)
   val end = params.glue(Param.rightSkip)
   val fromRight = params.isOn(Param.parDir)
-  if start.stretchOrder == Finite and not fromRight or box.width <= 0.0 or not mayAlign(box)
-    return box
-  val beside = params.number(Param.hsize) - box.width
+  if start.stretchOrder == Finite and not fromRight or not mayAlign(box)
+    return shifted(box, atLeft)
+  val beside = params.number(Param.hsize) - atLeft - atRight - box.width
   val room = beside - start.natural - end.natural
   // how far it is from the edge where reading begins
   val from =
     if start.stretchOrder == Finite then 0.0
-    elif room <= 0.001 then return box
+    elif room <= 0.001 then return shifted(box, atLeft)
     else
       val order = [start.stretchOrder, end.stretchOrder].max
       val before = if start.stretchOrder == order then start.stretch else 0.0
       val after = if end.stretchOrder == order then end.stretch else 0.0
       val share = if before + after > 0.0 then before / (before + after) else 0.0
       start.natural + room * share
-  val shift = if fromRight then beside - from else from
+  shifted(box, atLeft + (if fromRight then beside - from else from))
+
+private shifted(box: Box, shift: real) -> Box =
   if shift <= 0.001 then box else aligned(box, shift)
+
+// Whether this is a box that takes room across the list, and not space or a mark.
+private isBlock(box: Box) -> bool = box.isMaterial and box.width > 0.0
 
 // The glue of a space in a vertical list; a kern is glue that does not give.
 private glueIn(box: Box) -> Option[Glue] = box.content match

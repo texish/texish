@@ -21,19 +21,13 @@ private registerTables(t: Typesetting)
   p.registerPrimitive(rowEnd, Primitive((_, place) -> openTable(t, rowEnd, place)?.endRow()))
   p.registerPrimitive(spanner, Primitive((_, place) -> openTable(t, spanner, place)?.spanOn()))
 
-  // The row end of a `\tabular` is `\\`. In a formula it ends the rows of an array, which takes it with its body, and is an
-  // error by itself. In a group inside an entry, and anywhere else, it is a backslash.
-  p.registerPrimitive(
-    backslash,
-    Primitive(
-      (_, place) -> (tablePart(t), t.engine.mode) match
-        (Some(part), _) if part.table.entryHasEnded -> part.table.endSpacedRow()
-        (_, formula: FormulaMode) if not t.handler.outputSuppressed ->
-          failure(formula.misplaced(raw"\\", raw"\backslash"), place)
-        _ -> t.handler.text(backslash),
-      fixedText = Some(backslash),
-    ),
-  )
+  // The row end of a `\tabular` is `\\`. In a group inside an entry, and anywhere else, that ends a line. In a formula it
+  // ends the rows of an array, which takes it with its body, and is an error by itself.
+  p.register(lineEnder, (_, place) -> (tablePart(t), t.engine.mode) match
+    (Some(part), _) if part.table.entryHasEnded -> part.table.endSpacedRow()
+    (_, formula: FormulaMode) if not t.handler.outputSuppressed ->
+      failure(formula.misplaced(raw"\\", "to set it on several lines"), place)
+    _ -> endLine(t, lineEnder, place))
 
   // A table takes these where they belong, so one that is run is out of place.
   for name in ["omit", "multispan", "multicolumn"] do
@@ -46,7 +40,7 @@ private registerTables(t: Typesetting)
 // The names of the commands that end an entry.
 private val rowEnd = "cr"
 private val spanner = "span"
-private val backslash = "\\"
+private val lineEnder = "\\"
 
 // The part of a table that is being built, itself, in formulas that are open in it or in a paragraph of its own.
 private tablePart(t: Typesetting) -> Option[TablePart] =
@@ -70,7 +64,7 @@ private openTable(
 private alignment(t: Typesetting, place: Option[Position]) -> Outcome
   val target = t.boxTarget("halign", t.optionsOf("halign", ["to", "spread"], place)?, place)?
   val body = t.processor.readBareArgument(place)?
-  val (line, rows) = splitPreamble(body)
+  val (line, rows) = splitPreamble(body, place)?
   val preamble = readPreamble(t, line, place)?
   t.engine.endParagraph()?
   val builder = AlignmentBuilder.of(preamble.templates.length, grows = preamble.repeated.isDefined)?
@@ -86,15 +80,22 @@ private setTable(t: Typesetting, table: TableMode, rows: Vector[Token]) -> Outco
     table.close().mapErr(_.at(rows.lastOption.flatMap(_.position))))
 
 // The template line of a table, up to the first `\cr` outside every brace, and what follows that.
-private splitPreamble(body: Vector[Token]) -> (Vector[Token], Vector[Token])
+private splitPreamble(
+    body: Vector[Token],
+    place: Option[Position],
+) -> Result[(Vector[Token], Vector[Token]), TexishError]
   var depth = 0
   for (token, i) in body.zipWithIndex
     token match
       BeginGroup(_) -> depth += 1
       EndGroup(_) -> depth -= 1
-      ControlSeq("cr", _) if depth == 0 -> return (body.take(i), body.drop(i + 1))
+      ControlSeq("cr", _) if depth == 0 -> return Ok((body.take(i), body.drop(i + 1)))
       _ -> ()
-  (body, [])
+  failure(
+    if body.exists(_ is Active('#', _)) then raw"missing \cr after the columns of \halign"
+    else "missing # in column format",
+    place,
+  )
 
 // Reads the template line `line`. The first `&` that stands where a template would begin, at the start of the line or
 // after another, says that the columns from there on are repeated.

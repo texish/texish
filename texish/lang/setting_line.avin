@@ -2,11 +2,11 @@ module texish.lang
 
 // A text of the author's that is being read, and how far. `outer` is the one it was included from.
 private class AuthorText(val source: Source, val outer: Option[AuthorText])
-  // The line of the last token read, 0 before the first.
-  var reached: int = 0
+  // The last token read, None before the first.
+  var last: Option[Position] = None
 
-  // The line of the outermost command being run, or of what else was last taken straight from the text.
-  var began: int = 0
+  // The outermost command being run, or what else was last taken straight from the text.
+  var first: Option[Position] = None
 
   // The place of that command or what else it was.
   private var start: int = 0
@@ -14,15 +14,24 @@ private class AuthorText(val source: Source, val outer: Option[AuthorText])
   // Where the bodies defined since then stand, as the offsets of their first and last tokens.
   private val bodies = Buffer[(int, int)]()
 
+  // The line of the last token read, 0 before the first.
+  reached -> int = last.fold(0, _.line)
+
+  // Where the outermost command stands as far as it has been read: where it begins, while that is on the line of
+  // what was read last, or else there.
+  place -> Option[Position] = if first.exists(_.line == reached) then first else last
+
   // Goes on to the token that was read last, which nothing around it had read.
   begin(token: Token)
-    began = reached
+    first = last
     start = token.position.fold(0, _.offset)
     if bodies.nonEmpty then bodies.clear()
 
   // Whether what is at `place` was written in an argument of the outermost command, to be set there.
   holds(place: Position) -> bool =
-    place.source === source and began <= place.line <= reached and not inBody(place.offset)
+    place.source === source
+      and first.fold(0, _.line) <= place.line <= reached
+      and not inBody(place.offset)
 
   // As [holds], and not in what the author defined on the same line before that command.
   follows(place: Position) -> bool = holds(place) and place.offset >= start
@@ -39,29 +48,30 @@ private class AuthorText(val source: Source, val outer: Option[AuthorText])
   private inBody(offset: int) -> bool =
     bodies.nonEmpty and bodies.exists((first, last) -> first <= offset <= last)
 
-// Tells `handler` which line of the author's files is being set.
+// Tells `handler` which place in the author's files is being set.
 //
-// Reading a text, that is the line read last. But an argument is read whole and then set from its tokens, and
-// then it is the line each of them was written on. A token that was not written in an argument of the command
-// being run, one of a macro's body or of a package, is set on the line the macro was called on.
+// Reading a text, that is on the line read last. But an argument is read whole and then set from its tokens, and
+// then it is where each of them was written. A token that was not written in an argument of the command
+// being run, one of a macro's body or of a package, is set where the macro was called.
 private class SettingLine(handler: Handler)
   // Stands under the texts that are read; nothing is told of it.
   private val nothing = AuthorText(Source(""), None)
 
   private var text = nothing
 
-  // The line being set.
-  private var current = 0
+  // The place being set.
+  private var current: Option[Position] = None
 
   // Whether the handler knows that, and that it is being set, and not only gone back to.
   private var told = true
 
-  // Where the last command run that the author wrote is, whatever macros it has expanded to since.
+  place -> Option[Position] = current
+
+  // Where the author wrote what is being run: a command in one of the texts being read, or in an argument there, and
+  // not one in the body of a macro it has expanded to.
   var command: Option[Position] = None
 
-  line -> int = current
-
-  // How far the innermost text has been read.
+  // How far the innermost text has been read, as a line of it.
   reached -> int = text.reached
 
   // Begins to read a text inside those being read.
@@ -71,42 +81,45 @@ private class SettingLine(handler: Handler)
 
   // Ends the innermost text.
   leave()
-    if text.reached > 0 then tell(text.reached)
+    tell(text.place)
     text = text.outer.getOrElse(nothing)
     told = false
 
-  // A token on `line` of the innermost text has been read.
-  read(line: int)
-    text.reached = line
-    tell(line)
+  // The token at `place` of the innermost text has been read.
+  read(place: Position)
+    text.last = Some(place)
+    tell(text.place)
 
   // `token`, which was read last, is to be set or run by itself, in no other command.
   begin(token: Token)
     text.begin(token)
-    if token is Token.ControlSeq(_, place) then command = place
+    tell(text.place)
+    command = token.position
 
-  // `token` is to be set or run, from a source that was made on the line `home`.
-  locate(token: Token, home: int) = token.position match
+  // `token` is to be set or run, from a source that was made at `home`, by the command at `from`.
+  locate(token: Token, home: Option[Position], from: Option[Position]) = token.position match
     Some(place) if text.holds(place) ->
-      tell(place.line)
-      if token is Token.ControlSeq and text.follows(place) then command = Some(place)
-    _ -> tell(home)
+      command = if text.follows(place) then token.position else from
+      tell(token.position)
+    _ ->
+      command = from
+      tell(home)
 
   // `body` is kept as a macro's, or for an environment or a hook.
   keep(body: Vector[Token]) = text.keep(body)
 
-  // What was set inside a command that was on `line` is done, when the text had been read to `reached`. Where
-  // it has been read further the line is the last one read.
-  resume(line: int, reached: int)
+  // What was set inside a command that was at `place` is done, when the text had been read to the line `reached`.
+  // Where it has been read further the place is on the last line read.
+  resume(place: Option[Position], reached: int)
     if text === nothing then return ()
-    if text.reached != reached then tell(text.reached)
-    elif current != line or not told
-      current = line
+    if text.reached != reached then tell(text.place)
+    elif current != place or not told
+      current = place
       told = false
-      handler.sourceBack(text.source.name, line)
+      place.foreach(handler.sourceBack)
 
-  private tell(line: int)
-    if (current != line or not told) and text !== nothing
-      current = line
+  private tell(place: Option[Position])
+    if (current != place or not told) and text !== nothing and place is Some(known)
+      current = place
       told = true
-      handler.sourceAt(text.source.name, line)
+      handler.sourceAt(known)

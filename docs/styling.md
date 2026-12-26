@@ -206,7 +206,9 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | Now | Becomes |
 |---|---|
 | `quotetopsep` | `quoteabove`, `quotebelow` |
+| none | `centerabove`, `centerbelow`; `flushleftabove`, `flushleftbelow`, `flushrightabove`, `flushrightbelow` that follow them |
 | `quoteindent`, `quotationindent`, `\quotestyle` | the same; new `\quoteopen`, `\quoteclose`, and all five for `quotation` |
+| (none) | `verse`, new: `\versestyle`, `verseabove`, `versebelow`, `\verseopen` and `\verseclose` follow those of `quote`; `verseindent`, `verserunoverindent`, `versestanzasep` |
 | `\sectionstyle`, `\subsectionstyle`, `\subsubsectionstyle` | the same; new `…numberstyle`, `…above`, `…below`, `…numbersep`, `…layout` |
 | `\chapterstyle`, `\chapternumberstyle`, `\chaptername` | the same; new `chapterabove`, `chapterbelow`, `chapternumbersep`, `\chapterlayout` |
 | `\partstyle`, `\partnumberstyle` | the same; new `partabove`, `partbelow`, `partnumbersep`, `\partlayout`, `\partname` |
@@ -225,7 +227,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\lofformat`, `\lotformat` | `\loflayout`, `\lotlayout`, `num title page`, each with `…style`, `…above`, `…indent` and `…numbersep`. `\lofformat` and `\lotformat` stay as what the engine calls |
 | `\tableofcontentstitle`, `\listoffigurestitle`, `\listoftablestitle` | `\contentsname`, `\listoffiguresname`, `\listoftablesname` |
 | `\indextitle`, `\glossarytitle`, `\bibname` | `\indexname`, `\glossaryname`, `\bibliographyname` |
-| the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
+| the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, new `\appendixname` and `\itemname`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
 | `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle`, `dropcaplines`, `dropcapsep` |
 | `listtopsep`, `sublisttopsep` | `listabove`, `listbelow`, `sublistabove`, `sublistbelow` |
 | `listitemsep`, `sublistitemsep` | `itemsep`, `subitemsep` |
@@ -233,9 +235,9 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `labelsep` | `itemlabelsep` |
 | `\itemlabelstyle` | `\descriptionlabelstyle`; `\itemlabelstyle` is then for bullets and numbers |
 | `\labelitemi` to `iv`, `\labelenumi` to `iv` | `\itemizelabeli` to `iv`, `\enumeratelabeli` to `iv` |
-| `abovecaptionskip` | `captionabove`; new `captionbelow` |
+| `abovecaptionskip` | `captionabove`; new `captionbelow`, and `tablecaptionabove`, `tablecaptionbelow` that follow them. A caption at the top of its float has no space above it, and one at the foot none below |
 | `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
-| `marginparwidth`, `marginparsep`, `\marginparstyle` | the same |
+| `marginparwidth`, `marginparsep`, `\marginparstyle` | the same; new `marginparabove`, the least space between two notes |
 | `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages`; new `\indexentrystyle` |
 | `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove` |
 

@@ -1,7 +1,7 @@
 module texish.typeset
 
 import texish.engine.{HorizontalMode, Param, ParagraphMode, VerticalMode}
-import texish.lang.{Outcome, Position, Primitive, TexishError, Value, failure}
+import texish.lang.{Body, Outcome, Position, Primitive, Setting, TexishError, Token, Value, failure}
 import texish.layout.{Glue, fillGlue, filGlue, forceBreak, infGlue, inhibitBreak, zeroGlue}
 
 // The largest length there is, 1sp short of 16384pt.
@@ -20,6 +20,9 @@ private registerParagraphs(t: Typesetting)
   t.bind("indent", () -> Ok(engine.indent()))
   t.bind("noindent", () -> Ok(engine.noIndent()))
   t.bind("leavevmode", () -> Ok(engine.leaveVertical()))
+
+  // `\newline` ends the line and not the paragraph, as `\\` does, also in a cell of a table, where that ends the row.
+  t.processor.register("newline", (_, place) -> endLine(t, "newline", place))
 
   // `\ifparagraph{yes}{no}`: the first while a paragraph is being set, and else the second, between paragraphs.
   t.processor.register("ifparagraph", (p, place) ->
@@ -87,12 +90,27 @@ private registerBreaks(t: Typesetting)
   // which no page may end after.
   t.bind("nextpage", () -> engine.nextPage())
 
-  // `\penalty{n}`: how bad a break is here. `\nobreak` forbids one.
-  t.processor.register(
+  // `\penalty{n}`: how bad a break is here. `\nobreak` forbids one, and `\allowbreak` is a place for one that costs
+  // nothing and shows nothing, inside a word or a formula too.
+  t.processor.registerInLine(
     "penalty",
+    [Setting],
     (_, place) -> engine.penalty(penaltyArgument(t, "penalty", place)?),
   )
-  t.bind("nobreak", () -> engine.penalty(inhibitBreak))
+  t.bindInLine("nobreak", () -> engine.penalty(inhibitBreak))
+  t.bindInLine("allowbreak", () -> engine.penalty(0))
+
+  // `\breakanywhere{…}`: text a line may end anywhere in, without a hyphen, as a long number, the letters of DNA or a
+  // checksum. Its characters are set as they are written.
+  val free = Body(boxed = false, look = Some((_, _) -> Ok(engine.breakAnywhere())))
+  t.processor.registerInLine("breakanywhere", [free], (p, place) ->
+    val body = p.readContentArgument(place)?
+    // a line break before the text is a space of the text around it
+    if t.setsText and not t.handler.inFormula then t.handler.flushSpace()?
+    engine.enterGroup()
+    defer engine.exitGroup()
+    engine.breakAnywhere()
+    p.processTokenList(body))
 
   // `\addpenalty{n}`: as `\penalty`, but above the space at the end of a vertical list, so that it decides
   // whether a page may end there and the space stays. In a line it does nothing.
@@ -119,6 +137,21 @@ private registerBreaks(t: Typesetting)
     // read for its value it is on no page
     if engine.mode is ValueMode then p.processTokenList(body)
     else engine.keepTogether(() -> t.setTokens(body)))
+
+// Ends the line for `\command`, `\\` or `\newline`: what comes next goes on below, without an indent, and the line is
+// left as short as it is. A length in brackets straight after `\\` is space between the two. In a box of one line, in a
+// title that is written elsewhere and in a text, it is a space.
+private endLine(t: Typesetting, command: string, place: Option[Position]) -> Outcome
+  val p = t.processor
+  var space: Option[Glue] = None
+  if command == lineEnder and p.peekToken() is Token.Text(s, _) and s.startsWith("[")
+    val written = p.readOptionalArg().getOrElse([])
+    p.pushBack([Token.BeginGroup(place)] ++ written ++ [Token.EndGroup(place)])
+    space = Some(t.glue(raw"\\[…] expects a length", place)?)
+  if t.handler.endLine(space)?
+    if t.handler.capturing then p.skipSpaces()
+  else t.handler.warning(s"\\$command: there is no line here to end", place)
+  Ok(())
 
 private penaltyArgument(
     t: Typesetting,

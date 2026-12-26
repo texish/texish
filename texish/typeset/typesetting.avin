@@ -11,7 +11,7 @@ import texish.engine.{
 import texish.font.Typefaces
 import texish.highlight.{AssetGrammars, GrammarLibrary}
 import texish.hyphenation.Hyphenator
-import texish.lang.{Outcome, Position, Processor, TexishError, Value}
+import texish.lang.{Outcome, Position, Processor, TexishError, Value, Warner, Warning}
 import texish.layout.{Box, Color, Reporter, To}
 import texish.pages.Running
 
@@ -46,6 +46,10 @@ class Typesetting private (
 
   private val endings = Buffer[() -> Outcome]()
 
+  // The references that had nothing to print, and those of them not yet warned of.
+  private val unresolved = Buffer[Warning]()
+  private val awaited = Buffer[Warning]()
+
   // The cross-references, as this pass over the document and the one before it found them.
   references -> ReferenceTable = navigation.references
 
@@ -58,7 +62,21 @@ class Typesetting private (
     endings.clear()
     engine.finish()?
     pages.finish()
+    for warning in awaited do handler.warning(warning.message, warning.position)
+    awaited.clear()
     Ok(())
+
+  // Warns of a reference at `place` that has nothing to print, once for each place in the text. In a running head
+  // that is where the reference is written, and not where each page ends. In the first pass the label may still
+  // come, so the warning waits for the end of the document, and a document with a mistake in it has none.
+  warnUnresolved(message: string, place: Option[Position])
+    if isRepeated or handler.isRehearsal then return ()
+    val warning =
+      Warning(message, if handler.isIsolated then place else engine.position orElse place)
+    if unresolved contains warning then return ()
+    unresolved += warning
+    if references.isFirstPass then awaited += warning
+    else handler.warning(warning.message, warning.position)
 
   // Has `action` run when the document has been read, before its last page is finished.
   atEnd(action: () -> Outcome)
@@ -103,9 +121,13 @@ class Typesetting private (
     Value.Macro(_, body, _) ->
       val params = engine.params
       val width = To(params.number(Param.hsize))
+      // the page may end inside a phrase in another language
+      val language = engine.documentLanguage
       apart(() ->
         params.set(Param.parDir, params.number(Param.pageDir))
-        engine.hbox(width, () -> processor.processTokenList(body), order = AsLine))
+        engine.hbox(width, () ->
+          engine.setLanguage(language)
+          processor.processTokenList(body), order = AsLine))
         .map(box ->
           if box.holdsNotes then handler.warning(s"\\$name: a footnote in it is not set", None)
           Some(box))
@@ -124,7 +146,7 @@ object Typesetting
       assets: AssetSource = DirectoryAssets(),
       font: FontChoice = startingFont,
       tell: Reporter = message -> eprintln(message),
-      warn: Reporter = message -> eprintln(s"Warning: $message"),
+      warn: Warner = warning -> eprintln(s"Warning: $warning"),
       patterns: string -> Option[Hyphenator] = _ -> None,
       images: Option[ImageShelf] = None,
       references: ReferenceTable = ReferenceTable(),
@@ -147,7 +169,7 @@ object Typesetting
       val report = engine.reporter(engine.position)
       report(message))
     val handler = TypesettingHandler(engine, tell, warn)
-    val shelf = images.getOrElse(ImageShelf(NoImages, assets))
+    val shelf = images.getOrElse(ImageShelf(NoImages))
     handler.set("imagessupported", Value.Num(if shelf.supported then 1.0 else 0.0))?
     val navigation = Navigation(references)
     val typesetting = Typesetting(
@@ -169,7 +191,7 @@ object Typesetting
     Ok(typesetting)
 
 // What the pages need to know of the document, which the engine that fills them knows.
-private class OpenDocument(warn: Reporter)
+private class OpenDocument(warn: Warner)
   var engine: Option[Engine] = None
 
   // The colour of the document's own text, whatever group is open.
@@ -177,5 +199,6 @@ private class OpenDocument(warn: Reporter)
 
   // Reports what is wrong with a page with where the document has been read to.
   report(message: string)
-    val report = engine.fold(warn, e -> e.reporter(None))
-    report(message)
+    engine match
+      Some(open) -> open.reporter(None)(message)
+      None -> warn(Warning(message))

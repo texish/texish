@@ -1,0 +1,150 @@
+module texish.opentype
+
+import avin.binary.BinaryReader
+
+// How each of two glyphs that stand side by side is moved; `second` is `None` where only the first can be, and the second
+// may then be the first of another pair.
+private data PairKern(first: Shift, second: Option[Shift])
+
+// How the values of a pair are stored: the format of each, whose bits name its parts.
+private data PairShape(first: int, second: int)
+
+impl PairShape
+  // The bytes of both.
+  size -> int = sizeOf(first) + sizeOf(second)
+
+  // The values `at` bytes into `r`.
+  private at(r: BinaryReader, at: int) -> PairKern = PairKern(
+    storedShift(r, at, first),
+    if second == 0 then None else Some(storedShift(r, at + sizeOf(first), second)),
+  )
+
+// The bytes of a value whose parts the bits of `format` name.
+private sizeOf(format: int) -> int = (format & valueBits).bitCount * 2
+
+// The value `at` bytes into `r`: how far it moves a glyph along the line and across it, and how much further the pen.
+// What else it may have is for lines that run downwards, or for screens.
+private storedShift(r: BinaryReader, at: int, format: int) -> Shift
+  part(bit: int) -> int =
+    if (format & bit) == 0 then 0 else r i16At at + sizeOf(format & (bit - 1))
+  Shift(part(0x1), part(0x2), part(0x4))
+
+private val valueBits = 0xff
+
+// Some of a font's kerned pairs.
+private data PairTable
+  // Pairs by the second of each, in a set for each first glyph.
+  ByGlyph(coverage: Coverage, sets: Vector[BinaryReader], shape: PairShape)
+
+  // Values for each class of first glyphs and each of the `columns` classes of second ones, row by row.
+  ByClass(
+      coverage: Coverage,
+      first: ClassDef,
+      second: ClassDef,
+      rows: int,
+      columns: int,
+      kerns: BinaryReader,
+      shape: PairShape,
+  )
+
+  // How much further the pen moves after the first, by the number `pairKey` gives a pair.
+  ByPair(kerns: Map[long, int])
+
+private pairKey(left: int, right: int) -> long = long(left) * 65536 + long(right)
+
+// The table at the start of `r`, all of whose parts are found to be there; `None` where it is of a format
+// there is none of.
+private pairTable(r: BinaryReader, table: LayoutTable) -> Option[PairTable]
+  val format = r.u16()
+  val coverage = table coverage r
+  val shape = PairShape(r.u16(), r.u16())
+  format match
+    1 ->
+      val sets = table.numbers(r, r.u16()).toVector.map(at ->
+        val set = r section at
+        set nextSection set.u16() * (2 + shape.size)
+      )
+      Some(ByGlyph(coverage, sets, shape))
+    2 ->
+      val first = table classes r
+      val second = table classes r
+      val (rows, columns) = (r.u16(), r.u16())
+      val kerns = r nextSection long(rows) * long(columns) * long(shape.size)
+      Some(ByClass(coverage, first, second, rows, columns, kerns, shape))
+    _ -> None
+
+impl PairTable
+  // What the table says of a pair: `None` where it says nothing, which leaves the pair to the next.
+  private kern(left: int, right: int) -> Option[PairKern] = self match
+    ByPair(kerns) -> kerns.get(pairKey(left, right)).map(by -> PairKern(Shift(0, 0, by), None))
+    ByGlyph(coverage, sets, shape) ->
+      val index = coverage indexOf left
+      if 0 <= index < sets.length then kernInSet(sets(index), right, shape) else None
+    ByClass(coverage, first, second, rows, columns, kerns, shape) ->
+      if not coverage.contains(left) then return None
+      val row = first classOf left
+      val column = second classOf right
+      if row >= rows or column >= columns then None
+      else Some(shape.at(kerns, (row * columns + column) * shape.size))
+
+// The values of a pair with the second glyph `right`, in a set that has them in the order of that glyph.
+private kernInSet(set: BinaryReader, right: int, shape: PairShape) -> Option[PairKern]
+  val step = 2 + shape.size
+  var low = 0
+  var high = set.length / step - 1
+  while low <= high do
+    val middle = (low + high) / 2
+    val glyph = set u16At middle * step
+    if right < glyph then high = middle - 1
+    else if right > glyph then low = middle + 1
+    else return Some(shape.at(set, middle * step + 2))
+  None
+
+// The pairs of a `kern` table, a table for each of its subtables, which add. It has two layouts: Microsoft's, and
+// Apple's, whose version is 1.0. What kerns columns, or across the line, or gives least values, is no
+// kerning of a line's advances.
+private kernTables(r: BinaryReader) -> Vector[PairTable] = r.u16() match
+  0 -> subtables(r, long(r.u16()), 6, microsoftHeader)
+  1 ->
+    r skip 2
+    subtables(r, r.u32(), 8, appleHeader)
+  _ -> []
+
+// The first `count` subtables at `r`, those of kerns along the line, each with a header `size` long.
+private subtables(
+    r: BinaryReader,
+    count: long,
+    size: int,
+    header: BinaryReader -> (long, bool),
+) -> Vector[PairTable]
+  val found = Buffer[PairTable]()
+  var at = long(r.position)
+  var left = count
+  while left > 0 and at + long(size) <= long(r.length) do
+    val table = r section at
+    val (length, kerned) = header(table)
+    if kerned then found += ByPair(pairsOf(table))
+    at += length max 1
+    left -= 1
+  found.toVector
+
+// The length of the subtable `table` begins with and whether it is of pairs kerned along the line, the
+// reader left at the pairs.
+private microsoftHeader(table: BinaryReader) -> (long, bool)
+  table skip 2
+  val length = long(table.u16())
+  val coverage = table.u16()
+  (length, coverage >> 8 == 0 and (coverage & 0x7) == 1)
+
+private appleHeader(table: BinaryReader) -> (long, bool)
+  val length = table.u32()
+  val coverage = table.u16()
+  table skip 2
+  (length, (coverage & 0xe0ff) == 0)
+
+// The pairs at `r`, after their count. A table of more than 64K bytes cannot say its length, so the count
+// is what is gone by, and the pairs that are not there are left out.
+private pairsOf(r: BinaryReader) -> Map[long, int]
+  val count = r.u16()
+  r skip 6
+  Vector.fill(count min r.remaining / 6, (r.u32(), r.i16())).toMap

@@ -4,16 +4,18 @@ import avin.math
 import texish.lang.{Outcome, Position, TexishError}
 
 import texish.layout.{
-  Band, Box, Content, LineBreaker, ParagraphStyle, TextLine, bandInsets, bandsOf
+  Band, Below, Box, Content, Finite, Glue, LineBreaker, ParagraphStyle, bandInsets, bandsOf
 }
 
-import texish.layout.{frenchSpaced, isFrench, penalty}
+import texish.layout.{TextLine, below, filGlue, flex, forceBreak, hbox}
+import texish.layout.penalty
 
 // A paragraph. When it ends it is broken into lines, which go on the vertical list it was begun in with
 // what migrates out of them, and with penalties against breaking a page where one would be bad. The footnotes of a
 // line that has one in a box stay in it, where the page finds them all in the order they are read.
 //
-// The parameters and the language that shape it are those in force where it ends. `origin` is where in
+// The parameters that shape it are those in force where it ends, but for `parskip`, the space above it, which is that
+// where it begins; each piece of its text has its own language. `origin` is where in
 // the source it began, for warnings. One that `goesOn` is the rest of a paragraph that a display stands in, and has no
 // space above it but that of the display.
 class ParagraphMode(
@@ -22,11 +24,57 @@ class ParagraphMode(
     origin: Option[Position],
     goesOn: bool = false,
 ): HorizontalMode(list)
+  private val spaceAbove = params.glue(Param.parSkip)
+
   // Whether anything is set yet but the indent. Until then spaces are left out.
   hasContent -> bool = list.hasContent
 
-  override space(tied: bool, asked: bool) -> Outcome =
-    if hasContent then super.space(tied, asked) else Ok(())
+  // Whether the document has ended the line here, and nothing has come after it. The break is made when something does,
+  // so that a paragraph that ends with it has no empty line.
+  private var lineHasEnded = false
+
+  // Spaces after the end of a line are left out, but for one that is asked for.
+  override space(tied: bool, asked: bool) -> Outcome
+    if not hasContent or lineHasEnded and not asked then return Ok(())
+    breakLine()?
+    super.space(tied, asked)
+
+  override controlSpace()
+    _ = breakLine()
+    super.controlSpace()
+
+  override add(box: Box) -> Outcome
+    // space that is asked for at the beginning of a line sets it in, and so is not to go with the break
+    val setsIn = lineHasEnded and box.isSpace and not box.isControl
+    if not box.isControl then breakLine()?
+    if setsIn then super.add(emptyBox)?
+    super.add(box)
+
+  // Ends the line, which is left as short as it is, with `space` between it and the next. Where the line before has
+  // been ended just so, or the paragraph has nothing yet, this one is empty.
+  override endLine(space: Option[Glue]) -> Outcome
+    val isEmpty = lineHasEnded or not hasContent
+    breakLine()?
+    if isEmpty then super.add(emptyBox)?
+    dropTypedSpace()
+    for glue in space.toList do super.add(below(glue))?
+    lineHasEnded = true
+    Ok(())
+
+  // Makes the break where the line has ended. What fills up the line is left out where a margin stretches without
+  // limit, as in centred text, which it would push aside.
+  private breakLine() -> Outcome
+    if not lineHasEnded then return Ok(())
+    lineHasEnded = false
+    val ragged = [Param.leftSkip, Param.rightSkip].exists(side ->
+      val margin = params.glue(side)
+      margin.stretchOrder != Finite and margin.stretch > 0.0)
+    if not ragged then super.add(flex(filGlue))?
+    super.add(penalty(forceBreak))
+
+  private emptyBox -> Box = hbox([])
+
+  override lineEnd(tied: bool) -> Outcome = if hasContent then super.lineEnd(tied) else Ok(())
 
   // A paragraph makes no box: only a mode ended out of order asks for one.
   override box() -> Result[Option[Box], TexishError] =
@@ -49,19 +97,19 @@ class ParagraphMode(
     // beside a figure no page breaks between paragraphs either
     val between = placeIn(galley).wrapCost(params)
     if between != 0 then galley.addPenalty(between)
-    if not goesOn then galley.spaceParagraph()?
+    if not goesOn then galley.spaceParagraph(spaceAbove)?
     val place = placeIn(galley)
     val fromRight = params.number(Param.parDir) == 1.0
-    val typed = settled
-    val content =
-      if isFrench(engine.language) then frenchSpaced(typed, engine.textSetter) else typed
-    val breaker = LineBreaker(
+    val content = settled
+    val justifying = LineBreaker(
       params.number(Param.hsize),
       styleOf(params),
-      engine.hyphenatorFor(content),
+      engine.hyphenators(),
       engine.textSetter,
       bandInsets(place.bands, place.start, place.leading),
     )
+    val breaker =
+      if params.isOn(Param.raggedFallback) then justifying.orRagged(content) else justifying
     val report = engine.paragraphReporter(origin)
     val lines = breaker.lines(content, report)
     val last = lines.length - 1
@@ -70,15 +118,20 @@ class ParagraphMode(
     val ordered =
       visualLines(parted.map(_.1), fromRight, engine.textSetter)
     for (line, n) in lines.zipWithIndex
+      val follows = n > 0 and not lines(n - 1).ended
       // a page is made higher before the line that says so comes to it
-      val (enlarging, following) = parted(n).0.partition(_.content is Content.Enlargement)
+      val (enlarging, others) = parted(n).0.partition(_.content is Content.Enlargement)
       for box in enlarging do galley.add(box)?
-      galley.add(breaker.set(TextLine(ordered(n), line.reported), n, n == last, report))?
+      val placed = line with {boxes = ordered(n), asRead = Some(line.boxes)}
+      galley.addLine(breaker.set(placed, n, n == last, report, follows))?
       // these come before the penalty, which has to stand right before the glue it is about
-      for box in following do galley.add(box)?
+      val (spaces, migrating) = others.partition(_.content is Below)
+      for box in migrating do galley.add(box)?
       if n < last
         val cost = math.max(lineBreakCost(n == 0, n == last - 1), place.below(n).wrapCost(params))
         if cost != 0 then galley.add(penalty(cost))?
+      for box in spaces
+        if box.content is Below(glue) then galley.add(flex(glue))?
     Ok(())
 
   // Where the paragraph stands on `galley`. It is found once, before any line is added: a line may ship a
@@ -124,6 +177,8 @@ impl Place
 private styleOf(params: Parameters) -> ParagraphStyle = ParagraphStyle(
   tolerance = params.number(Param.tolerance),
   hyphenPenalty = params.number(Param.hyphenPenalty),
+  hbadness = params.number(Param.hbadness),
+  exHyphenPenalty = params.number(Param.exHyphenPenalty),
   linePenalty = params.number(Param.linePenalty),
   adjDemerits = params.number(Param.adjDemerits),
   emergencyStretch = params.number(Param.emergencyStretch),
@@ -131,7 +186,9 @@ private styleOf(params: Parameters) -> ParagraphStyle = ParagraphStyle(
   rightSkip = params.glue(Param.rightSkip),
   hangIndent = params.number(Param.hangIndent),
   hangAfter = params.number(Param.hangAfter).toInt,
+  runOverIndent = params.number(Param.runOverIndent),
   parFillSkip = params.glue(Param.parFillSkip),
   hyphenateCapitals = params.isOn(Param.ucHyph),
   rightToLeft = params.number(Param.parDir) == 1.0,
+  scripts = scriptSpacing(params),
 )
