@@ -1,6 +1,6 @@
 # math-shakedown
 
-Compares how texish sets 1081 formulas with how TeX does, glyph by glyph.
+Compares how texish sets 1141 formulas with how TeX does, glyph by glyph.
 
     python3 tools/math-shakedown/compare.py --engine PATH --home DIR
     python3 tools/math-shakedown/compare.py --only '^sqrt' --show
@@ -57,7 +57,7 @@ otherwise. A `##` line begins a subject.
 | 19: `\left`, `\right` | 05-delimiters |
 
 `11-structures` has what amsmath adds that is made of these: `\smash`, `\sideset`, `\hdotsfor`, `\varinjlim` and its
-kin, `\substack` and `\boxed`. `displays/01-lines` has the environments of displays.
+kin, `\substack`, `\boxed` and the space after dots. `displays/01-lines` has the environments of displays.
 
 Rules 1, 2, 4, 7, 16, 21 and 22 have no formulas made for them: `\nonscript`, `\mathchoice`, line breaks and what TeX
 does at the end of a list. Changes of style (3) occur throughout.
