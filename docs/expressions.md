@@ -444,6 +444,11 @@ holds from the first. `\calc` gives the bare number of a length.
 - An option in brackets is a value without a name; `\f[pad=3pt]` is an error that shows `pad:`.
 - `linewidth` and `textwidth` are no names; the message points to `hsize`.
 - A turn of `\while` is a group until step 5, so a counter is set with `\global`.
+- A word that names a parameter keeps its value where a command takes the text of the body along, `\hbox{\the{gap + 1}}`,
+  `\message{…}` and a `\def` inside of the macro: the word's place in the source carries the call. A `\x` there is
+  replaced by its argument, as ever, so a plain parameter given `1 + 2` in `\hbox{\the{\x * 2}}` is put in as words,
+  and that is 5; `x * 2` is the error it is elsewhere.
+- A branch of an `\if` is text also in an expression: `\set a = {\if {given(gap)}\the{gap}\else 28\fi}`.
 - `p.x` is for maps; the parts of a point are `xof(p)` and `yof(p)`.
 
 **A name in a coordinate is a text**, since it may be put together, `(n\i.east)`; the angle and distance after it, as in

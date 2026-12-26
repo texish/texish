@@ -34,6 +34,12 @@ There are \the{n + 1} songs.       // There are 4 songs.
 Equality is one `=`. A condition is `true` or `false`, or a number, of which 0 is false. A text is neither, and an
 error: `given(title)` asks whether there is one. `given` is also the only way to name a variable that may not be set.
 
+The branches of an `\if` are text, also in an expression, so a value in one is written with `\the`:
+
+```texish
+\set a = {\if {given(gap)}\the{gap}\else 28\fi}   // with a bare gap, a would be the word "gap"
+```
+
 ## Numbers and lengths
 
 `+ - * / % ^` and parentheses, as anywhere; `%` is the remainder. `*` is always written: `2 * n`, not `2n`. Units are
@@ -85,6 +91,9 @@ gives a value is a function too: `nth(xs, 2)`, `head(xs)`, `wd("box")`.
 
 \def heading t {\bfseries \t}      // a plain parameter takes text
 ```
+
+An option goes before the arguments, by its name. A word that is nearly an option, `\box pda:4 {10}`, is read as an
+argument, with a warning.
 
 A parameter that is computed with is written with `=`. A text for it stands in quotes, `\f{"red"}`. A macro called as a
 function gives the value it ends with, or else the text it writes. What it sets is gone when it returns.
