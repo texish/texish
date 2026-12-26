@@ -1,0 +1,88 @@
+module texish.opentype
+
+import avin.binary
+
+// How a font places its glyphs: how it spaces and kerns them, joins those written in one stroke, and puts marks on letters
+// and on other marks, each by what is around it where the font has it so. This is what its `GPOS` table says, and of
+// kerning, where that says nothing, its `kern` table.
+class Positioning private (
+    table: Gsub,
+    definitions: Gdef,
+    // The features of every script and language together, for a script that the font says nothing of.
+    everywhere: Substitution,
+    kernTable: Vector[ChangeLookup],
+    // The marks that the font places.
+    placedMarks: Vector[Coverage],
+    advanceOf: int -> int,
+)
+  // Whether `glyph` is a mark: as the font says, or where it does not say, by its being placed as one.
+  isMark(glyph: int) -> bool = definitions.glyphClasses.classOf(glyph) match
+    0 -> placedMarks.exists(_ contains glyph)
+    kind -> kind == markGlyph
+
+  // Whether the font places marks at all.
+  placesMarks -> bool = placedMarks.nonEmpty
+
+  // Where each glyph of `run` is, in text of a script, which `tags` are the names of, and which is read `fromRight` or not.
+  // They are in the order they are read in, whichever way the line runs, so that a mark is after its letter. Those that are
+  // `marked` have marks among them, and with `kerned` they are kerned.
+  placements(
+      run: GlyphBuffer,
+      kerned: bool,
+      marked: bool,
+      fromRight: bool,
+      tags: string*,
+  ) -> Vector[Placement]
+    val own = table.forScript(tags*)
+    val font = if own.isEmpty then everywhere else own
+    val byTable = kerned and not font.has("kern")
+    val names = spacingFeatures ++ (if kerned then ["kern"] else [])
+    val placing = Placing(run, advanceOf, fromRight)
+    if not marked or markFeatures.exists(font.has) then
+      val used = if marked then names ++ markFeatures else names
+      font.place(run, placing, used, if byTable then kernTable else [], isMark)
+    else
+      font.place(run, placing, names, if byTable then kernTable else [], isMark)
+      everywhere.place(run, placing, markFeatures, [], isMark)
+    placing.result
+
+object Positioning
+  // The positioning of the `GPOS` table `gpos` and the `kern` table `kern`, for a font whose glyphs are of the kinds
+  // `definitions` says and move the pen as `advanceOf` does; `None` where neither table can be read or says anything.
+  from(
+      gpos: Option[Array[byte]],
+      kern: Option[Array[byte]],
+      definitions: Gdef,
+      advanceOf: int -> int,
+  ) -> Option[Positioning]
+    val pairs = kern.flatMap(bytes -> binary.read(bytes, kernTables).ok).getOrElse([])
+      .map(pairs -> ChangeLookup(passesMarks, -1, [Kerned(pairs)]))
+    val read = gpos.flatMap(bytes -> binary.read(bytes, r ->
+      val table = LayoutTable(r, positioningExtension)
+      (LookupReader(table, positions = true).lookups, table.features, table.scripts)
+    ).ok)
+    val (lookups, features, scripts) = read.getOrElse(([], [], []))
+    val used = features.filter((tag, _) -> positioningFeatures.contains(tag)).flatMap(_.1)
+    if pairs.isEmpty and not used.exists(i -> lookups.lift(i).exists(_.changes.nonEmpty)) then None
+    else
+      val marks = lookups.flatMap(_.changes).flatMap(change -> change match
+        OnLetter(table) -> Some(table.marks)
+        OnMark(table) -> Some(table.marks)
+        _ -> None
+      )
+      Some(Positioning(
+        Gsub(lookups, features, scripts, definitions),
+        definitions,
+        Substitution(lookups, definitions, None, false, byName(features)),
+        pairs,
+        marks,
+        advanceOf,
+      ))
+
+// What a script cannot be read without: its own spaces, and the joining of what is written in one stroke.
+private val spacingFeatures = ["curs", "dist"]
+
+// The placing of marks: over and under letters in general, and in the scripts of India.
+private val markFeatures = ["mark", "mkmk", "abvm", "blwm"]
+
+private val positioningFeatures = spacingFeatures ++ markFeatures :+ "kern"
