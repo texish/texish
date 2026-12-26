@@ -163,9 +163,12 @@ def pages(trace, math, words):
             text = _text(m["text"]) if m["text"] is not None else None
             runs = _glyphs(m["array"])
             flat = [g for run in runs for g in run[2]]
-            # a form of a character for scripts is of the math font as the character is
-            is_words = text is not None and any(math.char_to_glyph.get(ord(c)) not in (g, math.base_of.get(g, g))
-                                                for c, g in zip(text, flat))
+            # a form of a character for scripts is of the math font as the character is, and so is a larger form or a
+            # piece of one, whatever its text, where the text font has no such glyph
+            def is_math(c, g):
+                larger = g in math.variant_of and g not in words.glyph_to_char
+                return larger or math.char_to_glyph.get(ord(c)) in (g, math.base_of.get(g, g))
+            is_words = text is not None and not all(map(is_math, text, flat))
             font = words if is_words else math
             keys = [words_key(words.glyph_to_char.get(g, g), math) for g in flat] if is_words else flat
             i = 0
