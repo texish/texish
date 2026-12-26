@@ -16,7 +16,8 @@ private data Span(
 // come to a little more when they are added up.
 private val slack = 0.000001
 
-// More than any badness: the line cannot be brought to its measure.
+// The badness of a line that is as loose as can be, and that of one that is too long however far it shrinks.
+private val awful = 10000.0
 private val hopeless = 10001.0
 
 impl Span
@@ -39,19 +40,9 @@ impl Span
   // How bad a line of this is when it is made longer by `change`, or shorter when negative.
   private badness(change: real) -> real =
     if math.abs(change) <= slack or isEndless(change) then 0.0
-    else if change > 0.0 and stretch > 0.0 then badnessAt(change / stretch)
-    else if change < 0.0 and shrink > 0.0 and -change <= shrink + slack then
-      badnessAt(-change / shrink)
-    else hopeless
-
-  // The class of such a line: 0 tight, 1 decent, 2 loose, 3 very loose.
-  private fitness(change: real) -> int
-    val ratio =
-      if isEndless(change) then 0.0
-      else if change > 0.0 and stretch > 0.0 then change / stretch
-      else if change < 0.0 and shrink > 0.0 then change / shrink
-      else 0.0
-    if ratio < -0.5 then 0 else if ratio < 0.5 then 1 else if ratio < 1.0 then 2 else 3
+    else if change > 0.0 then if stretch > 0.0 then badnessAt(change / stretch) else awful
+    else if isOverfull(change) then hopeless
+    else badnessAt(-change / shrink)
 
   // Whether such a line is too long however far it shrinks.
   private isOverfull(change: real) -> bool =
@@ -60,7 +51,16 @@ impl Span
   private isEndless(change: real) -> bool =
     change > 0.0 and endlessStretch > 0.0 or change < 0.0 and endlessShrink > 0.0
 
-private badnessAt(ratio: real) -> real = math.min(10000.0, 100.0 * ratio * ratio * ratio)
+// The badness of glue that gives `ratio` times its stretch or its shrink: about 100 times the cube of that, a whole
+// number, worked out as TeX does (tex.web, section 108).
+private badnessAt(ratio: real) -> real
+  val r = math.floor(297.0 * ratio + slack)
+  if r > 1290.0 then awful else math.floor((r * r * r + 131072.0) / 262144.0)
+
+// The class of a line that is made longer by `change`, or shorter when negative, and is so bad: 0 tight, 1 decent,
+// 2 loose, 3 very loose.
+private fitnessOf(change: real, badness: real) -> int =
+  if badness <= 12.0 then 1 else if change < 0.0 then 0 else if badness <= 99.0 then 2 else 3
 
 private spanOf(glue: Glue) -> Span
   val (stretch, endlessStretch) =
@@ -69,11 +69,6 @@ private spanOf(glue: Glue) -> Span
     if glue.shrinkOrder == Finite then (glue.shrink, 0.0) else (0.0, glue.shrink)
   Span(glue.natural, stretch, shrink, endlessStretch, endlessShrink)
 
-private spanOf(boxes: Vector[Box]) -> Span =
-  boxes.foldLeft(Span(), (sum, box) -> sum plus (box.content match
-    Flex(glue) -> spanOf(glue)
-    _ -> Span(box.width)))
-
 private spanOf(item: Item) -> Span = item match
   Solid(box) -> Span(box.width)
   Gap(_, glue) -> spanOf(glue)
@@ -81,14 +76,15 @@ private spanOf(item: Item) -> Span = item match
   Choice(_, _, noBreak, _) -> Span(widthOf(noBreak))
 
 // The best way to come to a break: the item broken at, how many lines that makes, what they cost, how uneven they
-// are, the class of the last, and the break before. The next line begins at item `start`, with material `opening`
-// wide before it.
+// are, the class of the last, whether that ends with a hyphen, and the break before. The next line begins at item
+// `start`, with material `opening` wide before it.
 private data Break(
     at: int,
     lines: int,
     demerits: real,
     unevenness: real,
     fitness: int,
+    hyphenated: bool,
     start: int,
     opening: real,
     previous: Option[Break],
@@ -100,10 +96,35 @@ impl Break
     demerits < other.demerits
       or demerits == other.demerits and unevenness <= other.unevenness + slack
 
+// One try at breaking a paragraph: how bad a line may be, the stretch lent to each, and whether it is the last try,
+// which has to come to something.
+private data Pass(tolerance: real, emergency: real = 0.0, isLast: bool = false)
+
+// The items a paragraph is broken at, the last being its end, and whether every line is within the tolerance.
+private data Breaking(places: Vector[int], isGood: bool)
+
+// What a break at a place adds to the line it ends, what it costs, whether it leaves a hyphen or the like, and how wide
+// what it puts at the head of the next line is.
+private data Ending(extra: Span, penalty: real, hyphenated: bool, opening: real)
+
+private val atEnd = Ending(Span(), real(forceBreak), true, 0.0)
+
+private endingAt(item: Item) -> Ending = item match
+  Cost(penalty, hyphen, width, _, short) -> Ending(Span(width, short), penalty, hyphen, 0.0)
+  Choice(pre, post, _, penalty) -> Ending(Span(widthOf(pre)), penalty, true, widthOf(post))
+  _ -> Ending(Span(), 0.0, false, 0.0)
+
 // Whether a line has to end at `item`.
 private endsLine(item: Item) -> bool = item match
-  Cost(penalty, _, _) -> penalty <= real(forceBreak)
+  Cost(penalty, _, _, _, _) -> penalty <= real(forceBreak)
   _ -> false
+
+// What the items before each place come to, where no line ends at any of them. With `fixed` spaces neither stretch nor
+// shrink, as in lines that are weighed by how far they fall short.
+private spansBefore(items: Vector[Item], fixed: bool) -> Array[Span] =
+  items.scanLeft(Span(), (sum, item) ->
+    val span = spanOf(item)
+    sum plus (if fixed and item is Gap(_, _) then span with {stretch = 0.0, shrink = 0.0} else span)).toArray()
 
 private settledFrom(measures: Vector[real]) -> int =
   measures.lastIndexWhere(_ != measures.last) + 1
@@ -114,8 +135,14 @@ private settledFrom(measures: Vector[real]) -> int =
 private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vector[real])
   private val count = items.length
 
-  // What the items before each place come to. A hyphen counts only in a line ended at it.
-  private val before = items.scanLeft(Span(), (sum, item) -> sum plus spanOf(item)).toArray()
+  private val margins =
+    spanOf(style.leftSkip).plus(spanOf(style.rightSkip)) with {width = 0.0}
+
+  // Whether every line stretches without limit, as centred and ragged ones do.
+  private val endless = margins.endlessStretch > 0.0
+
+  // Whether such lines are weighed all the same, by how far they fall short.
+  private val weighed = endless and style.raggedStretch > 0.0
 
   // The first item at or after each place that a line may begin with.
   private val resume = Array.fill(count + 1, count)
@@ -126,93 +153,149 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
   // have the same future, whatever lines they end.
   private val settled = settledFrom(measures)
 
-  private val margins =
-    spanOf(style.leftSkip).plus(spanOf(style.rightSkip)) with {width = 0.0}
+  // Whether no line is loose and all are as good as each other.
+  private val ragged = endless and not weighed
 
-  // Whether every line stretches without limit, as centred and ragged ones do, so that none is loose and all are as
-  // good as each other.
-  private val ragged = margins.endlessStretch > 0.0
+  // What the margins give a line that ends where it may.
+  private val beside =
+    if not weighed then margins
+    else
+      val sides = [style.leftSkip, style.rightSkip].count(_.stretchOrder != Finite)
+      margins with {
+        stretch = margins.stretch + real(sides) * style.raggedStretch,
+        endlessStretch = 0.0,
+      }
 
   // Whether the last line of a paragraph, and one before a forced break, may be as short as it comes. Where it
   // may not, as in a centred title, it is a line like the others.
   private val endsShort = style.parFillSkip.stretchOrder != Finite
     and style.parFillSkip.stretch > 0.0
 
-  // The items to break at, the last being the end, or `None` if every breaking has a line outside the
-  // tolerance. Each line may stretch by `emergency` more than its glue does.
+  private val filled = spanOf(style.parFillSkip)
+
+  // What the items before each place come to. A hyphen counts only in a line ended at it.
+  private val before = spansBefore(items, weighed)
+
+  // The breaks of least cost, or `None` if every breaking has a line outside the tolerance. The end of the paragraph is
+  // a forced break, after the glue that fills the last line.
   //
   // The breaks a line may still begin at are kept in a list, which is what the time taken depends on.
   // One leaves it as soon as the line from it is overfull, since that line only grows; and of those
   // that come to one place with the same class of line and the same future, only the cheapest is
   // kept. So the list is no longer than the places in one line, however long the paragraph is.
-  solve(emergency: real) -> Option[Vector[int]]
-    val give = margins with {stretch = margins.stretch + emergency}
-    var active = Buffer(Break(-1, 0, 0.0, 0.0, 1, 0, 0.0, None))
-    for i in 0..<count
-      if active.nonEmpty and mayBreak(i)
-        val (extra, penalty) = items(i) match
-          Cost(penalty, _, width) -> (Span(width), penalty)
-          Choice(pre, _, _, penalty) -> (spanOf(pre), penalty)
-          _ -> (Span(), 0.0)
-        val opening = items(i) match
-          Choice(_, post, _, _) -> widthOf(post)
-          _ -> 0.0
-        val forced = penalty <= real(forceBreak)
+  //
+  // In the last pass the list is never left empty. Where it would be, the line from the last break in it is taken as it
+  // is, too long or too loose, at no cost (tex.web, section 854), and the rest is weighed from there; so of a paragraph
+  // that cannot be set well no more lines are bad than have to be. A line that is too long there ends earlier where
+  // [Solver.lastResort] finds a place.
+  solve(pass: Pass) -> Option[Breaking]
+    val lent = Span(stretch = pass.emergency)
+    val give = beside plus lent
+    // a line that has to end where it does may be as short as it comes where the margins stretch without limit
+    val whole = margins plus lent
+    var active = Buffer(Break(-1, 0, 0.0, 0.0, 1, false, 0, 0.0, None))
+    var isGood = true
+    var i = 0
+    while i <= count
+      if i == count or mayBreak(i)
+        val ending = if i == count then atEnd else endingAt(items(i))
+        val forced = ending.penalty <= real(forceBreak)
+        val room = if i == count then whole plus filled else if forced then whole else give
         val kept = Buffer[Break]()
         val found = Buffer[Break]()
         for from in active
-          val line = lineTo(i, from, give) plus extra
+          val line = lineTo(i, from, room) plus ending.extra
           val change = roomAfter(from) - line.width
-          if not line.isOverfull(change) then kept += from
           val badness = line badness change
-          if badness <= style.tolerance or forced
-            val fitness = line fitness change
-            val demerits = from.demerits + cost(badness, penalty) + jump(from.fitness, fitness)
-            val unevenness = from.unevenness + missing(change, forced)
-            keepBest(
-              found,
-              Break(
-                i,
-                from.lines + 1,
-                demerits,
-                unevenness,
-                fitness,
-                resume(i + 1),
-                opening,
-                Some(from),
-              ),
-            )
-        if forced then active = found
-        else
-          kept ++= found
-          active = kept
-    finish(active, give plus spanOf(style.parFillSkip))
+          if badness < hopeless and not forced then kept += from
+          if badness <= pass.tolerance
+            val fitness = fitnessOf(change, badness)
+            val demerits = cost(badness, ending.penalty) + jump(from, fitness, ending, i == count)
+            val unevenness = missing(change, forced)
+            keepBest(found, breakAt(i, from, ending, demerits, unevenness, fitness))
+        if kept.isEmpty and found.isEmpty
+          if not pass.isLast then return None
+          isGood = false
+          val from = active.last
+          val line = lineTo(i, from, room) plus ending.extra
+          val change = roomAfter(from) - line.width
+          val tooLong = (line badness change) == hopeless
+          val place = if tooLong then lastResort(i, from, give).getOrElse(i) else i
+          val fitness = fitnessOf(change, if tooLong then hopeless else line badness change)
+          val here = if place == i then ending else endingAt(items(place))
+          found += breakAt(place, from, here, 0.0, 0.0, if place == i then fitness else 3)
+          i = place
+        active = inOrder(kept, found)
+      i += 1
+    active.reduceOption((best, next) -> if next isAsGoodAs best then next else best).map(last ->
+      Breaking(placesTo(last), isGood))
 
-  // The breaks of the cheapest way to the end from one of `active`. The last line may be as bad as
-  // can be, short of overfull.
-  private finish(active: Buffer[Break], give: Span) -> Option[Vector[int]]
-    val ends = Buffer[Break]()
-    for from in active
-      val line = lineTo(count, from, give)
-      val change = roomAfter(from) - line.width
-      val badness = line badness change
-      if badness < hopeless
-        val fitness = line fitness change
-        val demerits = cost(math.min(badness, style.tolerance), 0.0) + jump(from.fitness, fitness)
-        keepBest(
-          ends,
-          Break(
-            count,
-            from.lines + 1,
-            from.demerits + demerits,
-            from.unevenness + missing(change, true),
-            fitness,
-            count,
-            0.0,
-            Some(from),
-          ),
-        )
-    ends.reduceOption((best, next) -> if next isAsGoodAs best then next else best).map(placesTo)
+  // The break at the item `at` after a line from the break `from`, which adds so much to what the lines before cost.
+  private breakAt(
+      at: int,
+      from: Break,
+      ending: Ending,
+      demerits: real,
+      unevenness: real,
+      fitness: int,
+  ) -> Break = Break(
+    at,
+    from.lines + 1,
+    from.demerits + demerits,
+    from.unevenness + unevenness,
+    fitness,
+    ending.hyphenated,
+    if at == count then count else resume(at + 1),
+    ending.opening,
+    Some(from),
+  )
+
+  // Where the line from the break `from` ends that is too long at the item `end`, and at every place before that too
+  // loose, if it is not to run on to there. That is where what comes after its last space
+  //
+  // - is wider than a line, as a long word in a narrow column or an address may be, and Chinese text, which has no
+  //   spaces: it has to be broken somewhere, and is at the last place where it fits, if it has any that fits a line;
+  // - may be broken between any two characters, or as an address may, where nothing is lost by it but the room that
+  //   is left.
+  private lastResort(end: int, from: Break, give: Span) -> Option[int]
+    val space = (from.start..<end).reverse.find(isWordSpace)
+    val begin = space.fold(from.start, at -> resume(at + 1))
+    val room = roomAfter(from)
+    val next = if space.isDefined then measures(from.lines + 1) - style.runOverIndent else room
+    val after = (end..<count)
+      .find(i -> isWordSpace(i) or endsLine(items(i)))
+      .getOrElse(count)
+    // whether the text from `start` fits a line `measure` wide that ends at `at`
+    fits(start: int, at: int, opening: real, measure: real) -> bool
+      val extra = if at == count then Span() else endingAt(items(at)).extra
+      val line = before(at) minus before(start) plus give plus extra
+      not line.isOverfull(measure - (line.width + opening))
+    val inside = (begin + 1..<after).filter(mayBreak)
+    val isTooWide = not fits(begin, after, 0.0, next)
+    val ends = inside
+      .filter(at -> at < end and (isTooWide or partsFreely(at)))
+      .filter(at -> fits(from.start, at, from.opening, room))
+    if ends.nonEmpty and (isTooWide or not isResort(ends.last)) then Some(ends.last)
+    else if ends.nonEmpty and space.isDefined then space
+    else if isTooWide and inside.exists(at -> fits(begin, at, 0.0, next)) then space
+    else None
+
+  // Whether the item at `i` is a space between words that a line may end at.
+  private isWordSpace(i: int) -> bool = items(i) match
+    Gap(_, glue) -> glue.natural > 0.0 and glue.source != ScriptSpace and mayBreak(i)
+    _ -> false
+
+  // Whether the place to break at `i` is one of last resort, inside a word of Korean, which a line ends before where that
+  // has room on the next.
+  private isResort(i: int) -> bool = items(i) match
+    Cost(penalty, _, _, _, _) -> penalty >= real(lastResortPenalty)
+    _ -> false
+
+  // Whether the place to break at `i` is between two characters of a text that is parted without a hyphen.
+  private partsFreely(i: int) -> bool = items(i) match
+    Gap(_, glue) -> glue.natural == 0.0 or glue.source == ScriptSpace
+    Cost(_, _, _, inText, _) -> inText
+    _ -> false
 
   // How much a line that is `change` short of its room adds to the unevenness of its paragraph: the square, so that
   // of ways to leave the same room the least is had where every line leaves as much. Only ragged lines count, and
@@ -243,20 +326,37 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
   // break holds for the glue after it.
   private mayBreak(i: int) -> bool = items(i) match
     Gap(_, glue) -> not glue.noBreak and i > 0 and not items(i - 1).isDiscardable
-    Cost(penalty, _, _) -> penalty < real(inhibitBreak)
+    Cost(penalty, _, _, _, _) -> penalty < real(inhibitBreak)
     Choice(_, _, _, penalty) -> penalty < real(inhibitBreak)
     Solid -> false
 
   private cost(badness: real, penalty: real) -> real
     val line = style.linePenalty + badness
-    val squared = penalty * penalty
-    if penalty >= 0.0 then line * line + squared
-    else if penalty > real(forceBreak) then line * line - squared
-    else line * line
+    val squared = if line >= awful then awful * awful else line * line
+    if penalty >= 0.0 then squared + penalty * penalty
+    else if penalty > real(forceBreak) then squared - penalty * penalty
+    else squared
 
-  // The cost of a line of one class after a line of another.
-  private jump(from: int, to: int) -> real =
-    if math.abs(from - to) > 1 then style.adjDemerits else 0.0
+  // What a line of the class `fitness` costs for coming after the line that ends at `from`: for being far tighter or
+  // looser, and for a hyphen at the end of both, or of the one before the last.
+  private jump(from: Break, fitness: int, ending: Ending, isEnd: bool) -> real
+    val uneven = if math.abs(from.fitness - fitness) > 1 then style.adjDemerits else 0.0
+    if not (from.hyphenated and ending.hyphenated) then uneven
+    else uneven + (if isEnd then style.finalHyphenDemerits else style.doubleHyphenDemerits)
+
+  // The breaks `found` at one place, put behind those `kept` that a line may still begin at. As in TeX (tex.web, section
+  // 836) one that costs so much more than the cheapest that no class of line could make up for it is left out, and those
+  // of looser lines go first, so that the last in the list, which a line begins at where no line is good, is the one TeX
+  // begins it at. Lines that differ in room are kept in their order.
+  private inOrder(kept: Buffer[Break], found: Buffer[Break]) -> Buffer[Break]
+    futureOf(b: Break) -> int = math.min(b.lines, settled)
+    for b in found.sortBy(-_.fitness)
+      val least = found.filter(futureOf(_) == futureOf(b)).map(_.demerits).min
+      if b.demerits <= least + style.adjDemerits then kept += b
+    if settled == 0 then return kept
+    val sorted = Buffer[Break]()
+    sorted ++= kept.sortBy(futureOf)
+    sorted
 
   // Add `to` to the breaks at its place, unless one with the same future is better, taking out one that is not. So
   // of ways that cost the same and are as even, the one whose last line begins latest is kept, which fills the
@@ -271,18 +371,30 @@ impl LineBreaker
   // `boxes` broken into the lines of least cost, or `None` where no breaking keeps every line within
   // the tolerance, even with the emergency stretch. A paragraph of nothing but glue and penalties has
   // no lines.
-  optimal(boxes: Vector[Box]) -> Option[Vector[TextLine]] = solved(spaced(boxes))
+  optimal(boxes: Vector[Box]) -> Option[Vector[TextLine]]
+    val (lines, isGood) = broken(spaced(boxes))
+    if isGood then Some(lines) else None
 
-  // The same of `boxes` whose text is spaced by its script.
-  private solved(boxes: Vector[Box]) -> Option[Vector[TextLine]]
-    val items = itemsOf(boxes)
-    if items.isEmpty then Some([])
-    else
-      val solver = Solver(items, style, Vector.tabulate(items.length + 1, n -> measure(n)))
-      val emergency = style.emergencyStretch
-      solver.solve(0.0)
-        .orElse(if emergency > 0.0 then solver.solve(emergency) else None)
-        .map(breaks -> linesOf(items, breaks))
+  // `boxes`, whose text is spaced by its script, broken into lines, and whether each is within the tolerance. The tries
+  // are those of TeX (tex.web, section 863): first no word is hyphenated and lines are held to the pretolerance; then
+  // hyphens are weighed with the other breaks, within the tolerance; then lines are lent the emergency stretch, if there
+  // is any. The last of them always gives lines, with as few bad ones as there have to be.
+  private broken(boxes: Vector[Box]) -> (Vector[TextLine], bool)
+    solving(items: Vector[Item]) -> Solver =
+      Solver(items, style, Vector.tabulate(items.length + 2, n -> measure(n)))
+    val whole = itemsOf(boxes, hyphenated = false)
+    if whole.isEmpty then return ([], true)
+    if style.preTolerance >= 0.0
+      if solving(whole).solve(Pass(style.preTolerance)) is Some(found)
+        return (linesOf(whole, found.places), true)
+    val items = itemsOf(boxes, hyphenated = true)
+    val solver = solving(items)
+    val lent = style.emergencyStretch
+    val within = Pass(style.tolerance, isLast = lent <= 0.0)
+    val found = solver.solve(within)
+      .orElse(solver.solve(Pass(style.tolerance, lent, isLast = true)))
+      .get
+    (linesOf(items, found.places), found.isGood)
 
   // The lines `items` make when broken at `breaks`.
   private linesOf(items: Vector[Item], breaks: Vector[int]) -> Vector[TextLine]
@@ -299,7 +411,8 @@ impl LineBreaker
       val next = Buffer[Box]()
       if end < items.length
         items(end) match
-          Cost(_, true, _) -> addHyphen(line)
+          Cost(_, true, _, _, _) -> addHyphen(line)
+          Cost(_, _, _, _, short) if short > 0.0 -> line += flex(Glue(0.0, short))
           Choice(pre, post, _, _) ->
             addPre(line, pre)
             next ++= post
