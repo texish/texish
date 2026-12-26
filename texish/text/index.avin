@@ -12,7 +12,8 @@ module texish.text
 //     from the bare key;
 //   - `|` introduces the page's encapsulator: `|name` sets the folio through the command `\name`;
 //     `|(` opens an explicit page range and `|)` closes it, `|(name` setting the whole range through
-//     `\name`; and `|name{text}` is a cross-reference, set as `\name{text}` in place of a page;
+//     `\name`; and `|name{text}` is a cross-reference, set as `\name{text}` in place of a page. Its text names an entry
+//     as a mark of that entry does, `see{worms!hearing of}`, and several with semicolons between them;
 //   - `"` quotes the character after it, so `"!`, `"@`, `"|` and `""` are literal; a special
 //     character inside braces is literal too.
 //
@@ -20,13 +21,15 @@ module texish.text
 // plainly and through an encapsulator keeps the encapsulator. Where it is asked for, consecutive folios with the same
 // encapsulator merge into a range: the same prefix and a number one higher (`4-1`, `4-2`, `4-3`
 // become `4-1–4-3`), or the next roman numeral, so a run never merges across a change of prefix.
-// Pages printed inside an explicit range are absorbed by it.
+// Pages printed inside an explicit range are absorbed by it, and so are other references to the pages it begins
+// and ends on. A range within one page is that page, and one that begins on the page where another ends goes on from it.
 //
-// Terms are in the order of a collator, by which a letter with an accent is where the language has it.
+// Terms are in the order of an alphabet, by which a letter with an accent is where the language has it, and main
+// entries stand in the groups of the same alphabet by their sort keys.
 
 import avin.collections.mutable.{LinkedMap, LinkedSet}
 import avin.unicode.foldCase
-import dev.avinlang.collation.{Collator, SortKey}
+import dev.avinlang.collation.{AlphabeticIndex, Collator, IndexGroup, SortKey}
 
 // Where a page reference stands: a plain or encapsulated page, either end of an explicit range, or a
 // cross-reference, which names no page. A `command` of "" sets the folio as it is.
@@ -45,14 +48,15 @@ data ParsedEntry(levels: Vector[Level], encap: Encap)
 // `number` the section number the first of a term's references gives its line.
 data Ref(encap: Encap, folio: string, number: string, order: int)
 
-// One term or subterm of the finished index. Only a main entry, at level 1, has a letter group. `entry` is the order
-// of the first reference to the term or to one below it, and `parent` whether there are subterms, which come next.
+// One term or subterm of the finished index. Only a main entry, at level 1, has a group, and only where the index is
+// divided into groups. `entry` is the order of the first reference to the term or to one below it, and `parent` whether
+// there are subterms, which come next.
 data IndexLine(
     level: int,
     number: string,
     display: string,
     pages: string,
-    group: Option[string],
+    group: Option[IndexGroup],
     entry: int,
     parent: bool = false,
 )
@@ -170,18 +174,6 @@ plainText(source: string) -> string
   val text = out.mkString("")
   if text.isEmpty then source.trim else text
 
-// 0 for a symbol, 1 for a number, 2 for a word, by the key's first character. A character beyond the
-// basic multilingual plane is a symbol.
-private category(key: string) -> int = key.headOption match
-  Some(c) if int(c) <= 0xFFFF -> if c.isLetter then 2 else if c.isDigit then 1 else 0
-  _ -> 0
-
-// The heading a main entry files under: its initial for a word, and makeindex's two otherwise.
-letterGroup(key: string) -> string = category(key) match
-  2 -> key.head.toUpper.toString
-  1 -> "Numbers"
-  _ -> "Symbols"
-
 // The place of a term among those beside it, by its key, and by the printed form where the keys are the same.
 private placeOf(level: Level, collator: Collator) -> (SortKey, SortKey, string, string) =
   (collator.key(level.key), collator.key(level.display), level.key, level.display)
@@ -248,8 +240,14 @@ private renderItem(item: PageItem, link: Option[int -> string]) -> string
 // cross-references. With `link`, each folio is set as a `\hyperlink` to the destination `link` names
 // for the reference's `order`, and a range links each end to its own page. Pages one after another are a range where
 // they are to `merge`, and otherwise only where the entries make them one: `1, 2, 3` says that a term is mentioned on
-// each of three pages, and `1–3` that it is spoken of from the first to the last.
-pageList(refs: Seq[Ref], link: Option[int -> string] = None, merge: bool = true) -> string
+// each of three pages, and `1–3` that it is spoken of from the first to the last. A cross-reference to a subentry has
+// `levelSeparator` between the levels.
+pageList(
+    refs: Seq[Ref],
+    link: Option[int -> string] = None,
+    merge: bool = true,
+    levelSeparator: string = ", ",
+) -> string
   val singles = Buffer[(int, string, string)]() // order, folio, command
   val ranges = Buffer[PageItem]() // the explicit ones
   val crossRefs = LinkedSet[(string, string)]()
@@ -263,7 +261,11 @@ pageList(refs: Seq[Ref], link: Option[int -> string] = None, merge: bool = true)
       CloseRange ->
         open match
           Some((order, first, command)) ->
-            ranges += PageItem(order, first, r.folio, command, r.order)
+            ranges.lastOption match
+              _ if first == r.folio -> singles += (order, first, command)
+              Some(before) if before.last == first and before.command == command ->
+                ranges(ranges.length - 1) := before with {last = r.folio, lastOrder = r.order}
+              _ -> ranges += PageItem(order, first, r.folio, command, r.order)
             open = None
           None -> singles += (r.order, r.folio, "")
       PageRef(command) -> singles += (r.order, r.folio, command)
@@ -276,7 +278,8 @@ pageList(refs: Seq[Ref], link: Option[int -> string] = None, merge: bool = true)
   val byFolio = LinkedMap[string, (int, string)]()
   for (order, folio, command) in singles
     val covered = ranges.exists(g ->
-      order >= g.order and order <= g.lastOrder and (command.isEmpty or command == g.command))
+      (order >= g.order and order <= g.lastOrder or folio == g.first or folio == g.last)
+        and (command.isEmpty or command == g.command))
     if not covered
       val (first, known) = byFolio.getOrElse(folio, (order, ""))
       byFolio(folio) := (
@@ -295,8 +298,17 @@ pageList(refs: Seq[Ref], link: Option[int -> string] = None, merge: bool = true)
   // the explicit ranges join the list where they were opened
   val all = (items.toVector ++ ranges.toVector).sortBy(item -> item.order)
   val pages = all.map(item -> renderItem(item, link))
-  val crossed = crossRefs.toVector.map((command, target) -> s"\\$command{$target}")
+  val crossed = crossRefs.toVector.map((command, target) ->
+    s"\\$command{${printedTarget(target, levelSeparator)}}")
   (pages ++ crossed).mkString(", ")
+
+// What a cross-reference to `target` prints: each entry it names as that is printed, a subentry after those above it
+// with `separator` between. A description is printed as it is.
+private printedTarget(target: string, separator: string) -> string
+  if isDescription(target) then return target
+  target.split(";").map(one ->
+    val printed = parseEntry(one).levels.map(_.display).mkString(separator)
+    if one startsWith " " then " " + printed else printed).mkString(";")
 
 // A term of the index, found by its sort key alone, with the printed forms written for it.
 private class Term(val key: string)
@@ -319,35 +331,43 @@ private addLines(
     depth: int,
     link: Option[int -> string],
     merge: bool,
-    collator: Collator,
+    alphabet: AlphabeticIndex,
+    grouped: bool,
+    levelSeparator: string,
 )
-  val children = term.children.values.toVector.map(c -> (c, c.level()))
-  for (child, level) in children.sortBy((_, l) -> placeOf(l, collator))
+  // Entries of one group stand together, also where the order alone has them apart: in Chinese `Adam` is far from `阿`,
+  // and both are under A.
+  val children = term.children.values.toVector
+    .map(c -> (c, c.level(), Option.when(grouped, alphabet.group(c.key))))
+    .sortBy((_, level, group) -> (group, placeOf(level, alphabet.collator)))
+  for (child, level, group) in children
     val number = child.refs.sortBy(r -> r.order).headOption.map(r -> r.number).getOrElse("")
-    val group = if depth == 1 then Some(letterGroup(child.key)) else None
     out += IndexLine(
       depth,
       number,
       level.display,
-      pageList(child.refs, link, merge),
+      pageList(child.refs, link, merge, levelSeparator),
       group,
       child.first,
       child.children.nonEmpty,
     )
-    addLines(out, child, depth + 1, link, merge, collator)
+    addLines(out, child, depth + 1, link, merge, alphabet, false, levelSeparator)
 
 // The index of `entries`, each its text and a reference to the page it was printed on: every term in
 // order, each followed by its subterms, a term that only has subterms having no pages. The entry's
 // encapsulator replaces the reference's. With `link`, every folio links to its mark, and successive pages `merge` (see
-// `pageList`). The terms are in the order of `collator`.
+// `pageList`). The terms are in the order of `alphabet`, and the main ones in its groups where they
+// are to be `grouped`.
 indexLines(
     entries: Seq[(string, Ref)],
     link: Option[int -> string] = None,
     merge: bool = true,
-    collator: Collator = commonCollator,
+    alphabet: AlphabeticIndex = commonAlphabet,
+    grouped: bool = true,
+    levelSeparator: string = ", ",
 ) -> Vector[IndexLine]
   val out = Buffer[IndexLine]()
-  addLines(out, termsOf(entries), 1, link, merge, collator)
+  addLines(out, termsOf(entries), 1, link, merge, alphabet, grouped, levelSeparator)
   out.toVector
 
 // The terms of `entries`, under one that stands for the whole index.
@@ -364,7 +384,8 @@ private termsOf(entries: Seq[(string, Ref)]) -> Term
 
 // What an indexer would mend in `entries`, in the order they were printed: a range that is opened and not closed, or
 // closed and not opened, and a cross-reference to a term that is not there. What a cross-reference names is a main
-// term, or one and those below it with commas between them, and several with semicolons between them. Capitals and
+// term, or one and those below it, with `!` between them as in an entry or with commas as printed, and several with
+// semicolons between them. Capitals and
 // markup make no difference. One in italics describes entries, as in "see also the names of the planets", and is not
 // looked for.
 indexFaults(entries: Seq[(string, Ref)]) -> Vector[IndexFault]
@@ -398,7 +419,7 @@ indexFaults(entries: Seq[(string, Ref)]) -> Vector[IndexFault]
   for (raw, ref) in entries
     if parseEntry(raw).encap is CrossRef(command, target) and not isDescription(target)
       for one in target.split(';').map(_.trim).filter(_.nonEmpty)
-        if not (names contains foldCase(plainText(one)))
+        if not (names contains foldCase(parseEntry(one).levels.map(_.key).mkString(", ")))
           faults += IndexFault(ref.order, s"'$command' leads to '$one', which is not in the index")
   faults.toVector.sortBy(_.order)
 

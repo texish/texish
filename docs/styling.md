@@ -237,7 +237,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
 | `marginparwidth`, `marginparsep`, `\marginparstyle` | the same |
 | `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages`; new `\indexentrystyle` |
-| `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove` |
+| `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove`, and the words `\indexsymbolsname`, `\indexnumbersname`, `\indexothername`, and `\indexlevelsep`; for the note over any list `\headnotestyle`, `\headnotelayout text`, `headnotebelow` |
 
 **`book`, the rest.**
 
@@ -267,7 +267,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | | `\theoremstyle{remark}` | an option, `\newtheorem style:remark …`, freeing `\theoremstyle` for the text; a kind has `\lemmastyle` |
 | | the heading written into it | `\theoremheadstyle`, `\theoremopen name num note`, `\theoremclose`; `\proofstyle`, `\proofheadstyle`, `\proofopen note`, `\proofclose`, `\qedsymbol` |
 | `glossary` | `\glsformat w`, `\glsfirstformat w` | `\glsstyle`, `\glsfirststyle` |
-| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep` |
+| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep`, and for headings `glossarygroups`, `glossarygroupabove`, `\glossarygroupstyle`, `\glossarygrouplayout letter` |
 | | the words `First used on page`, `Page`, `Pages`; `\glossarypagenote key pages` | `\glossaryfirstusename`, `\glossarypagename`, `\glossarypagesname`; `\glossarypagenote pages` |
 | `solutions` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
 | | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout name num label`, `\solutionmarkerlayout label`; new `solutionabove`, `solutionlabelsep`, `\solutionstyle`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
