@@ -469,8 +469,8 @@ holds from the first. `\calc` gives the bare number of a length.
 - `\filter`, `\transform`, `\sortby`, `\sortwords` and `\sortedgroups` have turns without a scope, as `\for` has.
 - `p.x` is for maps; the parts of a point are `xof(p)` and `yof(p)`.
 
-**A name in a coordinate is a text**, since it may be put together, `(n\i.east)`; the angle and distance after it, as in
-`(a.south 20)`, are read from that text each time.
+**A name in a coordinate is a text**, since it may be put together, `(n\i.right)`; the angle and distance after it, as in
+`(a.below 20)`, are read from that text each time.
 
 **In parallel.** 1 → 2 → 3 follow one another. 5 needs only 1, and can go beside 2 and 3. Step 4 splits into packages by
 size: music; railroad with circuit; plot, diagram and timing; the codes (qrcode, datamatrix, barcode, isbn) with chess;

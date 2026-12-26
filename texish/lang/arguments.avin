@@ -128,7 +128,8 @@ impl Processor
   // Where the first optional parameter falls, any of them may be given by name, in the bare `name:value`
   // form commands take, in any order: `\entry term:{a word} plural:x {key}`. The value is the rest of the
   // token after the colon, or the next argument where the colon ends it. Only a declared name directly
-  // before a colon is taken, so a text that has a colon in it is left alone. An optional parameter not
+  // before a colon is taken, and what else has a colon in it is an argument, or an error where it can only be meant as
+  // an option (see `checkOption`). An optional parameter not
   // given so takes a `[…]` that follows, or its default; one left out takes nothing from the input. Names may
   // come after those brackets and between them too, `\entry[a word] plural:x {key}`, and of two values given for
   // one parameter the later is meant.
@@ -137,8 +138,9 @@ impl Processor
   // made in an argument holds in the body of the macro after it. A macro that wants a group writes one.
   //
   // The argument of a parameter that takes a value is evaluated as soon as it is read, and what stands for it
-  // in the body is a variable of this call's own.
+  // in the body is a variable of this call's own. `command` is what an error calls the macro.
   readMacroArgs(
+      command: string,
       params: Vector[MacroParam],
       place: Option[Position],
   ) -> Result[Vector[Span], TexishError]
@@ -149,6 +151,7 @@ impl Processor
     // Whether the optional parameters come that the brackets among the names were for.
     var isFirstRun = false
     for (param, i) in params.zipWithIndex
+      if param.kind is Mandatory then checkOption(command, params, i, place)?
       val written = param.kind match
         Mandatory if param.takesValue -> writtenOr(place, readWord)?
         Mandatory -> bareOr(place, readWord)?
@@ -157,7 +160,7 @@ impl Processor
             val run = params.drop(i).takeWhile(_.kind is Optional(_))
             given = Some(readOptions(params, run, place)?)
             isFirstRun = true
-          given.getOrElse([]).findLast((name, _) -> name == param.name) match
+          given.getOrElse([]).findLast((name, _) -> name == param.calledBy) match
             Some((_, value)) -> value
             None if isFirstRun -> default.whole()
             None ->
@@ -169,7 +172,122 @@ impl Processor
       if param.kind is not Optional(_) then isFirstRun = false
       arguments.addOne(if param.takesValue then valueGiven(param.name, written, place)?
         else written)
+    if params.last.isOptional then checkOption(command, params, params.length, place)?
     Ok(arguments.result())
+
+  // Looks whether a word that comes next, where the parameter at `i` has its argument, or after the last, is written as
+  // an option is and is none that is taken there. It is an error where the word can only be meant as an option:
+  //
+  // - it is a name and a colon with something straight after it, `bnd:20`, `bnd:{…}`. In a text a space comes after a
+  //   colon, a time begins with a digit, and an address goes on with `//`. For a name that is nearly an option of the
+  //   macro there may be a space;
+  // - and as many arguments in braces come after it as the macro has yet to read, so the word would be one too many.
+  //
+  // Anything else is an argument or text, `\pair a:b {c}` where two arguments are taken. Where its name is nearly that
+  // of an option there is a warning. What comes after the text of the macro in which this stands is not counted, nor is
+  // a word that a parameter of that macro stands for.
+  private checkOption(
+      command: string,
+      params: Vector[MacroParam],
+      i: int,
+      place: Option[Position],
+  ) -> Outcome
+    val left = params.drop(i).filter(_.kind is Mandatory | Raw)
+    val skipped = Buffer[Span]()
+    // after the last argument the spaces are of the text
+    if left.isEmpty then passBlanks(skipped)
+    elif skipArgumentSpaces(token -> optionWord(token).isDefined) is Some(newline)
+      skipped += Code([newline]).whole()
+    if optionWord(peekToken()) is Some((name, _))
+      val at = peekToken().position.orElse(place)
+      val nearest = meantBy(name, optionNames(params))
+      if left.nonEmpty and not top.isInArgument and comesBefore(left, nearest.nonEmpty)?
+        return failure(misplaced(command, name, params), at)
+      if nearest.nonEmpty
+        handler.warnHere(
+          s"there is no option '$name:' here$nearest It is read as an argument; one that is meant stands in braces",
+          at,
+        )
+    putBack(skipped)
+    Ok(())
+
+  private putBack(passed: Buffer[Span])
+    for span in passed.toVector.reverse do pushBack(span, [])
+
+  // Whether the option that comes next stands before an argument in braces for
+  // each of the parameters `left`, with nothing between but other options. All of it is still to be read afterwards.
+  private comesBefore(
+      left: Vector[MacroParam],
+      mayBeSpaced: bool,
+  ) -> Result[bool, TexishError]
+    // a group for a verbatim argument cannot be read before it is one
+    if left.length > 1 and left.exists(_.kind is Raw) then return Ok(false)
+    // nothing is read past the source that the word is in, which for the body of a macro would end the macro
+    var source = sources.length - 1
+    while source > 0 and sources(source).isPutBack do source -= 1
+    val outerWall = wall
+    if source >= wall then wall = source + 1
+    val passed = Buffer[Span]()
+    val outcome = passOption(passed, mayBeSpaced).flatMap(isOption ->
+      if isOption then passArguments(passed, left.length) else Ok(false))
+    putBack(passed)
+    wall = outerWall
+    outcome
+
+  // Takes the option that comes next, and answers whether it has a value. What is taken is added to `passed`.
+  private passOption(
+      passed: Buffer[Span],
+      mayBeSpaced: bool,
+  ) -> Result[bool, TexishError]
+    val rest = optionWord(peekToken()).fold("", _.1)
+    passed += takeSpan()
+    if rest.nonEmpty then return Ok(true)
+    if mayBeSpaced then passBlanks(passed)
+    passValue(passed)
+
+  private passValue(passed: Buffer[Span]) -> Result[bool, TexishError] = peekToken() match
+    BeginGroup(_) ->
+      passed += readWholeGroup()?
+      Ok(true)
+    EndGroup(_) | EndOfInput(_) -> Ok(false)
+    token if token.isBlank -> Ok(false)
+    _ ->
+      passed += takeSpan()
+      Ok(true)
+
+  // Whether `count` groups come next, with nothing between them but options and an argument in brackets. The last
+  // is only looked at.
+  private passArguments(passed: Buffer[Span], count: int) -> Result[bool, TexishError]
+    var found = 0
+    loop
+      passBlanks(passed)
+      peekToken() match
+        BeginGroup(_) ->
+          found += 1
+          if found == count then return Ok(true)
+          passed += readWholeGroup()?
+        token if optionWord(token).isDefined ->
+          if not passOption(passed, mayBeSpaced = true)? then return Ok(false)
+        Text(s, _) if s.startsWith("[") -> if not passBrackets(passed)? then return Ok(false)
+        _ -> return Ok(false)
+
+  // Takes an argument in brackets that comes next, and answers whether its bracket ends a word.
+  private passBrackets(passed: Buffer[Span]) -> Result[bool, TexishError]
+    while hasMoreTokens()
+      peekToken() match
+        BeginGroup(_) -> passed += readWholeGroup()?
+        EndGroup(_) -> return Ok(false)
+        token ->
+          passed += takeSpan()
+          if token is Text(s, _) and s.contains("]") then return Ok(s.endsWith("]"))
+    Ok(false)
+
+  // Takes the spaces that come next, and one line end among them.
+  private passBlanks(passed: Buffer[Span])
+    var lines = 0
+    while peekToken() is Space(_, _) or lines == 0 and peekToken() is Newline(_)
+      if peekToken() is Newline(_) then lines += 1
+      passed += takeSpan()
 
   // Fails where the expression between brackets is written as the option of a declaration, `[pad=3pt]`, which would
   // compare the two.
@@ -179,7 +297,7 @@ impl Processor
       place: Option[Position],
   ) -> Outcome
     if written.headOption is Some(Text(s, at)) and s.splitOnce("=") is Some((name, _))
-      if params.exists(p -> p.name == name and p.kind is Optional(_))
+      if optionNames(params).contains(name)
         return failure(
           s"an option is given by its name as $name:…, not in brackets",
           at.orElse(place),
@@ -214,11 +332,11 @@ impl Processor
     var given = readNamedArguments(params, place)?
     var afterBrackets = false
     for param in run
-      if not given.exists((name, _) -> name == param.name)
+      if not given.exists((name, _) -> name == param.calledBy)
         if (not afterBrackets or comesNext(startsWith("["))) and readOptionalArg() is Some(tokens)
           if param.takesValue then checkNoneNamed(params, tokens, place)?
           afterBrackets = true
-          given = given :+ (param.name, Code(tokens).whole())
+          given = given :+ (param.calledBy, Code(tokens).whole())
           if comesNext(token -> namedOption(params, token).isDefined)
             given = given ++ readNamedArguments(params, place)?
     Ok(given)
@@ -241,20 +359,18 @@ impl Processor
   ) -> Result[Vector[(string, Span)], TexishError]
     val given = Vector.newBuilder[(string, Span)]()
     loop
-      val skipped = skipArgumentSpaces(token ->
-        namedOption(params, token).isDefined or misspelledOption(params, token).isDefined)
+      val skipped = skipArgumentSpaces(token -> namedOption(params, token).isDefined)
       namedOption(params, peekToken()) match
         Some((name, rest)) ->
           val at = nextToken().position
           given.addOne((
             name,
             if rest.nonEmpty then Code([Token.Text(rest, at)]).whole()
-            elif params.exists(p -> p.name == name and p.takesValue) then readWrittenSpan(place)?
+            elif params.exists(p -> p.calledBy == name and p.takesValue)
+              then readWrittenSpan(place)?
             else readBareSpan(place)?,
           ))
         None ->
-          if misspelledOption(params, peekToken()) is Some(warning)
-            handler.warnHere(warning, peekToken().position)
           pushBack(skipped.toVector)
           return Ok(given.result())
 
@@ -509,7 +625,8 @@ impl Processor
   // Reads the parameters a macro or an environment is defined with, up to the brace of its body. A word is
   // a mandatory one, `[name:default]` an optional one, `*` a star, and `<name>` one read verbatim. A mandatory
   // one takes the value of its argument where an `=` ends the word, `name=`, and an optional one where an `=`
-  // stands before the default, `[name=default]`.
+  // stands before the default, `[name=default]`. Of two names, `[at place:default]`, a call gives it by the first and
+  // the body names it by the second.
   readMacroParams() -> Vector[MacroParam]
     val params = Vector.newBuilder[MacroParam]()
     loop
@@ -654,35 +771,46 @@ private startsWith(prefix: string) -> (Token) -> bool = token -> token match
   _ -> false
 
 // The parameter that `[…]` declares, from the tokens between its brackets: a name, and after the first colon or
-// equals sign its default, without the white space around it.
+// equals sign its default, without the white space around it. The name may be two, that of the option and that of the
+// parameter.
 private optionalParam(spec: Vector[Token]) -> MacroParam
-  val textOf = (token: Token) -> if token is Text(s, _) then s else ""
+  val textOf = (token: Token) -> token match
+    Text(s, _) -> s
+    Space(_, _) | Newline(_) -> " "
+    _ -> ""
+  named(written: string, default: Vector[Token], takesValue: bool) -> MacroParam
+    val (option, name) = splitWords(written) match
+      [option, name] -> (Some(option), name)
+      words -> (None, words.mkString(""))
+    MacroParam(name, Optional(Code(default)), takesValue, option)
   for (token, i) in spec.zipWithIndex
     if token is Text(s, at)
       val cut = s.indexWhere(c -> c == ':' or c == '=')
       if cut >= 0
         val name = spec.take(i).map(textOf).mkString("") + s.sliceUntil(cut)
         val default = trimBlanks(textTokens(s.sliceFrom(cut + 1), at) ++ spec.drop(i + 1))
-        return MacroParam(name.trim, Optional(Code(default)), takesValue = s.charAt(cut) == '=')
-  MacroParam(spec.map(textOf).mkString("").trim, Optional(Code([])))
+        return named(name, default, takesValue = s.charAt(cut) == '=')
+  named(spec.map(textOf).mkString(""), [], false)
 
 // The name and the rest of a token that gives one of the optional `params` by name.
 private namedOption(params: Vector[MacroParam], token: Token) -> Option[(string, string)]
   if token is not Text(s, _) then return None
   val (name, rest) = s.splitOnce(":")?
-  Option.when(params.exists(p -> p.name == name and p.kind is Optional(_)), (name, rest))
+  Option.when(optionNames(params).contains(name), (name, rest))
 
-// What is said of a word that begins as an option does, `bnd:20`, where the macro has one of nearly that name. It is read
-// as an argument.
-private misspelledOption(params: Vector[MacroParam], token: Token) -> Option[string]
-  if token is not Text(s, _) or not s.contains(":") then return None
-  val (name, _) = s.splitOnce(":")?
-  if name.isEmpty or not name.forall(isNameChar) then return None
-  val nearest = meantBy(name, params.filter(_.kind is Optional(_)).map(_.name))
-  Option.when(
-    nearest.nonEmpty,
-    s"there is no option '$name:' here$nearest It is read as an argument; one that is meant stands in braces",
-  )
+// The name and the rest of a word that is written as an option is, `bnd:20`, whether or not there is such an option.
+private optionWord(token: Token) -> Option[(string, string)]
+  if token is not Text(s, _) then return None
+  val (name, rest) = s.splitOnce(":")?
+  Option.when(isName(name) and not rest.startsWith("//") and not rest.startsWith(":"), (name, rest))
+
+// The error of an option `name:` that is written where `command` takes none of that name.
+private misplaced(command: string, name: string, params: Vector[MacroParam]) -> string
+  if not optionNames(params).contains(name)
+    return unknownOption(command, name, optionNames(params))
+  val next = params.drop(params.lastIndexWhere(_.isOptional) + 1).find(_.kind is Mandatory | Raw)
+  val where = next.fold("after the arguments", param -> s"before the argument '${param.name}'")
+  s"\\$command: the option '$name:' is written $where"
 
 // The byte offset at which the word a run of text begins with ends: before the punctuation after it, and
 // before a closing bracket that the word did not open. A run that is all of these is one word.

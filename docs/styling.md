@@ -197,6 +197,27 @@ the three: it cannot reach the body of another, does not know what is loaded, an
 - Test each part alone: that it changes what it says and that numbers, contents, bookmarks and marks stay.
 - With nothing styled, the pages must be as they were.
 
+## Drawings
+
+The package `drawing` holds the settings that all drawings follow, and the packages that draw load it as they are converted.
+Each has settings of its own beside these, `\def circuitcolor {\drawingcolor}`, which follow until they are set.
+
+| Name | Is |
+|---|---|
+| `drawingcolor` | the ink of lines; `auto` is the color of the text |
+| `drawingfill` | the color of areas; `auto` is a tint of the page |
+| `drawingrule` | the thickness of lines, `1pt` |
+| `drawinggap` | the distance from thing to thing, `2.5em` |
+| `drawingpad` | the room between words and the border around them, `0.8em` |
+| `\drawingstyle` | the words in a drawing; empty, so they are as the text around it |
+| `\drawinglabelstyle` | the labels of lines and axes, 0.85 of that size |
+
+A package draws with `\drawingInk{\circuitcolor}` and `\drawingPaint{\circuitfill}`, which give the colors that `auto` stands for.
+
+**Sides** are `above`, `below`, `left` and `right`, and the corners `above-left`, `above-right`, `below-left` and `below-right`, for
+every anchor, point of a border and loop: `\at anchor:above-right`, `(a.below 24)`, `loop:left`. The baseline has `baseline`,
+`baseline-center` and `baseline-right`. Only the package `map` has the compass, `\place[north]`, where it is a direction.
+
 ## Every name, and what it becomes
 
 Old names are not kept: nothing is released, and two names for one thing are two to learn. The names LaTeX has too are kept
@@ -336,10 +357,10 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
 | `diagram` and its family | `\dgface`, `dgfont`; `\dglabelface`, `dglabelfont`; `dglabelgap` | `\dgnodestyle`; `\dglabelstyle`; `dglabelsep` |
 | | `dgfill`, `dglinecolor` | the same |
-| | `\edgehv`, `\edgevh`, `\cedge[30]{a}{b}{x}`, `\loop{a}{x}`, `\dgentry{a}{west}{24}` | options and ends of `\edge`: `route:hv`, `route:vh`, `bend:30 [x]{a}{b}` (in degrees), `[x]{a}{a}`, `{(a.west 24)}{a}`; new `\node double:` |
+| | `\edgehv`, `\edgevh`, `\cedge[30]{a}{b}{x}`, `\loop{a}{x}`, `\dgentry{a}{west}{24}` | options and ends of `\edge`: `route:hv`, `route:vh`, `bend:30 [x]{a}{b}` (in degrees), `[x]{a}{a}`, `{(a.left 24)}{a}`; new `\node double:` |
 | | the shapes `box`, `round`, `subroutine` | `rectangle`, `rounded`; `\subroutine` of `flowchart` alone |
 | | `dgslant`, `dgdiamondsx`, `dgdiamondsy`, `dghexcut`, `dgbend`; `dgsubbar` | gone, as the engine has the borders; `flowbarsep` |
-| `automaton` | `\curvedtrans[30]{a}{b}{x}`, `\loopabove{a}{x}` | `\trans bend:30 [x]{a}{b}`, `\trans[x]{a}{a}`; new `autoentry`, `\initial from:north` |
+| `automaton` | `\curvedtrans[30]{a}{b}{x}`, `\loopabove{a}{x}` | `\trans bend:30 [x]{a}{b}`, `\trans[x]{a}{a}`; new `autoentry`, `\initial from:above` |
 | `isbn`, `qrcode`, `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcolor`, `dmcolor`; `isbnfill`, `qrfill`, `dmfill` |
 | | `\isbndigitstyle`, `\isbnlinestyle` | the same |
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |

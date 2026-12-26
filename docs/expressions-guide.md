@@ -92,8 +92,38 @@ gives a value is a function too: `nth(xs, 2)`, `head(xs)`, `wd("box")`.
 \def heading t {\bfseries \t}      // a plain parameter takes text
 ```
 
-An option goes before the arguments, by its name. A word that is nearly an option, `\box pda:4 {10}`, is read as an
-argument, with a warning.
+An option goes before the arguments, by its name. One that the macro does not have is an error at that place:
+`\box: unknown option 'pda:' (it takes pad:)`.
+
+A text may have a colon in it too, so a word is taken for an option only where it can be nothing else: it is a name, a colon
+and straight after that a value, and behind it there is an argument in braces for each that the macro takes. What does
+not fit this is an argument or text, as it always was:
+
+```texish
+\def shout words {…}
+\shout loud:on {Stop!}     // an error: {Stop!} is the argument, so loud:on is one too many
+\shout note: words         // the argument is `note`, as a space comes after the colon
+\shout 12:30 {x}           // the argument is `12:30`, which begins with no name
+\shout a:b                 // the argument is `a:b`, as no other comes after it
+
+\def pair a b {…}
+\pair a:b {c}              // two arguments
+```
+
+Where the word may be an argument and is nearly the name of an option, `\box pda:4`, there is a warning. An argument in
+braces, `\shout{a:b} {x}`, is never taken for an option.
+
+**An option with the name of a command.** In a body `\name` is the parameter `name`, whatever else has that name, so new
+commands of the engine break no macro. Where the body needs the command, the option is declared with two names, that for the
+call and that for the body:
+
+```texish
+\def label [at place:{0 0}] [color ink:black] words {\at{\place}{\color{\ink}\words}}
+\label at:{30 40} color:red {here}
+```
+
+In an expression it is the second as well, `{size(place)}`. With one name, `[color:black]`, the body `{\color{\color}…}` would
+give the option to itself, and the macro's definition warns of that.
 
 A parameter that is computed with is written with `=`. A text for it stands in quotes, `\f{"red"}`. A macro called as a
 function gives the value it ends with, or else the text it writes. What it sets is gone when it returns, also what it sets with `\keep`.
