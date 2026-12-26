@@ -1,0 +1,389 @@
+module tests.lang
+
+// Expressions: how their parts bind, what they are worth, and what is said of one that is wrong. They are read here
+// by `\ex`, a command of the test's own that writes what one is worth, and `\holds`, which writes whether one holds.
+import avin.math
+import texish.lang.{FontUnit, Num, Outcome, Position, Processor, StringHandler, TexishError, Value}
+
+// A document that has a font, whose size is the variable `size`.
+private class WithFont: StringHandler
+  override fontUnit(u: FontUnit) -> Option[real] =
+    get("size").number.map(size -> if u is FontUnit.Em then size else size / 2.0)
+
+private evaluated(source: string) -> Result[string, TexishError]
+  val handler = WithFont()
+  val p = Processor(handler)
+  p.registerValue("ex", (q, place) ->
+    q.outputValue(q.evalExpression(q.readBareSpan(place)?, place)?))
+  p.registerValue("holds", (q, place) ->
+    q.outputValue(Value.Bool(q.evalCondition(q.readBareSpan(place)?, place)?)))
+  p.process(source)?
+  Ok(handler.result)
+
+// What `source` writes.
+private result(source: string) -> string = evaluated(source) match
+  Ok(text) -> text
+  Err(e) -> fail(s"$source: $e")
+
+private ex(expression: string) -> string = result(raw"\ex{" + expression + "}")
+
+private holds(condition: string) -> bool = result(raw"\holds{" + condition + "}") == "true"
+
+// The message of the error in `source`, with the part of the line it points at, from there to the end.
+private mistake(source: string) -> (string, string) = evaluated(source) match
+  Ok(text) -> fail(s"$source gives $text")
+  Err(TexishError(message, Some(place), _, _)) -> (
+    message,
+    source.chars.drop(place.offset).mkString(""),
+  )
+  Err(TexishError(message, None, _, _)) -> (message, "nowhere")
+
+private mistakeIn(expression: string, before: string = "") -> (string, string)
+  val (message, rest) = mistake(before + raw"\ex{" + expression + "}")
+  (message, rest.stripSuffix("}"))
+
+private real_(expression: string) -> real = ex(expression).toReal
+
+private near(expression: string, wanted: real)
+  val value = real_(expression)
+  assert(math.abs(value - wanted) < 1e-9, s"$expression: $value")
+
+@test("each operator against each of those that bind tighter or as tight, on either side of it")
+precedenceInPairs()
+  for (expression, wanted) in [
+    ("2 + 3 * 4", "14"),
+    ("2 * 3 + 4", "10"),
+    ("(2 + 3) * 4", "20"),
+    ("2 - 3 - 4", "-5"),
+    ("2 - 3 + 4", "3"),
+    ("24 / 4 / 2", "3"),
+    ("24 / 4 * 2", "12"),
+    ("7 % 4 * 2", "6"),
+    ("2 * 7 % 4", "2"),
+    ("7 - 6 % 4", "5"),
+    ("2 ^ 3 ^ 2", "512"),
+    ("-3 ^ 2", "-9"),
+    ("(-3) ^ 2", "9"),
+    ("2 ^ -3", "0.125"),
+    ("2 * 3 ^ 2", "18"),
+    ("2 ^ 3 * 2", "16"),
+    ("-2 * -3", "6"),
+    ("--3 - -+2", "5"),
+    ("-7 % 3", "-1"),
+    ("2 + 3 = 5", "true"),
+    ("5 = 2 + 3", "true"),
+    ("2 * 3 < 2 + 3", "false"),
+    ("-1 < 1", "true"),
+    ("1 < 2 and 3 > 4", "false"),
+    ("1 < 2 or 3 > 4", "true"),
+    ("true or false and false", "true"),
+    ("(true or false) and false", "false"),
+    ("not 1 = 2", "true"),
+    ("not true or true", "true"),
+    ("not (true or true)", "false"),
+    ("not true and false", "false"),
+    ("not (true and false)", "true"),
+    ("not not 3", "true"),
+    ("floor(5 / 2) + 1", "3"),
+    (raw"{1 + 2} * 3", "9"),
+  ]
+    assertEq(ex(expression), wanted, expression)
+
+@test("white space parts words and numbers and means nothing else")
+whiteSpace()
+  assertEq(ex("1+2*3"), "7")
+  assertEq(ex("\t1\n + 2 "), "3")
+  assertEq(ex(".5 + 1."), "1.5")
+  assertEq(result(raw"\set n {4}\ex{n*n -n}"), "12")
+  assertEq(result(raw"\set n {4}\ex{\n*\n -\n}"), "12")
+
+@test("a comparison may go on, and each of its parts is evaluated once")
+chainedComparison()
+  assertEq(holds("2 < 3 < 5"), true)
+  assertEq(holds("2 < 3 < 3"), false)
+  assertEq(holds("2 < 3 <= 3 != 4"), true)
+  assertEq(holds("5 > 3 >= 3 > 1"), true)
+  val counted = raw"\set i {0}\def next {\global\set i {\calc{i + 1}}\i}"
+  assertEq(result(counted + raw"\holds{0 < next < 2}\i"), "true1")
+
+@test("and and or stop as soon as the answer is known")
+shortCircuit()
+  assertEq(holds("1 = 2 and nosuch"), false)
+  assertEq(holds("1 = 1 or nosuch"), true)
+  assertEq(holds("1 = 1 or 1 / 0 = 1"), true)
+
+@test("texts compare by their characters, and anything else as numbers")
+comparisons()
+  assertEq(holds("\"b\" > \"a\""), true)
+  assertEq(holds("\"10\" < \"9\""), true)
+  assertEq(holds("10 < 9"), false)
+  assertEq(result(raw"\set n {5}\holds{n = 5.0 and n = " + "\"5\"}"), "true")
+  assertEq(holds("2in = 144pt and 1in > 71"), true)
+  assertEq(holds("none = none and none = \"\" and none != 0"), true)
+
+@test("a condition is a truth value, a number or nothing")
+conditions()
+  assertEq(holds("0"), false)
+  assertEq(holds("0.1"), true)
+  assertEq(holds("0pt"), false)
+  assertEq(holds("none"), false)
+  assertEq(result(raw"\set t {true}\set f {false}\holds{t}\holds{f}\holds{not f}"), "truefalsetrue")
+  assertEq(result(raw"\set e {}\holds{e}"), "false")
+
+@test("a text stands in quotes, with the other quote or a command in it")
+texts()
+  assertEq(ex("\"e4\""), "e4")
+  assertEq(ex("'\"'"), "\"")
+  assertEq(ex("\"it's\""), "it's")
+  assertEq(ex("\"\""), "")
+  assertEq(ex("\"two words, (and) more\""), "two words, (and) more")
+  assertEq(result(raw"\set file {e}\set rank {4}\holds{" + "\"\\file\\rank\" = \"e4\"}"), "true")
+  assertEq(result(raw"\set file {e}\ex{" + "\"\\file.txt\"}"), "e.txt")
+  assertEq(result(raw"\def f x {\holds{" + "\"<\\x>\" = \"<a b>\"}}\\f{a b}"), "true")
+
+@test("a length with a number is a length, and one by another a number")
+lengths()
+  for (expression, wanted) in [
+    ("2in + 1pt", "145pt"),
+    ("1 + 2pt", "3pt"),
+    ("3pt * 2", "6pt"),
+    ("2 * 3pt", "6pt"),
+    ("6pt / 2", "3pt"),
+    ("6pt / 2pt", "3"),
+    ("3pt * 2pt", "6"),
+    ("(2in + 1pt) / 1pt", "145"),
+    ("-3pt", "-3pt"),
+    ("7pt % 4", "3pt"),
+    ("max(2, 3pt)", "3pt"),
+    ("round(2.5pt)", "3pt"),
+    ("abs(-2pt)", "2pt"),
+    ("sqrt(3pt*3pt + 4pt*4pt)", "5"),
+    ("sign(-3pt)", "-1"),
+  ]
+    assertEq(ex(expression), wanted, expression)
+  assertEq(result(raw"\set w {3pt}\ex{2\w + 1}"), "7pt")
+  assertEq(result(raw"\set g {10pt plus 1fil}\ex{2 * g}"), "20pt")
+  assertEq(result(raw"\set hsize {100}\ex{0.5\hsize}, \ex{hsize / 4}"), "50pt, 25pt")
+
+@test("a size in em is measured when the expression is evaluated")
+fontSizes()
+  val macro_ = raw"\def twice {\ex{2em + 1ex}}"
+  assertEq(result(macro_ + raw"\set size {10}\twice, \set size {20}\twice"), "25pt, 50pt")
+  assertEq(result(raw"\set size {9}\ex{18mu}"), "9pt")
+
+@test("one expression in a macro is worth what the arguments of each call make it")
+argumentsOfCalls()
+  assertEq(result(raw"\def f x {\ex{x * 2 + \x}}\f{1}, \f{2}, \f{3}"), "3, 6, 9")
+  assertEq(result(raw"\def f x= {\ex{x * 2}}\f{1}, \f{\calc{1 + 1}}"), "2, 4")
+  // the parameter comes before a variable of its name
+  assertEq(result(raw"\set x {100}\def f x {\ex{x}}\f{1}, \ex{x}"), "1, 100")
+  // passed on from macro to macro
+  assertEq(result(raw"\def f x {\ex{x * 2}}\def g y {\f{\y}}\def h z {\g{\z}}\h{4}\h{5}"), "810")
+  assertEq(result(raw"\def f a b {\ex{a - b}}\def g a b {\f{\b}{\a}}\g{1}{5}"), "4")
+
+@test("a macro or a variable set anew is what an expression in a body uses from then on")
+redefined()
+  val body = raw"\def f {\ex{r * 2 + \s{1}}}"
+  assertEq(
+    result(raw"\def r {2}\def s x {\x}" + body + raw"\f, \def r {3}\f, \def s x {1\x}\f"),
+    "5, 7, 17",
+  )
+  assertEq(result(raw"\set r {1}\def f {\ex{r}}\f{\set r {2}\f}\f"), "121")
+  assertEq(result(raw"\def f {\ex{r}}\set r {1}\f\def r {7}\f"), "17")
+
+@test("a \\def inside a macro has the arguments of that call in its expressions")
+definedInMacro() = assertEq(
+  result(raw"\def make n {\gdef made k {\ex{\n * 10 + k}}}\make{1}\made{5}, \make{2}\made{5}"),
+  "15, 25",
+)
+
+@test("a macro that ends by calling itself reads its caller's variables, however often")
+tailCalls()
+  val setup = raw"\set count {0}\set step {2}\def stop n {}"
+  val down =
+    raw"\def down n= {\global\set count {\calc{count + step}}\let\next\stop\if{\n}\let\next\down\fi\next{\calc{n - 1}}}"
+  assertEq(result(setup + down + raw"\down{20000}\count"), "40002")
+
+@test("an expression in an environment that one macro begins and another ends")
+environmentOverMacros() = assertEq(
+  result(raw"\newenvironment pair k {\set got {\ex{k * 2}}<\got|}{|\ex{got + 1}>}\def open x {\begin{pair}{\x}}\def close {\end{pair}}\set got {1}\open{4}a\set got {5}\close\got"),
+  "<8|a|6>1",
+)
+
+@test("fields, calls and conditionals are operands")
+operands()
+  assertEq(result(raw"\set m {\map{x 3 y 4}}\ex{m.x * m.y}, \ex{\m.x + 1}"), "12, 4")
+  assertEq(result(raw"\set m {\map{x 3}}\holds{m.z = none}"), "true")
+  assertEq(result(raw"\set p {\seq{3 4}}\ex{\nth{\p}{1} * 2 + \size{\p}}"), "8")
+  assertEq(result(raw"\set n {5}\ex{\if{\n}2\else 3\fi * 4}"), "8")
+
+@test("a constant gives way to a variable of its name")
+constants()
+  near("cos(pi)", -1.0)
+  near("tau / pi", 2.0)
+  assertEq(result(raw"\set pi {3}\ex{pi}"), "3")
+  assertEq(mistakeIn("e").0, "'e' is not set; a text in an expression stands in quotes, \"e\"")
+
+@test("functions of numbers")
+functionsOfNumbers()
+  near("sind(30) + cosd(60) + tand(45)", 2.0)
+  near("rad(180) - pi", 0.0)
+  near("atan2d(1, 1)", 45.0)
+  near("asind(1) + acosd(1) + atand(1)", 135.0)
+  near("sinh(0) + cosh(0) + tanh(0)", 1.0)
+  near("sin(0) + deg(pi)", 180.0)
+  near("cbrt(27) + ln(exp(1)) + log2(8) + logb(3, 81)", 11.0)
+  for (expression, wanted) in [
+    ("sqrt(16)", "4"),
+    ("pow(2, 10)", "1024"),
+    ("log(1000)", "3"),
+    ("hypot(3, 4)", "5"),
+    ("floor(2.9)", "2"),
+    ("ceil(2.1)", "3"),
+    ("trunc(-2.9)", "-2"),
+    ("round(2.5)", "3"),
+    ("round(-2.5)", "-2"),
+    ("round(0.49999999999999994)", "0"),
+    ("round(2.345, 1)", "2.3"),
+    ("round(1234, -2)", "1200"),
+    ("sign(-4)", "-1"),
+    ("mod(7, 4)", "3"),
+    ("abs(0 - 5)", "5"),
+    ("max(1, 7, 3)", "7"),
+    ("min(1, 7, 3)", "1"),
+    ("min(4)", "4"),
+  ]
+    assertEq(ex(expression), wanted, expression)
+
+@test("functions of bits")
+bitOperations()
+  for (expression, wanted) in [
+    ("bitand(12, 10)", "8"),
+    ("bitor(12, 10)", "14"),
+    ("bitxor(12, 10)", "6"),
+    ("shl(1, 8)", "256"),
+    ("shr(256, 4)", "16"),
+    ("bitand(5.9, 3.2)", "1"),
+    ("bitor(1, 2, 4, 8)", "15"),
+    ("bitxor(1, 2, 4)", "7"),
+    ("bitxor(255, 255, 255)", "255"),
+    ("bitand(255.5)", "255"),
+    ("bitnot(0)", "-1"),
+    ("bitand(bitnot(12), 255)", "243"),
+    // the count wraps at 64, and a number too large is the nearest that fits
+    ("shl(1, 64)", "1"),
+    ("shl(1, 63)", "-9223372036854775808"),
+  ]
+    assertEq(ex(expression), wanted, expression)
+
+@test("the table of GF(256) can be built")
+galoisField()
+  double(x: int, poly: int) -> string
+    val shifted = real_(s"shl($x, 1)").toInt
+    if shifted >= 256 then ex(s"bitxor($shifted, $poly)") else shifted.toString
+  assertEq(double(1, 0x11d), "2")
+  assertEq(double(0x80, 0x11d), "29")
+  assertEq(double(0x80, 0x12d), "45")
+
+@test("each mistake is said in words and shown where it is")
+mistakes()
+  for (before, expression, message, from) in [
+    (
+      "",
+      "style = bold",
+      "'style' is not set; a text in an expression stands in quotes, \"style\"",
+      "style = bold",
+    ),
+    (
+      raw"\set style {x}",
+      "style = bold",
+      "'bold' is not set; a text in an expression stands in quotes, \"bold\"",
+      "bold",
+    ),
+    (raw"\set n {2}", "n == 2", "equality is written with one =", "== 2"),
+    (raw"\set n {2}", "n > ", "something is missing after '>'", "> "),
+    (raw"\set n {2}", "n 2", "expected an operator before '2'", "2"),
+    (
+      raw"\set w {n + 1}",
+      "3 + w * 2",
+      raw"w is the text " + "\"n + 1\"" + raw", not a number; \set w = {n + 1} computes it",
+      "w * 2",
+    ),
+    (raw"\set w {ab}", "w * 2", "w is the text \"ab\", not a number", "w * 2"),
+    ("", "2 + sqr(2)", "there is no function or macro 'sqr'", "sqr(2)"),
+    (raw"\set n {0}", "1 / n", "division by zero", "/ n"),
+    (raw"\set n {0}", "1 % n", "division by zero", "% n"),
+    ("", "atan2(1)", "atan2 takes 2 arguments, and 1 is given", "atan2(1)"),
+    ("", "1 + sin()", "sin takes 1 argument, and none is given", "sin()"),
+    ("", "sin(1, 2)", "sin takes 1 argument, and 2 are given", "sin(1, 2)"),
+    ("", "round(1, 2, 3)", "round takes 1 or 2 arguments, and 3 are given", "round(1, 2, 3)"),
+    ("", "bitxor()", "bitxor takes at least 1 argument, and none is given", "bitxor()"),
+    (raw"\def f x {\x}", "2 * f", raw"\f takes 1 argument, and none is given", "f"),
+    ("", "2 +", "something is missing after '+'", "+"),
+    ("", "* 2", "something is missing before '*'", "* 2"),
+    ("", "2 * (1 + 3", "'(' is never closed", "(1 + 3"),
+    ("", "2 * 3) + 1", "there is no '(' for this ')'", ") + 1"),
+    ("", "(2 + )", "something is missing after '+'", "+ )"),
+    ("", "1.2.3", "'1.2.3' is no number", "1.2.3"),
+    ("", "2pi", "expected an operator before 'pi'", "pi"),
+    ("", "1 é", "expected an operator before 'é'", "é"),
+    ("", "1 # 2", "'#' has no meaning here", "# 2"),
+    ("", "1 + \"ab", "the text that begins with \" is never ended", "\"ab"),
+    ("", "1 + \"ab\"", "this is the text \"ab\", not a number", "\"ab\""),
+    (
+      raw"\set n {3}",
+      raw"2\n",
+      "a factor needs a length after it, but n is a number, not a length",
+      raw"\n",
+    ),
+    (raw"\set n {3}", "n.x", "n is the number 3, which has no '.x'", "n.x"),
+    (raw"\set m {\map{x 1}}", "m.z + 1", "m.z is empty, not a number", "m.z + 1"),
+    ("", "2em", "there is no font here that 'em' is a size in", "2em"),
+  ]
+    assertEq(mistakeIn(expression, before), (message, from), before + expression)
+
+@test("a mistake in a condition")
+wrongConditions()
+  assertEq(
+    mistake(raw"\set title {Songs}\holds{1 = 1 and title}"),
+    ("title is the text \"Songs\", not true or false", "title}"),
+  )
+  assertEq(mistake(raw"\set xs {\seq{1}}\holds{xs}").0, "xs is a sequence, not true or false")
+
+@test("a plain parameter is a text, and one with = a value")
+parametersInSums()
+  assertEq(
+    mistake(raw"\def f x {\ex{x * 2}}\f{1 + 2}").0,
+    "x is the text \"1 + 2\", not a number; a parameter written x= takes a value",
+  )
+  assertEq(result(raw"\def f x= {\ex{x * 2}}\f{\calc{1 + 2}}"), "6")
+
+@test("nothing at all is no expression")
+emptyExpression()
+  assertEq(mistake(raw"\ex{}").0, "an expression is missing here")
+  assertEq(mistake(raw"\ex{ }").0, "an expression is missing here")
+
+@test("a mistake in a macro is shown in its body")
+mistakeInBody() = assertEq(
+  mistake("\\def f x {\n  \\ex{1 + x * nosuch}}\n\\f{2}"),
+  ("'nosuch' is not set; a text in an expression stands in quotes, \"nosuch\"", "nosuch}}\n\\f{2}"),
+)
+
+@test("an expression nested without reason is refused")
+deepExpressions()
+  assertEq(ex("(".repeat(400) + "1" + ")".repeat(400)), "1")
+  val message = "an expression is nested more than 500 deep"
+  assertEq(mistakeIn("(".repeat(100_000)).0, message)
+  assertEq(mistakeIn("1^".repeat(100_000) + "1").0, message)
+  assertEq(ex("-".repeat(100_000) + "1"), "1")
+  assertEq(ex("1+".repeat(20_000) + "1"), "20001")
+  assertEq(holds("not ".repeat(10_001) + "false"), true)
+
+@test("calc is worth the bare number, and reads what a plain parameter was given as a part of the expression")
+calcInDocument()
+  assertEq(result(raw"\calc{1in + 1in}"), "144")
+  assertEq(result(raw"\set a {1in}\set b {\calc{\a * 2}}\b"), "144")
+  assertEq(result(raw"\def f v {\calc{(\v) * 2}}\f{1 + 2}"), "6")
+  assertEq(result(raw"\def f op {\calc{7 \op 2}}\f{+}, \f{*}"), "9, 14")
+  assertEq(result(raw"\def f x y {\calc{\x \y}}\f{3}{- 1}"), "2")
+  assertEq(result(raw"\calc{\calc{1 + 2} * \calc{3}}"), "9")

@@ -35,9 +35,16 @@ private abstract class TokenSource
   // input, and only the processing of tokens goes past it.
   isBound -> bool = false
 
-  // Takes the group that begins with the next token, where the source has all of it in one list, which is
-  // shared and not copied. None, and nothing taken, where it does not.
-  takeGroup() -> Option[Vector[Token]] = None
+  // The next token, which there is, as a part of the code it stands in, without taking it.
+  peekSpan() -> Span = Code([peek()]).whole()
+
+  // Takes the group that begins with the next token, where the source has all of it. None, and nothing taken, where it
+  // does not.
+  takeGroup() -> Option[Span] = None
+
+  // Takes the branch of a conditional that begins here, with the `\else`, if that counts, or the `\fi` that ends it,
+  // and answers that token. None, and nothing taken, where the source does not have all of it in one place.
+  takeBranch(stopsAtElse: bool) -> Option[Token] = None
 
   // The directory of the file being read, None where the tokens are no file's.
   directory -> Option[string] = None
@@ -108,7 +115,7 @@ private class TextSource(
 
   override keepRawUntilEnd(name: string) -> Option[Token] = tokenizer.keepRawUntilEnd(name)
 
-// Reads tokens already made.
+// Reads tokens already made, a few that are read once.
 private class ListSource(tokens: Vector[Token]): TokenSource
   private val count: int = tokens.length
   private var index = 0
@@ -124,11 +131,11 @@ private class ListSource(tokens: Vector[Token]): TokenSource
 
   override spent -> bool = index >= count
 
-  override takeGroup() -> Option[Vector[Token]]
+  override takeGroup() -> Option[Span]
     val end = groupEnd(tokens, index)?
     val group = tokens.slice(index, end)
     index = end
-    Some(group)
+    Some(Code(group).whole())
 
 // Reads tokens already made, and then `last`, the bound of them, which no command reads. `onRead` is run when the
 // first is taken.
@@ -137,6 +144,7 @@ private class BoundedSource(
     last: Token,
     onRead: () -> unit = () -> (),
 ): TokenSource
+  private val code = Code(tokens)
   private val count: int = tokens.length
   private var index = 0
 
@@ -153,102 +161,94 @@ private class BoundedSource(
 
   override isBound -> bool = index == count
 
-  override takeGroup() -> Option[Vector[Token]]
+  override takeGroup() -> Option[Span]
+    if index >= count then return None
     val start = index
-    val end = groupEnd(tokens, start)?
+    val end = code.endOfGroup(start)?
     moveTo(end)
-    Some(tokens.slice(start, end))
+    Some(code.span(start, end, []))
 
   private moveTo(place: int)
     val tell = onRead
     if index == 0 then tell()
     index = place
 
-// The index past the group that begins at `start`, None where it does not end in `tokens`, or where it has
-// one of `parameters` in it.
-private groupEnd(
-    tokens: Vector[Token],
-    start: int,
-    parameters: Vector[Argument] = [],
-) -> Option[int]
-  var depth = 0
-  var i = start
-  while i < tokens.length
-    tokens(i) match
-      BeginGroup(_) -> depth += 1
-      EndGroup(_) ->
-        depth -= 1
-        if depth <= 0 then return Some(i + 1)
-      ControlSeq(name, _) if parameters.nonEmpty and argumentFor(parameters, name).isDefined ->
-        return None
-      _ -> ()
-    i += 1
-  None
+// Reads a part of a code, each parameter in it replaced by its argument, as if the two had been put together in one
+// list, without making that list: the code and the arguments are read where they are.
+private class SpanSource(span: Span): TokenSource
+  // What is being read: the span itself, or the argument of a parameter in it, or one of a parameter in that.
+  private var code: Code = span.code
+  private var index: int = span.from
+  private var until: int = span.until
+  private var arguments: Vector[Span] = span.arguments
 
-// The tokens given for one parameter of a macro.
-data Argument(name: string, tokens: Vector[Token])
-
-// The argument given for `name`. Where two parameters share a name, the later one's.
-private argumentFor(arguments: Vector[Argument], name: string) -> Option[Vector[Token]]
-  var i = arguments.length - 1
-  while i >= 0
-    val argument = arguments(i)
-    if argument.name == name then return Some(argument.tokens)
-    i -= 1
-  None
-
-// Reads a macro's body with each parameter in it replaced by its argument, as if the two had been put
-// together in one list, without making that list: the body and the arguments are read where they are.
-private class ExpansionSource(body: Vector[Token], arguments: Vector[Argument]): TokenSource
-  private val count: int = body.length
-
-  // Where the body is read next.
-  private var index = 0
-
-  // The argument being read, and where. Between arguments there is none, and it is at its end.
-  private var argument: Vector[Token] = []
-  private var within = 0
-  private var argumentCount = 0
+  // What the parameters stand in whose arguments are being read, and is read on after them, the innermost first.
+  private var outer: Option[ReadLater] = None
 
   settle()
 
-  // Goes on to the next token there is: into the argument of a parameter named here, past an empty one.
+  // Goes on to the next token there is: into the argument of a parameter named here, past an empty one, and out of an
+  // argument that has ended.
   private settle()
-    while within >= argumentCount and index < count
-      body(index) match
-        ControlSeq(name, _) -> argumentFor(arguments, name) match
-          Some(tokens) ->
-            argument = tokens
-            argumentCount = tokens.length
-            within = 0
-            index += 1
-          None -> return
-        _ -> return
+    loop
+      if index < until
+        if arguments.isEmpty then return ()
+        val number = code.parameterAt(index)
+        if number < 0 then return ()
+        index += 1
+        // what has nothing left is not come back to, so arguments passed on without end take no room
+        if index < until then outer = Some(ReadLater(code, index, until, arguments, outer))
+        val argument = arguments(number)
+        code = argument.code
+        index = argument.from
+        until = argument.until
+        arguments = argument.arguments
+      elif outer is Some(later)
+        code = later.code
+        index = later.index
+        until = later.until
+        arguments = later.arguments
+        outer = later.outer
+      else return ()
 
-  override peek() -> Token
-    if within < argumentCount then argument(within)
-    elif index < count then body(index)
-    else EndOfInput(None)
+  override peek() -> Token = if index < until then code.tokens(index) else EndOfInput(None)
 
   override next() -> Token
     val token = peek()
-    if within < argumentCount then within += 1 else index += 1
-    settle()
+    moveTo(index + 1)
     token
 
-  override atEnd() -> bool = within >= argumentCount and index >= count
+  override atEnd() -> bool = index >= until
 
-  override spent -> bool = atEnd()
+  override spent -> bool = index >= until
 
-  override takeGroup() -> Option[Vector[Token]]
-    val inArgument = within < argumentCount
-    val tokens = if inArgument then argument else body
-    val start = if inArgument then within else index
-    val end = groupEnd(tokens, start, if inArgument then [] else arguments)?
-    if inArgument then within = end else index = end
+  override peekSpan() -> Span = code.span(index, index + 1, arguments)
+
+  override takeGroup() -> Option[Span]
+    if index >= until then return None
+    val start = index
+    val end = code.endOfGroup(start).filter(_ <= until)?
+    val group = code.span(start, end, arguments)
+    moveTo(end)
+    Some(group)
+
+  // A branch is looked for only among tokens that are all written here: an argument could have an end of it.
+  override takeBranch(stopsAtElse: bool) -> Option[Token]
+    if index >= until or arguments.exists(argument -> argument.steers) then return None
+    val end = code.endOfBranch(index, stopsAtElse).filter(_ <= until)?
+    val last = code.tokens(end - 1)
+    moveTo(end)
+    Some(last)
+
+  private moveTo(place: int)
+    index = place
     settle()
-    Some(tokens.slice(start, end))
 
-// What reads a macro's body with `arguments` in it.
-private expansionOf(body: Vector[Token], arguments: Vector[Argument]) -> TokenSource =
-  if arguments.isEmpty then ListSource(body) else ExpansionSource(body, arguments)
+// Where a source goes on when the argument it is reading has ended.
+private class ReadLater(
+    val code: Code,
+    val index: int,
+    val until: int,
+    val arguments: Vector[Span],
+    val outer: Option[ReadLater],
+)

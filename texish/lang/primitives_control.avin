@@ -28,42 +28,41 @@ private ifxCommand(processor: Processor, place: Option[Position]) -> Outcome
   processor.skipSpaces()
   val second = processor.nextToken()
   val same = (first, second) match
-    (ControlSeq(x, _), ControlSeq(y, _)) -> sameMeaning(processor, x, y)
     (Text(x, _), Text(y, _)) -> x == y
-    _ -> false
+    _ -> first.isNamed and second.isNamed and sameMeaning(processor, first, second)
   if not same then processor.skipToElseOrFi()
   Ok(())
 
 // Whether two names mean the same. Two macros do that take the same parameters and have the same body;
 // two that have no meaning do; a primitive is itself, under whatever name; and two variables do whose
 // values are equal.
-private sameMeaning(processor: Processor, x: string, y: string) -> bool =
-  (processor.handler.get(x), processor.handler.get(y)) match
+private sameMeaning(processor: Processor, x: Token, y: Token) -> bool =
+  (processor.meaningOf(x), processor.meaningOf(y)) match
     (Macro(params, body, _), Macro(otherParams, otherBody, _)) ->
-      (sameParams(processor.handler, params, otherParams)
-        and sameBody(processor.handler, body, otherBody))
+      sameParams(params, otherParams) and sameBody(body, otherBody)
     (Macro(_, _, _), _) | (_, Macro(_, _, _)) -> false
     (Undefined, Undefined) ->
-      (processor.lookupPrimitive(x), processor.lookupPrimitive(y)) match
+      (primitiveOf(processor, x), primitiveOf(processor, y)) match
         (Some(first), Some(second)) -> first === second
         (None, None) -> true
         _ -> false
     (value, other) -> value sameAs other
 
-// Whether two bodies are written alike. A value that each was given for a parameter of the macro that defined
-// it is one name in each, and they are alike there where the values are equal.
-private sameBody(handler: Handler, x: Vector[Token], y: Vector[Token]) -> bool =
-  x.corresponds(y, (a, b) -> (a, b) match
-    (ControlSeq(name, _), ControlSeq(other, _)) ->
-      name == other or (isGivenName(name)
-        and isGivenName(other)
-        and handler.get(name) == handler.get(other))
+private primitiveOf(processor: Processor, token: Token) -> Option[Primitive] = token match
+  ControlSeq(name, _) -> processor.lookupPrimitive(name)
+  _ -> None
+
+// Whether two bodies are written alike. Where each holds a value, that was given for a parameter of the macro that
+// defined it, they are alike if the values are equal.
+private sameBody(x: Code, y: Code) -> bool =
+  x.tokens.corresponds(y.tokens, (a, b) -> (a, b) match
+    (Held(held, _), Held(other, _)) -> held.value == other.value
     _ -> withoutPlace(a) == withoutPlace(b))
 
-private sameParams(handler: Handler, x: Vector[MacroParam], y: Vector[MacroParam]) -> bool =
+private sameParams(x: Vector[MacroParam], y: Vector[MacroParam]) -> bool =
   x.corresponds(y, (a, b) -> a.name == b.name and a.takesValue == b.takesValue and (
       (a.kind, b.kind) match
-        (Optional(default), Optional(other)) -> sameBody(handler, default, other)
+        (Optional(default), Optional(other)) -> sameBody(default, other)
         (kind, other) -> kind == other
   ))
 
@@ -74,7 +73,7 @@ private sameParams(handler: Handler, x: Vector[MacroParam], y: Vector[MacroParam
 private forCommand(processor: Processor, place: Option[Position]) -> Outcome
   val name = processor.readControlSeqName(place)?
   val items = processor.evalLoopItems(place)?
-  val body = processor.readArgument(place)?
+  val body = processor.readSpan(place)?
   val length = items.length
   for (item, i) in items.zipWithIndex
     processor.enterScope()?
@@ -90,7 +89,7 @@ private runIteration(
     item: Value,
     i: int,
     length: int,
-    body: Vector[Token],
+    body: Span,
 ) -> Outcome
   processor.handler.set(name, item)?
   val position: SeqMap[string, Value] = {
@@ -104,15 +103,15 @@ private runIteration(
     "element": item,
   }
   processor.handler.set("forloop", Mapping(position))?
-  processor.processTokenList(body)
+  processor.processSpan(body)
 
 // `\while {condition} {body}`: runs the body, in a group of its own, for as long as the condition holds. The
 // condition is evaluated each time, so it sees what the body changed with `\global`.
 private whileCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val condition = processor.readBareArgument(place)?
-  val body = processor.readArgument(place)?
+  val condition = processor.readBareSpan(place)?
+  val body = processor.readSpan(place)?
   var runs = 0
-  while processor.evalTokensExpr(condition, place)?.truthy
+  while processor.evalSpan(condition, place)?.truthy
     if runs >= iterationLimit
       return failure(
         s"\\while: stopped after $iterationLimit iterations — the condition never became false",
@@ -120,7 +119,7 @@ private whileCommand(processor: Processor, place: Option[Position]) -> Outcome
       )
     runs += 1
     processor.enterScope()?
-    val outcome = processor.processTokenList(body)
+    val outcome = processor.processSpan(body)
     val closed = processor.exitScope()
     outcome?
     closed?
@@ -137,6 +136,11 @@ impl Processor
   private skipBranch(stopsAtElse: bool) = passingOver(() -> passBranch(stopsAtElse))
 
   private passBranch(stopsAtElse: bool)
+    // an entry of a table counts the groups in it, the skipped ones too
+    if openEntry.isEmpty and hasMoreTokens() and top.takeBranch(stopsAtElse) is Some(end)
+      countTaken(top, true)
+      if end is ControlSeq("else", _) then skipSpaces()
+      return ()
     var depth = 1
     while hasMoreTokens()
       take() match

@@ -4,38 +4,12 @@ import avin.math
 import avin.math.Pi
 
 import texish.lang.{
-  Expression, FontUnit, Outcome, Position, TexishError, Token, Value, evalMath, failure, itemsOf,
-  unknownName
+  Code, Outcome, PointForm, PointOrigin, PointParts, Position, Span, TexishError, Token, Value,
+  failure, itemsOf
 }
 
 // A place in a picture, right of and above its origin, in points.
 type Coordinate = (real, real)
-
-// The coordinate that `text` writes, or what is wrong with it:
-//
-// - `(x, y)`, its two parts each an expression as `\calc` reads one: `(2in, R*sind(60))`;
-// - `(angle:radius)`, an angle in degrees, counter-clockwise from the right, and a distance;
-// - `(name)`, the point that `named` answers for the name.
-//
-// `variable` answers what a name in an expression is worth, and `fontUnits` the size of `em` and `ex`.
-parseCoordinate(
-    text: string,
-    variable: string -> Result[real, string] = unknownName,
-    fontUnits: FontUnit -> Option[real] = _ -> None,
-    named: string -> Option[Coordinate] = _ -> None,
-) -> Result[Coordinate, string]
-  val written = text.trim
-  if not written.startsWith("(") or not written.endsWith(")") or written.byteLength < 2
-    return Err(s"malformed coordinate '$text'")
-  val inner = written.slice(1, written.byteLength - 1)
-  part(s: string) -> Result[real, string] =
-    evalMath(s, variable, fontUnits).mapErr(e -> s"$e in coordinate '$written'")
-  separatorOf(inner) match
-    Some(at) ->
-      val first = part(inner.sliceUntil(at))?
-      val second = part(inner.sliceFrom(at + 1))?
-      Ok(if inner.charAt(at) == ':' then polar(first, second) else (first, second))
-    None -> named(inner.trim).okOr(s"unknown coordinate '${inner.trim}' in '$written'")
 
 private polar(degrees: real, radius: real) -> Coordinate
   val angle = radians(degrees)
@@ -43,75 +17,104 @@ private polar(degrees: real, radius: real) -> Coordinate
 
 private radians(degrees: real) -> real = degrees * (Pi / 180.0)
 
-// The byte offset of the first `,` or `:` that is inside no parentheses, which parts the two halves of a
-// coordinate.
-private separatorOf(inner: string) -> Option[int]
-  var depth = 0
-  var at = 0
-  for c in inner.charIterator()
-    c match
-      '(' -> depth += 1
-      ')' -> depth -= 1
-      ',' | ':' if depth == 0 -> return Some(at)
-      _ -> ()
-    at += c.toString.byteLength
-  None
-
 // The variable that `\coordinate` keeps a point in. No command can be spelled so, and a point named `in` or `to`
 // hides none.
 private coordinateKey(name: string) -> string = s"($name)"
+
+// What `(name)` calls.
+private data Calling
+  // The point of a variable that stands there.
+  At(point: Coordinate)
+  // Something by its name, `a.north 5`.
+  ByName(name: string)
+  // A point that a command there gives as a text, `3, 4`.
+  AsWritten(form: PointForm, span: Span)
 
 // Reading the numbers and points that commands of a picture take.
 impl Typesetting
   // Reads a group of numbers and points for the command `name`, parted by spaces, as one run of numbers, a point
   // being two. Each piece is
   //
-  // - a coordinate in parentheses, as [parseCoordinate] reads one, which becomes the current point;
+  // - a coordinate in parentheses, which becomes the current point: `(x, y)`, its two parts each an expression,
+  //   `(2in, R*sind(60))`; `(angle:radius)`, an angle in degrees, counter-clockwise from the right, and a distance; or
+  //   `(name)`, the point of that name;
   // - `++(…)`, one measured from the current point, which becomes that point;
   // - `+(…)`, one measured from the current point, which stays where it was;
-  // - or any expression, whose value is a number, a length or a point, or a sequence of them, which is all it
+  // - or any value, a number, a length or a point, or a sequence of them, which is all it
   //   holds, or a text that writes any of these pieces. One that is something else is an error.
   //
   // The current point is that of the picture being drawn. Where none is, it is the origin.
   numbers(name: string, place: Option[Position]) -> Result[Vector[real], TexishError] =
-    numbersOf(processor.readBareArgument(place)?, name, place)
+    numbersOf(processor.readBareSpan(place)?, name, place)
 
   // As [numbers], of an argument that has been read.
   private numbersOf(
-      tokens: Vector[Token],
+      written: Span,
       name: string,
       place: Option[Position],
   ) -> Result[Vector[real], TexishError]
     val read = Vector.newBuilder[real]()
-    for piece in itemsOf(tokens, parentheses = true)
-      if isCoordinate(sourceText(piece).trim)
-        val expression = Expression(processor, name, place)
-        val written = writtenCoordinate(piece, expression, place)?
-        val (x, y) = coordinateAt(written, expression.valueOf, place)?
-        read.addAll([x, y])
-      else
-        processor.evalItem(piece, place, amount = true)? match
+    for item in itemsOf(written, parentheses = true)
+      processor.pointWritten(item).mapErr(_.at(place))? match
+        Some((form, span)) ->
+          val (x, y) = coordinate(form, span, place)?
+          read.addAll([x, y])
+        None -> processor.evalItem(item, place, amount = true)? match
           Value.Text(s) -> addWritten(name, s, read, place)?
           Value.Nil -> ()
           value -> numbersIn(value) match
             Some(numbers) -> read.addAll(numbers)
-            None -> return notANumber(name, shownAs(value, piece), place)
+            None -> return notANumber(name, shownAs(value, item.tokens), place)
     Ok(read.result())
 
-  // The text of the coordinate `piece`, read by `expression`. A command in one that is a name, `(n\i.east)`, stands for
-  // its text, but `(\o)` is the point of the name `o` where there is one.
-  private writtenCoordinate(
-      piece: Vector[Token],
-      expression: Expression,
+  // The point that `form` writes, which was read in `span`. All but one with a single `+` become the current point.
+  private coordinate(
+      form: PointForm,
+      span: Span,
       place: Option[Position],
-  ) -> Result[string, TexishError]
-    val isName = nameWritten(sourceText(piece)).isDefined and piece.exists(computes)
-    val read = expression.read(piece)
-    val written = expression.text.trim
-    if not isName or (read.isOk and nameWritten(written).flatMap(namedPoint).isDefined)
-      read?
-      Ok(written)
-    else Ok(processor.evalItem(piece, place)?.toString.trim)
+  ) -> Result[Coordinate, TexishError]
+    val (dx, dy) = form.parts match
+      PointParts.Across(x, y) -> (
+        processor.evalNumber(x, span, inWords = true).mapErr(_.at(place))?.amount,
+        processor.evalNumber(y, span, inWords = true).mapErr(_.at(place))?.amount,
+      )
+      PointParts.Around(angle, radius) ->
+        polar(
+          processor.evalNumber(angle, span, inWords = true).mapErr(_.at(place))?.amount,
+          processor.evalNumber(radius, span, inWords = true).mapErr(_.at(place))?.amount,
+        )
+      PointParts.ByName -> calledIn(span, place)? match
+        At(point) -> point
+        ByName(name) -> pointCalled(name, place)?
+        AsWritten(inner, within) -> coordinate(inner, within, place)?
+    val (x, y) = if form.from is PointOrigin.Absolute then (0.0, 0.0) else currentPoint
+    val point = (x + dx, y + dy)
+    if form.from is not PointOrigin.BesideCurrent then setCurrentPoint(point.0, point.1)
+    Ok(point)
+
+  // What the parentheses in `span` call, which hold no two numbers. A command in a name, `(n\i.east)`, stands for its
+  // text, but `(\o)` is the point of the name `o` where there is one.
+  private calledIn(span: Span, place: Option[Position]) -> Result[Calling, TexishError]
+    val tokens = span.tokens
+    tokens.filterNot(_.isBlank) match
+      [Token.Text(_, _), alone, Token.Text(")", _)] if alone.isNamed ->
+        val point = alone match
+          Token.ControlSeq(name, _) -> namedPoint(name)
+          _ -> pointIn(processor.meaningOf(alone))
+        if point is Some(found) then return Ok(At(found))
+      _ -> ()
+    val text =
+      if tokens.exists(computes) then processor.evalItem(span, place)?.toString.trim
+      else sourceText(tokens).trim
+    if nameWritten(text) is Some(name) then return Ok(ByName(name))
+    processor.pointWritten(Code(processor.tokensOf(text)).whole()).mapErr(_.at(place))? match
+      Some((form, within)) if form.parts is not PointParts.ByName -> Ok(AsWritten(form, within))
+      _ -> failure(s"malformed coordinate '$text'", place)
+
+  // The point that is called `name`.
+  private pointCalled(name: string, place: Option[Position]) -> Result[Coordinate, TexishError]
+    if reference(name, place)? is Some(found) then return Ok(found.point)
+    namedPoint(name).okOr(TexishError(s"unknown coordinate '$name' in '($name)'", place))
 
   // The numbers that `value` stands for: two for a point, and for a sequence those of all its items, however deep.
   // None where there is something else in it.
@@ -134,29 +137,16 @@ impl Typesetting
       place: Option[Position],
   ) -> Outcome
     for word in wordsOf(s)
-      if isCoordinate(word)
-        val (x, y) = coordinateAt(word, Expression(processor, name, place).valueOf, place)?
-        read.addAll([x, y])
-      else
-        amount(Value.Text(word)) match
-          Some(n) -> read.addOne(n)
-          None -> return notANumber(name, word, place)
+      amount(Value.Text(word)) match
+        Some(n) -> read.addOne(n)
+        None ->
+          val span = Code(processor.tokensOf(word)).whole()
+          processor.pointWritten(span).mapErr(_.at(place))? match
+            Some((form, within)) ->
+              val (x, y) = coordinate(form, within, place)?
+              read.addAll([x, y])
+            None -> return notANumber(name, word, place)
     Ok(())
-
-  // The coordinate that `text` writes in parentheses, with `+` or `++` before it or not. All but one with `+` become
-  // the current point.
-  private coordinateAt(
-      text: string,
-      variable: string -> Result[real, string],
-      place: Option[Position],
-  ) -> Result[Coordinate, TexishError]
-    val stays = text.startsWith("+") and not text.startsWith("++")
-    val point =
-      if text.startsWith("+")
-        fromCurrentPoint(text.stripPrefix("+").stripPrefix("+"), variable, place)?
-      else coordinateIn(text, variable, place)?
-    if not stays then setCurrentPoint(point.0, point.1)
-    Ok(point)
 
   // As [numbers], for the command `name`, which needs `count` of them: `what` says which. More are left out
   // of account.
@@ -186,26 +176,6 @@ impl Typesetting
     drawing: PictureMode -> drawing.builder.setCurrentPoint(x, y)
     _ -> ()
 
-  // The coordinate `text`, measured from the current point.
-  private fromCurrentPoint(
-      text: string,
-      variable: string -> Result[real, string],
-      place: Option[Position],
-  ) -> Result[Coordinate, TexishError]
-    val (dx, dy) = coordinateIn(text, variable, place)?
-    val (x, y) = currentPoint
-    Ok((x + dx, y + dy))
-
-  private coordinateIn(
-      text: string,
-      variable: string -> Result[real, string],
-      place: Option[Position],
-  ) -> Result[Coordinate, TexishError]
-    if nameWritten(text) is Some(name) and reference(name, variable, place)? is Some(found)
-      return Ok(found.point)
-    parseCoordinate(text, variable, handler.fontUnit, namedPoint).mapErr(message ->
-      TexishError(message, place))
-
   // The point a name in parentheses stands for: one that `\coordinate` named, or else the value of a variable
   // that is a point or a sequence of two numbers.
   private namedPoint(name: string) -> Option[Coordinate] =
@@ -218,18 +188,24 @@ private pointIn(value: Value) -> Option[Coordinate] = value match
     _ -> None
   _ -> None
 
+// Whether there is a `,` or `:` in it that is inside no parentheses, which parts the two halves of a coordinate.
+private hasSeparator(inner: string) -> bool
+  var depth = 0
+  for c in inner.charIterator()
+    c match
+      '(' -> depth += 1
+      ')' -> depth -= 1
+      ',' | ':' if depth == 0 -> return true
+      _ -> ()
+  false
+
 // The name in a coordinate that is one, with what follows it: `a.north 5` of `+(a.north 5)`.
 private nameWritten(text: string) -> Option[string]
   val written = text.trim.stripPrefix("+").stripPrefix("+").trim
   if not written.startsWith("(") or not written.endsWith(")") or written.byteLength < 2 then None
   else
     val inner = written.slice(1, written.byteLength - 1)
-    if separatorOf(inner).isDefined then None else Some(inner.trim)
-
-// Whether what is written as `text` is a coordinate in parentheses, with `+` or `++` before it or not.
-private isCoordinate(text: string) -> bool =
-  text.startsWith("(") or text.startsWith("++")
-    or (text.startsWith("+") and text.sliceFrom(1).trim.startsWith("("))
+    if hasSeparator(inner) then None else Some(inner.trim)
 
 private notANumber[A](
     name: string,

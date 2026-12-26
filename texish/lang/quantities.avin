@@ -155,7 +155,7 @@ impl Processor
   ) -> Result[Value, TexishError] = stripOuterBraces(argument) match
     [Text(s, _), rest*] if isSignRun(s) and rest.exists(_ is not Space(_, _)) ->
       applySigns(s, quantityOf(evalTokensExpr(rest.dropWhile(_ is Space(_, _)), place)?), place)
-    tokens @ [Text(s, _), ControlSeq(_, _)] if factor and isNumber(s) ->
+    tokens @ [Text(s, _), length] if factor and isNumber(s) and length.isNamed ->
       applyFactor(tokens, Num(s.toReal), place, depth)
     tokens ->
       val value = quantityOf(evalTokensExpr(tokens, place)?)
@@ -179,8 +179,8 @@ impl Processor
     if value is not Num(factor) then return Ok(value)
     tokens match
       [Text(s, _)] if isNumber(s) -> scaleByNext(factor, depth)
-      [Text(s, _), ControlSeq(name, at)] if isNumber(s) and not isBoxDimension(name) ->
-        scaleBy(factor, name, at)
+      [Text(s, _), length] if isNumber(s) and length.isNamed and not readsBoxDimension(length) ->
+        scaleBy(factor, length)
       _ -> Ok(value)
 
   // How many sources are being read now.
@@ -189,30 +189,29 @@ impl Processor
   private scaleByNext(factor: real, depth: int) -> Result[Value, TexishError]
     val skipped = Vector.newBuilder[Token]()
     while isWithin(depth) and top.peek() is Space(_, _) do skipped.addOne(take())
-    if isWithin(depth) and top.peek() is ControlSeq(name, at) and mayFollowFactor(name)
-      nextToken()
-      return scaleBy(factor, name, at)
+    if isWithin(depth) and mayFollowFactor(top.peek()) then return scaleBy(factor, nextToken())
     pushBack(skipped.result())
     Ok(Num(factor))
 
   private isWithin(depth: int) -> bool = depth > 0 and sources.length == depth and not top.atEnd()
 
-  // Whether a name after a factor is a length, or an error there; anything else has nothing to do with it.
-  private mayFollowFactor(name: string) -> bool = not isCommand(name) and (
-    handler.get(name) is Dimen(_) | Glue(_, _, _, _, _) | Num(_) | Undefined
+  // Whether what comes after a factor is a length, or an error there; anything else has nothing to do with it.
+  private mayFollowFactor(token: Token) -> bool = token.isNamed and not isCommand(token) and (
+    meaningOf(token) is Dimen(_) | Glue(_, _, _, _, _) | Num(_) | Undefined
   )
 
-  // `factor` times the length that `name` is.
-  private scaleBy(
-      factor: real,
-      name: string,
-      place: Option[Position],
-  ) -> Result[Value, TexishError]
-    if isCommand(name) then return Ok(Num(factor))
-    handler.get(name) match
+  // `factor` times the length that `length` stands for, which is a name or a value.
+  private scaleBy(factor: real, length: Token) -> Result[Value, TexishError]
+    if isCommand(length) then return Ok(Num(factor))
+    val place = length.position
+    val name = length match
+      ControlSeq(name, _) -> name
+      Held(variable, _) -> variable.name
+      _ -> ""
+    meaningOf(length) match
       Dimen(points) -> Ok(Dimen(factor * points))
       Glue(natural, _, _, _, _) -> Ok(Dimen(factor * natural))
-      Num(points) if lengthParameters.contains(name) -> Ok(Dimen(factor * points))
+      Num(points) if isLength(length) -> Ok(Dimen(factor * points))
       Num(_) ->
         failure(s"a factor needs a length after it, but \\$name is a number, not a length", place)
       Undefined -> primitives.get(name) match
@@ -222,6 +221,16 @@ impl Processor
           Ok(takeResult().flatMap(_.asPoints).fold(Num(factor), points -> Dimen(factor * points)))
         _ -> failure(s"a factor needs a length after it, but \\$name is not defined", place)
       _ -> Ok(Num(factor))
+
+  // What a name or a held value is worth: `Undefined` for what is neither.
+  meaningOf(token: Token) -> Value = token match
+    ControlSeq(name, _) -> handler.get(name)
+    Held(variable, _) -> variable.value
+    _ -> Undefined
+
+  private isCommand(token: Token) -> bool = token match
+    ControlSeq(name, _) -> isCommand(name)
+    _ -> meaningOf(token) is Macro(_, _, _)
 
   // Whether a name is a command and no quantity: a macro, or a primitive but for those that a length is
   // assigned with, whose name also means that length. A variable of the name does not change that, but for a primitive that yields to it.
@@ -233,15 +242,18 @@ impl Processor
   // The value of an argument that is a number or a length. A number directly before a length is that multiple of it, as
   // for `evalSignedArgumentExpr`, and one before anything else is a part of what is written, `1\n`.
   evalAmount(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError] =
-    stripOuterBraces(tokens) match
-      [Text(s, _), ControlSeq(name, at)] if isNumber(s) and isLength(name) ->
-        scaleBy(s.toReal, name, at)
-      _ -> evalTokensExpr(tokens, place).map(quantityOf)
+    evalAmount(Code(tokens).whole(), place)
 
-  // Whether a name is a variable that is a length.
-  private isLength(name: string) -> bool = not isCommand(name) and (handler.get(name) match
+  // As `evalAmount`, for a part of a code.
+  evalAmount(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
+    stripOuterBraces(span.tokens) match
+      [Text(s, _), length] if isNumber(s) and isLength(length) -> scaleBy(s.toReal, length)
+      _ -> evalSpan(span, place).map(quantityOf)
+
+  // Whether a token stands for a length.
+  private isLength(token: Token) -> bool = not isCommand(token) and (meaningOf(token) match
     Dimen(_) | Glue(_, _, _, _, _) -> true
-    Num(_) -> lengthParameters.contains(name)
+    Num(_) -> token is ControlSeq(name, _) and lengthParameters.contains(name)
     _ -> false)
 
   // A text that writes a number, a length or a glue, as a macro or a conditional gives, as that quantity. Any other
@@ -284,6 +296,9 @@ private val quantityPrimitives: Set[string] = lengthParameters
     "abovedisplayskip",
     "belowdisplayskip",
   ]
+
+private readsBoxDimension(token: Token) -> bool =
+  token is ControlSeq(name, _) and isBoxDimension(name)
 
 private isBoxDimension(name: string) -> bool = name == "wd" or name == "ht" or name == "dp"
 
