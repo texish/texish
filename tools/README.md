@@ -58,3 +58,7 @@ stand differently, to 0.01pt; see its [README](math-shakedown/README.md).
 
 `tools/shaping-shakedown/compare.py` sets a chapter or a page of each of ten scripts with texish and with `hb-shape` and
 reports every glyph that is another or stands elsewhere; see its [README](shaping-shakedown/README.md).
+
+## Line breaks
+
+`tools/line-shakedown/compare.py` compares the words on each line with LuaLaTeX; its README says how.
