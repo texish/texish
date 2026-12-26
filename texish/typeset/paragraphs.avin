@@ -1,7 +1,7 @@
 module texish.typeset
 
 import texish.engine.{HorizontalMode, Param, VerticalMode}
-import texish.lang.{Outcome, Position, Primitive, TexishError, Value, failure}
+import texish.lang.{Body, Outcome, Position, Primitive, Setting, TexishError, Value, failure}
 import texish.layout.{Glue, fillGlue, filGlue, forceBreak, infGlue, inhibitBreak, zeroGlue}
 
 // The largest length there is, 1sp short of 16384pt.
@@ -14,7 +14,9 @@ private registerParagraphs(t: Typesetting)
 
   // `\par` ends the paragraph, as a blank line does. `\indent` and `\noindent` begin one, and
   // `\leavevmode` one that is indented as it falls.
-  t.bind("par", () -> engine.endParagraph())
+  t.bind("par", () -> engine.mode match
+    formula: FormulaMode -> formula.newline(true)
+    _ -> engine.endParagraph())
   t.bind("indent", () -> Ok(engine.indent()))
   t.bind("noindent", () -> Ok(engine.noIndent()))
   t.bind("leavevmode", () -> Ok(engine.leaveVertical()))
@@ -24,17 +26,24 @@ private registerParagraphs(t: Typesetting)
   t.bind("endparenv", () -> t.handler.endBlock())
 
   // `\@`: a stop that comes next ends a sentence, even after a capital.
-  t.bind("@", () ->
+  t.bindInLine("@", () ->
     if engine.mode is line: HorizontalMode then line.resetSpaceFactor()
     Ok(()))
 
-  t.bind("frenchspacing", () -> Ok(params.set(Param.frenchSpacing, 1.0)))
-  t.bind("nonfrenchspacing", () -> Ok(params.set(Param.frenchSpacing, 0.0)))
-  t.bind("rtl", () -> Ok(params.set(Param.parDir, 1.0)))
-  t.bind("ltr", () -> Ok(params.set(Param.parDir, 0.0)))
+  t.bindChange("frenchspacing", () -> Ok(params.set(Param.frenchSpacing, 1.0)))
+  t.bindChange("nonfrenchspacing", () -> Ok(params.set(Param.frenchSpacing, 0.0)))
+
+  // `\rtl` and `\ltr`: which side the text is read from, in the rest of the group. Before anything is set, outside
+  // every group, it is said of the document, and so of its pages. In a value it is said of that alone.
+  for (name, side) in [("rtl", 1.0), ("ltr", 0.0)]
+    t.bindChange(name, () ->
+      params.set(Param.parDir, side)
+      if params.depth == 0 and not t.hasBegun and engine.mode is not ValueMode
+        params.set(Param.pageDir, side)
+      Ok(()))
 
   // `\strut`: an invisible box as high and deep as a line.
-  t.bind("strut", () ->
+  t.bindInLine("strut", () ->
     engine.leaveVertical()
     engine.add(engine.strut))
 
@@ -42,13 +51,13 @@ private registerParagraphs(t: Typesetting)
   // that between all boxes in the rest of the group. The latter leaves `\baselineskip`, which a `\strut` goes
   // by.
   t.bind("nointerlineskip", () -> engine.mode.noInterlineSkip())
-  t.bind("offinterlineskip", () ->
+  t.bindChange("offinterlineskip", () ->
     params.set(Param.lineSkip, zeroGlue)
     params.set(Param.lineSkipLimit, largestLength)
     Ok(()))
 
   for (name, glue) in [("fil", filGlue), ("fill", fillGlue), ("ss", infGlue)]
-    t.bind(s"h$name", () -> engine.hskip(glue))
+    t.bindInLine(s"h$name", () -> engine.hskip(glue))
     t.bind(s"v$name", () -> engine.vskip(glue))
 
   for name in ["ldots", "dots"]
@@ -64,21 +73,35 @@ private registerBreaks(t: Typesetting)
   val engine = t.engine
 
   // `\newpage` ends the page, and `\eject` does too, with the floats that wait set on pages of their own.
-  t.bind("newpage", () -> engine.newPage())
-  t.bind("eject", () ->
-    engine.endParagraph()?
-    engine.penalty(forceBreak))
+  // In `\columns` both end the column, as `\columnbreak` does.
+  t.bind("newpage", () -> if t.inColumns then endColumn(t) else engine.newPage())
+  t.bind("eject", () -> endColumn(t))
 
   // `\nextpage` puts what comes next on another page, and with it a heading or the like at the end of this one,
   // which no page may end after.
   t.bind("nextpage", () -> engine.nextPage())
 
-  // `\penalty{n}`: how bad a break is here. `\nobreak` forbids one.
-  t.processor.register(
+  // `\penalty{n}`: how bad a break is here. `\nobreak` forbids one, and `\allowbreak` is a place for one that costs
+  // nothing and shows nothing, inside a word or a formula too.
+  t.processor.registerInLine(
     "penalty",
+    [Setting],
     (_, place) -> engine.penalty(penaltyArgument(t, "penalty", place)?),
   )
-  t.bind("nobreak", () -> engine.penalty(inhibitBreak))
+  t.bindInLine("nobreak", () -> engine.penalty(inhibitBreak))
+  t.bindInLine("allowbreak", () -> engine.penalty(0))
+
+  // `\breakanywhere{…}`: text a line may end anywhere in, without a hyphen, as a long number, the letters of DNA or a
+  // checksum. Its characters are set as they are written.
+  val free = Body(boxed = false, look = Some((_, _) -> Ok(engine.breakAnywhere())))
+  t.processor.registerInLine("breakanywhere", [free], (p, place) ->
+    val body = p.readContentArgument(place)?
+    // a line break before the text is a space of the text around it
+    if t.setsText and not t.handler.inFormula then t.handler.flushSpace()?
+    engine.enterGroup()
+    defer engine.exitGroup()
+    engine.breakAnywhere()
+    p.processTokenList(body))
 
   // `\addpenalty{n}`: as `\penalty`, but above the space at the end of a vertical list, so that it decides
   // whether a page may end there and the space stays. In a line it does nothing.
@@ -91,6 +114,12 @@ private registerBreaks(t: Typesetting)
   t.processor.register("needspace", (_, place) ->
     val height = t.length("needspace", place)?
     engine.needSpace(height))
+
+  // `\makeroom{length}` has something that tall fit on the page. Where less is left it puts what comes next on another
+  // page, with a heading or the like before it, and ahead of the floats that would be in its way.
+  t.processor.register("makeroom", (_, place) ->
+    val height = t.length("makeroom", place)?
+    engine.makeRoom(height))
 
   // `\keeptogether{…}`: content no page breaks inside, unless it is taller than a page.
   t.processor.register("keeptogether", (p, place) ->
@@ -107,3 +136,8 @@ private penaltyArgument(
 ) -> Result[int, TexishError] = t.processor.quantityOf(t.processor.evalArgumentExpr(place)?) match
   Value.Num(n) -> Ok(n.toInt)
   _ -> failure(s"\\$name expects a number", place)
+
+// Ends the paragraph, and what it is in: the page, or in `\columns` the column.
+private endColumn(t: Typesetting) -> Outcome
+  t.engine.endParagraph()?
+  t.engine.penalty(forceBreak)

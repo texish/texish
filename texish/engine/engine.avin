@@ -1,6 +1,7 @@
 module texish.engine
 
-import texish.hyphenation.{Hyphenator, defaultLanguage, wantsDefault}
+import avin.collections.mutable
+import texish.hyphenation.{Hyphenator, defaultLanguage, dividesAtJoints, wantsDefault}
 import texish.lang.{Outcome, Position, TexishError}
 import texish.layout
 
@@ -8,17 +9,26 @@ import texish.layout.{
   Box, Color, Discretionary, Font, Glue, Glyphs, LinkTarget, Natural, Reporter, Target, TextSetter
 }
 
-import texish.layout.{WordSpace, flex, hspace, vspace}
+import texish.layout.{WordHyphenator, WordSpace, flex, hspace, vspace}
 
 // The font a document starts in.
 val startingFont = FontChoice("lmroman", 10.0)
 
-// What text is set with. `notes` is what the font of its footnotes goes by, where that is not its own. What is set
-// leads to `link` where there is one, and the text is an `address` or other text.
+// The distance between baselines that text of `size` has where the document says no other.
+usualLeading(size: real) -> Glue = Glue(size * 1.2)
+
+// What text is set with. `size` is the one the distance between its baselines goes by, that of the text where a
+// typewriter face is made to match it. `language` is its language by its tag, `None` where words are not to be
+// hyphenated. It `breaksAnywhere` where a line may end between any two characters. `notes` is what the font of its
+// footnotes goes by, where that is not its own. What is set leads to `link` where there is one, and the text is an
+// `address` or other text.
 private data Pen(
     font: Font,
     choice: FontChoice,
     color: Color,
+    size: real,
+    language: Option[string] = Some(defaultLanguage),
+    breaksAnywhere: bool = false,
     notes: Option[FontChoice] = None,
     link: Option[LinkTarget] = None,
     address: bool = false,
@@ -55,9 +65,8 @@ class Engine private (
   // Whether the next paragraph is indented.
   var indentNext: bool = false
 
-  // The language of the text, by its tag, which decides how it is hyphenated and how its punctuation is
-  // spaced; `None` where words are not to be hyphenated.
-  var language: Option[string] = Some(defaultLanguage)
+  // Whether what is set now is thrown away, so that a line or a box in it that does not fit is no matter.
+  private var isRehearsing = false
 
   // Where in the source what is being set was written, for warnings.
   var position: Option[Position] = None
@@ -112,25 +121,53 @@ class Engine private (
   setAddress()
     pen = pen with {address = true}
 
+  // The language of the text, by its tag, which decides how it is hyphenated and how its punctuation is
+  // spaced; `None` where words are not to be hyphenated.
+  language -> Option[string] = pen.language
+
+  // Has what follows be in the language `tag`, until the group closes. What is set already keeps its own.
+  setLanguage(tag: Option[string])
+    pen = pen with {language = tag}
+
+  // Has a line end between any two characters of what follows, without a hyphen, until the group closes.
+  breakAnywhere()
+    pen = pen with {breaksAnywhere = true}
+
+  // The language outside every group, that of a page's own lines.
+  documentLanguage -> Option[string] = pens.headOption.getOrElse(pen).language
+
   // The colour outside every group. What is set apart from the text that calls for it, as a footnote is,
   // is set in this.
   documentColor -> Color = pens.headOption.getOrElse(pen).color
 
-  // Sets text in the font chosen from now on. With another font comes its own space between words, and a
-  // distance between baselines of 1.2 times its size.
-  selectFont(choice: FontChoice) -> Outcome
+  // Sets text in the font chosen from now on. With another font comes its own space between words, and with another
+  // size the distance between baselines that goes with it. A change of typeface, weight or shape alone leaves that
+  // distance as it is. With `matched` the size is one that matches the font to the text around it, and is no change.
+  selectFont(choice: FontChoice, matched: bool = false) -> Outcome
     val font = fonts.font(choice)?
     if font != pen.font or choice != pen.choice
       pen = pen with {font = font, choice = choice}
-      params.set(Param.baselineSkip, Glue(font.size * 1.2))
       params.setWordSpaces(font)
+      if not matched and font.size != pen.size
+        pen = pen with {size = font.size}
+        params.set(Param.baselineSkip, usualLeading(font.size))
     Ok(())
+
+  // What puts the font, the colour, and the parameters that go by the font or say how a line is read back to what they
+  // are now, in the group that is open then.
+  rememberLook() -> () -> unit
+    val was = pen
+    val values = lookParameters.map(name -> (name, params.get(name)))
+    () ->
+      pen = was
+      for (name, value) in values
+        if params.get(name) != value then _ = params.set(name, value)
 
   // The font chosen by `choice`, for a mark that is set in a font of its own. The font of the text stays as
   // it is.
   fontFor(choice: FontChoice) -> Result[Font, TexishError] = fonts.font(choice)
 
-  // Opens a group: what is set from here on, parameters, font and colour, is undone when it closes.
+  // Opens a group: what is set from here on, parameters, font, colour and language, is undone when it closes.
   enterGroup()
     params.enter()
     pens += pen
@@ -145,12 +182,23 @@ class Engine private (
     leaveVertical()
     mode.add(textBox(s))
 
-  // The box of `s` in the current font and colour.
-  textBox(s: string) -> Box = linked(fonts.setText(font, s, color))
+  // The box of `s` in the current font, colour and language. Where a line may end anywhere in it, and in an address, it is
+  // set exactly as it is written, no two characters of it as one.
+  textBox(s: string) -> Box =
+    if pen.breaksAnywhere or pen.address then exactBox(s)
+    else linked(fonts.setText(font, s, color, jointsOf) markedAs language)
+
+  // Where the parts of `word` meet, as far as the language of the text can tell.
+  private jointsOf(word: string) -> Vector[int] = language match
+    Some(tag) if dividesAtJoints(tag) ->
+      val find = patterns
+      find(tag).fold([], _.hyphenate(word))
+    _ -> []
 
   // As [textBox], for a text that is set exactly as it is written, as source code is: two hyphens are two
-  // hyphens.
-  exactBox(s: string) -> Box = linked(fonts.resetText(font, s, color))
+  // hyphens, and it is in no language.
+  exactBox(s: string) -> Box =
+    linked(fonts.resetText(font, s, color).markedAs(None, free = pen.breaksAnywhere))
 
   // `box` as a part of the link and the address that are open. Space, and what only marks a point, is as it was.
   private linked(box: Box) -> Box
@@ -275,15 +323,15 @@ class Engine private (
   take() -> Result[Option[Box], TexishError] = pop()?.box()
 
   // The box of what `body` adds to an empty horizontal list, set to `target`. Content of its own width wider
-  // than `room` is reported, even where glue that shrinks without limit makes it fit. The box is of the order the
-  // content is seen in, or of that it is read in where it is wanted `asRead`.
+  // than `room` is reported, even where glue that shrinks without limit makes it fit. The content is put in the
+  // order `order`.
   hbox(
       target: Target = Natural,
       body: () -> Outcome,
       room: Option[real] = None,
-      asRead: bool = false,
+      order: BoxOrder = BoxOrder.AsGiven,
   ) -> Result[Box, TexishError] =
-    build(HBoxMode(newLine(), target, reporter(position), room, asRead), body)
+    build(HBoxMode(newLine(), target, reporter(position), room, order), body)
 
   // The box of what `body` adds to an empty vertical list, set to `target`, on the baseline of its last
   // line.
@@ -321,6 +369,11 @@ class Engine private (
     endParagraph()?
     if modes.length == 1 then page.nextPage() else Ok(())
 
+  // Ends the paragraph being built and has a box `height` tall fit on the page, as `PageSink.makeRoom` does.
+  makeRoom(height: real) -> Outcome
+    endParagraph()?
+    if modes.length == 1 then page.makeRoom(height) else Ok(())
+
   // Ends the paragraph being built, and the page too if a box `height` tall does not fit below what is on it.
   needSpace(height: real) -> Outcome
     endParagraph()?
@@ -343,27 +396,44 @@ class Engine private (
     position = Some(place)
 
   // What a warning about something begun at `origin` is given to. It is said to be between there and
-  // where the document has got to by then.
+  // where the document has got to by then. What is only rehearsed is not warned of: it is when it is set.
   reporter(origin: Option[Position]) -> Reporter =
-    message -> warn(message + describePlace(origin, position))
+    message -> if not isRehearsing then warn(message + describePlace(origin, position))
+
+  // Warns of something where the document has got to.
+  warnHere(message: string)
+    val say = warn
+    say(message + describePlace(position, position))
 
   // As [reporter], for a paragraph, which is said to reach to where the last of it was written.
   paragraphReporter(origin: Option[Position]) -> Reporter =
-    message -> warn(message + describePlace(origin, leftAt orElse position))
+    message -> if not isRehearsing then warn(message
+      + describePlace(origin, leftAt orElse position))
 
-  // How the words of `content` are hyphenated. The patterns of the language a document starts in are
-  // looked for only when there is a word they could be for.
-  private hyphenatorFor(content: Vector[Box]) -> Option[Hyphenator] = language match
-    Some(tag) if tag != defaultLanguage or content.exists(mayHyphenate) ->
-      val find = patterns
-      find(tag)
-    _ -> None
+  // How the words of a paragraph are hyphenated, each as in its own language. The patterns of a language are looked for
+  // once in a paragraph, and those of the one a document starts in only when there is a word they could be for.
+  private hyphenators() -> WordHyphenator
+    val find = patterns
+    val found = mutable.Map[string, Option[Hyphenator]]()
+    // nearly every word is in the language of the one before it
+    var last = ""
+    var its: Option[Hyphenator] = None
+    run -> run.language match
+      Some(tag) if tag != defaultLanguage or wantsDefault(run.text) ->
+        if tag != last then
+          its = found.getOrElseUpdate(tag, find(tag))
+          last = tag
+        its
+      _ -> None
 
   // Runs `body` with nothing it sets kept: it builds in a line that is thrown away, and every variable is afterwards
   // as it was.
   rehearse(body: () -> Outcome) -> Outcome
     val (outerIndent, outerBegun, outerPosition, outerLeft) = (indentNext, begun, position, leftAt)
+    val outerRehearsing = isRehearsing
+    isRehearsing = true
     defer
+      isRehearsing = outerRehearsing
       indentNext = outerIndent
       begun = outerBegun
       position = outerPosition
@@ -371,9 +441,12 @@ class Engine private (
     params.restoring(() -> run(HBoxMode(newLine(), Natural, _ -> ()), body))
 
   // Runs `body` in `mode`, which is one that makes a box, and answers the box built. What is set in the
-  // body is undone after it.
+  // body is undone after it. The paragraphs of a box in a line say nothing about that line or about the next box in it,
+  // whose first paragraph is indented or not as that of this one was.
   build(mode: Mode, body: () -> Outcome) -> Result[Box, TexishError]
+    val (inLine, indent) = (self.mode is HorizontalMode, indentNext)
     run(mode, body)?
+    if inLine then indentNext = indent
     Ok(mode.box()?.get)
 
   // Runs `body` in `mode`, which has ended after it, and keeps what it built. What is set in the body is
@@ -412,13 +485,17 @@ object Engine
     params.setDefaults(first)
     val resetText: TextSetter = (font, text, color, surroundings) ->
       fonts.resetText(font, text, color, surroundings)
-    Ok(Engine(params, page, fonts, resetText, Pen(first, font, Color.black), warn, patterns))
+    Ok(Engine(
+      params,
+      page,
+      fonts,
+      resetText,
+      Pen(first, font, Color.black, first.size),
+      warn,
+      patterns,
+    ))
 
 private def outOfOrder -> TexishError = TexishError("a mode was ended out of order")
-
-private mayHyphenate(box: Box) -> bool = box.content match
-  Glyphs(run) -> wantsDefault(run.text)
-  _ -> false
 
 // Where something is that reaches from `from` to `to`, as a warning ends: ` at line 31`,
 // ` at lines 31--48 of book.texish`. Nothing where neither is known.

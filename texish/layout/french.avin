@@ -1,24 +1,34 @@
 module texish.layout
 
+import avin.unicode.{GeneralCategory, generalCategory}
+
 // Whether `language` is French, by its tag: `fr`, or a regional one such as `fr-CA`.
-isFrench(language: Option[string]) -> bool = language.map(_.toLower).exists(tag ->
-  tag == "fr" or tag.startsWith("fr-") or tag.startsWith("fr_")
+isFrench(language: Option[string]) -> bool = language.exists(tag ->
+  // asked of every text there is, so a tag that cannot be is passed over first
+  (tag.startsWith("f") or tag.startsWith("F")) and isFrenchTag(tag.toLower)
 )
 
-// The content of a paragraph with its punctuation spaced as French spaces it.
+private isFrenchTag(tag: string) -> bool =
+  tag == "fr" or tag.startsWith("fr-") or tag.startsWith("fr_")
+
+// The content of a row with the punctuation of the text in it that is in French spaced as French spaces it.
 //
 // A colon has a space before it as wide as the one between words; a semicolon, an exclamation or a
 // question mark has one of half that, and so has the inside of each guillemet. The space neither
 // stretches nor breaks, so the mark stays by its word. It takes the place of a space the author typed,
-// and is put in where there was none. Marks in a row are spaced as one, but for a closing guillemet,
-// which always has its own space.
+// and is put in where there was none, if the mark ends something: a space comes after it, a closing mark, a box that is
+// not text or nothing. So `12:30` and `http://a.fr/?b` are as they are typed. Marks in a row are spaced as one, but for a
+// closing guillemet, which always has its own space; and one straight after an opening bracket has none. Text in a
+// typewriter face is left alone.
 frenchSpaced(boxes: Vector[Box], setText: TextSetter = textRun) -> Vector[Box]
+  if not boxes.exists(hasFrenchText) then return boxes
+  val pieces = boxes.zipWithIndex.flatMap((box, i) -> cutAtMarks(boxes, box, i, setText))
   val out = Buffer[Box]()
   // The font's space between words, right after an opening guillemet.
   var opened: Option[real] = None
   // Whether `out` ends with the space that follows an opening guillemet.
   var spaced = false
-  for box in boxes.flatMap(box -> cutAtMarks(box, setText))
+  for (box, i) in pieces.zipWithIndex
     val before = opened
     val settled = spaced
     opened = None
@@ -27,50 +37,92 @@ frenchSpaced(boxes: Vector[Box], setText: TextSetter = textRun) -> Vector[Box]
       Flex(glue) if before.isDefined ->
         out += fixedSpace(fine, glue.natural)
         spaced = true
-      Glyphs(run) if run.text.nonEmpty ->
-        before match
-          Some(space) -> out += fixedSpace(fine, space)
-          None -> if not settled then spaceBeforeMark(out, run)
+      _ ->
+        (edge(box, atEnd = false), before) match
+          (Some(Letter), Some(space)) -> out += fixedSpace(fine, space)
+          (Some(Letter(_, run)), None) if not settled ->
+            if isSpacedAsFrench(run) then spaceBeforeMark(out, run, following(pieces, i))
+          _ -> ()
         out += box
-        if run.text.last == '«' then opened = Some(run.font.space)
-      _ -> out += box
+        if edge(box, atEnd = true) is Some(Letter(c, run))
+          if isOpeningGuillemet(c) and isSpacedAsFrench(run) then opened = Some(run.font.space)
   out.toVector
+
+private hasFrenchText(box: Box) -> bool = box.content match
+  Glyphs(run) -> isSpacedAsFrench(run)
+  _ -> false
+
+private isSpacedAsFrench(run: GlyphRun) -> bool =
+  isFrench(run.language) and not run.font.monospace
 
 private val fine = 0.5
 
-// Put the space the first character of `run` takes at the end of `out`.
-private spaceBeforeMark(out: Buffer[Box], run: GlyphRun)
+// Put the space the first character of `run` takes at the end of `out`. `after` is what comes after the run.
+private spaceBeforeMark(out: Buffer[Box], run: GlyphRun, after: Neighbour)
   val mark = run.text.head
   val wanted = frenchSpace(mark)
   if wanted > 0.0
     out.lastOption.map(_.content) match
-      Some(Flex(glue)) -> out(out.length - 1) = fixedSpace(wanted, glue.natural)
-      Some(Glyphs(word)) if word.text.nonEmpty and takesSpace(word.text.last, mark) ->
-        out += fixedSpace(wanted, word.font.space)
-      _ -> ()
+      Some(Flex(glue)) if glue.natural > 0.0 and glue.stretchOrder == Finite ->
+        out(out.length - 1) = fixedSpace(wanted, glue.natural)
+      _ ->
+        if preceding(out, out.length) is Letter(previous, _)
+          if takesSpace(previous, run.text.chars, 0, after) then
+            out += fixedSpace(wanted, run.font.space)
 
 // The width of the space before `c`, as a part of the space between words.
 private frenchSpace(c: char) -> real = c match
   ':' -> 1.0
-  ';' | '!' | '?' | '»' -> fine
+  ';' | '!' | '?' | '»' | '›' -> fine
   _ -> 0.0
 
-// Whether `c` is set off by a space when it comes after `previous`.
-private takesSpace(previous: char, c: char) -> bool =
-  frenchSpace(c) > 0.0 and (c == '»' or not ";:!?".contains(previous.toString))
+private isOpeningGuillemet(c: char) -> bool = c == '«' or c == '‹'
+private isClosingGuillemet(c: char) -> bool = c == '»' or c == '›'
 
-// Text cut before each mark that takes a space, and after each opening guillemet. Any other box is as
-// it was.
-private cutAtMarks(box: Box, setText: TextSetter) -> Vector[Box] = box.content match
-  Glyphs(run) if not run.address ->
+// Whether `c` is one of the marks that are spaced as one where they are in a row.
+private isHighMark(c: char) -> bool = ";:!?" contains c
+
+// Whether the character at `at` of `cs` is set off by a space when it is typed straight after `previous`. `after` is what
+// comes after the last of `cs`.
+private takesSpace(previous: char, cs: Vector[char], at: int, after: Neighbour) -> bool
+  if isClosingGuillemet(cs(at)) then return true
+  if not isHighMark(cs(at)) or isHighMark(previous) then return false
+  if opens(previous) and not isOpeningGuillemet(previous) then return false
+  cs.indexWhere(c -> not isHighMark(c), at) match
+    -1 -> after match
+      Letter(c, _) -> closes(c)
+      Blank | Thing -> true
+    next -> closes(cs(next))
+
+// Whether `c` is a bracket or a quotation mark that opens.
+private opens(c: char) -> bool = generalCategory(c) match
+  GeneralCategory.OpenPunctuation | GeneralCategory.InitialPunctuation -> true
+  _ -> false
+
+// Whether `c`, straight after a mark, says that the mark ended something, as a letter, a digit or a slash does not.
+private closes(c: char) -> bool = generalCategory(c) match
+  GeneralCategory.ClosePunctuation | GeneralCategory.FinalPunctuation -> true
+  GeneralCategory.SpaceSeparator -> true
+  _ -> isHighMark(c) or ".,…\"'—–" contains c
+
+// The text of `box`, which is that at `at` of `boxes`, cut before each mark that takes a space, and after each opening
+// guillemet. Any other box is as it was.
+private cutAtMarks(
+    boxes: Vector[Box],
+    box: Box,
+    at: int,
+    setText: TextSetter,
+) -> Vector[Box] = box.content match
+  Glyphs(run) if isSpacedAsFrench(run) and run.text.exists(isSpacedMark) ->
     val cs = run.text.chars
-    val cuts = (1..<cs.length).filter(i -> cs(i - 1) == '«' or takesSpace(cs(i - 1), cs(i)))
-    if cuts.isEmpty then [box]
-    else
-      (0 +: cuts).zip(cuts :+ cs.length).map((from, until) ->
-        run.again(cs.slice(from, until).mkString(""), run.surroundingsIn(cs, from, until), setText)
-      )
+    lazy val after = following(boxes, at)
+    val cuts = (1..<cs.length)
+      .filter(i -> isOpeningGuillemet(cs(i - 1)) or takesSpace(cs(i - 1), cs, i, after))
+      .toVector
+    cutText(box, run, cuts, setText)
   _ -> [box]
+
+private isSpacedMark(c: char) -> bool = frenchSpace(c) > 0.0 or isOpeningGuillemet(c)
 
 private fixedSpace(part: real, interword: real) -> Box =
   flex(Glue(interword * part, noBreak = true))
