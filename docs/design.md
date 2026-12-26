@@ -54,6 +54,14 @@ Each layer depends only on those above it in this table.
 `engine.vbox`, never with braces of its own: the last paragraph is then broken with the settings made in it. A
 command that belongs to a line calls `engine.leaveVertical()` first.
 
+A command that is a part of a line says so where it is bound, with what its arguments are, and is then recorded in a value
+and carried out where the value is used (`values.md`): `t.bindInLine(name, [Setting, Body()], …)`, or `t.bindChange` for one
+that changes how the rest of its group is set, as `\bfseries` does. The list has one `Part` for each argument, in the order
+the command reads them: `Setting`, `Amount`, `Bracket`, `Quantity`, `Options`, `Sizes`, `AsTyped`, `Body`, `BoxArgument`;
+see `texish/lang/recording.avin`. The command itself asks nothing about where it runs. One that is not marked is carried
+out where it is written, and what it adds is held as its box. One that does something to the page itself, and adds no box,
+as `\suppressfloats`, does it only where `engine.mode is not ValueMode`: what is read for its value is on no page.
+
 **A mode** that reads a document its own way extends `ReadingMode`, and is pushed with `engine.push`. It says
 what text, ties, line breaks, groups, the characters `$ ^ _ # &` and commands that nothing defines do in it. A
 character that begins a mode in a line of text, as `$` does, is bound again with `registerActive`, and passes
