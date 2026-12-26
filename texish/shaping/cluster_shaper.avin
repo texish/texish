@@ -1,0 +1,133 @@
+module texish.shaping
+
+import texish.opentype.{GlyphBuffer, Substitution}
+
+// The feature that has the forms of a letter in the weight of the font, before anything is made of them.
+private val byWeight = "rvrn"
+
+// The features that a script cannot do without, which look at the text across its clusters.
+private val required = ["rlig", "rclt"]
+
+// Shapes `text`, or a part of it, by `model`, with what `font` substitutes in the script: `None` where that is nothing,
+// and then the glyphs are only put in their order. `glyphOf` is the font's glyph of a character, 0 where it has none.
+// `before` is what the text goes on from, set by itself.
+private class ClusterShaper(
+    text: Vector[char],
+    model: ClusterModel,
+    glyphOf: char -> int,
+    font: Option[Substitution],
+    before: string = "",
+)
+  // The glyphs of `syllables`, each with the places of the characters it stands for. What draws nothing has none.
+  // `printing` has the features of good printing that are wanted.
+  shape(syllables: Vector[Syllable], printing: Vector[string]) -> GlyphBuffer
+    val run = GlyphBuffer()
+    val syllableOf = Array.fill(text.length, -1)
+    for (syllable, i) in syllables.zipWithIndex
+      for at in syllable.places do syllableOf(at) = i
+      for part in formed(syllable)
+        run.add(part.glyph, part.sources, isJoiner(part))
+    val features = model.presenting ++ required ++ printing.filterNot(model.unused.contains)
+    font foreach (font ->
+      if model.joinsClusters then
+        val forms = clusterForms(syllables)
+        font.applyEach(run, JoiningForm.values.map(form ->
+          onSome(form.feature, at -> forms(syllableOf(at)) == Some(form))))
+      font.applyEach(run, onAll(features), model.seesJoiners))
+    val drawn = GlyphBuffer()
+    for at in 0..<run.length
+      val sources = run sources at
+      if not (sources.length == 1 and model.roleOf(text(sources.head)).isUnseen) then
+        drawn.add(run glyph at, sources)
+    drawn
+
+  private isJoiner(part: ClusterGlyph) -> bool = not part.joined and (part.role match
+    ClusterRole.Joiner | ClusterRole.NonJoiner | ClusterRole.Unseen -> true
+    _ -> false)
+
+  // The glyphs of one syllable, in their order.
+  private formed(syllable: Syllable) -> Vector[ClusterGlyph]
+    val isBroken = syllable.kind == SyllableKind.Broken
+      and not goesOn(syllable, text, before, model.syllables)
+    model.steps.foldLeft(letters(syllable), (glyphs, step) -> step match
+      Form(features, asked) ->
+        use(
+          glyphs,
+          onAll(features) ++ asked.map(name -> onSome(name, i -> glyphs(i).asks.contains(name))),
+        )
+      Recognise(feature, among, role) ->
+        val count = among(glyphs)
+        val after = use(glyphs, [onSome(feature, _ < count)])
+        val changed = after.indices.find(i -> after(i).formed)
+        changed.fold(after, i -> after.updated(i, after(i) with {role = role}))
+      Arrange(order) ->
+        val whole = if isBroken then onCircle(glyphs) else glyphs
+        if syllable.kind == SyllableKind.Loose then whole else order(whole)
+    )
+
+  private letters(syllable: Syllable) -> Vector[ClusterGlyph]
+    val written = model.written(syllable.places.map(at -> (text(at), at)), glyphOf(_) != 0)
+    val glyphs = written.map(letter ->
+      ClusterGlyph(glyphOf(letter.c), letter.sources, model.roleOf(letter.c)))
+    use(glyphs, onAll([byWeight]))
+
+  // Signs with no letter, on the circle that shows where one belongs, where the font has it. A ra that goes over it
+  // stays before it.
+  private onCircle(glyphs: Vector[ClusterGlyph]) -> Vector[ClusterGlyph]
+    val circle = glyphOf(dottedCircle)
+    if circle == 0 then glyphs
+    else
+      val (ra, signs) = glyphs.span(_.role == ClusterRole.Repha)
+      ra ++ (ClusterGlyph(circle, glyphs.head.sources.take(1), ClusterRole.Holder) +: signs)
+
+  // `glyphs` after features have been used on them together, each on those whose places its own function picks.
+  private use(
+      glyphs: Vector[ClusterGlyph],
+      features: Vector[(string, int -> bool)],
+  ) -> Vector[ClusterGlyph] = font match
+    None -> glyphs
+    Some(font) ->
+      val run = GlyphBuffer()
+      for (part, i) in glyphs.zipWithIndex do run.add(part.glyph, [i], isJoiner(part))
+      font.applyEach(run, features, model.seesJoiners)
+      (0..<run.length).map(at ->
+        val first = glyphs(run source at)
+        first with {
+          glyph = run glyph at,
+          sources = run.sources(at).flatMap(i -> glyphs(i).sources).distinct,
+          joined = first.joined or run.sources(at).length > 1,
+          formed = run isFormed at,
+          later = first.later or at > 0 and run.source(at - 1) == run.source(at),
+        }
+      ).toVector
+
+// Features to be used on all glyphs, and one to be used on those `picks` says.
+private onAll(features: Vector[string]) -> Vector[(string, int -> bool)] =
+  features.map(feature -> onSome(feature, _ -> true))
+
+private onSome(feature: string, picks: int -> bool) -> (string, int -> bool) = (feature, picks)
+
+// The form of each of the clusters `syllables` in its word: `None` for one that joins no other.
+private clusterForms(syllables: Vector[Syllable]) -> Vector[Option[JoiningForm]] =
+  syllables.indices.map(i ->
+    joins(at: int) -> bool = syllables.lift(at).exists(_.kind != SyllableKind.Loose)
+    if not joins(i) then None
+    else Some((joins(i - 1), joins(i + 1)) match
+      (false, false) -> JoiningForm.Isolated
+      (false, true) -> JoiningForm.Initial
+      (true, true) -> JoiningForm.Medial
+      (true, false) -> JoiningForm.Final)
+  ).toVector
+
+// Whether `syllable` of `text` is signs that would be of one syllable with what is set by itself before it, in another
+// colour. `cut` gives the syllables of a text.
+private goesOn(
+    syllable: Syllable,
+    text: Vector[char],
+    before: string,
+    cut: Vector[char] -> Vector[Syllable],
+) -> bool
+  val lead = before.chars.toVector
+  syllable.places.min == 0 and lead.nonEmpty
+    and cut(lead ++ syllable.places.sorted.map(text))
+    .exists(s -> s.places.min < lead.length <= s.places.max)
