@@ -4,8 +4,8 @@ import texish.lang.{Outcome, Position, TexishError, Token, Value, failure}
 import texish.layout.{Box, frame, phantom}
 
 import texish.math.{
-  Centered, Close, ColumnAlign, FlushLeft, FlushRight, MathAlphabet, MathClass, MathSize, MathStyle,
-  MathSymbol, Op, Open, VerticalSide, delimiterNamed,
+  Centered, Close, ColumnAlign, FlushLeft, FlushRight, MathAlphabet, MathClass, MathStyle,
+  MathSymbol, Op, Open, Symbol, VerticalSide, delimiterNamed, mathChar, mathCommand,
 }
 
 // The space between a frame and the formula in it, and the thickness of the frame.
@@ -19,6 +19,12 @@ private registerMathConstructs(t: Typesetting)
   registerWords(t)
   registerClasses(t)
 
+  // `\ifmath{yes}{no}`: the first in a formula, and else the second.
+  t.processor.register("ifmath", (p, place) ->
+    val yes = p.readBareArgument(place)?
+    val no = p.readBareArgument(place)?
+    p.processTokenList(if builtIn(t.engine) is FormulaMode then yes else no))
+
   // `\sqrt[degree]{…}`: a root.
   t.formulaCommand("sqrt", (formula, place) ->
     val degree = t.processor.readOptionalArg() match
@@ -31,15 +37,14 @@ private registerMathConstructs(t: Typesetting)
   for (name, stacked) in [("limits", true), ("nolimits", false)]
     t.formulaCommand(name, (formula, place) -> located(formula.builder.setLimits(stacked), place))
 
-  // The style of the rest of the list.
-  for (name, size) in [
-    ("displaystyle", MathSize.Display),
-    ("textstyle", MathSize.Text),
-    ("scriptstyle", MathSize.Script),
-    ("scriptscriptstyle", MathSize.ScriptScript),
+  // The style of the rest of the list, which is not cramped even where that in force is.
+  for (name, style) in [
+    ("displaystyle", MathStyle.Display),
+    ("textstyle", MathStyle.Text),
+    ("scriptstyle", MathStyle.Script),
+    ("scriptscriptstyle", MathStyle.ScriptScript),
   ]
-    t.formulaCommand(name, (formula, _) ->
-      Ok(formula.builder.setStyle(formula.builder.style.atSize(size))))
+    t.formulaCommand(name, (formula, _) -> Ok(formula.builder.setStyle(style)))
 
   // The number of a display: at the right, or at the left.
   for (name, onLeft) in [("eqno", false), ("leqno", true)]
@@ -86,7 +91,7 @@ private registerFractions(t: Typesetting)
       Some(other) -> return failure(s"\\cfrac takes [l], [c] or [r], not [$other]", place)
     val num = formula.argument(MathStyle.Text, place)?
     val denom = formula.argument(MathStyle.Text.cramp, place)?
-    Ok(formula.put(formula.builder.continuedFraction(num, denom, align), MathClass.Inner)))
+    Ok(formula.put(formula.builder.continuedFraction(num, denom, align), MathClass.Ordinary)))
 
   // `\over` and `\atop`: what is before them in the list over what is after, with a rule or without.
   for (name, bar) in [("over", true), ("atop", false)]
@@ -115,13 +120,8 @@ private fraction(
   val like = style.getOrElse(formula.builder.style)
   val num = formula.argument(like.num, place)?
   val denom = formula.argument(like.denom, place)?
-  val builder = formula.builder
-  val stack = builder.fraction(num, denom, like, rule)
-  Ok(formula.put(fenced(formula, left, stack, right), MathClass.Inner))
-
-// `box` between fences, where there are any.
-private fenced(formula: FormulaMode, left: Option[char], box: Box, right: Option[char]) -> Box =
-  if left.isEmpty and right.isEmpty then box else formula.builder.delimited(left, box, right)
+  val whole = formula.builder.fraction(num, denom, like, rule, left, right)
+  Ok(formula.put(whole, MathClass.Ordinary))
 
 private registerMarks(t: Typesetting)
   for (name, mark, wide) in [
@@ -138,10 +138,15 @@ private registerMarks(t: Typesetting)
     ("bar", '\u{304}', false),
     ("vec", '\u{20D7}', false),
     ("mathring", '\u{30A}', false),
+    ("dddot", '\u{20DB}', false),
+    ("ddddot", '\u{20DC}', false),
+    ("overrightarrow", '\u{20D7}', true),
+    ("overleftarrow", '\u{20D6}', true),
+    ("overleftrightarrow", '\u{20E1}', true),
   ]
     t.formulaCommand(name, (formula, place) ->
-      val nucleus = formula.argument(formula.builder.style.cramp, place)?
-      Ok(formula.put(formula.builder.accent(mark, nucleus, wide), MathClass.Ordinary)))
+      val nucleus = formula.argumentList(formula.builder.style.cramp, place)?
+      Ok(formula.put(formula.builder.accent(mark, nucleus, wide))))
 
   t.formulaCommand("overline", (formula, place) ->
     val inner = formula.argument(formula.builder.style.cramp, place)?
@@ -153,15 +158,62 @@ private registerMarks(t: Typesetting)
   for (name, side) in [("over", VerticalSide.Over), ("under", VerticalSide.Under)]
     // `\overbrace{…}^{…}`: the script labels the brace.
     t.formulaCommand(s"${name}brace", (formula, place) ->
-      val inner = formula.argument(formula.builder.style, place)?
+      val inner = formula.argument(formula.builder.style.cramp, place)?
       if t.handler.outputSuppressed then return Ok(())
       formula.put(formula.builder.brace(inner, side), Op)
       located(formula.builder.setLimits(true), place))
-    // `\overset{…}{…}`: something small over a symbol.
+    // `\overset{…}{…}`: something small over a symbol, which stays the relation or the operator it is.
     t.formulaCommand(s"${name}set", (formula, place) ->
       val note = formula.argument(formula.builder.style.sup, place)?
-      val base = formula.argument(formula.builder.style, place)?
-      Ok(formula.put(formula.builder.annotated(base, note, side), MathClass.Ordinary)))
+      val base = formula.argumentList(formula.builder.style, place)?
+      Ok(formula.put(formula.builder.annotated(base.result, note, side), base.classOfAll)))
+
+  for (name, arrow) in [
+    ("underrightarrow", '\u{20EF}'),
+    ("underleftarrow", '\u{20EE}'),
+    ("underleftrightarrow", '\u{34D}'),
+  ]
+    t.formulaCommand(name, (formula, place) ->
+      val inner = formula.argument(formula.builder.style, place)?
+      val whole = formula.builder.spanned(inner, arrow, VerticalSide.Under)
+      Ok(formula.put(whole, MathClass.Ordinary)))
+
+  // `\stackrel{…}{…}`: something small over a symbol, the whole a relation.
+  t.formulaCommand("stackrel", (formula, place) ->
+    val note = formula.argument(formula.builder.style.sup, place)?
+    val base = formula.argument(formula.builder.style, place)?
+    Ok(formula.put(formula.builder.annotated(base, note, VerticalSide.Over), MathClass.Rel)))
+
+  // `\xrightarrow[…]{…}`: an arrow as long as what stands over it, or under it in brackets. The numbers are the math
+  // units before and after those, which are more on the side of a head.
+  for (name, arrow, before, after) in [
+    ("xrightarrow", '\u{2192}', 5.0, 9.0),
+    ("xleftarrow", '\u{2190}', 9.0, 5.0),
+    ("xleftrightarrow", '\u{2194}', 9.0, 9.0),
+    ("xRightarrow", '\u{21D2}', 5.0, 9.0),
+    ("xLeftarrow", '\u{21D0}', 9.0, 5.0),
+    ("xLeftrightarrow", '\u{21D4}', 9.0, 9.0),
+    ("xmapsto", '\u{21A6}', 9.0, 5.0),
+  ]
+    t.formulaCommand(name, (formula, place) ->
+      val under = t.processor.readOptionalArg() match
+        Some(tokens) -> Some(formula.part(formula.builder.style.sub, tokens)?)
+        None -> None
+      val over = formula.argument(formula.builder.style.sup, place)?
+      val whole = formula.builder.labelledArrow(arrow, over, under, before, after)
+      Ok(formula.put(whole, MathClass.Rel)))
+
+  // `\not`: the denial of the symbol after it, `\not=` or `\not\in`.
+  t.formulaCommand("not", (formula, place) ->
+    val found = t.processor.readMathArgument(place)? match
+      [Token.Text(s, _)] -> s.headOption.map(mathChar)
+      [Token.ControlSeq(name, _)] -> mathCommand(name) match
+        Some(Symbol(symbol)) -> Some(symbol)
+        _ -> None
+      _ -> None
+    found match
+      Some(symbol) -> Ok(formula.builder.addNegated(symbol))
+      None -> failure(raw"\not goes before a symbol, as in \not= or \not\in", place))
 
   t.formulaCommand("boxed", (formula, place) ->
     val inner = formula.argument(formula.builder.style, place)?
@@ -183,6 +235,11 @@ private registerWords(t: Typesetting)
   t.formulaCommand("text", (formula, place) ->
     t.setWords(formula, () -> t.buildBox("hbox", place)))
 
+  // `\mathstrut`: nothing, as high and deep as a parenthesis.
+  t.formulaCommand("mathstrut", (formula, _) ->
+    val fence = formula.builder.font.glyphBox('(', t.engine.color)
+    Ok(formula.put(phantom(fence, false, true, false), MathClass.Ordinary)))
+
   // `\vcenter{…}`: a vertical box centred on the axis.
   t.formulaCommand("vcenter", (formula, place) ->
     val box = t.buildBox("vbox", place)?
@@ -203,6 +260,7 @@ private registerWords(t: Typesetting)
   for (name, letters) in [
     ("mathcal", MathAlphabet.Script),
     ("mathbf", MathAlphabet.Bold),
+    ("boldsymbol", MathAlphabet.BoldVariable),
     ("mathit", MathAlphabet.Italic),
     ("mathrm", MathAlphabet.Roman),
     ("mathsf", MathAlphabet.SansSerif),
@@ -217,20 +275,21 @@ private registerWords(t: Typesetting)
       defer formula.alphabet = outer
       t.processor.processTokenList(body))
 
-  // `\pmod{m}`, `\mod{m}` and `\pod{m}`: the modulus of a congruence, a quad from the formula.
-  for (name, word, parens) in [
-    ("pmod", true, true),
-    ("mod", true, false),
-    ("pod", false, true),
+  // `\pmod{m}`, `\mod{m}` and `\pod{m}`: the modulus of a congruence, a quad from the formula in a display, and in
+  // running text less, by what amsmath has for each.
+  for (name, word, parens, inText) in [
+    ("pmod", true, true, 8.0),
+    ("mod", true, false, 12.0),
+    ("pod", false, true, 8.0),
   ]
     t.formulaCommand(name, (formula, place) ->
       val modulus = formula.argument(formula.builder.style, place)?
       val builder = formula.builder
-      builder.addSpace(18.0)
+      builder.addSpace(if formula.inDisplay then 18.0 else inText)
       if parens then builder.addSymbol(MathSymbol('(', Open))
       if word
-        builder.addName("mod")
-        builder.addSpace(3.0)
+        builder.addName("mod", MathClass.Ordinary)
+        builder.addSpace(6.0)
       formula.put(modulus, MathClass.Ordinary)
       if parens then builder.addSymbol(MathSymbol(')', Close))
       Ok(()))
@@ -260,7 +319,11 @@ private registerClasses(t: Typesetting)
     ("mathinner", MathClass.Inner),
   ]
     t.formulaCommand(name, (formula, place) ->
-      Ok(formula.put(formula.argument(formula.builder.style, place)?, cls)))
+      Ok(formula.put(formula.argumentList(formula.builder.style, place)?.atom(cls))))
+
+  // The spaces of a formula are parts of the em of the style in force, and not of the text.
+  for name in [",", ":", ";", "!"]
+    t.formulaCommand(name, (formula, place) -> formula.command(name, place).map(_ -> ()))
 
   // The arrows between statements are symbols, but an error outside a formula names them as its own.
   for name in ["implies", "impliedby", "iff"]

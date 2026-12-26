@@ -1,7 +1,8 @@
 module texish.pages
 
 import avin.math
-import texish.layout.{Box, closeCut, cutPadding, hbox, hspace, openCut, vtop}
+import texish.layout.{Box, Float, Here, Metrics, Penalty}
+import texish.layout.{closeCut, cutPadding, forceBreak, hbox, hspace, openCut, vspace, vtop}
 
 private val tolerance = 0.000001
 
@@ -11,23 +12,49 @@ data ColumnFill(columns: Vector[Vector[Box]], rest: Vector[Box])
 // A place a column may end, and how far the column it makes reaches below its first baseline.
 private data ColumnEnd(at: int, depth: real)
 
-// Every place `items`, which is not empty, may end a column: each break, and the end of the list. Space
-// at the foot of a column does not count.
-private columnEnds(items: Vector[Box]) -> Vector[ColumnEnd]
-  val ascent = items.head.ascent
+// Every place `items`, which is not empty, may end a column: each break, and the end of the list, or the first place
+// where the column is ended by hand. Space at the foot of a column does not count, and the floats in a column do, with
+// what sets them off from the text.
+private columnEnds(items: Vector[Box], style: PageStyle) -> Vector[ColumnEnd]
+  val ascent = leadingAscent(items)
 
   // The height of each prefix, without the space at its end.
   val depths = Buffer[real](0.0)
   var height = 0.0
+  var text = 0.0
+  var floats = Extent()
   for box in items
     height += box.height
-    depths += (if box.isSpace then depths.last else height)
+    if box.content is Float then floats = floats add box
+    if not box.isSpace then text = height
+    depths += text + floats.floatsSize(style) - (if text == 0.0 then unparted(floats, style)
+      else 0.0)
 
-  val ends = (1..<items.length).filter(i -> isListBreak(items, i)) :+ items.length
+  val last = items.indexWhere(isForced) match
+    -1 -> items.length
+    at -> at
+  val ends = (1..<last).filter(i -> isListBreak(items, i)) :+ last
   ends.map(i -> ColumnEnd(i, depths(i) - ascent + cutPadding(items, i)))
+
+// What the space between floats and text comes to in `floats`, which is not there where there is no text.
+private unparted(floats: Extent, style: PageStyle) -> real =
+  real([floats.topFloats, floats.footFloats].count(_ > 0)) * style.textFloatSep.natural
+
+// How far the first line of text in `items` rises above its baseline. The baselines of the first lines of the columns in
+// a row are level, and a float at the head of a column begins as high as such a line does.
+private leadingAscent(items: Vector[Box]) -> real =
+  items.find(_.isMaterial).map(_.ascent).getOrElse(0.0)
+
+// Whether a column is ended here by hand.
+private isForced(box: Box) -> bool = box.content match
+  Penalty(value) -> value <= forceBreak
+  _ -> false
 
 // Up to `count` columns filled from the top of `items`, each to the latest break at which it reaches no
 // deeper than `depth` below its first baseline.
+//
+// A float is set in the column it comes to, at its top or its foot. Where it has no room there it waits for the next,
+// and the text goes on filling the column.
 //
 // Filling stops at a column nothing fits in. Where that is the first the answer is None, unless
 // `force`, which ends the first column at the earliest break: a column too long is better than material
@@ -37,22 +64,72 @@ fillColumns(
     count: int,
     depth: real,
     force: bool = false,
+    style: PageStyle = PageStyle(),
 ) -> Option[ColumnFill]
   var rest = items
   val columns = Buffer[Vector[Box]]()
 
   while columns.length < count and rest.nonEmpty
-    val ends = columnEnds(rest)
-    val fitting = ends.findLast(end -> end.depth <= depth + tolerance)
-    val chosen = if force and columns.isEmpty then fitting.orElse(ends.headOption) else fitting
-    chosen match
-      Some(ColumnEnd(at, _)) ->
-        val column = rest.take(at)
-        columns += closeCut(column.take(column.lastIndexWhere(box -> not box.isSpace) + 1))
-        rest = openCut(rest.drop(at).dropWhile(_.isSpace))
+    fillColumn(rest, depth, force and columns.isEmpty, style) match
+      Some((column, left)) ->
+        columns += column
+        rest = left
       None if columns.isEmpty -> return None
       None -> return Some(ColumnFill(columns.toVector, rest))
   Some(ColumnFill(columns.toVector, rest))
+
+// One column from the top of `items`, and what is left for the next, with the floats that wait first. None where
+// nothing fits, unless `force`.
+private fillColumn(
+    items: Vector[Box],
+    depth: real,
+    force: bool,
+    style: PageStyle,
+) -> Option[(Vector[Box], Vector[Box])]
+  var text = items
+  var waiting = Vector[Box]()
+
+  // Where the first of the floats that wait was.
+  var parted = 0
+  loop
+    val ends = columnEnds(text, style)
+    val fitting =
+      ends.findLast(end -> end.depth <= depth + tolerance).map(_.at).filter(_ > 0 or text.isEmpty)
+    val at = fitting getOrElse 0
+    val ended = at < text.length and isForced(text(at))
+    val next = ends.find(_.at > at).fold(at, _.at)
+    // none goes ahead of one that waits, and of those in the way the last is the first to wait
+    val behind = if waiting.isEmpty then -1 else text.indexWhere(isFloat, parted)
+    val blocking = text.take(next).lastIndexWhere(isFloat)
+    if not ended and 0 <= behind < next
+      waiting = waiting :+ text(behind)
+      text = text.take(behind) ++ text.drop(behind + 1)
+    elif not ended and blocking >= at
+      parted = blocking
+      waiting = text(blocking) +: waiting
+      text = text.take(blocking) ++ text.drop(blocking + 1)
+    else
+      fitting match
+        Some(end) if text.take(end).exists(isSet) -> return Some(cutColumn(text, end, waiting))
+        _ if force ->
+          // a float too high for any column has one to itself
+          return waiting match
+            [first, others*] -> Some(([first], others.toVector ++ text))
+            _ -> Some(cutColumn(text, ends.head.at, []))
+        Some(end) if waiting.isEmpty -> return Some(cutColumn(text, end, waiting))
+        _ -> return None
+
+// Whether this is set in a column, as text and floats are.
+private isSet(box: Box) -> bool = box.isMaterial or isFloat(box)
+
+private cutColumn(
+    items: Vector[Box],
+    at: int,
+    waiting: Vector[Box],
+) -> (Vector[Box], Vector[Box])
+  val column = items.take(at)
+  val below = openCut(items.drop(at).dropWhile(_.isSpace))
+  (closeCut(column.take(column.lastIndexWhere(box -> not box.isSpace) + 1)), waiting ++ below)
 
 // All of `items` in at most `count` level columns that reach no deeper than `limit`, where there is
 // one, below their first baselines. None where it does not fit.
@@ -63,12 +140,14 @@ balanceColumns(
     items: Vector[Box],
     count: int,
     limit: Option[real] = None,
+    style: PageStyle = PageStyle(),
 ) -> Option[Vector[Vector[Box]]]
-  holdsAll(depth: real) -> bool = fillColumns(items, count, depth).exists(_.rest.isEmpty)
+  fill(depth: real) -> Option[ColumnFill] = fillColumns(items, count, depth, style = style)
+  holdsAll(depth: real) -> bool = fill(depth).exists(_.rest.isEmpty)
 
   if items.isEmpty then Some([])
   else
-    val whole = columnEnds(items).last.depth
+    val whole = deepest(items, style)
     var high = limit.map(l -> math.min(l, whole)).getOrElse(whole)
     if not holdsAll(high) then None
     else
@@ -79,22 +158,71 @@ balanceColumns(
         if high - low > tolerance
           val middle = (low + high) / 2.0
           if holdsAll(middle) then high = middle else low = middle
-      fillColumns(items, count, high).map(_.columns)
+      fill(high).map(_.columns)
+
+// As deep as a column of `items` can be: all of them in one, though it is ended by hand before that.
+private deepest(items: Vector[Box], style: PageStyle) -> real =
+  columnEnds(items.filterNot(isForced), style).last.depth
 
 // `columns` side by side, their first baselines level and `gap` between them. A block too short for
-// `count` columns has empty ones after it.
-columnRow(columns: Vector[Vector[Box]], count: int, gap: real) -> Box
+// `count` columns has empty ones after it. The floats in a column are at its top and its foot. The first column is at
+// the left, or at the right where they are read `fromRight`.
+columnRow(
+    columns: Vector[Vector[Box]],
+    count: int,
+    gap: real,
+    style: PageStyle = PageStyle(),
+    fromRight: bool = false,
+) -> Box
+  val led = columns.filterNot(column -> column.exists(box -> isFloat(box) and isAtTop(box)))
+  val ascent = led.map(leadingAscent).maxOption getOrElse 0.0
   val row = Buffer[Box]()
   for column in columns.padTo(count, [])
     if row.nonEmpty then row += hspace(gap)
-    row += vtop(column)
-  hbox(row.toVector)
+    row += columnBox(column, ascent, style)
+  hbox(if fromRight then row.toVector.reverse else row.toVector)
 
-// The vertical list `items` as one row of `count` level columns with `gap` between them, and after it what of
-// the list belongs to the page. An empty list makes nothing.
-levelColumns(items: Vector[Box], count: int, gap: real) -> Vector[Box] =
-  items.dropWhile(_.isSpace) match
-    [] -> []
-    material ->
-      val columns = balanceColumns(material, count).getOrElse([material])
-      columnRow(columns.map(_.filterNot(_.isPageItem)), count, gap) +: material.filter(_.isPageItem)
+// The vertical box of a column. One that begins with a float begins as high as a line with `ascent` does.
+private columnBox(column: Vector[Box], ascent: real, style: PageStyle) -> Box
+  if not column.exists(isFloat) then return vtop(column)
+  val box = vtop(withFloats(column, [], style))
+  if not column.exists(box -> isFloat(box) and isAtTop(box)) then box
+  else
+    val top = math.min(ascent, box.height)
+    box with {metrics = Metrics(box.width, top, box.height - top)}
+
+// The vertical list `items` as rows of `count` level columns with `gap` between them, and after each what of
+// it belongs to the page. There is one row, unless more columns are ended by hand than there are in one. An empty list
+// makes nothing.
+levelColumns(
+    items: Vector[Box],
+    count: int,
+    gap: real,
+    style: PageStyle = PageStyle(),
+    fromRight: bool = false,
+) -> Vector[Box]
+  var rest = settledFloats(items, style).dropWhile(_.isSpace)
+  val rows = Buffer[Box]()
+  while rest.nonEmpty
+    val fill = balanceColumns(rest, count, style = style) match
+      Some(columns) -> ColumnFill(columns, [])
+      None -> fillColumns(rest, count, deepest(rest, style), force = true, style = style).get
+    val (own, columns) = pageItemsOf(fill.columns)
+    rows += columnRow(columns, count, gap, style, fromRight)
+    rows ++= own
+    rest = fill.rest
+  rows.toVector
+
+// `items` with the floats that are to stay in the text set there, with their space around them.
+private settledFloats(items: Vector[Box], style: PageStyle) -> Vector[Box] = items.flatMap(item ->
+  item.content match
+    Float(inner, [Here, _*]) ->
+      val gap = vspace(style.inTextSep.natural)
+      [gap, inner, gap]
+    _ -> [item]
+)
+
+// What in `columns` belongs to the page they are on, and the columns without it. Their floats are their own.
+private pageItemsOf(columns: Vector[Vector[Box]]) -> (Vector[Box], Vector[Vector[Box]])
+  isOwn(box: Box) -> bool = box.isPageItem and not isFloat(box)
+  (columns.flatten.filter(isOwn), columns.map(_.filterNot(isOwn)))
