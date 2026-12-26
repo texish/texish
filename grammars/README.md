@@ -42,7 +42,7 @@ The MIT licence, under which the copyright holders above grant these files:
 
 ## Written for texish
 
-`algol`, `avin`, `b`, `bnf`, `clojure`, `erlang`, `fortran`, `go`, `haskell`, `lisp`, `prolog`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `sysl` and `texish` were written here. `scheme` follows R7RS with SICP's
+`algol`, `avin`, `b`, `bnf`, `clojure`, `erlang`, `fortran`, `go`, `haskell`, `lisp`, `prolog`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `sysl`, `texish` and `usfm` were written here. `scheme` follows R7RS with SICP's
 forms and `lisp` is Common Lisp after the HyperSpec; in both a special form is a keyword only where it
 opens a list. `fortran` takes both the fixed form (FORTRAN II to 77: comment letters, labels, Hollerith
 constants) and the free form, and `haskell` follows the Haskell 2010 Report. `sml` follows the Definition of
@@ -58,7 +58,8 @@ letter case. `avin` began as a copy of the avin
 repository's own `editors/vscode/syntaxes/avin.tmLanguage.json`; it adds the contract words (`require`,
 `ensure`, `old(…)`, `invariant`, `within`, `where`, `distinct type`, `opaque type`), the words
 of actors and machines, `derive` and `select`, and colours a plain name
-in a `${…}` hole as plain. `b` is Thompson and Ritchie's B,
+in a `${…}` hole as plain. `usfm` colours the markers of Scripture by their kinds and leaves the text plain.
+`b` is Thompson and Ritchie's B,
 after Ken Thompson's *Users' Reference to B* (1972) and Brian Kernighan's *A Tutorial
 Introduction to the Language B*: its character constants hold up to four characters in single
 quotes, and both they and strings take B's `*` escapes (`*n *t *0 *e *( *) ** *' *"`).
