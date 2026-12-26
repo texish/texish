@@ -47,7 +47,7 @@ A formula in a material that is used inside a formula becomes a part of that one
 **Everything with a meaning of its own in the language is settled where the material is written**, in a formula as in the
 words around it:
 
-- a variable, a field of a map, and a command that gives a value, as `\calc`, `\nth`, `\value` or `\randomint`, are
+- a variable, a field of a map, and a command that gives a value, as `\the{…}`, `\nth`, `\value` or `\randomint`, are
   replaced by the value they have then;
 - a macro is replaced by its body, with its arguments;
 - `\if` leaves the branch it chooses, and `\for` and `\while` the bodies they ran;
@@ -103,7 +103,7 @@ sets it like anything else written there.
 
 These read its `text`, as they would a `Text` with the same characters:
 
-- comparison: `\=`, `\ifx`, `\<` and `\>`, `\contains`, `\indexof`, and the order of `\sort`;
+- comparison: `=`, `<`, `>` and `in` in an expression, `\ifx`, `\contains`, `\indexof`, and the order of `\sort`;
 - the string functions, `\cat`, `\join`, `\size`, and a loop, `\nth` or `\slice` over the material itself, which go by its
   characters;
 - keys of maps, names of labels, files and fonts, `\message`, `\warning` and `\error`.
