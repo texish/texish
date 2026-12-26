@@ -300,20 +300,23 @@ group for the same reason. **Counters** are in no scope, as today.
 `\set boxfill` before a box would do nothing. The price is known: a macro can see a caller's variable of the same name
 by accident, which is why packages use prefixes. Private names cure that better (question 8).
 
-**The macros that need `\keep`**, found by running the demos with every read checked against the macro that set the
-value:
+**The macros that say `\keep`**, 78 of them: those that the demos showed, with every read checked against the macro that set
+the value, and those that a reading of every macro that sets a variable added.
 
 | Package | Macros |
 |---|---|
-| plot (16) | `xrange yrange xstep ystep xlabel ylabel plottitle xtickformat ytickformat xcategories autorange histrange plotResolveColor plotReflColor plotHistBins plotTrendSums` (the last four hand back working values) |
-| document (11) | `title author date item listbegin itemmarki itemmarkii enummarki enummarkii enummarkiii enummarkiv` (and `itemmarkiii`, which no demo reaches) |
-| book (4) | `frontmatter mainmatter backmatter appendix` |
-| chess (5) | `ckboardsize ckcastlemen ckcastleblack ckflipxy ckhintfile` |
-| others (7) | `ckresistorbody ckdiodebody` (circuit), `mapPickColor` (map), `musicDynLaneNext` (music), `qzrawadj` (qrcode), `usfmc usfmp` (usfm) |
+| plot | `xrange yrange xstep ystep xlabel ylabel plottitle xtickformat ytickformat`, and `plotReadPoints plotResolveColor plotReflColor plotHistBins plotTrendSums`, which hand back working values. `xcategories autorange histrange` reach the document through `xrange` and `yrange` |
+| document | `title subtitle author date appendix item listbegin itemmarki` to `itemmarkiv`, `enummarki` to `enummarkiv`, `enumeratenumbers beginnumberless beginfigure begintable longtableopen headingset headnote bibitem dropcapcloser` |
+| book | `frontmatter mainmatter backmatter appendix` |
+| base, currentlabel, theorem | `beginblock beginquoted beginsubequations`; `keeplabel`; the code of a theorem environment |
+| box, solutions | `boxstyled beginbox boxmeasure`, the code of a kind of box; `solutionrecordgroup` |
+| bibliography | `bibauthorsof bibnameone bibputface` |
+| chess | `ckboardsize ckcastlemen ckcastleblack ckflipxy ckhintfile ckhintrank ckapplypromo` |
+| music | `musicReadTime musicReadFraction musicReadKey musicDynLaneNext musicFlag` |
+| circuit, diagram, map, qrcode | `ckresistorbody ckdiodebody`; `dgresolve dgplace`; `mapPickColor`; `qzrawadj` |
+| usfm | `usfmc usfmcl usfmclown usfmchapmaybe usfmchapfirst` |
 
-Macros the demos never call may be missing here, and a missing `\keep` can be silent: an `\xrange` without it would
-leave the plot with the range the package starts with. So the same check runs over the package tests, and the conversion
-tool lists every macro that sets a variable which only macros it does not call read, for a person to decide. In the
+A missing `\keep` can be silent: an `\xrange` without it leaves the plot with the range the package starts with. In the
 other direction, 151 macros have a second pair of braces round their whole body, mostly to keep their variables in, and
 many can drop it.
 
@@ -323,8 +326,8 @@ when the macro's tokens are used up. Three cases need care:
 
 - *A macro whose last act is a call.* Its source is dropped before the call so that endless recursion takes constant
   space, yet the macro called must still read its variables. The macro called then takes over the scope and does not
-  open one. Nobody can tell: the caller has nothing left to read, and everything ends together. This is reasoned and not
-  yet tried, so it gets the first tests of step 5.
+  open one. Nobody can tell: the caller has nothing left to read, and everything ends together. 20,000 calls one after
+  another each read and set the first one's variable.
 - *`\def bq {\begin{quote}}`* leaves a group open. The macro's mark then closes with that group.
 - *`\def eq {\end{quote}}`* closes a group from inside a macro. The marks above the group close with it.
 
@@ -411,7 +414,7 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 | 2 | The tree: parser with places, evaluator, functions on values. `\calc` and coordinates use it; the string parser goes | new `expression.avin`, `expression_parser.avin`, `functions.avin`; `math_expr` and `Expression` go; `coordinates`, `connectors`, `named_places` | `math_expr` tests move to the tree |
 | 3 | `\if`, `\while`, `\filter`, `\sortby`, `\transform` and all numbers take expressions; `\set x = {…}`, `\the{…}`, `x=`; calls, `[…]`, `in`, `given` | `primitives_*`, `quantities`, `typeset/arguments` | new tests; old forms still work |
 | 4 | Convert packages/, tests, scripts/ and docs | no engine file | the same pages |
-| 5 | Scopes: package loading at the outermost level; `\keep`, at first with nothing to do; loops without a scope; `\keep` into the 43 macros; then macro scopes | `scopes`, `processor`, `handler`, `typeset/handler`, `engine/parameters` | tests of leaking `\set` change, each named in the report |
+| 5 | Scopes: package loading at the outermost level; `\keep`, at first with nothing to do; loops without a scope; `\keep` into the macros that need it; then macro scopes | `scopes`, `processor`, `handler`, `typeset/handler`, `engine/parameters` | tests of leaking `\set` change, each named in the report |
 | 6 | Remove `\calc`, the prefix commands and the old reading of conditions; make the condition strict | `primitives_arithmetic`, `tokenizer` | `given` where the strict rule asks for it |
 
 **In step 3 old and new live side by side.** The engine sets unconverted packages at every step, and packages convert

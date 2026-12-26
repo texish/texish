@@ -51,7 +51,7 @@ Each layer depends only on those above it in this table.
 `families.avin`. It binds each command with `t.processor.register(name, (p, place) -> …)`, or with
 `registerValue` where the command gives a value. Arguments that several families read are in `arguments.avin`:
 `t.length`, `t.glue`, `t.wholeNumber`, `t.lengthOf`, `t.lineBox`, `t.readBox`, and `t.assign` for a setting that
-`\global` applies to. Content is read with `p.readBareArgument` and run with `t.setTokens` inside `engine.hbox` or
+`\global` and `\keep` apply to. Content is read with `p.readBareArgument` and run with `t.setTokens` inside `engine.hbox` or
 `engine.vbox`, never with braces of its own: the last paragraph is then broken with the settings made in it. A
 command that belongs to a line calls `engine.leaveVertical()` first.
 
