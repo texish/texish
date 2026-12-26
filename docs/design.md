@@ -62,6 +62,13 @@ see `texish/lang/recording.avin`. The command itself asks nothing about where it
 out where it is written, and what it adds is held as its box. One that does something to the page itself, and adds no box,
 as `\suppressfloats`, does it only where `engine.mode is not ValueMode`: what is read for its value is on no page.
 
+A command says what the space after it is, by its `Effect` (`texish/lang/primitive.avin`). With `register` it `Sets`
+something, and a space after it is a space. `bindChange` makes one that `Changes` how what follows is set: a space or one
+line end after it sets nothing. `registerAction` and `registerNote` are for one that `Notes` something and sets nothing,
+as `\set` and `\label`: the text has the spaces it would have without it. One that says what is read next, as `\if`,
+`Steers`, and the space is after what it chose. A command that adds nothing and is bound with `register` alone leaves a
+space too many.
+
 **A mode** that reads a document its own way extends `ReadingMode`, and is pushed with `engine.push`. It says
 what text, ties, line breaks, groups, the characters `$ ^ _ # &` and commands that nothing defines do in it. A
 character that begins a mode in a line of text, as `$` does, is bound again with `registerActive`, and passes
