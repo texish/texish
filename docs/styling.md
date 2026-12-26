@@ -32,8 +32,9 @@ What is a measure or a colour is a variable, made with `\set`. What sets somethi
 macro, made with `\def`. There is no `…font`, `…size` or `…format`: typeface, size and ink are one thing to whoever
 chooses them, and are in the style.
 
-An element that is a variant of another follows it until it is set itself: `\def quotationstyle {\quotestyle}`,
-`\def quotationabove {\quoteabove}`. That is how `\headingfont` follows `\docfont`.
+An element that is a variant of another follows it until it is set itself: `\def quotationstyle {\inplace\quotestyle}`,
+`\def quotationabove {\quoteabove}`. That is how `\headingfont` follows `\docfont`. The `\inplace` lets what the other style
+sets hold here too: a macro run without it ends with what it has set, but for fonts, colors and the parameters of the page.
 
 ## Layouts
 
@@ -93,7 +94,7 @@ Run-in headings begin the paragraph that the text goes on in, so `\section` cann
 where they disagree the later one holds, as it is set last. The code may name the parameters of the macro, as the pieces of
 a layout. It lasts to the end of the group. A misspelt name is an error, where `\def` would define a macro nobody uses.
 
-`\let\old\sectionstyle` and then `\def sectionstyle {\old\color{navy}}` works once. Done twice with the same name `\old`,
+`\let\old\sectionstyle` and then `\def sectionstyle {\inplace\old\color{navy}}` works once. Done twice with the same name `\old`,
 the style calls itself without end, and neither of two packages can know what name the other took. That is why there is a
 command, and since a macro cannot reach into another's body it is one of the engine's.
 
@@ -128,8 +129,9 @@ setting of the family for that kind:
 The `\upshape` is there because the head's style is set over that of the text, which is italic. `\newtheorem{theorem}` has
 no style of its own, since its name is the family's.
 
-It need not exist. A package runs it with `\usename{\cat{\env}{style}}`, which runs the command whose name it works out,
-and nothing where there is none.
+It need not exist. A package runs it with `\inplace{\cat{\env}{style}}`, which runs the macro whose name it works out, and
+nothing where there is none. Every style and every `\…open` is run with `\inplace`, `\inplace\boxstyle`: what it sets then
+holds for the element, where another macro's settings end with the macro.
 
 ## Themes
 
@@ -164,8 +166,8 @@ one. `\docfont` and `\headingfont` alone may be set before anything is loaded.
 
 ## What the engine has for it
 
-Three small commands, each of general use: `\addto`, `\whenused` and `\usename`. All else is macros. A macro can do none of
-the three: it cannot reach the body of another, does not know what is loaded, and cannot name a command it has worked out.
+Three small commands, each of general use: `\addto`, `\whenused` and `\inplace`. All else is macros. A macro can do none of
+the three: it cannot reach the body of another, does not know what is loaded, and cannot let what another sets outlast it.
 
 ## Beside other systems
 

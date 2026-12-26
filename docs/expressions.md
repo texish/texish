@@ -443,7 +443,6 @@ holds from the first. `\calc` gives the bare number of a length.
   its options go only by name. In a clash of names a macro comes before a function of numbers, but not in `\calc`.
 - An option in brackets is a value without a name; `\f[pad=3pt]` is an error that shows `pad:`.
 - `linewidth` and `textwidth` are no names; the message points to `hsize`.
-- A turn of `\while` is a group until step 5, so a counter is set with `\global`.
 - A word that names a parameter keeps its value where a command takes the text of the body along, `\hbox{\the{gap + 1}}`,
   `\message{…}` and a `\def` inside of the macro: the word's place in the source carries the call. A `\x` there is
   replaced by its argument, as ever, so a plain parameter given `1 + 2` in `\hbox{\the{\x * 2}}` is put in as words,
@@ -453,6 +452,18 @@ holds from the first. `\calc` gives the bare number of a length.
   worth a name stands for that name. A counter goes by its word alone, and `\setcounter{\gap}{1}` is an error that says so.
 - An argument that is an expression to be worked out again and again, as that of `\fnplot`, becomes a macro first:
   `\def plotfn {\the{\expr}}`, and `plotfn` is then its value for the `x` of the moment.
+- A macro called in an expression, `f(x)`, runs in a group, and not only in a scope of its own: what it keeps, and a font
+  it changes, end with the call. An expression gives a value and changes nothing.
+- `\inplace\name` runs a macro without a scope, as the code of an environment is run; `\inplace{name}` has the name worked
+  out, and does nothing where it has no meaning. The packages run every style and every `\…open` so. A style is there to
+  set something for the element around it, `\def lemmastyle {\set theoremabove {12pt}}`, and without this every document
+  that sets a variable in a style would need `\keep`, which would also reach further than the element. It is said where
+  the macro is run and not where it is defined, so the objection of section 4 to a mark on the macro does not hold.
+- What a primitive sets for the page is kept to the end of the group without `\keep`: the box of `\setbox`, points and the
+  names of the parts of a picture, a picture read from a file, and the number that a `\label` is to take.
+- A macro ends when the command that is its last has been run, which may still ask for what the macro has set.
+- A package's code is run with every open scope set aside. Its font, color and language stand at the outermost level too.
+- `\filter`, `\transform`, `\sortby`, `\sortwords` and `\sortedgroups` have turns without a scope, as `\for` has.
 - `p.x` is for maps; the parts of a point are `xof(p)` and `yof(p)`.
 
 **A name in a coordinate is a text**, since it may be put together, `(n\i.east)`; the angle and distance after it, as in

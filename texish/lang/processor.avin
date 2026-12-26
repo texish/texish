@@ -57,6 +57,16 @@ class Processor(
   // How many runs of tokens are being processed inside one another.
   private var nesting = 0
 
+  // The command being run: what `tokensTaken` was when it was read.
+  private var command = 0
+
+  // The macro whose last token is the command being run, or one of those that are running: what `since`,
+  // `callerSince` and `begunIn` were of its source, which has been dropped. Its scope is open until the command is
+  // done, which may ask for what the macro has set. -1 where there is none.
+  private var endedSince = -1
+  private var endedCaller = -1
+  private var endedBegun = -1
+
   // How many macros have expanded since a token was last read from the run being processed itself, and not
   // from an expansion.
   private var expansions = 0
@@ -217,7 +227,7 @@ class Processor(
         _ = handler.exitScope()
       if openEnvironments.length > environments
         openEnvironments.trimEnd(openEnvironments.length - environments)
-      handler.globalAssign = false
+      handler.reach = Here
     ended
 
   // Processes a list of tokens where it stands, and comes back when all of them, and all they expanded to,
@@ -260,27 +270,47 @@ class Processor(
     val outerPlace = lines.place
     val outerReached = lines.reached
     val outerCommand = lines.command
+    val outerEnded = (endedSince, endedCaller, endedBegun)
+    val outerCode = command
+    val outerRunning = handler.variables.running
     val below = sources.length
     floor = below
     nesting += 1
+    endedSince = -1
     defer
       floor = outerFloor
       expansions = outerExpansions
       nesting -= 1
       dropSourcesAbove(below)
+      closeEnded()
+      endedSince = outerEnded.0
+      endedCaller = outerEnded.1
+      endedBegun = outerEnded.2
+      command = outerCode
+      handler.variables.running = outerRunning
       lines.resume(outerPlace, outerReached)
       lines.command = outerCommand
     pushSource(source)
+    if source.since >= 0 then handler.variables.running = source.since
     start(below)?
     while hasMoreTokensAbove(below)
+      closeEnded()
       if top === source then expansions = 0
       val token = take()
+      command = tokensTaken
       if top.authorText.isDefined
         lines.begin(token)
       else
         lines.locate(token, top.home, top.origin)
       dispatch(token)?
     Ok(())
+
+  // Closes the scope of the macro that ended with the last command.
+  private closeEnded() =
+    if endedSince >= 0
+      handler.variables.endMacro(endedSince)
+      handler.variables.running = endedCaller
+      endedSince = -1
 
   // Processes tokens that are whole by themselves: nothing in them reads what comes after them.
   processWhole(tokens: Vector[Token]) -> Outcome
@@ -528,12 +558,23 @@ class Processor(
   // Reads a macro's arguments and puts its expansion next in the input.
   //
   // Sources that have nothing left are dropped first, so a macro whose last act is to call itself runs in
-  // constant space for as long as it likes.
+  // constant space for as long as it likes. The macro called takes over the scope of the one that has nothing left, since
+  // it reads what that has set.
   private expandMacro(
       name: string,
       params: Vector[MacroParam],
       body: Code,
       place: Option[Position],
+  ) -> Outcome = expandCode(name, params, body, place, hasScope = true)
+
+  // As [expandMacro], for code that has no scope of its own unless `hasScope`: that of an environment or a hook, which
+  // is there to set something where it is run.
+  private expandCode(
+      name: string,
+      params: Vector[MacroParam],
+      body: Code,
+      place: Option[Position],
+      hasScope: bool,
   ) -> Outcome
     expansions += 1
     if expansions > expansionLimit
@@ -548,8 +589,28 @@ class Processor(
         s"\\$name: macros are nested more than $stackLimit deep — one calls itself without end",
         place,
       )
-    pushSource(SpanSource(body.whole(arguments)))
+    val source = SpanSource(body.whole(arguments))
+    if endedSince >= 0
+      source.since = endedSince
+      source.callerSince = endedCaller
+      source.begunIn = endedBegun
+      endedSince = -1
+    elif hasScope then beginMacro(source)
+    pushSource(source)
+    if source.since >= 0 then handler.variables.running = source.since
     Ok(())
+
+  // Has `source` be the body of a macro called now, with a scope of its own.
+  private beginMacro(source: TokenSource)
+    source.since = handler.variables.nextMacro
+    source.callerSince = handler.variables.running
+    source.begunIn = command
+
+  // The body of a macro, to be run by itself for its value.
+  private bodyOf(body: Code, arguments: Vector[Span] = []) -> TokenSource
+    val source = SpanSource(body.whole(arguments))
+    beginMacro(source)
+    source
 
   // Writes a value in the document and makes it the current result. Both matter: the text is what the
   // document sets, and the result is what an enclosing expression takes, so `\def total {\subtotal}` is
@@ -632,8 +693,20 @@ class Processor(
   private dropSource()
     if openEntry is Some(open) and open.before === top then open.isWithin = true
     if top.authorText.isDefined then lines.leave()
+    if top.since >= 0 then endMacro(top)
     sources.trimEnd(1)
     top = if sources.isEmpty then noSource else sources.last
+
+  // Ends the macro whose body is `source`: now, where the command being run has called it for its value, and otherwise
+  // when that command is done.
+  private endMacro(source: TokenSource)
+    if source.begunIn == command
+      handler.variables.endMacro(source.since)
+      handler.variables.running = source.callerSince
+    else
+      endedSince = source.since
+      endedCaller = source.callerSince
+      endedBegun = source.begunIn
 
   // Where in the author's own text the command stands that is being run, which may have expanded to one of a package.
   // `None` where there is no such text.
@@ -767,9 +840,14 @@ class Processor(
       directories.remove(directories.length - 1)
     val text = Source(content, name)
     val source = TextSource(Tokenizer(text, active), lines, Some(dir))
-    handler.suppressing(true, () -> processSource(source))?
+    asPackage(() -> processSource(source))?
     finishedModules += text
     Ok(())
+
+  // Runs `body`, which is code of a package: what it sets and defines holds everywhere, in whatever scope it is
+  // asked for, and nothing in it is set.
+  asPackage(body: () -> Outcome) -> Outcome =
+    counters.outermost(() -> handler.outermost(() -> handler.suppressing(true, body)))
 
 // The name a macro bound to an active character has.
 private activeName(c: char) -> string = s"active:$c"

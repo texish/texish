@@ -96,14 +96,45 @@ An option goes before the arguments, by its name. A word that is nearly an optio
 argument, with a warning.
 
 A parameter that is computed with is written with `=`. A text for it stands in quotes, `\f{"red"}`. A macro called as a
-function gives the value it ends with, or else the text it writes. What it sets is gone when it returns.
+function gives the value it ends with, or else the text it writes. What it sets is gone when it returns, also what it sets with `\keep`.
 
-**A counter in `\while`** is set with `\global`, since each turn of the loop is a group:
+## How long a setting holds
+
+A macro is a scope of its own: what it sets and defines is gone when it ends. So is a group, `{…}`, a box, a formula and
+an environment. A loop is none, and neither is a branch of an `\if`:
 
 ```texish
 \set i = {1}
-\while {i <= 3} {\the{i} \global\set i = {i + 1}}
+\while {i <= 3} {\the{i} \set i = {i + 1}}         // 1 2 3
+\set total = {0}
+\for\x{\xs}{\set total = {total + x}}              // total is the sum afterwards; \x is what it was before
 ```
+
+A macro reads the variables of the macro that calls it, and changes none of them. To hand something back, give a value:
+
+```texish
+\def tax price= {\set rate = {0.2}\the{price * rate}}    // rate is the macro's own
+\set due = {tax(50)}
+```
+
+| Written | Holds until |
+|---|---|
+| `\set x …` | the end of the macro or group it stands in |
+| `\keep\set x …` | the end of the innermost group, past all macros |
+| `\global\set x …` | the end of the document |
+
+`\keep` is for a macro that is there to set something, and stands before `\def`, `\let`, `\addto` and `\mapset` too:
+
+```texish
+\def exam {\keep\set boxfill {lightyellow}\keep\def boxstyle {\small}}
+```
+
+Fonts, colors, the language and the parameters of the page (`parindent`, `leftskip`, `baselineskip`, …) need no `\keep`:
+they last to the end of the group, also when a macro sets them. So do the boxes of `\setbox` and the names of points.
+Counters are in no scope. What a package defines holds everywhere, wherever `\use` stands.
+
+The code of `\newenvironment` and of a hook sets for the text after it. So does a style, such as `\boxstyle`, which the
+package runs with `\inplace`: `\inplace\name` runs a macro as if its body were written there.
 
 ## What the messages mean
 

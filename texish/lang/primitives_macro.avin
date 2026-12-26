@@ -2,41 +2,45 @@ module texish.lang
 
 // The commands that define names and read them back.
 private registerMacros(processor: Processor)
-  processor.registerAction("def", (p, place) -> define(p, place, takeGlobal(p)))
-  processor.registerAction("gdef", (p, place) -> define(p, place, true))
-  processor.registerAction("global", effect = Steers, command = (p, _) ->
-    p.handler.globalAssign = true
-    Ok(()))
+  processor.registerAction("def", (p, place) -> define(p, place, takeReach(p)))
+  processor.registerAction("gdef", (p, place) -> define(p, place, Everywhere))
+  for (name, reach) in [("keep", InGroup), ("global", Everywhere)]
+    processor.registerAction(name, effect = Steers, command = (p, _) ->
+      p.handler.reach = reach
+      Ok(()))
   processor.registerAction("addto", addToCommand)
   processor.registerAction("let", letCommand)
   processor.registerAction("usename", useNameCommand, Steers)
+  processor.registerAction("inplace", inPlaceCommand, Steers)
   processor.registerAction("set", setCommand)
   processor.registerValue("the", theCommand)
   processor.register("ignorespaces", (p, _) -> p.ignoreSpaces(), Steers)
   processor.registerNote("codesyntax", codeSyntaxCommand)
 
-// Whether a `\global` stands before the assignment. It is taken before the assignment reads what it
-// assigns, so that no assignment in that takes it.
-takeGlobal(processor: Processor) -> bool
-  val global = processor.handler.globalAssign
-  processor.handler.globalAssign = false
-  global
+// How far the assignment reaches that is being run: a `\keep` or a `\global` may stand before it. It is asked before the
+// assignment reads what it assigns, so that no assignment in that takes it.
+takeReach(processor: Processor) -> Reach
+  val reach = processor.handler.reach
+  processor.handler.reach = Here
+  reach
 
-// Gives a name its meaning, for good or until the group closes.
-assign(processor: Processor, name: string, value: Value, global: bool) -> Outcome
-  if global then return processor.handler.setGlobal(name, value)
+// Gives a name its meaning, as far as `reach` says.
+assign(processor: Processor, name: string, value: Value, reach: Reach) -> Outcome
+  if reach == Everywhere then return processor.handler.setGlobal(name, value)
   processor.recordSteering(name, value)
-  processor.handler.set(name, value)
+  if reach == InGroup then processor.handler.keep(name, value)
+  else processor.handler.set(name, value)
 
-// `\def name [param…] {body}`. The body is stored as it is, without its braces: a macro makes no group of
-// its own, so a `\set` in it holds where the macro was called. One that wants a group writes the braces.
-private define(processor: Processor, place: Option[Position], global: bool) -> Outcome
-  processor.handler.globalAssign = false
+// `\def name [param…] {body}`. The body is stored as it is, without its braces. What it sets and defines is its
+// own, until it ends, unless a `\keep` or a `\global` stands before that; a macro is no group, though, so a font that it
+// chooses holds where it was called. One that wants a group writes the braces.
+private define(processor: Processor, place: Option[Position], reach: Reach) -> Outcome
+  processor.handler.reach = Here
   val name = processor.readBindingName("def", place)?
   val params = processor.readMacroParams()
   val body = processor.moduleBody(processor.readBareArgument(place)?)
   if params.isEmpty then processor.noteOffered(name, place)
-  assign(processor, name, macroOf(params, body, place), global)
+  assign(processor, name, macroOf(params, body, place), reach)
 
 private macroOf(
     params: Vector[MacroParam],
@@ -45,14 +49,14 @@ private macroOf(
 ) -> Value = Macro(params, Code(body, params.map(_.name)), place)
 
 // `\addto name {code}`: puts code at the end of what a macro does, which is otherwise as it was. The code may name
-// the parameters of the macro. It holds as a `\def` would, until the group closes, and adding twice adds both.
+// the parameters of the macro. It holds as a `\def` would, and adding twice adds both.
 private addToCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val global = takeGlobal(processor)
+  val reach = takeReach(processor)
   val name = processor.readBindingName("addto", place)?
   val code = processor.moduleBody(processor.readBareArgument(place)?)
   processor.handler.get(name) match
     Macro(params, body, defined) ->
-      assign(processor, name, macroOf(params, body.tokens ++ code, defined), global)
+      assign(processor, name, macroOf(params, body.tokens ++ code, defined), reach)
     Undefined if processor.lookupPrimitive(name).isEmpty ->
       failure(s"\\addto: there is no macro '$name' to add to", place)
     _ -> failure(s"\\addto: '$name' is not a macro", place)
@@ -65,31 +69,48 @@ private useNameCommand(processor: Processor, place: Option[Position]) -> Outcome
     processor.pushBack([ControlSeq(name, place)])
   Ok(())
 
+// `\inplace\name`: runs a macro as if what it does were written here, so that what it sets and defines holds for what
+// comes after it, as the code of an environment does for its body. Packages run their styles so. `\inplace{name}` has the
+// name worked out, and does nothing where it has no meaning. What is no macro is what it is without this.
+private inPlaceCommand(processor: Processor, place: Option[Position]) -> Outcome
+  processor.skipSpaces()
+  if processor.peekToken() is BeginGroup(_)
+    val name = processor.evalStringArgument(place)?.toString.trim
+    return processor.handler.get(name) match
+      Macro(params, body, _) -> processor.expandCode(name, params, body, place, hasScope = false)
+      Undefined if processor.lookupPrimitive(name).isEmpty -> Ok(())
+      _ -> Ok(processor.pushBack([ControlSeq(name, place)]))
+  val token = processor.nextToken()
+  (token, processor.meaningOf(token)) match
+    (ControlSeq(name, at), Macro(params, body, _)) ->
+      processor.expandCode(name, params, body, at, hasScope = false)
+    _ -> Ok(processor.pushBack([token]))
+
 // `\let new old`: gives a name the meaning another has now, which a later change of the other leaves
 // alone. A macro and a variable are copied like any assignment; a primitive is bound under the name too,
 // and such a binding is always global.
 private letCommand(processor: Processor, place: Option[Position]) -> Outcome
   val name = processor.readBindingName("let", place)?
   val source = processor.readIdentifier(place)?
-  val global = takeGlobal(processor)
+  val reach = takeReach(processor)
   processor.handler.get(source) match
     Undefined -> processor.lookupPrimitive(source) match
       Some(primitive) ->
         processor.registerPrimitive(name, primitive)
         Ok(())
       None -> failure(s"\\let: '$source' has no meaning to copy", place)
-    meaning -> assign(processor, name, meaning, global)
+    meaning -> assign(processor, name, meaning, reach)
 
 // `\set name {value}`, and `\set name = {expression}`, which computes the value. `currentlabelname` holds the title a `\label` after it records, and is read as one.
 private setCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val global = takeGlobal(processor)
+  val reach = takeReach(processor)
   val name = processor.readBindingName("set", place)?
   val value =
     if takeEquals(processor, name)? then processor.evalComputed(place)?
     elif name == "currentlabelname" then processor.evalTitleArgument(place)?
     else processor.evalKeptArgument(place)?
   processor.noteSetting(name, place)
-  assign(processor, name, value, global)
+  assign(processor, name, value, reach)
 
 // Takes the `=` that says that an expression in braces comes after it, and answers whether there is one.
 private takeEquals(processor: Processor, name: string) -> Result[bool, TexishError]

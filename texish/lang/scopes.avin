@@ -2,19 +2,37 @@ module texish.lang
 
 import avin.collections.mutable
 
-// The variables a document sets, in nested groups. A variable set in a group has its earlier value back
-// when the group closes; one set globally keeps its value past every group.
+// The variables a document sets, in nested scopes. Of these there are two kinds: a group, and the call of a macro. What
+// is set in a scope has its earlier value back when the scope closes; what is kept in a group holds past the macros
+// that are running in it, to the end of the group; and what is set globally holds past every scope.
 //
-// Each name has one variable of its own, so reading a variable is one lookup however deep the groups are, and opening
-// or closing a group costs only the variables set in it.
+// Each name has one variable of its own, so reading a variable is one lookup however deep the scopes are, and opening
+// or closing one costs only the variables set in it. The scope of a macro is opened when it first sets something, so a
+// macro that sets nothing has none.
 class Scopes
   private val bindings = mutable.Map[string, Variable]()
 
-  // What closing each open group puts back, in the order it was changed.
+  // What closing each open scope puts back, in the order it was changed.
   private val replaced = Buffer[Replaced]()
 
-  // How much of `replaced` there was when each open group opened.
-  private val opened = Buffer[int]()
+  // Of each open scope: how much of `replaced` there was when it opened, its number, and what kind it is. Every scope
+  // has a number higher than all before it.
+  private val starts = Buffer[int]()
+  private val numbers = Buffer[int]()
+  private val kinds = Buffer[ScopeKind]()
+
+  // The number of the scope opened last.
+  private var latest = 0
+
+  // How many of the open scopes are groups.
+  private var groups = 0
+
+  // How many of the open scopes count as closed, while [Scopes.outermost] runs.
+  private var base = 0
+
+  // The number of the scope that was opened last when the macro began that is running now, the innermost; -1 where none
+  // is running. A scope with a higher number was opened by that macro.
+  var running: int = -1
 
   // While [Scopes.restoring] runs, each variable changed since it began, as it was then.
   private var before: Option[Buffer[Replaced]] = None
@@ -47,37 +65,117 @@ class Scopes
       bindings(variable.key) = variable
     variable.key
 
-  // Sets a variable until the innermost group closes.
-  set(name: string, value: Value)
+  // Sets a variable until the innermost scope closes, a group or a macro.
+  set(name: string, value: Value) = put(changing(name), value, scopeHere())
+
+  // Sets a variable until the innermost group closes, past the ends of the macros running in it.
+  keep(name: string, value: Value)
     val variable = changing(name)
-    if variable.depth != opened.length
-      replaced.addOne(Replaced(variable, variable.value, variable.depth))
-      variable.depth = opened.length
+    val group = groupHere()
+    if group == 0 or group == numbers.length or variable.depth == group
+      return put(variable, value, group)
+    // the macros may have set it too, and what the group has to put back is what it was before them
+    val end = starts(group)
+    var (was, depth) = (variable.value, variable.depth)
+    var i = replaced.length
+    while depth > group and i > end
+      i -= 1
+      val entry = replaced(i)
+      if entry.variable === variable
+        was = entry.value
+        depth = entry.depth
+    if depth != group
+      replaced.insert(end, Replaced(variable, was, depth))
+      for scope in group..<starts.length do starts(scope) = starts(scope) + 1
+    variable.value = value
+    variable.depth = group
+
+  // Sets a variable in every open scope, so that it is visible now and still set when all have closed.
+  setGlobal(name: string, value: Value) = put(changing(name), value, 0)
+
+  // Sets `variable` in the scope that has `depth` scopes open with it.
+  private put(variable: Variable, value: Value, depth: int)
+    if variable.depth != depth
+      if depth > 0 then replaced.addOne(Replaced(variable, variable.value, variable.depth))
+      variable.depth = depth
     variable.value = value
 
-  // Sets a variable in every open group, so that it is visible now and still set when all have closed.
-  setGlobal(name: string, value: Value)
-    val variable = changing(name)
-    variable.value = value
-    variable.depth = 0
+  // How many scopes are open with the innermost. The one of the macro that is running is opened now, if it has none and
+  // has opened no group either.
+  private scopeHere() -> int
+    if numbers.length > base and numbers.last > running then return numbers.length
+    if running < 0 then return 0
+    open(OfMacro)
+    numbers.length
+
+  // How many scopes are open with the innermost group, 0 where there is none.
+  private groupHere() -> int
+    var i = numbers.length
+    while i > base
+      if kinds(i - 1) == OfGroup then return i
+      i -= 1
+    0
+
+  private open(kind: ScopeKind)
+    latest += 1
+    starts += replaced.length
+    numbers += latest
+    kinds += kind
 
   // How many groups are open.
-  depth -> int = opened.length
+  depth -> int = groups
 
   // Opens a group.
   enter()
-    opened.addOne(replaced.length)
+    open(OfGroup)
+    groups += 1
 
-  // Closes the innermost group.
+  // Closes the innermost group, and with it the scopes of the macros that are running in it, which may go on after it,
+  // and of those that opened it and have ended.
   exit()
-    require opened.nonEmpty, "a group to close"
-    val kept = opened.remove(opened.length - 1)
-    while replaced.length > kept
+    require groups > 0, "a group to close"
+    while kinds.last != OfGroup do close()
+    close()
+    groups -= 1
+    while numbers.length > base and kinds.last == OfEndedMacro do close()
+
+  // The macro to begin now, as [Scopes.running] has it.
+  nextMacro -> int = latest
+
+  // Closes the scopes of a macro that has ended, and of all it called. `since` is what `running` was in it. One in
+  // which a group is still open closes with that.
+  endMacro(since: int)
+    while numbers.length > base and numbers.last > since and kinds.last != OfGroup do close()
+    var i = numbers.length - 1
+    while i >= base and numbers(i) > since
+      if kinds(i) == OfMacro then kinds(i) = OfEndedMacro
+      i -= 1
+
+  // Closes the innermost scope.
+  private close()
+    val depth = numbers.length
+    val start = starts.remove(depth - 1)
+    numbers.trimEnd(1)
+    kinds.trimEnd(1)
+    while replaced.length > start
       val last = replaced.remove(replaced.length - 1)
-      // a variable made global since is not put back
-      if last.variable.depth != 0
+      // a variable that has been set globally since, or kept in a group outside, is not put back
+      if last.variable.depth == depth
         last.variable.value = last.value
         last.variable.depth = last.depth
+
+  // Runs `body` as if no scope were open: what it sets outside of its own is set in all of them, and is still set when
+  // they have closed, or when a [Scopes.restoring] around this has ended.
+  outermost[A](body: () -> A) -> A
+    val outer = (base, running, before)
+    base = numbers.length
+    running = -1
+    before = None
+    defer
+      base = outer.0
+      running = outer.1
+      before = outer.2
+    body()
 
   // Runs `body`, and gives every variable the value it had before it, those that `body` sets globally too. It
   // closes the groups it opens, and no other.
@@ -86,7 +184,13 @@ class Scopes
     val changed = Buffer[Replaced]()
     restorings += 1
     before = Some(changed)
+    // a group, so that nothing `body` sets is noted in the scopes around it
+    enter()
+    val (inside, macro) = (groups, running)
     defer
+      running = macro
+      // after an error one may be open still, which whoever opened it closes
+      if groups == inside then exit()
       before = outer
       // a variable that something inside put back may be here twice, and the earlier is what it was
       while changed.nonEmpty
@@ -128,7 +232,7 @@ class Scopes
 // A variable. One that `Scopes` has is found by its name; the value of an argument that a macro takes is one that only
 // the tokens have that stand for it, and goes with them.
 class Variable(val name: string, var value: Value = Undefined)
-  // How many groups were open where it was set; 0 is outside every group.
+  // How many scopes were open where it was set; 0 is outside every one.
   private var depth: int = 0
 
   // When its value was last kept to be put back.
@@ -143,6 +247,13 @@ class Variable(val name: string, var value: Value = Undefined)
 
 impl Debug for Variable
   debug(out: Writer, spec: FormatSpec) = out.writeField(s"Variable($name)", spec)
+
+// What a scope is of.
+private data ScopeKind
+  OfGroup
+  OfMacro
+  // A macro that ended with a group still open in it, or in one of the scopes in it.
+  OfEndedMacro
 
 private data Replaced(variable: Variable, value: Value, depth: int)
 
