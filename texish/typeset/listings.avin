@@ -9,7 +9,7 @@ import texish.code.{
   lineNote, themeNamed
 }
 
-import texish.engine.{FontChoice, Param, codeRow, usualLeading}
+import texish.engine.{FontChoice, Param, VerticalMode, codeRow, usualLeading}
 import texish.highlight.{AssetGrammars, Grammar}
 
 import texish.lang.{
@@ -18,7 +18,7 @@ import texish.lang.{
 }
 
 import texish.layout.{
-  Box, Color, Finite, Glue, ListingStrip, aligned, StripDecoration, hbox, inSurroundings,
+  BlockSkip, Box, Color, Finite, Glue, ListingStrip, aligned, StripDecoration, hbox, inSurroundings,
   inhibitBreak, listingStrip
 }
 
@@ -31,7 +31,7 @@ private registerListings(t: Typesetting)
   t.processor.literalForms("verb") = Delimited
   t.processor.literalForms("code") = Grouped
   t.processor.register("code", (p, place) ->
-    val from = p.sourceDir
+    val from = p.searchDirs
     val options = t.bracketOptions(codeOptions, raw"\code", place)?
     t.placeCode(
       options.get("lang").getOrElse(""),
@@ -44,7 +44,7 @@ private registerListings(t: Typesetting)
   t.processor.register("codefile", (_, place) -> t.codeFile(place))
   t.processor.register("verbatimfile", (_, place) ->
     val (options, _, taken) =
-      t.readListing(Verbatim, "verbatimfile", ["lines", "region"] ++ lineOptions, place)?
+      t.readListing(Verbatim, "verbatimfile", fileOptions, place)?
     t.placePlain(taken.lines, Verbatim, linesTaken(options, taken), place)
   )
   t.handler.registerRawEnvironment("code", (body, from) ->
@@ -258,21 +258,27 @@ impl Typesetting
       engine.selectFont(sized featuringAll features)
     elif named.nonEmpty
       engine.selectFont(FontChoice(named, points) featuringAll features).mapErr(_ ->
-        TexishError(s"$variable: typeface '$named' is not loaded", place)
+        TexishError(
+          s"$variable: typeface '$named' is not loaded${fonts.likeTypeface(named)}",
+          place,
+        )
       )
     else engine.selectFont(FontChoice(codeTypeface, points) featuringAll features)
 
-  // Sets a listing written in the document, coloured as `language`, whose grammar is looked for from the
-  // directory `from`. It is plain where `language` is empty.
+  // Sets a listing written in the document, coloured as `language`, whose grammar is looked for in the
+  // directories `from`. It is plain where `language` is empty.
   private placeCode(
       language: string,
       options: ListingOptions,
       body: string,
-      from: string,
+      from: Vector[string],
       place: Option[Position],
   ) -> Outcome
     if handler.outputSuppressed then return Ok(())
-    val notes = bodyLines(body).map(lineNote)
+    val written = bodyLines(body)
+    val notes = noteUse(Code, options, place)? match
+      Some(NotesShown) -> written.map(line -> LineNote(line))
+      _ -> written.map(line -> lineNote(line, language))
     val lines = notes.map(_.text)
     val given = ListingLines(options, notes)
     if language.isEmpty then return placePlain(lines, Code, given, place)
@@ -287,11 +293,8 @@ impl Typesetting
   ) -> Outcome =
     placeLines(lines.map(line -> [CodeRun(line, CodeStyle(engine.color))]), family, given, place)
 
-  private grammarOf(language: string, from: string) -> Result[Grammar, string] =
-    grammars.forLanguage(
-      language,
-      [AssetGrammars(processor.assets, from, Some(processor.mainDir))],
-    )
+  private grammarOf(language: string, from: Vector[string]) -> Result[Grammar, string] =
+    grammars.forLanguage(language, [AssetGrammars(processor.assets, from)])
 
   // The theme that `codetheme` names, or else the default one.
   private theme(place: Option[Position]) -> Result[CodeTheme, TexishError] =
@@ -301,10 +304,13 @@ impl Typesetting
   // indentation common to its lines left out. The language is that of the file's extension, if there is a
   // grammar for it. A part is coloured as it stands in the file, unless `lang:` names another language than
   // the file's own: the rest of the file is then not in that language.
+  //
+  // Where the extension names a language with no grammar the listing is plain, and that is warned of, once for each: it
+  // would else be seen only by one who looks at the page. `lang:{}` says that it is to be plain.
   private codeFile(place: Option[Position]) -> Outcome
-    val from = processor.sourceDir
+    val from = processor.searchDirs
     val (options, name, taken) =
-      readListing(Code, "codefile", ["lang", "lines", "region"] ++ lineOptions, place)?
+      readListing(Code, "codefile", "lang" +: fileOptions, place)?
     if handler.outputSuppressed then return Ok(())
     val guess = languageFor(name)
     val grammar = options.get("lang") match
@@ -319,17 +325,37 @@ impl Typesetting
       Some(known) ->
         val inContext = options.get("lang").forall(_ == guess)
         placeLines(known.styledExcerpt(taken, theme(place)?, inContext), Code, given, place)
-      None -> placePlain(taken.lines, Code, given, place)
+      None ->
+        if guess.nonEmpty and options.get("lang").isEmpty and plainLanguages.add(guess)
+          handler.warning(
+            s"\\codefile: there is no grammar for '$guess', and '$name' is set plain; lang: names a language, and lang:{} sets it plain without this warning",
+            place,
+          )
+        placePlain(taken.lines, Code, given, place)
+
+  // What the option `notes:`, or else the setting of that name, says of the marks in a listing.
+  private noteUse(
+      family: Family,
+      options: ListingOptions,
+      place: Option[Position],
+  ) -> Result[Option[NoteUse], TexishError] =
+    options.get("notes") getOrElse word(family.prefix + "notes") match
+      "" -> Ok(None)
+      "read" -> Ok(Some(NotesRead))
+      "shown" -> Ok(Some(NotesShown))
+      other ->
+        failure(s"${family.prefix}notes: '$other' is neither read nor shown", place)
 
   // Reads the options and the file of `\codefile` or `\verbatimfile`: what was given, the file's name, and the
-  // lines taken from it. The indent common to a part of a program is taken off.
+  // lines taken from it. The indent common to a part of a program is taken off. The marks in the file are read, but
+  // `\verbatimfile` shows the whole of a file as it is; `notes:` has either do the other.
   private readListing(
       family: Family,
       command: string,
       allowed: Vector[string],
       place: Option[Position],
   ) -> Result[(ListingOptions, string, Excerpt), TexishError]
-    val from = processor.sourceDir
+    val from = processor.searchDirs
     val bracketed = bracketOptions(allowed, s"\\$command", place)?
     val given = processor.readOptionalParams(place, known = allowed)?
     if given.keys.find(name -> not (allowed contains name)) is Some(unknown)
@@ -346,9 +372,19 @@ impl Typesetting
     val (lines, region) = (options.get("lines"), options.get("region"))
     val isCode = family is Code
     val dedent = isCode and (lines.isDefined or region.isDefined)
-    val taken = excerpt(text, lines, region, dedent, noted = isCode).mapErr(message ->
-      TexishError(s"\\$command{$name}: $message", place)
-    )?
+    val isWhole = lines.isEmpty and region.isEmpty
+    val shown = noteUse(family, options, place)? match
+      Some(use) -> use is NotesShown
+      None -> not isCode and isWhole
+    val taken = excerpt(
+      text,
+      lines,
+      region,
+      dedent,
+      noted = isCode and not shown,
+      language = options.get("lang").getOrElse(languageFor(name)),
+      shown = shown,
+    ).mapErr(message -> TexishError(s"\\$command{$name}: $message", place))?
     Ok((options, name, taken))
 
   // Adds a listing to the vertical list, a box for each of `lines`. It is part of the paragraph around it: text
@@ -369,8 +405,12 @@ impl Typesetting
     engine.endParagraph()?
     engine.goPast()?
     if look.above != 0.0
-      engine.penalty(inhibitBreak)?
-      engine.glue(Glue(look.above))?
+      val follows = engine.mode match
+        galley: VerticalMode -> galley.spaceAbove.nonEmpty
+        _ -> false
+      // where there is space already, that is of a block above, and the page may break there
+      if not follows then engine.penalty(inhibitBreak)?
+      engine.addBetween(Glue(look.above) from BlockSkip)?
     // the lines have the numbers of their file or go on from the first, and `mark` names them by these
     val numbers = look.firstNumber match
       None if given.numbers.nonEmpty -> given.numbers
@@ -380,7 +420,7 @@ impl Typesetting
     val (boxes, leading) = listingBoxes(lines, numbers, isMarked, look, family, place)?
     val names = given.notes.map(_.labels)
     addLines(boxes, look.penalties(lines.map(isBlank)), leading, numbers, names, place)?
-    if look.below != 0.0 then engine.glue(Glue(look.below))?
+    if look.below != 0.0 then engine.glue(Glue(look.below) from BlockSkip)?
     handler.endBlock()
 
   // Adds the lines of a listing, their baselines `leading` apart, each but the first after its penalty.
