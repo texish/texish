@@ -5,13 +5,13 @@ import texish.lang.{Outcome, TexishError}
 
 import texish.layout.{
   Aligned, BelowDisplaySkip, BlockSkip, Box, CutoutShape, Finite, Flex, Float, Glue, HeadingSkip,
-  Here, Order, ParSkip, Reporter, Rule, Side
+  Here, Order, ParSkip, Penalty, Reporter, Rule, Side
 }
 
 import texish.layout.{Natural, Target, VSpace}
 
 import texish.layout.{
-  aboveSpace, aligned, bandInsets, bandsOf, cutout, flex, inhibitBreak, kept, penalty
+  aboveSpace, aligned, bandInsets, bandsOf, cutout, flex, forceBreak, inhibitBreak, kept, penalty
 }
 
 import texish.layout.{vpack, vspace, vtopPack, wrapped}
@@ -88,6 +88,15 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
   // Whether a paragraph begun now is the first thing here, with nothing above it to be spaced from.
   atHead -> bool = list.atHead
 
+  // Whether what is added next is the first block here: nothing stands above it in the box, on the page or, after a
+  // forced break, in the column. Space put there by hand is no block.
+  beginsBlocks -> bool
+    val last = items.lastIndexWhere(_.isMaterial)
+    last < 0 or items.drop(last).exists(isForcedBreak)
+
+  // The space at the end of the list.
+  spaceAbove -> Seq[Glue] = items.drop(aboveSpace(items)).flatMap(glueIn)
+
   // Adds the vertical list `items`, which no page is to break inside.
   addKept(items: Vector[Box]) -> Outcome = list.addKept(items)
 
@@ -103,14 +112,15 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
 
   // Makes the space at the end of the list at least `skip`, which is a space between blocks: where one block ends as
   // the next begins, the larger of their spaces is what parts them, and not the sum. Marks among the space are passed
-  // over. What stretch and shrink `skip` has beyond that of the space already there is added with it. The first block of a
-  // list has none above it to be parted from, and so no space, and under a heading there is the heading's own and no more.
+  // over. What stretch and shrink `skip` has beyond that of the space already there is added with it. A `skip` below
+  // zero draws the blocks together by that much. Where no block is above, there is nothing to be parted from and no
+  // space, and under a heading there is the heading's own and no more.
   addBetween(skip: Glue) -> Outcome
     if beginsBlocks then return Ok(())
-    val glues = items.drop(aboveSpace(items)).flatMap(glueIn)
-    if glues.exists(_.source == HeadingSkip) then return Ok(())
+    val glues = spaceAbove
     val natural = glues.map(_.natural).sum
-    if natural <= 0.0 then return list.add(flex(skip))
+    if skip.natural >= 0.0 and glues.exists(_.source == HeadingSkip) then return Ok(())
+    if natural <= 0.0 or skip.natural < 0.0 then return list.add(flex(skip))
     if skip.natural <= natural then return Ok(())
     more(order: Order, own: real, there: Glue -> (Order, real)) -> real
       val has = glues.map(there).filter(_.0 == order).map(_.1).sum
@@ -121,18 +131,14 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
       shrink = more(skip.shrinkOrder, skip.shrink, g -> (g.shrinkOrder, g.shrink)),
     }))
 
-  // Whether a block that comes next is the first, with nothing set above it.
-  beginsBlocks -> bool = atHead or not items.exists(_.isMaterial)
-
   // Adds `skip`, the space above a display. It is added to a space that the document wrote, and where a block or another
   // display ends just before it the larger of their spaces parts the two.
   addAboveDisplay(skip: Glue) -> Outcome
-    val afterBlock = items.drop(aboveSpace(items)).flatMap(glueIn).exists(_.partsBlocks)
+    val afterBlock = spaceAbove.exists(_.partsBlocks)
     if beginsBlocks then Ok(()) elif afterBlock then addBetween(skip) else add(flex(skip))
 
   // Whether the space at the end of the list is that below a display.
-  endsInDisplay -> bool =
-    items.drop(aboveSpace(items)).flatMap(glueIn).lastOption.exists(_.source == BelowDisplaySkip)
+  endsInDisplay -> bool = spaceAbove.lastOption.exists(_.source == BelowDisplaySkip)
 
   // Leaves room for the text to flow around at the current place: `extent` across from the margin at
   // `side` and `height` down, with the outline `shape`.
@@ -195,14 +201,14 @@ class ColumnMode(params: Parameters, report: Reporter): VBoxMode(params, Natural
   override setsFloats -> bool = false
 
 // The contents of a `\keeptogether`, which go to the list it is in as a group no page breaks inside.
-// `head` is whether that list is at its head, which this is then a part of, and `floatsHere` whether it sets floats.
-class KeptMode(params: Parameters, head: bool, floatsHere: bool): VerticalMode(
+// `outer` is that list, and where it is at its head or without a block above, so is what begins the group.
+class KeptMode(params: Parameters, outer: VerticalMode): VerticalMode(
   GrowingList(() -> leadingOf(params)),
   params,
 )
-  override atHead -> bool = head and super.atHead
-  override setsFloats -> bool = floatsHere
-  override beginsBlocks -> bool = head and super.beginsBlocks
+  override atHead -> bool = outer.atHead and super.atHead
+  override setsFloats -> bool = outer.setsFloats
+  override beginsBlocks -> bool = outer.beginsBlocks and super.beginsBlocks
 
   override box() -> Result[Option[Box], TexishError] = Ok(Some(kept(items.toVector)))
 
@@ -254,6 +260,10 @@ private glueIn(box: Box) -> Option[Glue] = box.content match
   Flex(glue) -> Some(glue)
   VSpace -> Some(Glue(box.height))
   _ -> None
+
+private isForcedBreak(box: Box) -> bool = box.content match
+  Penalty(value) -> value <= forceBreak
+  _ -> false
 
 private mayAlign(box: Box) -> bool = box.content match
   Rule | Aligned -> false

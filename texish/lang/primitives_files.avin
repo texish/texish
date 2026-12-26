@@ -2,13 +2,17 @@ module texish.lang
 
 import avin.collections.mutable
 import avin.io.{IoError, NotFound}
-import texish.assets.{Document, Package}
+import texish.assets.{Document, Package, whyUnread}
 import texish.usfm
 
 // How many files may be included inside one another before one is taken for including itself.
 val includeLimit: int = 500
 
 // The commands that read another file into the document.
+//
+// A file that a document names, for any command, is looked for beside the file it is named in, then beside the document,
+// then in the working directory; and a package, a font, a grammar or a pattern file after that where texish is
+// installed. What the arguments of a macro name is named in the file that calls it.
 private registerFiles(processor: Processor)
   processor.register("include", includeCommand)
   val packages = PackageUses()
@@ -16,10 +20,9 @@ private registerFiles(processor: Processor)
   processor.registerNote("whenused", (p, place) -> whenUsedCommand(p, place, packages))
   processor.register("usfm", usfmCommand)
 
-// `\include{file}`: reads a file as if its text stood here. It is found beside the file that names it, or else
-// beside the main document or in the working directory.
+// `\include{file}`: reads a file as if its text stood here.
 private includeCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val from = processor.sourceDir
+  val from = processor.searchDirs
   val name = readFileName(processor, place)?
   if name.isEmpty then return failure("\\include requires a file path", place)
   if processor.openFiles >= includeLimit
@@ -43,15 +46,12 @@ private useCommand(
     place: Option[Position],
     packages: PackageUses,
 ) -> Outcome
-  val from = processor.sourceDir
+  val from = processor.searchDirs
   val name = readFileName(processor, place)?
   if name.isEmpty then return failure("\\use requires a module name", place)
   processor.findFile(Package, name, from) match
-    Err(IoError(NotFound, _, _)) ->
-      failure(
-        s"\\use: module '$name' not found on the filesystem or among the embedded modules",
-        place,
-      )
+    Err(error) if error.kind is NotFound ->
+      failure(s"\\use: module '$name' not found${whyUnread(error)}", place)
     Err(error) -> cannotLoad(name, error, place)
     Ok(file) ->
       if not processor.claimModule(file.identity) then return Ok(())
@@ -103,17 +103,18 @@ private packageName(name: string) -> string = name.split("/").last.stripSuffix("
 private cannotLoad(name: string, error: IoError, place: Option[Position]) -> Outcome =
   failure(s"\\use: cannot load module '$name': ${error.kind.description}", place)
 
-// `\usfm{file}`: sets a book of Scripture written in USFM, found as `\include` finds a file. Its markers
+// `\usfm{file}`: sets a book of Scripture written in USFM, which names its figures as an included file does. Its markers
 // become calls of the `\usfm…` macros of the package `usfm`, so a document decides its look by redefining
 // them. With the variable `usfmintro` at 0 the introduction of the book is left out.
 private usfmCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val from = processor.sourceDir
+  val from = processor.searchDirs
   val name = readFileName(processor, place)?
   if name.isEmpty then return failure("\\usfm requires a file path", place)
-  val text = processor.findFile(Document, name, from).flatMap(_.text()).mapErr(error ->
-    unreadableFile("usfm", name, error, place))?
+  val cannotRead = (error: IoError) -> unreadableFile("usfm", name, error, place)
+  val file = processor.findFile(Document, name, from).mapErr(cannotRead)?
+  val text = file.text().mapErr(cannotRead)?
   val skipIntro = processor.handler.get("usfmintro") is Num(0.0)
-  processor.processContent(usfm.translate(text, skipIntro))
+  processor.processContent(usfm.translate(text, skipIntro), Some(file.directory))
 
 // Reads the argument that names a file or a package: its text, in which variables and macros count as what
 // they are worth.
