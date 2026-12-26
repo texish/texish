@@ -62,7 +62,8 @@ A package that uses others names them in `packages`, as a document does.
 - **`fonts/`, `grammars/` and `hyphenation/`** in it are looked in as those of the installation are, so a package can
   bring a typeface or the colours of a language.
 - **One name comes from one package.** Two packages in a document that both hold `chart.texish` are refused, naming
-  both. A file beside the document still goes before either, as it does now.
+  both. A file beside the document that has the name of a package is asked for as `\use{./chart}`, and may itself begin
+  with `\use{chart}` to change a part of it.
 - **A package finds its own files and those of the packages its manifest names**, and no others, so one that forgot to
   name something fails for its author and not for its users.
 - A package is macros. It is read by the engine, and like any document it has no command that runs a program.

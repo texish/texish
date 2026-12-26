@@ -1,9 +1,12 @@
 module texish.typeset
 
+import avin.math
 import texish.document.TocEntry
 import texish.engine.Param
-import texish.lang.{Outcome, Position, TexishError, Value, VerbatimText, failure}
-import texish.text.{Encap, Ref, indexLines}
+import texish.lang.{Outcome, Position, TexishError, Token, Value, VerbatimText, failure}
+import texish.layout.{carryover, inhibitBreak}
+import texish.text.{CloseRange, CrossRef, Encap, OpenRange, PageRef, Ref}
+import texish.text.{indexFaults, indexLines, parseEntry}
 
 // Lists of what is in a document and where: the contents, the figures and tables, an index. A line is filed where
 // what it names is, learns its page when that ships, and is in the list the next time the document is set.
@@ -31,6 +34,19 @@ private registerContents(t: Typesetting)
   // `\filedsource{…}`: the title or the term of a line, in which every built-in command is itself, whatever the
   // document has given its name to since the line was filed.
   p.register(filedSource, (_, place) -> p.processSettledContent(p.readRawArgument(place)?))
+
+  // `\\carryover level:n {…}`: what a column or a page begins with that ends after this and before the next
+  // `\\carryover` of the level or of one less, as the term that the entries below it go on from. With nothing in it, it
+  // ends those of the level and of every level under it. The levels go from 1.
+  p.registerNote("carryover", (_, place) ->
+    val given = t.optionsOf("carryover", ["level"], place)?
+    val level = t.amountOption("carryover", given, "level", place, "a number")?.fold(1, _.toInt)
+    val body = t.contentArgument(place)?
+    val heading =
+      if body.forall(_ is Token.Space(_, _)) then None
+      else Some(t.engine.vtop(body = () -> t.setTokens(body))?)
+    t.engine.endParagraph()?
+    t.engine.add(carryover(level, heading, t.engine.params.glue(Param.baselineSkip).natural)))
 
 private val filedSource = "filedsource"
 
@@ -60,9 +76,22 @@ private fileLine(
 ) -> Outcome
   val level = t.amountArgument(command, place)?.toInt
   val number = t.textArgument(place)?
-  val title = t.titleArgument(place)?
+  val written = t.processor.readBareArgument(place)?
+  val title = t.titleOf(written, place)?
   val outlined = listed and list == "toc" and inOutline(t, level)?
-  t.addPoint(t.navigation.mark(ContentsPoint(list, level, number, title, outlined)))
+  val filed = placeOf(t, written, place)
+  t.addPoint(t.navigation.mark(ContentsPoint(list, level, number, title, outlined, filed)))
+
+// Where in the document the title `written` is, for a command at `place`: where its own text is, or else, where that
+// comes from the macro the command is in, the line that the document has got to.
+private placeOf(
+    t: Typesetting,
+    written: Vector[Token],
+    place: Option[Position],
+) -> Option[Position] =
+  written.flatMap(_.position)
+    .find(at -> not place.exists(_.source == at.source))
+    .orElse(t.engine.position)
 
 // Whether what is at `level` is in the outline, which goes as deep as the variable `outlinedepth`, or to the
 // sections.
@@ -79,23 +108,85 @@ private setList(t: Typesetting, list: string, format: string) -> Outcome
   )
   if lines.isEmpty then Ok(()) else t.processor.processContent(lines.mkString(""))
 
-// `\indexlist group:macro {list}{format}`: the lines of a list gathered as an index, each term once with its pages,
-// as `\format{level}{number}{term}{pages}`. `\macro{heading}` comes before the terms of each letter.
+// `\indexlist group:macro continued:macro ranges:marked {list}{format}`: the lines of a list gathered as an index, each
+// term once with its pages, as `\format{level}{number}{term}{pages}`. No column or page ends between a term and the
+// first of those below it.
+//
+// The macro of `group:` is given the heading of each letter before its terms, `\macro{A}`. That of `continued:` is
+// run after a term that has others below it, as `\macro{level}{term}`, for a `\carryover` that repeats the term where
+// they go on in another column. `ranges:` is `all`, where pages one after another are printed as a range, or `marked`
+// for only those that an entry makes one.
+//
+// A range that is open at one end, and a cross-reference to a term that is not there, are warned of where the entry
+// is. So is the place of a mistake in what an entry has the index run.
 private setIndex(t: Typesetting, place: Option[Position]) -> Outcome
-  val given = t.optionsOf("indexlist", ["group"], place)?
-  val group = given.get("group").map(_.toString).filter(_.nonEmpty)
+  val given = t.optionsOf("indexlist", ["group", "continued", "ranges"], place)?
+  named(option: string) -> Option[string] =
+    given.get(option).map(_.toString.trim).filter(_.nonEmpty)
+  val group = named("group")
+  val merge = named("ranges") match
+    None | Some("all") -> true
+    Some("marked") -> false
+    Some(other) ->
+      return failure(s"\\indexlist: ranges: is all or marked, not '$other'", place)
   val list = t.textArgument(place)?
   val format = t.textArgument(place)?
   val entries = t.references.list(list).zipWithIndex.map((entry, i) ->
     (entry.title, Ref(Encap.PageRef(""), entry.folio, entry.number, i)))
   if entries.isEmpty then return Ok(())
-  val source = StringWriter()
+  val places = t.references.places(list)
+  placeAt(order: int) -> Option[Position] = places.lift(order).flatten
+  for fault in indexFaults(entries)
+    t.handler.warning(s"\\index: ${fault.message}", placeAt(fault.order))
+  for (raw, ref) in entries
+    if commandIn(raw) is Some(command) and not isKnown(t, command)
+      return Err(TexishError(s"Unknown command: \\$command", placeAt(ref.order) orElse place))
+
+  // Runs `source`, for a line with the term `term`. A mistake that is in either of them and in no file is in the entry
+  // with the place `order`.
+  run(source: string, order: int, term: string = "") -> Outcome =
+    t.processor.processContent(source).mapErr(error ->
+      if error.position.exists(at -> not ([source, term] contains at.source.text)) then error
+      else error with {position = placeAt(order) orElse place})
+
+  val lines = indexLines(
+    entries,
+    Some(i -> t.references.entryDest(list, i)),
+    merge,
+    t.handler.collator(place),
+  )
   var last: Option[string] = None
-  for line in indexLines(entries, Some(i -> t.references.entryDest(list, i)))
+  for (line, i) in lines.zipWithIndex
     if group is Some(heading) and line.group is Some(letter) and last != line.group
-      source.write(s"\\$heading{$letter}")
+      run(s"\\$heading{$letter}", line.entry)?
       last = line.group
-    source.write(
-      s"\\$format{${line.level}}{${line.number}}{${filed(t, line.display)}}{${line.pages}}"
-    )
-  t.processor.processContent(source.text)
+    val term = line.display
+    run(
+      s"\\$format{${line.level}}{${line.number}}{${filed(t, term)}}{${line.pages}}",
+      line.entry,
+      term,
+    )?
+    val below = if i + 1 < lines.length then lines(i + 1).level else 0
+    if below > line.level
+      if named("continued") is Some(macro)
+        run(s"\\$macro{${line.level}}{${filed(t, term)}}", line.entry, term)?
+      t.engine.endParagraph()?
+      t.engine.penalty(inhibitBreak)?
+    else if below < line.level and named("continued").isDefined
+      // the terms above this one that end with it
+      t.engine.endParagraph()?
+      t.engine.add(carryover(math.max(below, 1), None, 0.0))?
+  Ok(())
+
+// The command that the page of the entry `raw` is set through, or its cross-reference, where it has one.
+private commandIn(raw: string) -> Option[string]
+  val command = parseEntry(raw).encap match
+    PageRef(name) -> name
+    OpenRange(name) -> name
+    CrossRef(name, _) -> name
+    CloseRange -> ""
+  // more than a name is source to be run as it is
+  if command.nonEmpty and command.forall(_.isLetter) then Some(command) else None
+
+private isKnown(t: Typesetting, command: string) -> bool =
+  t.handler.get(command) is not Value.Undefined or t.processor.lookupPrimitive(command).isDefined

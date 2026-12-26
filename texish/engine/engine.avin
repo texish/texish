@@ -4,7 +4,11 @@ import avin.collections.mutable
 import texish.hyphenation.{Hyphenator, defaultLanguage, dividesAtJoints, wantsDefault}
 import texish.lang.{Outcome, Position, TexishError, Warner, Warning}
 import texish.layout
-import texish.layout.{Box, Color, Font, Glue, Natural, Reporter, Target, TextSetter}
+
+import texish.layout.{
+  Box, Color, Discretionary, Font, Glue, Glyphs, LinkTarget, Natural, Reporter, Target, TextSetter
+}
+
 import texish.layout.{WordHyphenator, WordSpace, flex, hspace, vspace}
 
 // The font a document starts in.
@@ -16,7 +20,8 @@ usualLeading(size: real) -> Glue = Glue(size * 1.2)
 // What text is set with. `size` is the one the distance between its baselines goes by, that of the text where a
 // typewriter face is made to match it. `language` is its language by its tag, `None` where words are not to be
 // hyphenated. It `breaksAnywhere` where a line may end between any two characters. `notes` is what the font of its
-// footnotes goes by, where that is not its own.
+// footnotes goes by, where that is not its own. What is set leads to `link` where there is one, and the text is an
+// `address` or other text.
 private data Pen(
     font: Font,
     choice: FontChoice,
@@ -25,6 +30,8 @@ private data Pen(
     language: Option[string] = Some(defaultLanguage),
     breaksAnywhere: bool = false,
     notes: Option[FontChoice] = None,
+    link: Option[LinkTarget] = None,
+    address: bool = false,
 )
 
 // Typesets a document: takes what it says, piece by piece, and builds lines, boxes and pages of it.
@@ -98,6 +105,22 @@ class Engine private (
   setColor(color: Color)
     pen = pen with {color = color}
 
+  // Where the link begun last leads.
+  private var lastLink: Option[LinkTarget] = None
+
+  // Has what is set from now on lead to `target`, until the group closes. What is built apart meanwhile, a box or a
+  // footnote, is no link inside, and a box is one as a whole where it is added. An empty box parts it from the link
+  // before it where that leads to the same place, as [gathered] would take the two for one.
+  setLink(target: LinkTarget) -> Outcome
+    if lastLink == Some(target) then mode.add(layout.hbox([]))?
+    lastLink = Some(target)
+    pen = pen with {link = Some(target)}
+    Ok(())
+
+  // Has the text from now on be that of an address, until the group closes. Its lines end where [addressBreaks] says.
+  setAddress()
+    pen = pen with {address = true}
+
   // The language of the text, by its tag, which decides how it is hyphenated and how its punctuation is
   // spaced; `None` where words are not to be hyphenated.
   language -> Option[string] = pen.language
@@ -159,11 +182,11 @@ class Engine private (
     leaveVertical()
     mode.add(textBox(s))
 
-  // The box of `s` in the current font, colour and language. Where a line may end anywhere in it, it is set exactly as it
-  // is written, no two characters of it as one.
+  // The box of `s` in the current font, colour and language. Where a line may end anywhere in it, and in an address, it is
+  // set exactly as it is written, no two characters of it as one.
   textBox(s: string) -> Box =
-    if pen.breaksAnywhere then exactBox(s).markedAs(None, free = true)
-    else fonts.setText(font, s, color, jointsOf) markedAs language
+    if pen.breaksAnywhere or pen.address then exactBox(s)
+    else linked(fonts.setText(font, s, color, jointsOf) markedAs language)
 
   // Where the parts of `word` meet, as far as the language of the text can tell.
   private jointsOf(word: string) -> Vector[int] = language match
@@ -174,7 +197,20 @@ class Engine private (
 
   // As [textBox], for a text that is set exactly as it is written, as source code is: two hyphens are two
   // hyphens, and it is in no language.
-  exactBox(s: string) -> Box = fonts.resetText(font, s, color)
+  exactBox(s: string) -> Box =
+    linked(fonts.resetText(font, s, color).markedAs(None, free = pen.breaksAnywhere))
+
+  // `box` as a part of the link and the address that are open. Space, and what only marks a point, is as it was.
+  private linked(box: Box) -> Box
+    if pen.link.isEmpty and not pen.address then return box
+    (box.content, pen.link) match
+      (Glyphs(run), _) if run.text.nonEmpty ->
+        box with {content = Glyphs(run with {link = pen.link, address = pen.address})}
+      (Discretionary(pre, post, noBreak), _) ->
+        layout.discretionary(pre.map(linked), post.map(linked), noBreak.map(linked))
+      (_, Some(target)) if box.isMaterial and box.width > 0.0 and box.height > 0.0 ->
+        layout.link(box, target)
+      _ -> box
 
   // Adds a space between words. It sets nothing in a vertical list, at the start of a paragraph, or
   // where nothing has been set since the last. No line breaks at a `tied` one.
@@ -203,7 +239,7 @@ class Engine private (
     mode.add(flex(params.glue(Param.spaceSkip).unbreakable from WordSpace))
 
   // Adds a box to whatever is being built.
-  add(box: Box) -> Outcome = mode.add(box)
+  add(box: Box) -> Outcome = mode.add(linked(box))
 
   // Adds `mark`, which is raised beside the text before it as the number of a footnote is. In a line the space after
   // it is the one there would be without it.
@@ -239,7 +275,7 @@ class Engine private (
       noBreak: Vector[Box] = [],
   ) -> Outcome
     leaveVertical()
-    mode.add(layout.discretionary(pre, post, noBreak))
+    add(layout.discretionary(pre, post, noBreak))
 
   // An invisible box as high and deep as a line of text stands: a baseline's distance in all.
   strut -> Box
@@ -442,6 +478,7 @@ class Engine private (
     val depth = modes.length
     val groups = params.depth
     enterGroup()
+    pen = pen with {link = None, address = false}
     modes += mode
     val outcome = runIn(mode, body)
     modes.trimEnd(modes.length - depth)

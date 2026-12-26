@@ -12,7 +12,7 @@ impl LineBreaker
     val lines = Buffer[TextLine]()
     while rest.nonEmpty
       val follows = lines.lastOption.exists(line -> not line.ended)
-      lines += fillLine(rest, measure(lines.length, follows), report)
+      lines += addressLine(fillLine(rest, measure(lines.length, follows), report))
       // The spaces after a break go with it, but a forced break after it makes a line of its own.
       while rest.headOption.exists(isPassed) do rest.removeHead()
     lines.toVector
@@ -36,25 +36,38 @@ impl LineBreaker
         line += rest.removeHead()
         return backUp(rest, line, measure)
       else
-        startOf(box, measure - size) match
+        startOf(box, measure - size, measure) match
           Some((start, after)) ->
-            line += start
             rest(0) = after
-            return trimmed(unbroken(line), false)
-          None if box.width > measure and startOf(box, measure).isEmpty ->
+            return TextLine(unbroken(line) ++ start)
+          None if box.width > measure and startOf(box, measure, measure).isEmpty ->
             report(f"overfull line: ${describe(box)} ${box.width}%.2fpt wide does not fit the ${measure}%.2fpt measure in paragraph")
             line += rest.removeHead()
             return runToBreak(rest, line, true)
           None -> return backUp(rest, line, measure)
     trimmed(unbroken(line), false)
 
-  // As much of the word `box` as `room` allows, broken at a hyphenation point, and what is left over. The first ends with
-  // a hyphen, and neither is empty.
-  private startOf(box: Box, room: real) -> Option[(Box, Box)] = box.content match
+  // As much of the word `box` as `room` allows, in a line with room for `measure` in all, broken at a hyphenation point,
+  // and what is left over. The first ends with a hyphen, and neither is empty. An address ends with none, at one of its
+  // own places, and the line is then short; one with no place in a whole line is broken anywhere.
+  private startOf(
+      box: Box,
+      room: real,
+      measure: real,
+  ) -> Option[(Vector[Box], Box)] = box.content match
+    Glyphs(run) if run.address ->
+      startAt(places: Vector[int]) -> Option[(Vector[Box], Box)]
+        val cs = run.text.chars
+        places.reverseIterator()
+          .map(at -> (likePart(run, cs, 0, at), at))
+          .find((start, _) -> start.width <= room)
+          .map((start, at) -> ([start, flex(filGlue)], likePart(run, cs, at, cs.length)))
+      val usual = startAt(addressBreaks(run.text).map(_.0))
+      if usual.isEmpty and room >= measure then startAt(charactersIn(run)) else usual
     Glyphs(run) ->
       val cs = run.text.chars
       longestStart(run, room).map((start, at) ->
-        (start, widened(likePart(run, cs, at, cs.length), roomAfter(box, run, setText))))
+        ([start], widened(likePart(run, cs, at, cs.length), roomAfter(box, run, setText))))
     _ -> None
 
   // The most of the word `run` that ends at a hyphenation point and fits in `room`, set with its hyphen,
@@ -95,10 +108,10 @@ impl LineBreaker
         Discretionary(pre, _, _) if widthOf(pre) <= room and hasContent(before) ->
           return brokenAt(rest, line, i, false)
         _ ->
-          startOf(line(i), room) match
+          startOf(line(i), room, measure) match
             Some((start, after)) ->
               rest.prependAll(after +: line.drop(i + 1))
-              return trimmed(unbroken(before) :+ start, false)
+              return TextLine(unbroken(before) ++ start)
             None -> ()
     if resort is Some(i)
       rest.prependAll(line.drop(i))
@@ -141,6 +154,17 @@ private unbroken(line: Seq[Box]) -> Vector[Box]
       Discretionary(_, _, noBreak) -> addUnbroken(out, noBreak)
       _ -> out += box
   out.toVector
+
+// `line`, which may end short where it holds a part of an address and no space that could stretch.
+private addressLine(line: TextLine) -> TextLine =
+  if line.boxes.exists(isAddress) and not line.boxes.exists(_.content is Flex) then
+    line with {boxes = line.boxes :+ flex(filGlue)}
+  else
+    line
+
+private isAddress(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.address
+  _ -> false
 
 // Whether there is anything but space in `boxes`.
 private hasContent(boxes: Seq[Box]) -> bool = boxes.exists(box -> not box.isSpace)
@@ -202,6 +226,7 @@ private describe(box: Box) -> string = box.content match
   Mark -> "a mark"
   Below -> "space below"
   Landmark -> "a landmark"
+  Carryover -> "a carryover"
   Enlargement -> "an enlargement of the page"
   Kept -> "a kept group"
   Strip -> "a listing line"
