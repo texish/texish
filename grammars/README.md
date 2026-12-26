@@ -42,14 +42,14 @@ The MIT licence, under which the copyright holders above grant these files:
 
 ## Written for texish
 
-`algol`, `avin`, `b`, `bnf`, `clojure`, `erlang`, `fortran`, `go`, `haskell`, `lisp`, `prolog`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `sysl` and `texish` were written here. `scheme` follows R7RS with SICP's
+`algol`, `avin`, `b`, `bib`, `bnf`, `clojure`, `erlang`, `fortran`, `go`, `haskell`, `lisp`, `prolog`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `sysl` and `texish` were written here. `scheme` follows R7RS with SICP's
 forms and `lisp` is Common Lisp after the HyperSpec; in both a special form is a keyword only where it
 opens a list. `fortran` takes both the fixed form (FORTRAN II to 77: comment letters, labels, Hollerith
 constants) and the free form, and `haskell` follows the Haskell 2010 Report. `sml` follows the Definition of
 Standard ML (Revised); `smalltalk` is Smalltalk-80 as the Blue Book writes it; `simula` is Simula 67 in any
 letter case, with all three comment forms (the words after `END` among them); `algol` is the ALGOL 60
 Revised Report, its reserved words plain or stropped in quotes and its symbols in Unicode or ASCII; and `bnf`
-is the report's own `<name> ::= …` notation. `go` follows the Go specification and `rust` the Rust Reference
+is the report's own `<name> ::= …` notation. `bib` is a BibTeX database as BibTeX itself reads it. `go` follows the Go specification and `rust` the Rust Reference
 (lifetimes, raw strings, nested block comments and macro calls included); `erlang` follows the Erlang
 Reference Manual and `prolog` ISO Prolog with the common Edinburgh built-ins, both colouring the name a
 clause defines; `clojure` colours a special form or core function only where it opens a list, as `lisp`

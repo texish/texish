@@ -1,0 +1,175 @@
+module texish.document
+
+import texish.math.{
+  Bin, BinaryName, MathUnits, OperatorName, Rel, Spaced, Symbol, mathChar, mathCommand, negated
+}
+
+// The formula `source`, without the signs around it, as plain text: its letters, digits and signs in the order they are
+// read in. A command that is a character is that one, a Greek letter an ordinary one; `sin` and its like are words. Of a
+// fraction the parts have a `/` between them and of a root there is the sign, with parentheses around what is more than
+// a number or a name. What is only the look of the formula is left out: scripts, accents, alphabets, colours.
+plainFormula(source: string) -> string = FormulaReader(source.chars.toVector).read()
+
+// The commands that divide one part by another, those whose first argument is no part of what is read, and those whose
+// only argument is a word.
+private val fractions = Set("frac", "dfrac", "tfrac", "cfrac")
+
+private val withSetting =
+  Set("begin", "end", "color", "textcolor", "hspace", "mspace", "phantom", "hphantom", "vphantom")
+
+private val named = Set("operatorname", "mathop")
+
+// The characters typed that are signs with room on both sides.
+private val typedSigns = Set('+', '-', '=', '<', '>', '*', '/', ':')
+
+private class FormulaReader(chars: Vector[char])
+  private var at = 0
+  private val out = Buffer[char]()
+
+  // Whether the name of an operator was written last, which stands apart from a letter after it.
+  private var afterWord = false
+
+  // Whether the next sign is denied, by a `\not`.
+  private var isDenied = false
+
+  private read() -> string
+    while at < chars.length do readNext()
+    out.mkString("").trim
+
+  private readNext()
+    val c = chars(at)
+    at += 1
+    c match
+      '\\' -> command()
+      '{' | '}' | '&' | '$' -> ()
+      '^' | '_' -> afterWord = false
+      '~' -> space()
+      _ if c.isWhitespace -> if not afterWord then space()
+      _ -> write(plainChar(c))
+
+  private command()
+    val name = commandName()
+    if name.isEmpty then return ()
+    if not name(0).isLetter then return sign(name(0))
+    val word = name.mkString("")
+    val isSpaced = out.nonEmpty and out.last == ' '
+    if fractions contains word
+      val above = grouped(plainFormula(argument()), isSum)
+      writeAll(s"$above/${grouped(plainFormula(argument()), isSum)}")
+    elif word == "sqrt"
+      skipSpaces()
+      if at < chars.length and chars(at) == '['
+        val end = chars.indexOf(']', at)
+        if end > 0
+          writeAll(plainFormula(chars.slice(at + 1, end).mkString("")))
+          at = end + 1
+      writeAll(s"√${grouped(plainFormula(argument()), text -> not text.forall(isOfNumber))}")
+    elif withSetting contains word then _ = argument()
+    elif named contains word then writeWord(plainFormula(argument()))
+    elif word == "not"
+      skipSpaces()
+      isDenied = true
+    else mathCommand(word) match
+      Some(Symbol(symbol)) -> writeSymbol(symbol.code, symbol.cls is Bin | Rel, isSpaced)
+      Some(Spaced(symbol, _, _)) -> writeSymbol(symbol.code, symbol.cls is Bin | Rel, isSpaced)
+      Some(OperatorName(text, _, _)) -> writeWord(text)
+      Some(BinaryName(text, _)) -> writeWord(text)
+      Some(MathUnits(size)) ->
+        skipSpaces()
+        if size >= 18.0 then space()
+      None -> skipSpaces()
+
+  // The name of the command whose backslash has been read: letters, or one sign.
+  private commandName() -> Vector[char]
+    if at >= chars.length then return []
+    val letters = chars.drop(at).takeWhile(_.isLetter)
+    val name = if letters.isEmpty then [chars(at)] else letters
+    at += name.length
+    name
+
+  // Writes what `\c` is, for a sign `c`.
+  private sign(c: char) = c match
+    '{' | '}' | '%' | '&' | '#' | '$' | '_' -> write(c)
+    '\\' -> space()
+    _ if c.isWhitespace -> space()
+    _ -> mathCommand(c.toString) match
+      Some(Symbol(symbol)) -> write(plainChar(symbol.code))
+      _ -> ()
+
+  // Writes the character a command is. The space that only ends the name of the command is none in the formula: it is
+  // kept where a sign has one on its other side too.
+  private writeSymbol(c: char, isSign: bool, isSpaced: bool)
+    write(plainChar(c))
+    val name = at
+    skipSpaces()
+    if at > name and (if isSign then isSpaced else signFollows()) then space()
+
+  private writeWord(word: string)
+    if out.nonEmpty and out.last.isLetterOrDigit then space()
+    writeAll(word)
+    skipSpaces()
+    afterWord = true
+
+  private writeAll(text: string)
+    for c in text.chars do write(c)
+
+  private write(c: char)
+    if afterWord and c.isLetterOrDigit then out += ' '
+    afterWord = false
+    out += (if isDenied then negated(c).getOrElse(c) else c)
+    isDenied = false
+
+  private space()
+    afterWord = false
+    if out.nonEmpty and out.last != ' ' then out += ' '
+
+  private skipSpaces()
+    while at < chars.length and chars(at).isWhitespace do at += 1
+
+  // Whether what comes next is a sign between two parts of the formula.
+  private signFollows() -> bool
+    if at >= chars.length then return false
+    if chars(at) != '\\' then return typedSigns contains chars(at)
+    mathCommand(chars.drop(at + 1).takeWhile(_.isLetter).mkString("")) match
+      Some(Symbol(symbol)) -> symbol.cls is Bin | Rel
+      Some(Spaced(symbol, _, _)) -> symbol.cls is Bin | Rel
+      Some(BinaryName) -> true
+      _ -> false
+
+  // The source of the next argument: a group without its braces, a command, or a character.
+  private argument() -> string
+    skipSpaces()
+    if at >= chars.length then return ""
+    val from = at
+    at += 1
+    if chars(from) == '\\'
+      _ = commandName()
+      return chars.slice(from, at).mkString("")
+    if chars(from) != '{' then return chars(from).toString
+    var depth = 1
+    while at < chars.length and depth > 0
+      chars(at) match
+        '\\' -> at += 1
+        '{' -> depth += 1
+        '}' -> depth -= 1
+        _ -> ()
+      at += 1
+    val end = if depth == 0 then at - 1 else chars.length
+    at = at min chars.length
+    chars.slice(from + 1, end).mkString("")
+
+// `text` in parentheses, where it `needs` them to be read as one thing.
+private grouped(text: string, needs: string -> bool) -> string =
+  if needs(text) then s"($text)" else text
+
+// Whether `text` has a sign or a space in it, and would be taken for less than all of it beside a `/`.
+private isSum(text: string) -> bool =
+  text.exists(c -> c == ' ' or typedSigns.contains(c) or isSignOfItself(c))
+
+private isSignOfItself(c: char) -> bool = mathChar(c).cls is Bin | Rel
+
+private isOfNumber(c: char) -> bool = c.isLetterOrDigit or c == '.'
+
+// The character of a formula as it is outside of one: a letter of the alphabets for formulas is the letter.
+private plainChar(c: char) -> char =
+  if '\u{1D400}' <= c <= '\u{1D7FF}' then c.toString.normalize(Nfkc).chars(0) else c
