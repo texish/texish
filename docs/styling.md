@@ -257,6 +257,10 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 `\sectionsnumbered`, of `document`, is 1 where sections have numbers and 0 where they have none but are in the contents all the
 same. `book` makes it 0 in a chapter without a number. `\def sectionsnumbered {0}` has a whole document so.
 
+**Listings.** New: `\codenumberstyle`, `codenumbers` (`none`, `inside`, `outside`), `codenumberfirst`, `codenumberstep`,
+`codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
+`listingcaptionabove`, `listingcaptionbelow`; for the list, `\lolstyle`, `lolabove` and so on, which follow those of `lof`.
+
 **Packages of text.**
 
 | Package | Now | Becomes |
