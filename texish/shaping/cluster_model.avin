@@ -1,0 +1,162 @@
+module texish.shaping
+
+import avin.regex.Regex
+import avin.unicode.{combiningClass, generalCategory}
+
+// How the texts of some scripts are cut into clusters, and how the glyphs of each cluster are formed and put in order. A
+// script that has a model of its own, or shares one, is shaped by it with [ClusterShaper], which knows no script.
+private data ClusterModel(
+    roleOf: char -> ClusterRole,
+    grammar: ClusterGrammar,
+
+    // The characters a character is written as, where the font has them all.
+    parts: char -> Vector[char],
+
+    // Where a mark goes among those of its letter: the lowest rank first, and 0 for what is no mark.
+    rankOf: char -> int = c -> combiningClass(c),
+
+    // What is done to the glyphs of a cluster, one step after another.
+    steps: Vector[ShapingStep],
+
+    // Whether the forms of a font for letters that stand by themselves, and first, last or between others in a word, are
+    // those of whole clusters.
+    joinsClusters: bool = false,
+
+    // The features that choose among the forms of a cluster whose glyphs are in place, by what is around it.
+    presenting: Vector[string],
+
+    // Those of good printing that the fonts of the script are not made for.
+    unused: Set[string] = {},
+
+    // Whether the marks of a font move the pen by their own widths. In most scripts they do not, whatever the font has.
+    marksAdvance: bool = false,
+
+    // Whether `mark` is not to be on `letter`, since the two together would look like another letter, which is how they
+    // are to be written. It is then a sign with no letter.
+    misspells: (char, char) -> bool = (_, _) -> false,
+
+    // Whether a non-joiner keeps what is on either side of it apart in the rules of a font too.
+    seesJoiners: bool = false,
+)
+
+private data ShapingStep
+  // Uses features together, those of `asked` only on the glyphs that ask for them.
+  Form(features: Vector[string], asked: Vector[string] = [])
+  // Uses a feature on so many glyphs at the start of a cluster, and gives the first glyph that it changes a role.
+  Recognise(feature: string, among: Vector[ClusterGlyph] -> int, role: ClusterRole)
+  // Puts signs that have no letter on a dotted circle, and the glyphs in the order they are drawn in.
+  Arrange(order: Vector[ClusterGlyph] -> Vector[ClusterGlyph])
+
+// A glyph of a cluster on its way to its place.
+private data ClusterGlyph(
+    glyph: int,
+
+    // The characters it stands for, by their places in the text.
+    sources: Vector[int],
+    role: ClusterRole,
+
+    // The features that are to be used on it and not on all.
+    asks: Set[string] = {},
+
+    // Whether it was made of several.
+    joined: bool = false,
+
+    // Whether the features used last put it there.
+    formed: bool = false,
+
+    // Whether it is one of several that a glyph was taken apart into, and not the first.
+    later: bool = false,
+)
+
+impl ClusterGlyph
+  // Whether it is in sight as the sign that joins two letters.
+  private isHalant -> bool = role.isHalant and not joined
+
+// What a script has clusters of: patterns of roles by their names, each with the kind of the clusters it finds. The first
+// pattern that fits is taken, and what fits none is by itself. Of what is between brackets nothing is kept.
+private class ClusterGrammar(rules: Vector[(SyllableKind, string)], passesJoiners: bool = false)
+  private val pattern =
+    Regex(rules.map((_, rule) -> s"(${inLetters(rule)})").mkString("|") + "|.")
+
+  // The clusters of a text whose characters have these roles, each from a place up to another. What draws nothing is
+  // left out of account, and is of the cluster before it. A non-joiner before a mark is too, where the grammar
+  // `passesJoiners`; `isMark` tells which are marks.
+  clusters(roles: Vector[ClusterRole], isMark: int -> bool) -> Vector[(int, int, SyllableKind)]
+    isPassed(at: int) -> bool = roles(at) match
+      ClusterRole.Unseen -> true
+      ClusterRole.NonJoiner if passesJoiners ->
+        val next = roles.indexWhere(_ != ClusterRole.Unseen, at + 1)
+        next >= 0 and isMark(next)
+      _ -> false
+    val places = roles.indices.filterNot(isPassed).toVector
+    if places.isEmpty then
+      return if roles.isEmpty then [] else [(0, roles.length, SyllableKind.Loose)]
+    val spelled = places.map(at -> roles(at).letter).mkString("")
+    pattern.findAllMatchIn(spelled).map(found ->
+      val rule = rules.indices.find(i -> found.group(i + 1).isDefined)
+      (
+        if found.start() == 0 then 0 else places(found.start()),
+        places.lift(found.end()).getOrElse(roles.length),
+        rule.fold(SyllableKind.Loose, i -> rules(i).0),
+      )
+    ).toVector
+
+// The pattern `rule` with the letter of each role for its name.
+private inLetters(rule: string) -> string =
+  Regex("[A-Za-z]+")
+    .replaceAllIn(rule, found -> ClusterRole.valueOf(found.matched).get.letter.toString)
+    .filter(c -> not c.isWhitespace)
+    .replace("(", "(?:")
+    .replace("(?:?", "(?")
+
+// A character that a cluster is written with, and the places in the text of those it is typed as.
+private data Written(c: char, sources: Vector[int])
+
+impl ClusterModel
+  // `text`, or a part of it, cut into its clusters.
+  syllables(text: Vector[char]) -> Vector[Syllable]
+    val letters = written(text.zipWithIndex, _ -> true)
+    val placed = Array.fill(text.length, false)
+    val starts =
+      letters.indices.filter(i -> i == 0 or misspells(letters(i - 1).c, letters(i).c)).toVector
+    starts.zip(starts.drop(1) :+ letters.length).flatMap((from, until) ->
+      val spelt = letters.slice(from, until)
+      grammar.clusters(spelt.map(letter -> roleOf(letter.c)), at -> isMark(spelt(at).c))
+        .map((from, until, kind) ->
+          val places = spelt.slice(from, until).flatMap(_.sources).distinct.filterNot(placed)
+          for at in places do placed(at) = true
+          Syllable(places, kind)
+        )
+    ).filter(_.places.nonEmpty)
+
+  // The characters that `text` is written with, each of which comes with its place: a sign of several parts as these, where
+  // the font `has` them, the marks of each letter in their order, and those that are one character with it as that.
+  private written(text: Vector[(char, int)], has: char -> bool) -> Vector[Written]
+    val apart = text.flatMap((c, at) ->
+      val split = parts(c)
+      (if split.forall(has) then split else [c]).map(part -> Written(part, [at])))
+    val ordered = drawnOrder(apart.map(letter -> rankOf(letter.c))).map(apart)
+    val made = Buffer[Written]()
+    // The place of the letter that marks are put on.
+    var letter = -1
+    for mark in ordered
+      val meets = letter >= 0 and isMark(mark.c) and not isMark(made(letter).c)
+        and (letter == made.length - 1 or rankOf(made.last.c) < rankOf(mark.c))
+      val one = if meets then composed(made(letter).c, mark.c).filter(has) else None
+      one match
+        Some(c) -> made(letter) = Written(c, made(letter).sources ++ mark.sources)
+        None ->
+          if rankOf(mark.c) == 0 then letter = made.length
+          made += mark
+    made.toVector
+
+private isMark(c: char) -> bool = generalCategory(c).isMark
+
+// The one character that `letter` and `mark` are, if there is one.
+private composed(letter: char, mark: char) -> Option[char] =
+  s"$letter$mark".normalize(Nfc).chars match
+    [one] -> Some(one)
+    _ -> None
+
+// The characters that `c` is written as by the database of characters.
+private canonicalParts(c: char) -> Vector[char] = c.toString.normalize(Nfd).chars.toVector
