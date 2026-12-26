@@ -1,7 +1,8 @@
 # texish: design
 
 texish is a native typesetting engine: a TeX-class layout core driven by its own macro language. It
-writes PDF and PNG through Cairo and shows pages in a window.
+writes PDF and PNG through Cairo. It is a library, and a command that uses it. A window that shows a document as it is
+written is a program of its own, [Scriptura](https://github.com/texish/scriptura), which depends on the library.
 
 ## Structure
 
@@ -20,8 +21,8 @@ Each layer depends only on those above it in this table.
 | `texish.font` | the catalogue of typefaces, font selection and fallback, OpenType tables, shaping, bidi; the `TypefaceSource` trait |
 | `texish.typeset` | the handler that sets a document on the engine, the commands of typesetting by family, and `Typesetting`, which puts it all together |
 | `texish.render` | the Cairo and FreeType implementations of `Font`, `Canvas` and `TypefaceSource` |
-| `texish.view` | the preview window: what is read and seen of it, the threads that typeset and draw, and the window itself |
-| `texish.cli`, `main.avin` | the command line |
+| `texish` | the library's surface: a document is given to `setDocument`, which answers its pages, warnings and messages; and where an installed texish has its fonts and packages |
+| `texish.cli`, `main.avin` | the command line, and opening what it has written |
 
 ## Decisions
 
@@ -91,7 +92,7 @@ on to `t.handler.active` what it does not take.
 | 3 | OpenType, shaping, bidi | under way, on avin 0.0.84 |
 | 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | done |
 | 5 | math, pictures, references, index, Scripture, code listings, packages | done, except what math takes from the font's MATH table |
-| 6 | window, documentation, release | the window is done, except opening links that lead out of the document |
+| 6 | documentation, release | under way |
 
 ## After the port
 
