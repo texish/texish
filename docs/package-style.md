@@ -119,11 +119,11 @@ list is named with `\set`, which works today.
 
 - **Axes are in the plot and not before it.** `\plot` runs its body twice, as `timing` does, and so finds the range of all its
   series where none is given. `scale:log`, `ticks:{…}`, `categories:{…}`, `before:` and `after:` belong to the axis. Ticks are
-  counted from zero, and all of an axis have the same decimals. Points on the edge are drawn whole, curves are clipped.
+  counted from zero, with the same decimals. Points on the edge are drawn whole.
 - **A file** is read by `\set resistance = {readtable("thermistor.csv")}` (**new**), a sequence of maps, one a row. A series then
   names its columns, `\points x:temperature y:kiloohms {\resistance}`. `\datarows{temperature kiloohms}{-20 96.36 …}` makes the
   same in the document, without anything new.
-- `\trend name:fit` leaves its results in a map: `\the{round(fit.slope, 2)}` in the text or the caption.
+- `\trend name:fit` leaves its results in a map, `\the{round(fit.slope, 2)}`.
 - `\bus{dial}{Dial}{=.=.}{closed {line clear}}`; `\calendar mark:{4 17 23} {2027}{6}`; `\chord barre:{1 1 6} {F}{1 3 3 2 1 1}`.
 
 ## 5. Settings
@@ -164,7 +164,7 @@ of the command in the document, which the engine gives already.
 | `timing` | an unknown letter (there now); values and `=` signs that differ in number; rows of different lengths |
 | `railroad`, `chemistry` | no `::=`, a bracket or quotation mark not closed, with the rule's name; a charge that cannot be read; warn: an equation whose atoms or charges do not balance |
 | `score` | beams over quarter notes; warn: a bar too long or too short, with its number |
-| `chess`, `calendar`, `chord` | an impossible move, with the position (there now; also one's own man taken); no such day; not six strings |
+| `chess`, `calendar`, `chord` | an impossible move (there now; not for one's own man taken); no such day; not six strings |
 | barcodes | wrong check digit, too much data (both there); warn: too little contrast, or a quiet zone cut |
 | `usfm` | unknown markers, once each; marks not closed, with the verse |
 
@@ -256,8 +256,7 @@ labels an arrow, as in chemformula. Aligned, it is `\chemical{Zn} &\chemical{-> 
 | | `\newacronym`; `\acrshort`, `\acrlong`, `\acrfull` and `…pl`; `\glsresetall` | stays; `\term form:short`, `long`, `full`, and `\terms`; `\resetterms` |
 | `float`; `solutions` | `wrapfigure`, `wraptable`; `solution`, `\printsolutions` | stay: `\begin{wrapfigure} side:right width:1.8in` |
 | `bibliography` | `\bibliographydata`, `\citationscheme`, `\cite` and its kin, `\nocite`, `\printbibliography` | stay, the names of LaTeX and natbib; its `\bib…` layouts are `\bibliography…` |
-| `book`, `document`, `base`, `currentlabel`, `typefaces` | all commands | stay, most being LaTeX's; only settings change (section 5) |
-| `usfm` | all | stay; new settings `usfmnotes`, `usfmverses`, `usfmragged` |
+| `book`, `document`, `base`, `currentlabel`, `typefaces`, `usfm` | all commands | stay; only settings change (section 5) |
 
 ## The order of work
 
@@ -279,7 +278,7 @@ to Back". Each chapter is best done the day after its package.
 ## What the language lacks
 
 1. **A misspelt option of a macro is not noticed**: `\arrow bnd:20 {a b}` takes `bnd:20` for the list of ends. The engine's own
-   commands refuse one. Without this the whole style is unsafe, so it comes first.
+   commands refuse one. So this comes first.
 2. **An option hides the command of its name in the body**: with `[at:]`, `\at` is the option. `\let\drawingAt\at` gets around it.
 3. A reader of tables, later of GeoJSON. 4. A place inside text read as written, for a grammar or a score. 5. An environment
 that hands its body to a macro, for `slides`. 6. `\keep\def`, planned with the scopes, for the words of a drawing.
@@ -291,4 +290,4 @@ that hands its body to a macro, for `slides`. 6. `\keep\def`, planned with the s
 | Braces or environments for drawings; does the compass leave the engine | braces; yes (sections 1 and 2) |
 | `\chemical` or `\ce` | `\chemical`, though `\ce` is what chemists type |
 | Do LaTeX's names (`\cite`, `\ref`) stay | yes, they are known; `\gls` is known to few, and goes |
-| Diagrams in the text's typeface | yes, though every drawing in the book changes its look |
+| Drawings in the text's typeface | yes; all in the book change their look |
