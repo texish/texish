@@ -449,6 +449,10 @@ holds from the first. `\calc` gives the bare number of a length.
   replaced by its argument, as ever, so a plain parameter given `1 + 2` in `\hbox{\the{\x * 2}}` is put in as words,
   and that is 5; `x * 2` is the error it is elsewhere.
 - A branch of an `\if` is text also in an expression: `\set a = {\if {given(gap)}\the{gap}\else 28\fi}`.
+- `\setlength{\parindent}{0pt}` and its kin take the length itself for its name, as in LaTeX. A variable or a macro that is
+  worth a name stands for that name. A counter goes by its word alone, and `\setcounter{\gap}{1}` is an error that says so.
+- An argument that is an expression to be worked out again and again, as that of `\fnplot`, becomes a macro first:
+  `\def plotfn {\the{\expr}}`, and `plotfn` is then its value for the `x` of the moment.
 - `p.x` is for maps; the parts of a point are `xof(p)` and `yof(p)`.
 
 **A name in a coordinate is a text**, since it may be put together, `(n\i.east)`; the angle and distance after it, as in
