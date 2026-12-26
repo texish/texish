@@ -7,12 +7,16 @@ import texish.layout.{
   Band, Below, Box, Content, Finite, Glue, LineBreaker, ParagraphStyle, bandInsets, bandsOf
 }
 
-import texish.layout.{TextLine, below, filGlue, flex, forceBreak, hbox}
+import texish.layout.{Reporter, TextLine, below, filGlue, flex, forceBreak, hbox}
 import texish.layout.penalty
 
 // A paragraph. When it ends it is broken into lines, which go on the vertical list it was begun in with
 // what migrates out of them, and with penalties against breaking a page where one would be bad. The footnotes of a
 // line that has one in a box stay in it, where the page finds them all in the order they are read.
+//
+// Beside a figure at a margin its lines are as wide as the room there is. Something that cannot be broken and has no
+// room there, as a table, a wide formula or a long word, is not set across the figure: its line and all after it stand
+// below the figure, `inTextSep` from it, and the lines before stay beside it.
 //
 // The parameters that shape it are those in force where it ends, but for `parskip`, the space above it, which is that
 // where it begins; each piece of its text has its own language. `origin` is where in
@@ -66,11 +70,15 @@ class ParagraphMode(
   private breakLine() -> Outcome
     if not lineHasEnded then return Ok(())
     lineHasEnded = false
+    for box in lineEnder do super.add(box)?
+    Ok(())
+
+  // What ends a line where it is, and leaves it short.
+  private lineEnder -> Vector[Box]
     val ragged = [Param.leftSkip, Param.rightSkip].exists(side ->
       val margin = params.glue(side)
       margin.stretchOrder != Finite and margin.stretch > 0.0)
-    if not ragged then super.add(flex(filGlue))?
-    super.add(penalty(forceBreak))
+    (if ragged then [] else [flex(filGlue)]) :+ penalty(forceBreak)
 
   private emptyBox -> Box = hbox([])
 
@@ -100,18 +108,8 @@ class ParagraphMode(
     if not goesOn then galley.spaceParagraph(spaceAbove)?
     val place = placeIn(galley)
     val fromRight = params.number(Param.parDir) == 1.0
-    val content = settled
-    val justifying = LineBreaker(
-      params.number(Param.hsize),
-      styleOf(params),
-      engine.hyphenators(),
-      engine.textSetter,
-      bandInsets(place.bands, place.start, place.leading),
-    )
-    val breaker =
-      if params.isOn(Param.raggedFallback) then justifying.orRagged(content) else justifying
     val report = engine.paragraphReporter(origin)
-    val lines = breaker.lines(content)
+    val (breaker, lines, below) = brokenBeside(engine, place, settled)
     val last = lines.length - 1
     val parted = lines.map(partsOf)
     // the order is that of the paragraph as a whole: a line may begin inside text that runs the other way
@@ -122,17 +120,68 @@ class ParagraphMode(
       // a page is made higher before the line that says so comes to it
       val (enlarging, others) = parted(n).0.partition(_.content is Content.Enlargement)
       for box in enlarging do galley.add(box)?
+      // a page may break there whatever lines are on either side, for the one that goes down could not stay
+      if below is Some(first) and n == first then galley.goPast()?
       val placed = line with {boxes = ordered(n), asRead = Some(line.boxes)}
       galley.addLine(breaker.set(placed, n, n == last, report, follows))?
       // these come before the penalty, which has to stand right before the glue it is about
       val (spaces, migrating) = others.partition(_.content is Below)
       for box in migrating do galley.add(box)?
       if n < last
-        val cost = math.max(lineBreakCost(n == 0, n == last - 1), place.below(n).wrapCost(params))
+        val beside = if below.exists(_ <= n) then 0 else place.below(n).wrapCost(params)
+        val cost = math.max(lineBreakCost(n == 0, n == last - 1), beside)
         if cost != 0 then galley.add(penalty(cost))?
       for box in spaces
         if box.content is Below(glue) then galley.add(flex(glue))?
     Ok(())
+
+  // The lines of `content` at `place`, what they were broken by, and the first of those that go below the figures there,
+  // where one does. What has too little room beside them begins a line, the one before it ending short, and that and
+  // those after it have the whole measure.
+  private brokenBeside(
+      engine: Engine,
+      place: Place,
+      content: Vector[Box],
+  ) -> (LineBreaker, Vector[TextLine], Option[int])
+    val insets = bandInsets(place.bands, place.start, place.leading)
+    var below: Option[int] = None
+
+    // The content as it is broken, and what has been put at the beginning of a line for want of room.
+    var text = content
+    var wide: Option[Box] = None
+    var moves = 0
+    loop
+      val until = below
+      val justifying = LineBreaker(
+        params.number(Param.hsize),
+        styleOf(params),
+        engine.hyphenators(),
+        engine.textSetter,
+        n -> if until.exists(_ <= n) then (0.0, 0.0) else insets(n),
+      )
+      val breaker =
+        if params.isOn(Param.raggedFallback) then justifying.orRagged(text) else justifying
+      val lines = breaker.lines(text)
+      val isCramped = (n: int) ->
+        (until.isEmpty
+          or until.exists(n < _)) and insets(n) != (0.0, 0.0) and not breaker.fits(lines, n)
+      lines.indices.find(isCramped) match
+        Some(n) if place.bands.nonEmpty ->
+          val parts = if wide.isEmpty then breaker.partedBeforeWide(text, lines, n) else None
+          parts match
+            Some((before, own, after)) ->
+              text = before ++ lineEnder ++ after
+              wide = Some(own)
+              below = Some(n + 1)
+            None -> below = Some(n)
+        _ ->
+          // with more or fewer lines before it than there were, it is broken again
+          val at = wide.map(own -> lines.indexWhere(_.boxes contains own)).filter(_ > 0)
+          if at.isDefined and at != below and moves < 4
+            below = at
+            moves += 1
+          else
+            return (breaker, lines, below)
 
   // Where the paragraph stands on `galley`. It is found once, before any line is added: a line may ship a
   // page and move the figures, and all the lines are to keep the place beside them they were broken for.

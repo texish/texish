@@ -2,8 +2,11 @@ module texish.pages
 
 import avin.math
 import texish.layout.{Box, Glue, Placement, Reporter}
-import texish.layout.{Float, Here, Landmark, PageFoot, PageTop, Penalty, Seam, Strip, aboveSpace}
-import texish.layout.{filGlue, flex, float, forceBreak, keptGroup, lineAbove, penalty, vspace}
+import texish.layout.{Float, Here, Landmark, PageTop, Penalty, Seam, Strip, aboveSpace}
+
+import texish.layout.{
+  filGlue, flex, float, forceBreak, floatMark, keptGroup, lineAbove, penalty, vspace
+}
 
 // Collects the main vertical list and breaks it into pages.
 //
@@ -14,7 +17,8 @@ import texish.layout.{filGlue, flex, float, forceBreak, keptGroup, lineAbove, pe
 //
 // A footnote or float is counted against the page from when it is added. A footnote stays with the
 // line it is attached to, or with the box it is in, however deep. A float that does not fit waits for the next page, while the text goes on
-// filling this one; floats keep their order, and none crosses [PageBuilder.eject].
+// filling this one; floats of one kind keep their order, on a page and from page to page, and none crosses
+// [PageBuilder.eject].
 //
 // A page keeps `textFraction` of its height for text, whatever floats there are. A float that would leave less has a
 // page of its own, and so has one under which the text that follows has no room. A float that lies on its side has one
@@ -291,8 +295,8 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       settle()
       push(box)
       pageBreak(list.toVector, style()).foreach(breakAt)
-    Float(inner, placement) if placement.headOption.exists(p -> p is Here) ->
-      addHere(inner, placement.tail, leaded)
+    Float(inner, _, kind, wanted) if wanted.headOption.exists(p -> p is Here) ->
+      addHere(inner, wanted.tail, kind, leaded)
     Float -> addFloat(box)
     _ ->
       if box.isMaterial and not hasContent and list.exists(isFloat) and not fitsUnderFloats(box) then
@@ -307,17 +311,18 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       if not awaitsMore(box) then settle()
 
   // Set a float in the text, with space around it, where it fits. It may not go ahead of one that
-  // waits. Where it cannot be here it goes to its next choice.
-  private addHere(inner: Box, others: Vector[Placement], leaded: bool)
+  // waits, or that is at the foot. Where it cannot be here it goes to its next choice.
+  private addHere(inner: Box, others: Vector[Placement], kind: string, leaded: bool)
     settle()
     val s = style()
     val gap = flex(s.inTextSep)
     val size = extent.add(inner).size(s) + 2.0 * s.inTextSep.natural
-    if waiting.isEmpty and size <= s.height
+    if not isAwaited(kind) and not passesFoot(list, kind) and size <= s.height
       if hasContent then contribute(gap, leaded)
       contribute(inner, leaded)
+      if kind.nonEmpty then contribute(floatMark(kind), false)
       contribute(gap, leaded)
-    else contribute(float(inner, if others.isEmpty then [PageTop] else others), leaded)
+    else contribute(float(inner, if others.isEmpty then [PageTop] else others, kind), leaded)
 
   // Take a float for this page, or have it wait. One that leaves too little of a page for text has a page of its own,
   // which is this one if nothing is on it yet.
@@ -329,19 +334,21 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
         shipFloatPage()
       else waiting += box
       return ()
-    val placed = if topClosed then atFoot(box) else Some(box)
+    val kind = kindOf(box)
+    val asked = unplaced(box)
+    val placed = if topClosed then atFoot(asked, style()) else inOrder(asked)
     placed match
-      Some(item) if waiting.isEmpty and not closed and (isBare or fitsWithText(item)) ->
+      Some(item) if not isAwaited(kind) and not closed and (isBare or fitsWithText(item)) ->
         push(item)
         if not leavesText(extent) then shipFloatPage()
-      _ -> waiting += box
+      _ -> waiting += asked
 
-  // The float `box` for the foot of a page that takes none at its top, if it may go there.
-  private atFoot(box: Box) -> Option[Box] = box.content match
-    Float(inner, placement) if placement.contains(PageFoot) ->
-      val low = not goesToTop(placement) or inner.height <= style().bottomFraction * style().height
-      if low then Some(float(inner, [PageFoot])) else None
-    _ -> None
+  // The float `box` where it goes on this page after those of its kind, if there is such a place.
+  private inOrder(box: Box) -> Option[Box] =
+    if isAtTop(box) and passesAtTop(list, kindOf(box)) then atFoot(box, style()) else Some(box)
+
+  // Whether a float of the kind `kind` waits already, which another is not to go ahead of.
+  private isAwaited(kind: string) -> bool = waiting.exists(kindsOf(_) contains kind)
 
   // Whether nothing is on the page yet, not even a float.
   private isBare -> bool = not hasContent and not list.exists(isFloat)
@@ -433,8 +440,11 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   private flushFloats()
     while waiting.nonEmpty or (not hasContent and list.exists(isFloat))
       val s = style()
-      while waiting.headOption.exists(next -> isBare or fitsBeside(next, s)) do
-        push(waiting.remove(0))
+      fitting() -> Option[Box] =
+        waiting.headOption.flatMap(inOrder).filter(next -> isBare or fitsBeside(next, s))
+      while fitting() is Some(next)
+        waiting.remove(0)
+        push(next)
       shipFloatPage()
 
   // Whether the float `next` may be on a page without text beside those that are on it.
