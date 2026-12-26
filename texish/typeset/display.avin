@@ -2,7 +2,7 @@ module texish.typeset
 
 import avin.math
 import texish.engine.{Mode, Param, VerticalMode}
-import texish.lang.Outcome
+import texish.lang.{Outcome, TexishError}
 
 import texish.layout.{
   Box, Metrics, Part, To, filGlue, hbox, hspace, inhibitBreak, placed, vspace
@@ -10,9 +10,9 @@ import texish.layout.{
 
 import texish.math.{ArrayBox, EquationNumber, strutAscent, strutDescent}
 
-// A display that has been set: the list it is on and how many items that then had, the room at its right that is free, and
-// how far above its bottom its last baseline is.
-data SetDisplay(on: Mode, items: int, beside: real, below: real)
+// A display that has been set: the list it is on and how many items that then had, the room at its right that is free,
+// where that ends at the right, and how far above its bottom its last baseline is.
+data SetDisplay(on: Mode, items: int, beside: real, right: real, below: real)
 
 impl SetDisplay
   private isLastIn(list: VerticalMode, count: int) -> bool = on == list and items == count
@@ -33,6 +33,14 @@ data DisplayLine(
 // may end there, and will end anywhere else first.
 private val lastResort = inhibitBreak - 1
 
+// The room for a display between the figures beside it: the list it goes on, how far the room begins from the left margin,
+// how wide it is, and what a figure takes at the right.
+data DisplayRoom(galley: VerticalMode, atLeft: real, width: real, atRight: real)
+
+impl DisplayRoom
+  // Adds a line of the display, `width` wide.
+  private add(line: Box) -> Outcome = galley.addBeside(line, (atLeft, atRight))
+
 // Displayed formulas, on the vertical list between `\abovedisplayskip` and `\belowdisplayskip`.
 impl Typesetting
   // Sets a displayed formula, with its number where it has one.
@@ -50,13 +58,15 @@ impl Typesetting
     val onLeft = first != engine.params.isOn(Param.parDir)
     val shown = number.map(_.box).filter(_.width > 0.0)
     val quad = engine.font.size
-    if engine.mode is not VerticalMode
-      return engine.add(shown.fold(formula, box -> hbox([formula, hspace(quad), box])))
-    val room = displayRoom
-    beginDisplay()?
+    val galley = engine.mode match
+      galley: VerticalMode -> galley
+      _ -> return engine.add(shown.fold(formula, box -> hbox([formula, hspace(quad), box])))
+    val whole = formula.width + shown.fold(0.0, quad + _.width)
+    val place = beginDisplay(galley, whole, formula.height)?
+    val room = place.width
     val below = shown match
       None ->
-        engine.add(centred(formula)?)?
+        place.add(centred(formula, room)?)?
         formula.descent
       Some(box) if formula.width + quad + box.width <= room ->
         val margin = (room - formula.width) / 2.0
@@ -68,30 +78,29 @@ impl Typesetting
             box.width + beside
           else
             beside
-        val line = lineOf(DisplayLine(formula, left, Some(box)), onLeft)
-        engine.add(line)?
+        val line = lineOf(DisplayLine(formula, left, Some(box)), room, onLeft)
+        place.add(line)?
         line.descent
       Some(box) ->
         val alone = engine.hbox(To(room), () ->
           if not onLeft then engine.glue(filGlue)?
           engine.add(box)?
           if onLeft then engine.glue(filGlue) else Ok(()))?
-        val lines = if first then [alone, centred(formula)?] else [centred(formula)?, alone]
-        engine.add(lines(0))?
+        val lines =
+          if first then [alone, centred(formula, room)?] else [centred(formula, room)?, alone]
+        place.add(lines(0))?
         engine.penalty(inhibitBreak)?
-        engine.add(lines(1))?
+        place.add(lines(1))?
         lines(1).descent
     val beside = if shown.isEmpty then (room - formula.width) / 2.0 - quad else 0.0
-    endDisplay(beside, below)
+    endDisplay(place, beside, below)
 
-  // Sets a display of `lines`, each an item of the list, so that a page may end between two of them where its `cost`
+  // Sets in `place` a display of `lines`, each an item of the list, so that a page may end between two of them where its `cost`
   // lets it. In one higher than a page it may between any two.
-  placeLines(lines: Vector[DisplayLine], lead: real = 0.0) -> Outcome
+  placeLines(place: DisplayRoom, lines: Vector[DisplayLine]) -> Outcome
     val onLeft = engine.params.isOn(Param.parDir)
-    val room = displayRoom
-    beginDisplay()?
-    if lead > 0.0 then engine.add(vspace(lead))?
-    val boxes = lines.map(line -> lineOf(line, onLeft))
+    val room = place.width
+    val boxes = lines.map(line -> lineOf(line, room, onLeft))
     val height = boxes.map(_.height).sum + lines.map(_.above).sum
     val most = if height > engine.params.number(Param.vsize) then lastResort else inhibitBreak
     for (box, i) in boxes.zipWithIndex
@@ -100,60 +109,72 @@ impl Typesetting
         engine.add(vspace(lines(i).above))?
         engine.mode.noInterlineSkip()?
       // one that is too wide for the text is reported as a line of it is
-      engine.add(if box.width <= room + 0.001 then box
+      place.add(if box.width <= room + 0.001 then box
         else engine.hbox(To(room), () -> engine.add(box))?)?
     lines.lastOption match
       Some(line) ->
         val free = if line.number.isDefined then 0.0 else room - line.left - line.box.width
-        endDisplay(free - engine.font.size, boxes.last.descent)
-      None -> endDisplay(0.0, 0.0)
+        endDisplay(place, free - engine.font.size, boxes.last.descent)
+      None -> endDisplay(place, 0.0, 0.0)
 
-  // How wide the lines of the text are that a display stands between.
-  private displayRoom -> real = engine.params.number(Param.hsize)
-
-  // The space above a display, at which no page ends unless `\predisplaypenalty` lets it.
-  private beginDisplay() -> Outcome
+  // The space above a display, at which no page ends unless `\predisplaypenalty` lets it, with `lead` more, and the room
+  // there for one `width` wide and `height` high. It stands between the figures beside it if it fits there whole, and
+  // else goes down past them.
+  beginDisplay(
+      galley: VerticalMode,
+      width: real,
+      height: real,
+      lead: real = 0.0,
+  ) -> Result[DisplayRoom, TexishError]
     if itemsNow > 0 then engine.penalty(engine.params.number(Param.preDisplayPenalty).toInt)?
-    engine.glue(engine.params.glue(Param.aboveDisplaySkip))
+    engine.glue(engine.params.glue(Param.aboveDisplaySkip))?
+    if lead > 0.0 then engine.add(vspace(lead))?
+    val (atLeft, atRight) = galley.roomFor(width, height)?
+    val measure = engine.params.number(Param.hsize)
+    Ok(DisplayRoom(galley, atLeft, measure - atLeft - atRight, atRight))
 
-  // The space below a display whose last line has `beside` free at its right and its baseline `below` its bottom.
-  private endDisplay(beside: real, below: real) -> Outcome
+  // The space below a display in `place` whose last line has `beside` free at its right and its baseline `below` its bottom.
+  private endDisplay(place: DisplayRoom, beside: real, below: real) -> Outcome
     // a page may end at the space as it is
     val cost = engine.params.number(Param.postDisplayPenalty).toInt
     if cost != 0 then engine.penalty(cost)?
     engine.glue(engine.params.glue(Param.belowDisplaySkip))?
     handler.endBlock()?
-    lastDisplay = Some(SetDisplay(engine.mode, itemsNow, beside, below))
+    lastDisplay = Some(SetDisplay(
+      engine.mode,
+      itemsNow,
+      beside,
+      place.atLeft + place.width,
+      below,
+    ))
     Ok(())
 
   private itemsNow -> int = engine.mode match
     list: VerticalMode -> list.items.length
     _ -> 0
 
-  // Sets `box` at the right margin on the last line of the display just set, and answers whether there was one, with
+  // Sets `box` at the right of the room for the last line of the display just set, and answers whether there was one, with
   // nothing after it, and room there. The display and the space below it stay as they were.
   addBesideDisplay(box: Box) -> bool = (engine.mode, lastDisplay) match
     (
         list: VerticalMode,
         Some(display),
     ) if display.isLastIn(list, itemsNow) and box.width <= display.beside ->
-      val at = engine.params.number(Param.hsize) - box.width
+      val at = display.right - box.width
       list.insertAboveSpace(placed([Part(box, at, -display.below)], Metrics(0.0, 0.0, 0.0)))
       lastDisplay = None
       true
     _ -> false
 
-  // `box` in the middle of a line as wide as those of the text. One that is wider is reported.
-  private centred(box: Box) =
-    engine.hbox(To(engine.params.number(Param.hsize)), () ->
+  // `box` in the middle of a line `room` wide. One that is wider is reported.
+  private centred(box: Box, room: real) =
+    engine.hbox(To(room), () ->
       engine.glue(filGlue)?
       engine.add(box)?
       engine.glue(filGlue))
 
-  // A line as one box, at least as wide as the lines of the text, its number at the right margin, or at the left one
-  // where `onLeft`.
-  private lineOf(line: DisplayLine, onLeft: bool) -> Box
-    val room = displayRoom
+  // A line as one box, at least `room` wide, its number at the right end of that, or at the left one where `onLeft`.
+  private lineOf(line: DisplayLine, room: real, onLeft: bool) -> Box
     val leading = engine.params.glue(Param.baselineSkip).natural
     val beside = line.number.map(box ->
       val x = if onLeft then 0.0 else room - box.width
