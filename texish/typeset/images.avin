@@ -5,22 +5,27 @@ import avin.encoding.fromBase64Url
 import avin.io.IoError
 import texish.assets.{Asset, AssetKind, whyUnread}
 import texish.engine.{ImageLibrary, Param}
-import texish.lang.{HostObject, Outcome, Position, TexishError, Value, failure}
+import texish.lang.{Bracket, Options}
+import texish.lang.{HostObject, Outcome, Part, Position, TexishError, Value, VerbatimText, failure}
 import texish.layout.{Image, imageBox}
 
 // Raster images.
 private registerImages(t: Typesetting)
   val p = t.processor
 
+  // The image that the argument of `command` names, for a value to hold.
+  imageFor(command: string) -> Part =
+    Part.Found(place -> Ok(Bitmap(readImage(t, command, place)?)))
+
   // `\image{file}`: an image at its own size, a pixel being `imageScaling` points. It is part of a line, and begins a
   // paragraph.
-  p.register("image", (_, place) ->
+  p.registerInLine("image", [imageFor("image")], (_, place) ->
     val image = readImage(t, "image", place)?
     placeImage(t, image, ImageSize()))
 
   // `\includegraphics[width=…,height=…,scale=…]{file}`: an image of a size. A width or a height is a length, or a part
   // of `\linewidth`; one alone keeps the proportions. Without either `scale` multiplies the image's own size.
-  p.register("includegraphics", (_, place) ->
+  p.registerInLine("includegraphics", [Bracket, imageFor("includegraphics")], (_, place) ->
     val size = readGraphicsOptions(t, place)?
     val image = readImage(t, "includegraphics", place)?
     placeImage(t, image, size))
@@ -30,21 +35,28 @@ private registerImages(t: Typesetting)
   // `\usebitmap width:length height:length {name}` sets it. Where images cannot be shown neither does anything, and the
   // variable `imagessupported` is 0.
   p.registerNote("defbitmap", (_, place) -> defineBitmap(t, place))
-  p.register("usebitmap", (_, place) ->
+  bitmapFor(place: Option[Position]) -> Result[HostObject, TexishError] =
+    p.evalArgumentExpr(place)? match
+      Value.Native(bitmap: Bitmap) -> Ok(bitmap)
+      written -> t.handler.get(written.toString) match
+        Value.Native(bitmap: Bitmap) -> Ok(bitmap)
+        _ if not t.images.supported -> Ok(VerbatimText(""))
+        _ -> failure(s"\\usebitmap: there is no bitmap '$written'", place)
+  p.registerInLine("usebitmap", [Options(["width", "height"]), Part.Found(bitmapFor)], (_, place) ->
     val given = t.onlyOptions("usebitmap", ["width", "height"], place)?
-    val name = t.textArgument(place)?
-    t.handler.get(name) match
-      Value.Native(bitmap: Bitmap) ->
+    bitmapFor(place)? match
+      bitmap: Bitmap ->
         val size = ImageSize(
           t.amountOption("usebitmap", given, "width", place)?,
           t.amountOption("usebitmap", given, "height", place)?,
         )
         placeImage(t, bitmap.image, size)
-      _ if not t.images.supported -> Ok(())
-      _ -> failure(s"\\usebitmap: there is no bitmap '$name'", place))
+      // images cannot be shown
+      _ -> Ok(()))
 
-// An image a document has defined.
+// An image that a document has defined, or that a value holds.
 private class Bitmap(val image: Image): HostObject
+  override isDrawn -> bool = true
 
 impl Display for Bitmap
   display(out: Writer, spec: FormatSpec) = out.writeField("<bitmap>", spec)
@@ -79,6 +91,7 @@ private readImage(
 ) -> Result[Image, TexishError]
   val from = t.processor.searchDirs
   t.processor.evalArgumentExpr(place)? match
+    Value.Native(found: Bitmap) -> Ok(found.image)
     Value.Text(file) ->
       val found = t.processor.findFile(AssetKind.Image, file, from)
       t.images.open(file, found).mapErr(message -> TexishError(s"\\$command: $message", place))

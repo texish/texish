@@ -76,8 +76,17 @@ is used. A change is carried out where it is written as well, for what is held a
 A setting that such commands go by, as `fboxsep` or `cancelcolor`, is recorded where it is set in a value. The space after a change is
 dropped in a value as it is in the text, so `\set new {\bfseries New}` begins with its N.
 
-**A thing with a layout of its own is made where it is written** and held as its box: a `\vbox`, a table, a picture, an
-image, a bar code. So is what any other command adds.
+**A drawing is recorded with what its names mean** (`Rooted`, `texish/lang/rooted.avin`): the body of a `\picture` is kept as
+it is written, with the values that the variables, the macros and the counters it can reach have there, and is carried out as
+a whole where the material is used, in the font, the size and the colour there. So `\set w {2em}` in it is two of that font's
+ems, and the box around a word is as wide as the word is there. What it sets for the document is done once, where it is
+written, and what it drew at random it draws again. `\whereused{…}` makes any content such a one, for what measures
+the font it is in: the `\LaTeX` and `\TeXish` logos are in one. A name that the body makes up while it runs, as `\value{\cat{a}{b}}`
+does, is looked up where the material is used, but for a counter's.
+
+`\image`, `\includegraphics` and `\usebitmap` are recorded with their image, which is found where they are written.
+
+**Another thing with a layout of its own is made where it is written** and held as its box: a `\vbox`, a table, a bar code. So is what any other command adds.
 
 A command says which kind it is where it is bound: `registerValue` for one that gives a value, `registerAction` for one that
 acts on the document's names and what is read next, `registerInLine` and `registerChange` for one that is recorded
@@ -107,6 +116,9 @@ A title is run for what names it elsewhere with every variable and counter put b
 set. `currentlabelname` holds it as a value like any other. The contents, the page marks and the names of labels are read in
 another pass over the document or from its pages, so they have it as source, which `Processor.sourceOf` writes: a formula
 with its signs, a recorded command with its settled arguments, and every character that is syntax escaped, so that no text
-is read back as a formula. A coloured word is so coloured in the contents and the running heads too. A box that is held has
-no source, and is its text there. The outline of a PDF has plain text: of a formula its characters, and of a command what is
+is read back as a formula. A coloured word is so coloured in the contents and the running heads too. What has no source, a drawing, an image, or a box with a rule or a
+frame in it, is kept beside the table of references, and its source is `\keptpart{key}{text}`, which sets what was kept. The
+key is made of all that the drawing depends on, so it is the same in the next pass if the drawing is, and a title whose
+drawing has changed is another title. In a document that has not kept it, which reads the labels of this one, it is its text.
+Any other box that is held is its text there. The outline of a PDF has plain text: of a formula its characters, and of a command what is
 read in it.

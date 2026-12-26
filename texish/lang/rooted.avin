@@ -1,0 +1,132 @@
+module texish.lang
+
+import avin.collections.mutable
+
+// Content that is carried out where a value is used, and means there what it meant where it was written: its variables,
+// macros and counters are what they were, and its numbers at random those that were drawn first. The font, the size,
+// the colour and the parameters are those where it is used, and what is computed from them is computed there. Whatever
+// it sets for the document is undone after it, as it was done where it was written.
+//
+// `body` is what was written. `meanings` has each name that it can reach, with its value, `Undefined` for one that had
+// none, and `counts` every counter. `draws` keeps the numbers at random.
+class Rooted(
+    val body: Vector[Token],
+    val meanings: SeqMap[string, Value],
+    val counts: Map[string, int],
+): HostObject
+  val draws: Draws = Draws()
+
+  override isDrawn -> bool = true
+
+  // All that what it sets goes by, but for what is in force where it is used.
+  description -> string
+    val out = StringWriter()
+    out.write(sourceText(body))
+    for (name, value) in meanings
+      if value is not Undefined then out.write(s"\n$name=${described(value)}")
+      if counts.get(name) is Some(n) then out.write(s"\n$name:$n")
+    out.text
+
+// As a text it is its source.
+impl Display for Rooted
+  display(out: Writer, spec: FormatSpec) = out.writeField(sourceText(body), spec)
+
+private described(value: Value) -> string = value match
+  Macro(params, body, _) ->
+    s"${params.map(p -> p.name).mkString(" ")} ${sourceText(body.tokens)}"
+  _ -> value.toString
+
+// The values that were drawn at random where something was first carried out, for each time that it is again.
+class Draws
+  private val made = Buffer[Value]()
+  private var next = 0
+
+  // Whether it has been carried out before, so that it draws what it drew then.
+  var isAgain: bool = false
+
+  // Begins at the first of them.
+  restart()
+    next = 0
+    isAgain = true
+
+  // The next value, which `make` draws if there is none.
+  take(make: () -> Value) -> Value
+    if next == made.length then made += make()
+    next += 1
+    made(next - 1)
+
+// Finds what the names in a body mean now: those of commands and variables, words that may be names in an expression or
+// an argument, and the names in the macros among them, however deep.
+private class RootFinder(handler: Handler)
+  private val seen = mutable.Set[string]()
+  private val found = Buffer[(string, Value)]()
+
+  meanings -> SeqMap[string, Value] = SeqMap.from(found)
+
+  visit(tokens: Vector[Token]) -> unit =
+    for token in tokens
+      token match
+        ControlSeq(name, _) -> visitName(name)
+        Text(s, _) -> for word in namesIn(s) do visitName(word)
+        Held(variable, _) -> visitValue(variable.value)
+        _ -> ()
+
+  private visitName(name: string)
+    if seen.contains(name) or handler.goesByUse(name) then return
+    seen += name
+    val value = handler.get(name)
+    found += (name, value)
+    visitValue(value)
+
+  private visitValue(value: Value) = value match
+    Macro(params, body, _) ->
+      visit(body.tokens)
+      for param in params do if param.kind is Optional(default) then visit(default.tokens)
+    Text(s) if isName(s) -> visitName(s)
+    _ -> ()
+
+// The runs of letters in `s`.
+private namesIn(s: string) -> Vector[string] =
+  if isName(s) then [s] else s.map(c -> if c.isLetter then c else ' ').split(' ').filter(_.nonEmpty)
+
+impl Processor
+  // `body` with what its names mean here.
+  root(body: Vector[Token]) -> Rooted
+    // a variable that only tokens refer to may be set again by the macro that it is of
+    val own = mutable.Map[Variable, Variable]()
+    val tokens = body.map(match
+      Held(variable, place) ->
+        Token.Held(
+          own.getOrElseUpdate(variable, Variable(variable.name, variable.value)),
+          place,
+        )
+      token -> token)
+    val finder = RootFinder(handler)
+    finder.visit(tokens)
+    Rooted(tokens, finder.meanings, counters.all)
+
+  // Carries out `rooted` where a value is used.
+  private runRooted(rooted: Rooted) -> Outcome
+    val outerBuiltIn = handler.builtInNames
+    handler.builtInNames = {}
+    defer handler.builtInNames = outerBuiltIn
+    counters.restoring(() -> handler.variables.restoring(() ->
+      counters.become(rooted.counts)
+      for (name, value) in rooted.meanings do handler.variables.setGlobal(name, value)
+      rooted.draws.restart()
+      drawingFrom(rooted.draws, () -> processWhole(rooted.body))))
+
+  // Runs `body` with its values at random from `draws`.
+  private drawingFrom[A](from: Draws, body: () -> A) -> A
+    val outer = draws
+    draws = Some(from)
+    defer draws = outer
+    body()
+
+  // The value at random that `make` draws, or that it drew when what is run now was first.
+  drawn(make: () -> Value) -> Value = draws match
+    Some(kept) -> kept.take(make)
+    None -> make()
+
+  // Whether what is run now was run before, and draws what it drew then.
+  drawsAgain -> bool = draws.exists(_.isAgain)
