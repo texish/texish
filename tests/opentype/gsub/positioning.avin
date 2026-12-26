@@ -1,0 +1,257 @@
+module tests.opentype.gsub
+
+// How the lookups of a font work together to place its glyphs: by what is around them, one lookup after another, on the
+// parts of ligatures, and in one stroke. The distances are those that HarfBuzz gives for fonts with the same rules.
+import tests.opentype.{joined, positioningOf, words}
+import texish.opentype.{Gdef, GlyphBuffer, Gsub, Placement}
+
+// The glyphs of these tests. All move the pen by 500, but for `c`, by 600, the ligature, by 900, and the marks, which do
+// not.
+private val a = 1
+private val b = 2
+private val c = 3
+private val fi = 9
+private val acute = 20
+private val grave = 21
+
+private advance(glyph: int) -> int =
+  if glyph >= acute then 0 else if glyph == fi then 900 else if glyph == c then 600 else 500
+
+private val kindsOfGlyphs =
+  Gdef.read(words(1, 0, 12, 0, 0, 0, 2, 3, 1, 8, 1, 9, 9, 2, 20, 21, 3)).get
+
+private anchor(x: int, y: int) -> Piece = At(words(1, x, y))
+
+// Puts the acute and the grave on glyphs that have an anchor each, or, of a `ligature`, one for each of its parts.
+private marksOn(targets: Vector[(int, Vector[Piece])], ligature: bool = false) -> Array[byte] =
+  table([
+    Number(1),
+    At(covering(acute, grave)),
+    At(covering(targets.map(_.0)*)),
+    Number(1),
+    At(table(numbers(2, 0) ++ [anchor(50, 500), Number(0), anchor(60, 510)])),
+    At(table(if ligature
+        then counted(targets.map((_, parts) -> table(Number(parts.length) +: parts)))
+      else Number(targets.length) +: targets.flatMap(_.1))),
+  ])
+
+private onGlyphs(targets: (int, Piece)*) -> Array[byte] =
+  marksOn(targets.toVector.map((glyph, at) -> (glyph, [at])))
+
+private moving(glyph: int, x: int, y: int) -> Array[byte] =
+  table([Number(1), At(covering(glyph))] ++ numbers(0x3, x, y))
+
+// Glyphs in one stroke, each with where it is entered and where it is left.
+private strokes(glyphs: (int, Piece, Piece)*) -> Array[byte] =
+  table([Number(1), At(covering(glyphs.toVector.map(_.0)*)), Number(glyphs.length)]
+    ++ glyphs.toVector.flatMap((_, entry, exit) -> [entry, exit]))
+
+// Where the glyphs of `run` are by a table whose feature `feature` is `used` of the lookups.
+private placedRun(
+    run: GlyphBuffer,
+    lookups: Vector[WrittenLookup],
+    used: Vector[int],
+    feature: string = "mark",
+    fromRight: bool = false,
+) -> Vector[Placement] =
+  positioningOf(layoutTable([(feature, used)], lookups), kindsOfGlyphs, advanceOf = advance)
+    .placements(run, false, true, fromRight, "arab")
+
+private placedBy(
+    glyphs: Vector[int],
+    lookups: Vector[WrittenLookup],
+    used: Vector[int] = [0],
+    feature: string = "mark",
+    fromRight: bool = false,
+) -> Vector[Placement] =
+  placedRun(GlyphBuffer.of(glyphs), lookups, used, feature, fromRight)
+
+private on(to: int, x: int, y: int) -> Placement = Placement(x, y, 0, Some(to))
+
+private val onA = WrittenLookup(4, [onGlyphs((a, anchor(250, 700)))])
+private val lowOnA = WrittenLookup(4, [onGlyphs((a, anchor(0, 0)))])
+
+@test("a rule puts a mark elsewhere on its letter where another mark follows it")
+markInContext()
+  val rules = [
+    ("by coverage", inChain([a], [acute], [grave], (0, 2))),
+    (
+      "by glyph",
+      table([Number(1), At(covering(acute))]
+        ++ counted([table(counted([words(1, a, 1, 1, grave, 1, 0, 2)]))])),
+    ),
+    (
+      "by class",
+      table([Number(2), At(covering(acute))]
+        ++ [At(words(1, a, 1, 1)), At(words(1, acute, 1, 1)), At(words(1, grave, 1, 1))]
+        ++ [Number(2), Number(0), At(table(counted([words(1, 1, 1, 1, 1, 1, 0, 2)])))]),
+    ),
+  ]
+  for (name, rule) in rules, extended in [false, true]
+    val used =
+      if extended then WrittenLookup(9, [joined(words(1, 8, 0, 8), rule)])
+      else WrittenLookup(8, [rule])
+    val lookups = [onA, used, lowOnA]
+    assertEq(
+      placedBy([a, acute, grave], lookups, [0, 1]),
+      [still, on(0, -50, -500), on(0, 190, 190)],
+      name,
+    )
+    assertEq(placedBy([a, acute], lookups, [0, 1]), [still, on(0, 200, 200)], name)
+
+@test("a rule with nothing before it or after it may take several glyphs, and move any of them")
+glyphsInContext()
+  val rules = [
+    ("by coverage", inContext([acute, grave], (1, 2))),
+    ("by glyph", rulesByGlyph(acute, ([grave], [(1, 2)]))),
+    (
+      "by class",
+      table([Number(2), At(covering(acute)), At(words(1, grave, 1, 1)), Number(1)]
+        ++ [At(table(counted([table(numbers(2, 1, 1, 1, 2))])))]),
+    ),
+  ]
+  for (name, rule) in rules
+    val lookups = [onA, WrittenLookup(7, [rule]), lowOnA]
+    assertEq(
+      placedBy([a, acute, grave], lookups, [0, 1]),
+      [still, on(0, 200, 200), on(0, -60, -510)],
+      name,
+    )
+    assertEq(placedBy([a, grave], lookups, [0, 1]), [still, on(0, 190, 190)], name)
+
+@test("a mark is moved from where it was put, and forgets how it was moved before that")
+movedMarks()
+  val lookups = [
+    WrittenLookup(1, [moving(acute, 1, 2)]),
+    onA,
+    WrittenLookup(1, [moving(acute, 10, 20)]),
+  ]
+  assertEq(placedBy([a, acute], lookups, [0, 1]), [still, on(0, 200, 200)])
+  assertEq(placedBy([a, acute], lookups, [0, 1, 2]), [still, on(0, 210, 220)])
+
+@test("a mark is on the letter of a ligature that it was typed after")
+marksOnLigatures()
+  val lookups = [
+    WrittenLookup(5, [marksOn([(fi, [anchor(200, 700), anchor(600, 710)])], ligature = true)]),
+    WrittenLookup(6, [onGlyphs((acute, anchor(55, 800)), (grave, anchor(55, 800)))]),
+  ]
+  // The ligature stands for the characters `first` and `second`, and each mark for the one it is given with.
+  placed(first: int, second: int, marks: (int, int)*) -> Vector[Placement]
+    val run = GlyphBuffer()
+    run.add(fi, [first, second])
+    for (mark, source) in marks do run.add(mark, source)
+    placedRun(run, lookups, [0, 1])
+  assertEq(placed(0, 2, (acute, 1)), [still, on(0, 150, 200)])
+  assertEq(placed(0, 1, (acute, 2)), [still, on(0, 550, 210)])
+  // On different letters neither is on the other; on one letter the second is on the first.
+  assertEq(placed(0, 2, (acute, 1), (grave, 3)), [still, on(0, 150, 200), on(0, 540, 200)])
+  assertEq(placed(0, 1, (acute, 2), (grave, 3)), [still, on(0, 550, 210), on(1, -5, 290)])
+  assertEq(placed(0, 3, (acute, 1), (grave, 2)), [still, on(0, 150, 200), on(1, -5, 290)])
+
+@test("a ligature with fewer letters in the table than it has takes a mark on its last, and one with none takes none")
+lettersOfLigatures()
+  marked(parts: Vector[Piece]) -> Vector[Placement]
+    val run = GlyphBuffer()
+    run.add(fi, [0, 1, 2])
+    run.add(acute, 3)
+    placedRun(run, [WrittenLookup(5, [marksOn([(fi, parts)], ligature = true)])], [0])
+  assertEq(marked([anchor(200, 700), anchor(600, 710)]), [still, on(0, 550, 210)])
+  assertEq(marked([]), [still, still])
+  assertEq(marked([Number(0)]), [still, still])
+
+@test(
+  "a mark is on the first of the glyphs its letter was split into, unless the table has the last"
+)
+marksOnSplit()
+  placed(second: int, lookup: WrittenLookup) -> Vector[Placement]
+    val run = GlyphBuffer()
+    for (glyph, source) in [(a, 0), (b, second), (acute, 2)] do run.add(glyph, source)
+    placedRun(run, [lookup], [0])
+  assertEq(placed(0, onA), [still, still, on(0, 200, 200)])
+  assertEq(placed(1, onA), [still, still, still])
+  val onBoth = WrittenLookup(4, [onGlyphs((a, anchor(250, 700)), (b, anchor(250, 700)))])
+  assertEq(placed(0, onBoth), [still, still, on(1, 200, 200)])
+
+private val stroke =
+  strokes((a, anchor(20, 30), anchor(480, 100)), (b, anchor(10, 50), anchor(470, 150)))
+
+@test("glyphs in one stroke meet where one is left and the next is entered, whichever way they run")
+inOneStroke()
+  val first = WrittenLookup(3, [stroke])
+  val last = first with {flag = 0x1}
+  assertEq(
+    placedBy([a, b, a, b], [first], feature = "curs"),
+    [
+      Placement(0, 0, -20),
+      Placement(-10, 50, -40),
+      Placement(-20, 170, -40),
+      Placement(-10, 220, -10),
+    ],
+  )
+  // The other end is at the height it is drawn at.
+  assertEq(
+    placedBy([a, b, a, b], [last], feature = "curs").map(_.y),
+    [-220, -170, -50, 0],
+  )
+  assertEq(
+    placedBy([a, b, a], [first], feature = "curs", fromRight = true),
+    [Placement(-480, 0, -480), Placement(-470, 50, -960), Placement(0, 170, -480)],
+  )
+  // What has no place to be entered at begins a stroke.
+  val ending =
+    WrittenLookup(3, [strokes((a, Number(0), anchor(480, 100)), (b, anchor(10, 50), Number(0)))])
+  assertEq(placedBy([b, a, b], [ending], feature = "curs").map(_.y), [0, 0, 50])
+
+@test("glyphs in one stroke move the pen from where they are entered to where they are left, whatever their widths")
+strokeWidths()
+  val joining = WrittenLookup(
+    3,
+    [strokes((a, anchor(20, 0), anchor(480, 0)), (c, anchor(580, 0), anchor(30, 0)))],
+  )
+  assertEq(
+    placedBy([a, c], [joining], feature = "curs"),
+    [Placement(0, 0, -20), Placement(-580, 0, -580)],
+  )
+  assertEq(
+    placedBy([a, c], [joining], feature = "curs", fromRight = true),
+    [Placement(-480, 0, -480), Placement(0, 0, -20)],
+  )
+
+@test(
+  "a letter one with its dot is one letter, whose marks are together wherever the dot was typed"
+)
+marksOnDottedLetter()
+  // The letter `a` and the dot, here the glyph `grave`, are made the glyph `b`.
+  val dotted = GlyphBuffer()
+  for (glyph, source) in [(a, 0), (grave, 2), (acute, 1), (grave, 3)] do dotted.add(glyph, source)
+  val made = table([Number(1), At(covering(a))] ++ counted([table(counted([words(b, 2, grave)]))]))
+  Gsub.read(layoutTable([("ccmp", [0])], [WrittenLookup(4, [made])]), kindsOfGlyphs).get
+    .forScript("arab").apply(dotted, "ccmp")
+  assertEq(dotted.glyphs, [b, acute, grave])
+  val lookups = [
+    WrittenLookup(4, [onGlyphs((b, anchor(250, 700)))]),
+    WrittenLookup(6, [onGlyphs((acute, anchor(55, 800)))]),
+  ]
+  assertEq(placedRun(dotted, lookups, [0, 1]), [still, on(0, 200, 200), on(1, -5, 290)])
+
+@test("a joiner hinders neither the placing of the glyphs beside it nor a rule that wants what is past it")
+pastJoiners()
+  val joiner = 99
+  joined(glyphs: int*) -> GlyphBuffer
+    val run = GlyphBuffer()
+    for (glyph, i) in glyphs.toVector.zipWithIndex do run.add(glyph, i, glyph == joiner)
+    run
+  assertEq(placedRun(joined(a, joiner, acute), [onA], [0]), [still, still, on(0, 200, 200)])
+  val pair = WrittenLookup(2, [words(1, 12, 0x4, 0, 1, 18, 1, 1, a, 1, b, -30)])
+  assertEq(
+    placedRun(joined(a, joiner, b), [pair], [0], "dist"),
+    [Placement(0, 0, -30), still, still],
+  )
+  // `a` becomes `c` before `b`, or, by the other rule, before the joiner itself.
+  val swap = WrittenLookup(1, [table([Number(1), At(covering(a)), Number(c - a)])])
+  for wanted in [b, joiner]
+    val run = joined(a, joiner, b)
+    val rule = WrittenLookup(6, [inChain([], [a], [wanted], (0, 1))])
+    Gsub.read(layoutTable([("calt", [0])], [rule, swap]), kindsOfGlyphs).get.forScript("arab")
+      .apply(run, "calt")
+    assertEq(run.glyphs, [c, joiner, b])

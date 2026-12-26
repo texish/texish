@@ -1,0 +1,97 @@
+module texish.opentype
+
+import avin.binary.BinaryReader
+
+// The point of a glyph that another is joined to it by, above the baseline where `y` is positive.
+private data Anchor(x: int, y: int)
+
+// Marks of some classes, and the glyphs they are joined to. Such a glyph has one part, or, being a ligature, one for each
+// of the letters it is made of, and each part has an anchor for each of the `columns` classes, or none for some.
+private data MarkTable(
+    marks: Coverage,
+    classes: Array[int],
+    anchors: Array[Anchor],
+    targets: Coverage,
+    columns: int,
+
+    // The first part of each target among the parts of all of them, and after the last how many there are.
+    firstParts: Array[int],
+    partAnchors: Array[Option[Anchor]],
+)
+
+// Glyphs written in one stroke with those beside them: where each is entered and where it is left, if it is.
+private data CursiveTable(covered: Coverage, ends: Vector[(Option[Anchor], Option[Anchor])])
+
+// The table at the start of `r`, which joins marks to other glyphs, or `toLigatures`; `None` where it is of a format there
+// is none of. Marks on bases and marks on marks are stored alike.
+private markTable(r: BinaryReader, table: LayoutTable, toLigatures: bool) -> Option[MarkTable] =
+  if r.u16() != 1 then None
+  else
+    val marks = table coverage r
+    val targets = table coverage r
+    val columns = r.u16()
+    val markArray = r section r.u16()
+    val targetArray = r section r.u16()
+    // A class and the offset of an anchor for each mark.
+    val records = table.numbers(markArray, markArray.u16() * 2)
+    val classes = Array.tabulate(records.length / 2, i -> records(i * 2))
+    val anchors = Array.tabulate(records.length / 2, i ->
+      anchorAt(markArray, records(i * 2 + 1)).getOrElse(Anchor(0, 0))
+    )
+    val firstParts = Buffer(0)
+    val partAnchors = Buffer[Option[Anchor]]()
+    // The anchors of `parts` parts, whose offsets are next in `from`.
+    add(from: BinaryReader, parts: int)
+      for at in table.numbers(from, parts * columns) do partAnchors += anchorAt(from, at)
+      firstParts += firstParts.last + parts
+    val count = targetArray.u16()
+    if toLigatures then
+      for at in table.numbers(targetArray, count)
+        val ligature = targetArray section at
+        add(ligature, ligature.u16())
+    else for _ in 0..<count do add(targetArray, 1)
+    Some(MarkTable(
+      marks,
+      classes,
+      anchors,
+      targets,
+      columns,
+      firstParts.toArray(),
+      partAnchors.toArray(),
+    ))
+
+private cursiveTable(r: BinaryReader, table: LayoutTable) -> Option[CursiveTable] =
+  if r.u16() != 1 then None
+  else
+    val covered = table coverage r
+    val offsets = table.numbers(r, r.u16() * 2)
+    Some(CursiveTable(covered, (0..<offsets.length / 2).toVector.map(i ->
+      (anchorAt(r, offsets(i * 2)), anchorAt(r, offsets(i * 2 + 1))))))
+
+// The anchor `at` bytes into `r`, `None` where that is 0. What the formats of anchors have beyond a place is
+// for the dots of a screen.
+private anchorAt(r: BinaryReader, at: int) -> Option[Anchor] =
+  if at == 0 then None
+  else
+    val anchor = r section at
+    anchor skip 2
+    Some(Anchor(anchor.i16(), anchor.i16()))
+
+impl MarkTable
+  // How far right of the origin of `target`, and how far above it, that of `mark` is, on the part of it that is number
+  // `part`, or on its last where it has no more; `None` where the table does not join the two.
+  private offset(mark: int, target: int, part: int) -> Option[(int, int)]
+    val m = marks indexOf mark
+    if not (0 <= m < classes.length) or classes(m) >= columns then return None
+    val t = targets indexOf target
+    if not (0 <= t < firstParts.length - 1) or firstParts(t + 1) == firstParts(t) then return None
+    val row = firstParts(t) + part min firstParts(t + 1) - 1
+    partAnchors(row * columns + classes(m))
+      .map(anchor -> (anchor.x - anchors(m).x, anchor.y - anchors(m).y))
+
+impl CursiveTable
+  // Where `glyph` is entered.
+  private entry(glyph: int) -> Option[Anchor] = ends.lift(covered indexOf glyph).flatMap(_.0)
+
+  // Where `glyph` is left.
+  private exit(glyph: int) -> Option[Anchor] = ends.lift(covered indexOf glyph).flatMap(_.1)
