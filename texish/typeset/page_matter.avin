@@ -3,9 +3,16 @@ module texish.typeset
 import avin.math
 import texish.engine.{ColumnMode, HorizontalMode, PageMode, Param, pageStyle}
 import texish.lang.{Outcome, Position, TexishError, Token, Value, failure, formatPoints}
-import texish.layout.{Box, Glue, Here, PageFoot, PageTop, Placement, float}
-import texish.layout.{enlargement, filGlue, insert, marginal, mark, zeroGlue}
-import texish.pages.levelColumns
+
+import texish.layout.{
+  Box, Content, Glue, Here, Matrix, PageFoot, PageTop, Placement, Sideways, flex, float
+}
+
+import texish.layout.{
+  enlargement, filGlue, insert, marginal, mark, sheet, shift, transform, zeroGlue
+}
+
+import texish.pages.{PageBuilder, levelColumns}
 
 // What belongs to a page rather than to the text: marks, footnotes, floats, notes in the margin, columns, and
 // whole pages.
@@ -71,6 +78,9 @@ private registerPageMatter(t: Typesetting)
   ]
     p.register(name, (_, place) -> setFloat(t, name, place, usual))
 
+  // `\landscape{…}`: pages that lie on their side, for what is wider than it is high.
+  p.register("landscape", (_, place) -> t.handler.besideText(() -> setLandscape(t, place)))
+
   // `\suppressfloats[t]`: no float that comes after this goes to the top of this page, nor without the `[t]` to its
   // foot. Those that may not be here wait for the next.
   p.registerNote("suppressfloats", (_, place) ->
@@ -81,11 +91,18 @@ private registerPageMatter(t: Typesetting)
       "t" -> t.engine.page.suppressFloats(false)
       other -> failure(raw"\suppressfloats: " + s"'$other' is not t, for the top of the page", place))
 
-  // `\shipout label:text {…}`: content that is a page of its own, from the corner of the paper, without head, foot or
-  // number. A viewer calls it by the label. What is on the page being filled waits. A footnote in it is not set, and is warned of.
+  // `\shipout label:text folds:{here there} {…}`: content that is a page of its own, from the corner of the paper,
+  // without head, foot or number. A viewer calls it by the label. What is on the page being filled waits. A footnote in
+  // it is not set, and is warned of. The marks of its sheet show where to fold it at each of the folds, a length from
+  // the left edge of the page.
   p.register("shipout", (_, place) ->
-    val given = t.optionsOf("shipout", ["label"], place)?
+    val given = t.optionsOf("shipout", ["label", "folds"], place)?
     val label = given.get("label").fold("", _.toString)
+    val folds = Buffer[real]()
+    for fold in given.get("folds").toVector.flatMap(_.toString.words)
+      // a number that is worked out is one of points
+      folds += fold.toRealOption.okOr(()).orElse(_ ->
+        t.lengthOf(fold, raw"\shipout folds", place))?
     val body = t.contentArgument(place)?
     val box = t.engine.hbox(body = () -> t.setTokens(body))?
     // read for its value it is no page
@@ -93,8 +110,8 @@ private registerPageMatter(t: Typesetting)
     else
       if box.holdsNotes
         t.handler.warning(raw"\shipout: a footnote is not set on a page without a foot", place)
-      t.pages.shipWhole(box, label)
-      Ok(()))
+      t.pages.shipWhole(box, label, folds.toVector).mapErr(e ->
+        TexishError(e.message, place)))
 
 // `\closeup{…}`: content that belongs to the text before it, as the mark of a note does. The space typed between them
 // goes, and the stops and closing quotation marks that come next are set first: `words \closeup{x}.` is `words.x`.
@@ -229,6 +246,42 @@ private readPlaces(
       )
   Ok(if asked.isEmpty then usual else asked.toVector)
 
+// `\landscape{…}`: content on a page of its own, or as many as it needs, set as wide as the text of a page is high and
+// turned a quarter to the left, so that one turns the book to the right to read it, on a left-hand page and a
+// right-hand one alike. The head and the foot of the page are where they are on every other.
+//
+// It is a float: the text before it and after it goes on filling the page, and the next page, or the one after the
+// floats that wait already, is this.
+private setLandscape(t: Typesetting, place: Option[Position]) -> Outcome
+  val (engine, params) = (t.engine, t.engine.params)
+  val body = t.contentArgument(place)?
+  val columns = t.columnsAcross
+  val (width, height) = (columns.getOrElse(params.number(Param.hsize)), params.number(Param.vsize))
+  t.columnsAcross = None
+  defer t.columnsAcross = columns
+  setAll() -> Outcome
+    params.set(Param.hsize, height)
+    params.set(Param.vsize, width)
+    for margin in [Param.leftSkip, Param.rightSkip] do params.set(margin, zeroGlue)
+    params.set(Param.parFillSkip, filGlue)
+    params.set(Param.hangIndent, 0.0)
+    t.setTokens(body)
+  val whole = engine.build(ColumnMode(params, engine.reporter(engine.position)), setAll)?
+  val style = pageStyle(params, engine.documentColor) with {height = width}
+  val pages = Buffer[Box]()
+  val builder = PageBuilder(() -> style, page -> pages += page.box, engine.reporter(place))
+  // the glue between the lines is where a page may end
+  builder.addList(boxesIn(whole).map(item -> item.content match
+    Content.VSpace(Some(glue)) -> flex(glue)
+    _ -> item))
+  builder.finish()
+  for page in pages
+    val lying = transform(sheet(height, width, [(page, 0.0, 0.0)]), quarterLeft)
+    engine.add(float(lying, [Sideways]))?
+  Ok(())
+
+private val quarterLeft = Matrix(0.0, 1.0, -1.0, 0.0)
+
 // The vertical box of `body`, set `width` wide where one is given, which leaves the indent of the text it is
 // taken from as it was.
 private detachedBox(
@@ -262,9 +315,9 @@ private setColumns(t: Typesetting, place: Option[Position]) -> Outcome
   engine.goPast()?
   val fromRight = params.isOn(Param.parDir)
   val width = (params.number(Param.hsize) - real(count - 1) * gap) / real(count)
-  val outer = t.inColumns
-  t.inColumns = true
-  defer t.inColumns = outer
+  val outer = t.columnsAcross
+  t.columnsAcross = Some(outer.getOrElse(params.number(Param.hsize)))
+  defer t.columnsAcross = outer
   setAll() -> Outcome
     params.set(Param.hsize, width)
     t.allowLooseLines()

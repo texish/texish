@@ -250,6 +250,14 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\dedicationfont t`, `dedicationdrop` | `\dedicationstyle`, `dedicationabove`, which is a length and no fraction |
 | `\epigraphfont t`, `\epigraphsourcefont s` | `\epigraphstyle`, `\epigraphsourcestyle` |
 | `epigraphskip`, `epigraphwidth` | `epigraphbelow`, `epigraphwidth`; new `epigraphtextsep`, `\epigraphlayout text source` |
+| the head of a page written into `\headline` | `\runninghead`, the layout of the head on every page but the one a chapter or a part opens on, which has none; `\headline` chooses |
+| rectos for every chapter and part | `chapterside`, `partside`: `right` or `any`, the next page |
+| the space of a part above the back matter in the contents | `tocendmatterabove`, above the first appendix or chapter of the back matter in a book with parts |
+| `\frontcover[background][bleed]{…}` | `\frontcover[background]{…}`; the bleed is `\geometry bleed:`, and the drawing reads `coverbleed`, `coverwidth`, `coverheight` |
+| | new `\coversheet`, `\spine[background]{…}`, which reads `spinelength` and `spinewidth`; `\barcodearea content` with `barcodewidth`, `barcodeheight`, `barcodesep`, `barcodefill` |
+
+`\sectionsnumbered`, of `document`, is 1 where sections have numbers and 0 where they have none but are in the contents all the
+same. `book` makes it 0 in a chapter without a number. `\def sectionsnumbered {0}` has a whole document so.
 
 **Listings.** New: `\codenumberstyle`, `codenumbers` (`none`, `inside`, `outside`), `codenumberfirst`, `codenumberstep`,
 `codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
@@ -259,6 +267,17 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 the head on each page after the first, `\continuedlayout name num`, `\continuedstyle`, `continuedbelow` and the word
 `\continuedname`; the line at the foot of each page before the last, `\tobecontinuedlayout`, `\tobecontinuedstyle`,
 `tobecontinuedabove` and `\tobecontinuedname`. A word that is empty leaves its line out.
+
+**Pages for a printer, and pages on their side.** Commands of the engine, for every document:
+
+| Command | What it does |
+|---|---|
+| `\geometry bleed:3mm` | keeps what is drawn up to that far beyond the edges of the page, on a sheet that much larger. Nothing on the page moves. It has to come before the first page, as `innerbleed:` and `marks:` have to |
+| `\geometry innerbleed:3mm` | the same at the spine of a document printed on both sides, which else has none |
+| `\geometry marks:on` | marks on the sheet where it is to be cut, and where a cover is to be folded |
+| `\geometry turnpages:on` | a PDF shows the pages of `\landscape` turned, for reading on a screen; not with a bleed or marks |
+| `\picture width:… height:… cut:0pt {…}` | does not draw what is outside the picture, or further outside it than the length given, and does not warn of it |
+| `\landscape{…}` | content on pages of its own that lie on their side, for what is wider than it is high. The text around it goes on filling the page, and the turned pages come next; their head and foot stay upright |
 
 **Packages of text.**
 

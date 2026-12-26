@@ -1,0 +1,111 @@
+module tests.render
+
+// The sheets a PDF has for a printer: the page on its paper, the bleed around it, and the marks to cut it by.
+import texish.document.{Edges, OutlineItem, Sheet}
+import texish.layout.{Address, Box, Color, Metrics, Part, Within, landmark, link, placed, rule}
+import texish.render.{PdfNavigation, pdf}
+
+// `file` as Cairo has written it, and what the update after that says, which is empty where there is none.
+private parted(file: Array[byte]) -> (Array[byte], string)
+  val end = indexOf(file, "%%EOF\n".utf8, 0) + 6
+  (file.slice(0, end), string.fromUtf8Lossy(file.slice(end, file.length)))
+
+private updateOf(file: Array[byte]) -> string = parted(file).1
+
+// The numbers in brackets after `key`, wherever it is in `text`.
+private rectangles(text: string, key: string) -> Vector[Vector[real]] =
+  text.split(s"/$key [").drop(1).map(rest ->
+    rest.takeWhile(_ != ']').words.map(_.toReal))
+
+private val leaf = blank(200.0, 300.0)
+
+@test("a page that is only itself is written as Cairo has it")
+plainPages()
+  val file = made(pdf(sheetsOf(leaf, leaf)))
+  assertEq(updateOf(file), "")
+  assertEq(
+    rectangles(bodyOf(file), "MediaBox"),
+    [[0.0, 0.0, 200.0, 300.0], [0.0, 0.0, 200.0, 300.0]],
+  )
+
+@test("a sheet is larger by the bleed, and says where the page is on it")
+bleedBoxes()
+  val sheets = [
+    Sheet(leaf, Edges(0.0, 9.0, 9.0, 9.0)),
+    Sheet(leaf),
+    Sheet(leaf, Edges(9.0, 9.0, 0.0, 9.0)),
+  ]
+  val file = made(pdf(sheets))
+  val sizes = rectangles(bodyOf(parted(file).0), "MediaBox")
+  assertEq(sizes.map(_.drop(2)), [[209.0, 318.0], [200.0, 300.0], [209.0, 318.0]])
+  val more = updateOf(file)
+  assertEq(rectangles(more, "MediaBox").length, 2)
+  assertEq(rectangles(more, "TrimBox"), [[0.0, 9.0, 200.0, 309.0], [9.0, 9.0, 209.0, 309.0]])
+  assertEq(rectangles(more, "BleedBox"), [[0.0, 0.0, 209.0, 318.0], [0.0, 0.0, 209.0, 318.0]])
+
+@test("the marks are outside the bleed, and off the page where there is none")
+markedBoxes()
+  val file = made(pdf([Sheet(leaf, Edges(0.0, 9.0, 9.0, 9.0), marks = true)]))
+  assertEq(rectangles(updateOf(file), "MediaBox"), [[0.0, 0.0, 251.0, 354.0]])
+  assertEq(rectangles(updateOf(file), "TrimBox"), [[24.0, 27.0, 224.0, 327.0]])
+  assertEq(rectangles(updateOf(file), "BleedBox"), [[24.0, 18.0, 233.0, 336.0]])
+
+@test("a sheet has two lines at each corner, and two for each fold")
+markLines()
+  strokes(sheet: Sheet) -> int = bodyOf(made(pdf([sheet]))).words.count(_ == "S")
+  assertEq(strokes(Sheet(leaf, Edges(9.0, 9.0, 9.0, 9.0))), 0)
+  assertEq(strokes(Sheet(leaf, marks = true)), 8)
+  assertEq(strokes(Sheet(leaf, marks = true, folds = [90.0, 110.0])), 12)
+
+@test("a page of the update is the one there was, with its links and what they lead to")
+updatedLinks()
+  val items = [
+    Part(landmark("here"), 0.0, 20.0),
+    Part(link(blank(50.0, 10.0), Within("there")), 10.0, 40.0),
+    Part(link(blank(50.0, 10.0), Address("https://texish.org/(a)?b=<<c>>")), 10.0, 80.0),
+  ]
+  val linked = placed(items, Metrics(200.0, 0.0, 300.0))
+  val navigation = PdfNavigation([OutlineItem(0, "One", "here")], Map(("there", "here")))
+  val pages = (0..<40).map(_ -> Sheet(linked, Edges(9.0, 9.0, 9.0, 9.0))).toVector
+  val file = made(pdf(pages, navigation = navigation))
+  val more = updateOf(file)
+  assertEq(more.split("/Type /Page\n").length + more.split("/Type /Page ").length, 42)
+  assertEq(more.split("/Annots").length, 41)
+  assertEq(more.split("/TrimBox").length, 41)
+
+  // a link moves with the page: 9 right, and up from the foot
+  assertEq(rectangles(bodyOf(file), "Rect").head, [19.0, 259.0, 69.0, 269.0])
+
+@test(
+  "the table of an update has the place of each object it writes, and leads to the table before it"
+)
+updateTable()
+  val file = made(pdf([Sheet(leaf), Sheet(leaf, turned = true), Sheet(leaf, turned = true)]))
+  val more = updateOf(file)
+  assertEq(more.split("/Rotate 90").length, 3)
+  val numbers = rectangles(more, "Index").head.map(_.toInt)
+  val objects = numbers.grouped(2).map(_.head).toVector
+  assertEq(objects.length, 3)
+  assertEq(objects, objects.sorted)
+  val length = more.splitOnce("/Length ").get.1.words.head.toInt
+  assertEq(length, 18)
+  val whole = string.fromUtf8Lossy(parted(file).0)
+  val last = whole.words.toVector
+  assert(more contains s"/Prev ${last(last.length - 2)} ")
+  val start = more.words.toVector
+  val table = start(start.length - 2).toInt
+  val row = string.fromUtf8Lossy(file.slice(table, table + 12))
+  assert(row.startsWith(s"${objects.last} 0 obj"), row)
+  val stream = indexOf(file, "stream\n".utf8, table) + 7
+  for (number, i) in objects.zipWithIndex
+    val at = word32(file, stream + 6 * i + 1)
+    val head = s"$number 0 obj\n"
+    assertEq(string.fromUtf8Lossy(file.slice(at, at + head.byteLength)), head)
+
+@test("what a page draws beyond its edge is on the sheet as far as the bleed goes")
+drawnInBleed()
+  val over = placed([Part(rule(260.0, 0.0, 360.0, red), -30.0, -30.0)], Metrics(200.0, 0.0, 300.0))
+  val sheet = Sheet(over, Edges(9.0, 9.0, 9.0, 9.0), marks = true)
+  val body = bodyOf(made(pdf([sheet], background = Color.transparent)))
+  // the clip is the page and its bleed, on paper of 254 by 354
+  assert(body contains "18 18 218 318 re W n", body)
