@@ -59,7 +59,7 @@ A package that uses others names them in `packages`, as a document does.
 - **Each `.texish` file at the root is a name for `\use`.** `diagram` holds `diagram.texish`, `flowchart.texish`,
   `automaton.texish` and `er.texish`, so a document that names `diagram` may `\use` all four. Files in directories are
   the package's own.
-- **`fonts/`, `grammars/` and `hyphenation/`** in it are looked in as those of the installation are, so a package can
+- **`fonts/`, `grammars/`, `hyphenation/` and `words/`** in it are looked in as those of the installation are, so a package can
   bring a typeface or the colours of a language.
 - **One name comes from one package.** Two packages in a document that both hold `chart.texish` are refused, naming
   both. A file beside the document that has the name of a package is asked for as `\use{./chart}`, and may itself begin
