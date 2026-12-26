@@ -228,7 +228,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\tableofcontentstitle`, `\listoffigurestitle`, `\listoftablestitle` | `\contentsname`, `\listoffiguresname`, `\listoftablesname` |
 | `\indextitle`, `\glossarytitle`, `\bibname` | `\indexname`, `\glossaryname`, `\bibliographyname` |
 | the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, new `\appendixname`, `\itemname` and `\footnotename`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
-| `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle`, `dropcaplines`, `dropcapsep` |
+| `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle`, `dropcaplines`, `dropcapsep`, `dropcapwordsep` |
 | `listtopsep`, `sublisttopsep` | `listabove`, `listbelow`, `sublistabove`, `sublistbelow` |
 | `listitemsep`, `sublistitemsep` | `itemsep`, `subitemsep` |
 | `listindent` | the same |
