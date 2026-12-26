@@ -1,0 +1,187 @@
+module tests.typeset
+
+// The lines of a display: where `multline`, `flalign` and `align` have them and their numbers, and at which of them a
+// page may end. Every character is 6 wide, and the text 200.
+import tests.layout.{Recorder, assertNear}
+import texish.lang.Value
+import texish.layout.{AboveDisplaySkip, BelowDisplaySkip, Box, Flex, Penalty, VBox, inhibitBreak}
+
+private displayed(name: string, body: string) -> string = s"\\begin{$name}$body\\end{$name}"
+
+private drawn(name: string, body: string, before: string = "") -> Recorder =
+  listDrawn(wide(before + displayed(name, body)))
+
+private at(canvas: Recorder, c: char) -> (real, real) = placesIn(canvas, c).head
+
+@test("the first line of a multline is at the left, the last at the right, and one between in the middle")
+multline()
+  val star = drawn("multline*", raw"a \\ b \\ c")
+  assertEq(at(star, 'a').0, 10.0)
+  assertEq(at(star, 'b').0, 97.0)
+  assertEq(at(star, 'c').0, 184.0)
+  assertEq(glyphsOf(star), "abc")
+
+@test("a multline has one number, on its last line, which keeps clear of it")
+multlineNumber()
+  val canvas = drawn("multline", raw"a \\ b \\ c")
+  assertEq(glyphsOf(canvas), "abc(1)")
+  assertEq(at(canvas, ')').0, 194.0)
+  assertEq(at(canvas, 'c').0, 200.0 - 18.0 - 10.0 - 6.0)
+  assertNear(at(canvas, 'c').1, at(canvas, '1').1)
+  val tagged = drawn("multline", raw"a \tag{X} \\ b")
+  assertEq(glyphsOf(tagged), "ab(X)")
+  assertNear(at(tagged, 'b').1, at(tagged, 'X').1)
+  assertEq(glyphsOf(drawn("multline", raw"a \\ b \nonumber")), "ab")
+  assertEq(glyphsOf(drawn("multline*", raw"a \\ b \tag{X}")), "ab(X)")
+
+@test("a line of a multline is shoved to the left or to the right")
+shoved()
+  val canvas = drawn("multline*", raw"a \\ \shoveleft{b} \\ \shoveright{c} \\ \shoveleft{d}")
+  assertEq(at(canvas, 'b').0, 10.0)
+  assertEq(at(canvas, 'c').0, 184.0)
+  assertEq(
+    errorOf(raw"\begin{align*}\shoveleft{a}\end{align*}").0,
+    raw"\shoveleft belongs around a whole line of a multline",
+  )
+
+@test("a multline whose last line leaves no room for the number has that below")
+multlineTooWide()
+  val canvas = drawn("multline", raw"a \\ " + "x".repeat(30))
+  assertEq(placesIn(canvas, 'x').last.0, 184.0)
+  assert(at(canvas, '1').1 > at(canvas, 'x').1)
+  assertEq(at(canvas, ')').0, 194.0)
+
+@test("a multline of one line is an equation")
+multlineOfOne()
+  assertEq(drawn("multline", "abc").glyphs, drawn("equation", "abc").glyphs)
+
+@test("a multline in text read from the right has its number at the left")
+multlineFromTheRight()
+  val canvas = drawn("multline", raw"a \\ b", raw"\rtl ")
+  assertEq(at(canvas, '(').0, 0.0)
+  assertEq(at(canvas, 'b').0, 184.0)
+
+@test("a multline has no columns")
+multlineColumns()
+  assertEq(
+    errorOf(raw"\begin{multline}a & b \\ c\end{multline}").0,
+    "a line of a multline has no & in it: the lines are placed by themselves",
+  )
+
+@test(
+  "the equations of a flalign reach from one margin to the other, and one alone is in the middle"
+)
+flalign()
+  val canvas = drawn("flalign*", raw"a & b & c & d")
+  assertEq(at(canvas, 'a').0, 0.0)
+  assertEq(at(canvas, 'd').0, 194.0)
+  assertEq(glyphsOf(drawn("flalign", raw"a & b & c & d")), "abcd(1)")
+  assertEq(at(drawn("flalign*", raw"a & b"), 'a').0, at(drawn("align*", raw"a & b"), 'a').0)
+
+@test("only a line with a number makes room for it")
+roomForNumbers()
+  // the long line has none, and the short one is clear of its own
+  val words = "x".repeat(26)
+  val body = s"$words \\nonumber \\\\ y"
+  assertEq(at(drawn("gather", body), 'x').0, at(drawn("gather*", words), 'x').0)
+  val columns = s"&$words \\nonumber \\\\ &y"
+  assertEq(at(drawn("align", columns), 'x').0, at(drawn("align*", "&" + words), 'x').0)
+
+@test("a line of an align too wide for its number has that below, and the next is clear of it")
+numberBelow()
+  val canvas = drawn("align", "&" + "x".repeat(32) + raw" \\ &y")
+  val (x, one, y) = (at(canvas, 'x').1, at(canvas, '1').1, at(canvas, 'y').1)
+  assert(x < one)
+  assert(one < y)
+  assertNear(at(canvas, '2').1, y)
+
+@test("a length after \\\\ parts two lines of a display by so much more")
+moreSpaceAfterLine()
+  apart(sep: string) -> real
+    val canvas = drawn("align*", s"a \\\\$sep b")
+    at(canvas, 'b').1 - at(canvas, 'a').1
+  assertNear(apart("[6pt]") - apart(""), 6.0)
+  assertNear(apart("[-2pt]") - apart(""), -2.0)
+  assertNear(apart("*[6pt]") - apart(""), 6.0)
+
+@test("brackets on the next line that hold no length are a part of the formula")
+bracketsOfAFormula() = assertEq(glyphsOf(drawn("align*", raw"a \\ [x,y]")), "a[x,y]")
+
+// The penalties between the lines of a display, which is in a box, where no page ends.
+private costs(source: string, before: string = "") -> Vector[int]
+  val box = run(s"\\set hsize 200 $before\\setbox probe \\vbox{$source}").value("probe") match
+    Value.Native(box: Box) -> box
+    other -> fail(s"no box: $other")
+  val items = box.content match
+    VBox(items) -> items
+    _ -> fail("no list")
+  val lines = items.zipWithIndex.filter(_.0.ascent > 0.0).map(_.1)
+  items.slice(lines.head, lines.last).map(_.content).flatMap(content ->
+    content match
+      Penalty(cost) -> Some(cost)
+      _ -> None)
+
+@test("no page ends between two lines of a display unless the document lets it")
+allowedPageBreaks()
+  val lines = displayed("align*", raw"a \\ b \\ c")
+  assertEq(costs(lines), [inhibitBreak, inhibitBreak])
+  assertEq(costs(raw"\allowdisplaybreaks " + lines), [0, 0])
+  assertEq(costs(raw"\allowdisplaybreaks[1]" + lines), [9999, 9999])
+  assertEq(costs(raw"\allowdisplaybreaks[0]" + lines), [inhibitBreak, inhibitBreak])
+  assertEq(costs(raw"\allowdisplaybreaks " + displayed("multline*", raw"a \\ b \\ c")), [0, 0])
+  assertEq(
+    costs(raw"\allowdisplaybreaks " + displayed("align*", raw"a \\* b \\ c")),
+    [inhibitBreak, 0],
+  )
+  assertEq(costs(raw"{\allowdisplaybreaks}" + lines), [inhibitBreak, inhibitBreak])
+  assertEq(costs(raw"\interdisplaylinepenalty=50 " + lines), [50, 50])
+
+@test("\\displaybreak asks for a page to end after its line")
+displayBreak()
+  assertEq(costs(displayed("align*", raw"a \displaybreak \\ b \displaybreak[0] \\ c")), [-10000, 0])
+  assertEq(costs(displayed("gather*", raw"a \displaybreak[2] \\ b \\ c")), [-151, inhibitBreak])
+  assertEq(
+    errorOf(raw"\begin{align*}a \displaybreak[7] \\ b\end{align*}").0,
+    raw"\displaybreak[…] takes a number from 0 to 4, not '7'",
+  )
+  assertEq(
+    errorOf(raw"$$$$a \displaybreak$$$$").0,
+    raw"\displaybreak belongs in a line of an align, gather or multline, right before the \\ that ends it",
+  )
+
+@test("a page may end anywhere in a display that is higher than one, and rather not")
+higherThanAPage()
+  val lines = displayed("align*", raw"a \\ b \\ c")
+  assertEq(costs(lines, raw"\vsize=30 "), [9999, 9999])
+  assertEq(costs(raw"\allowdisplaybreaks " + lines, raw"\vsize=30 "), [0, 0])
+
+@test("a stored value may let pages end in displays")
+storedAllowance()
+  val source = raw"\def open {\allowdisplaybreaks[3]}\open " + displayed("align*", raw"a \\ b")
+  assertEq(costs(source), [2999])
+
+@test("the lines of a display stand together in the room beside a figure, or go past it together")
+linesBesideFigure()
+  placed(body: string) -> Recorder =
+    listDrawn(run(raw"\set hsize 300 " + leftFigure + displayed("align*", body)))
+  // the figure takes 112 of 300 at the left
+  val beside = placed(raw"&a \\ &b \\ &c \\ &d")
+  for c in ['a', 'b', 'c', 'd'] do assertNear(at(beside, c).0, 112.0 + (188.0 - 6.0) / 2.0)
+  val past = placed("&" + "x".repeat(40) + raw" \\ &b")
+  assertNear(at(past, 'x').0, 30.0)
+  assertNear(at(past, 'b').0, 30.0)
+
+@test("no page ends right above a display, and one may between two of them")
+aboveDisplays()
+  forbidden(source: string) -> Vector[bool]
+    // of each space above or below a display, whether a penalty that forbids a page to end is right above it
+    val items = run(source).items.toVector
+    items.indices.toVector.filter(i -> items(i).content match
+      Flex(glue) -> glue.source == AboveDisplaySkip or glue.source == BelowDisplaySkip
+      _ -> false).map(i -> i > 0 and items(i - 1).content == Penalty(inhibitBreak))
+  assertEq(forbidden("a$$x$$b"), [true, false])
+  assertEq(
+    forbidden(raw"\abovedisplayskip 5pt\belowdisplayskip 4pt a$$$$x$$$$ $$$$y$$$$b"),
+    [true, false, true, false],
+  )
+  assertEq(forbidden(raw"\predisplaypenalty=0 a$$$$x$$$$b"), [false, false])

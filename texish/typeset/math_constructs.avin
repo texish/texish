@@ -1,11 +1,11 @@
 module texish.typeset
 
-import texish.lang.{Outcome, Position, TexishError, Token, Value, failure}
-import texish.layout.{Box, frame, phantom}
+import texish.lang.{Code, Outcome, Position, TexishError, Token, Value, failure}
+import texish.layout.{Box, frame, phantom, smashed}
 
 import texish.math.{
-  Centered, Close, ColumnAlign, FlushLeft, FlushRight, MathAlphabet, MathClass, MathStyle,
-  MathSymbol, Op, Open, Symbol, VerticalSide, delimiterNamed, mathChar, mathCommand,
+  Centered, Close, ColumnAlign, Corners, FlushLeft, FlushRight, MathAlphabet, MathClass, MathStyle,
+  MathSymbol, Op, Open, Scripts, Symbol, VerticalSide, delimiterNamed, mathChar, mathCommand,
 }
 
 // The space between a frame and the formula in it, and the thickness of the frame.
@@ -16,6 +16,7 @@ private val boxedRule = 0.4
 private registerMathConstructs(t: Typesetting)
   registerFractions(t)
   registerMarks(t)
+  registerOperators(t)
   registerWords(t)
   registerClasses(t)
 
@@ -184,6 +185,13 @@ private registerMarks(t: Typesetting)
     val base = formula.argument(formula.builder.style, place)?
     Ok(formula.put(formula.builder.annotated(base, note, VerticalSide.Over), MathClass.Rel)))
 
+  // `\overunderset{…}{…}{…}`: one small thing over a symbol and one under it.
+  t.formulaCommand("overunderset", (formula, place) ->
+    val over = formula.argument(formula.builder.style.sup, place)?
+    val under = formula.argument(formula.builder.style.sub, place)?
+    val base = formula.argumentList(formula.builder.style, place)?
+    Ok(formula.put(formula.builder.annotated(base.result, over, under), base.classOfAll)))
+
   // `\xrightarrow[…]{…}`: an arrow as long as what stands over it, or under it in brackets. The numbers are the math
   // units before and after those, which are more on the side of a head.
   for (name, arrow, before, after) in [
@@ -215,8 +223,9 @@ private registerMarks(t: Typesetting)
       Some(symbol) -> Ok(formula.builder.addNegated(symbol))
       None -> failure(raw"\not goes before a symbol, as in \not= or \not\in", place))
 
+  // `\boxed{…}`: a formula in a frame, in display style wherever it stands, as amsmath has it.
   t.formulaCommand("boxed", (formula, place) ->
-    val inner = formula.argument(formula.builder.style, place)?
+    val inner = formula.argument(MathStyle.Display, place)?
     val framed = frame(inner, boxedSep, boxedRule, Some(t.engine.color), None)
     Ok(formula.put(framed, MathClass.Ordinary)))
 
@@ -224,11 +233,49 @@ private registerMarks(t: Typesetting)
     ("phantom", true, true, false),
     ("hphantom", true, false, false),
     ("vphantom", false, true, false),
-    ("smash", true, false, true),
   ]
     t.formulaCommand(name, (formula, place) ->
       val inner = formula.argument(formula.builder.style, place)?
       Ok(formula.put(phantom(inner, keepWidth, keepHeight, visible), MathClass.Ordinary)))
+  t.formulaCommand("smash", (formula, place) ->
+    val sides = smashedSides(t, place)?
+    val inner = formula.argument(formula.builder.style, place)?
+    Ok(formula.put(smashed(inner, sides.0, sides.1), MathClass.Ordinary)))
+
+// Operators that are made of others: integrals with dots, limits with an arrow or a bar, and `\sideset`.
+private registerOperators(t: Typesetting)
+  // `\idotsint`: an integral over any number of variables.
+  t.formulaCommand("idotsint", (formula, _) -> Ok(formula.builder.addDottedIntegral()))
+
+  // The limits of direct and inverse systems, and the upper and the lower limit.
+  for (name, mark, side) in [
+    ("varinjlim", Some('\u{20EF}'), VerticalSide.Under),
+    ("varprojlim", Some('\u{20EE}'), VerticalSide.Under),
+    ("varlimsup", None, VerticalSide.Over),
+    ("varliminf", None, VerticalSide.Under),
+  ]
+    t.formulaCommand(name, (formula, _) -> Ok(formula.builder.addMarkedName("lim", mark, side)))
+
+  // `\sideset{_a^b}{_c^d}\prod`: scripts at the corners of a large operator, which may have its limits besides.
+  t.formulaCommand("sideset", (formula, place) ->
+    val left = cornerScripts(formula, place)?
+    val right = cornerScripts(formula, place)?
+    formula.argumentList(formula.builder.style, place)?.onlyAtom match
+      Some(atom) if atom.cls == Op ->
+        Ok(formula.put(atom with {corners = Some(Corners(left, right))}))
+      _ ->
+        failure(raw"\sideset{…}{…} goes before a large operator, as in \sideset{}{'}\sum", place))
+
+// Reads an argument that holds scripts and nothing for them to be on.
+private cornerScripts(
+    formula: FormulaMode,
+    place: Option[Position],
+) -> Result[Scripts, TexishError]
+  val list = formula.argumentList(formula.builder.style, place)?
+  if list.isEmpty then return Ok(Scripts(None, None))
+  list.onlyAtom match
+    Some(atom) if atom.nucleus.width == 0.0 and not atom.isSymbol -> Ok(Scripts(atom.sup, atom.sub))
+    _ -> failure(raw"\sideset takes scripts alone in its first two arguments, as in {_a^b}", place)
 
 private registerWords(t: Typesetting)
   // `\text{…}`: words in the font of the text, in a script as small as the script.
@@ -320,6 +367,17 @@ private registerClasses(t: Typesetting)
   ]
     t.formulaCommand(name, (formula, place) ->
       Ok(formula.put(formula.argumentList(formula.builder.style, place)?.atom(cls))))
+
+  // `\mspace{18mu}`: a space of so many math units, parts of the em of the style in force.
+  t.formulaCommand("mspace", (formula, place) ->
+    val given = t.processor.evalBodyExpr(
+      Code(t.processor.readBareArgument(place)?).whole(),
+      place,
+    )?.toString.trim
+    val units = if given.endsWith("mu") then given.stripSuffix("mu").trim.toRealOption else None
+    units match
+      Some(size) -> Ok(formula.builder.addSpace(size))
+      None -> failure(s"\\mspace takes a space in math units, as 18mu, not '$given'", place))
 
   // The spaces of a formula are parts of the em of the style in force, and not of the text.
   for name in [",", ":", ";", "!"]

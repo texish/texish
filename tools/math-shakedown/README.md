@@ -1,6 +1,6 @@
 # math-shakedown
 
-Compares how texish sets 944 formulas with how TeX does, glyph by glyph.
+Compares how texish sets 1081 formulas with how TeX does, glyph by glyph.
 
     python3 tools/math-shakedown/compare.py --engine PATH --home DIR
     python3 tools/math-shakedown/compare.py --only '^sqrt' --show
@@ -19,6 +19,11 @@ size of every glyph and the place and size of every rule, from the origin of the
 formula that differs the report has the largest difference, in points, and the glyph or rule that has it; `FIRST` is
 the leftmost that differs, which is often nearer the cause. `glyph` stands for another glyph or one too many or few.
 `results.json` in the folder `--out` names has it all.
+
+A formula in a file of `corpus/displays/` is a whole display with its environment, `\begin{align}…\end{align}`. It is set
+at both sizes on a measure of 30 times the size, between a line of text above and one below, and places are counted
+from the line above: so its place on the page, the distances of its lines and its numbers are compared too.
+`--formula TEXT --whole` does it for one.
 
 - LuaTeX's come from its node lists (`dump.lua`), exact to 1/65536pt.
 - texish's come from what it hands to cairo (`tracer.py`), to a millionth of a point: a copy of the engine is linked to
@@ -51,6 +56,9 @@ otherwise. A `##` line begins a subject.
 | 18a to 18f: scripts | 02-scripts |
 | 19: `\left`, `\right` | 05-delimiters |
 
+`11-structures` has what amsmath adds that is made of these: `\smash`, `\sideset`, `\hdotsfor`, `\varinjlim` and its
+kin, `\substack` and `\boxed`. `displays/01-lines` has the environments of displays.
+
 Rules 1, 2, 4, 7, 16, 21 and 22 have no formulas made for them: `\nonscript`, `\mathchoice`, line breaks and what TeX
 does at the end of a list. Changes of style (3) occur throughout.
 
@@ -74,6 +82,17 @@ TeX's rules are the measure, and LuaTeX stands for them. It departs from TeX82 i
   about that of the script (`\atopwithdelims`), 0.75pt lower in a script and 1.25pt in the script of a script.
 - **Rules between columns.** LaTeX has one for each row, and the rule of an `\hline` fills the gap. texish has one over all
   the rows, which covers the same.
+- **`split` of one line** in an `equation` stands 1.45pt lower and takes 3pt more, by accident: amsmath sets a
+  second, empty line there. texish sets it as the equation it is.
+- **`multline` of one line** has its spaces stretched over the measure, by accident. texish sets an equation.
+- **`\sideset` in a line.** amsmath sets its operator at the size of a display always; texish at that of the style, as
+  any other. The corpus has it in display style, after a letter: amsmath begins with an empty atom, so that there is a
+  thin space before it at the beginning of a formula and after a relation too. Scripts after an integral with corners go
+  above and below in amsmath, and limits wider than the operator run into what is before it. In texish neither.
+- **The frame of `\boxed`** has its sides between the top and the bottom rule in TeX, and in texish they reach over
+  both, which draws the same.
+- **`\varinjlim` and `\varprojlim`** are underlined with an arrow of the font made for that. amsmath makes one of a minus
+  and an arrow.
 - **`aligned` of one line** is 10pt wider at the right.
 
 Unicode-math chooses other characters than texish for `\bullet` and `\perp`, which look the same, and for `:`. That one is
