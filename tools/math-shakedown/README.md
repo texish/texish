@@ -1,6 +1,6 @@
 # math-shakedown
 
-Compares how texish sets 944 formulas with how TeX does, glyph by glyph.
+Compares how texish sets 1081 formulas with how TeX does, glyph by glyph.
 
     python3 tools/math-shakedown/compare.py --engine PATH --home DIR
     python3 tools/math-shakedown/compare.py --only '^sqrt' --show
@@ -86,7 +86,13 @@ TeX's rules are the measure, and LuaTeX stands for them. It departs from TeX82 i
   second, empty line there. texish sets it as the equation it is.
 - **`multline` of one line** has its spaces stretched over the measure, by accident. texish sets an equation.
 - **`\sideset` in a line.** amsmath sets its operator at the size of a display always; texish at that of the style, as
-  any other. The corpus has it in display style.
+  any other. The corpus has it in display style, after a letter: amsmath begins with an empty atom, so that there is a
+  thin space before it at the beginning of a formula and after a relation too. Scripts after an integral with corners go
+  above and below in amsmath, and limits wider than the operator run into what is before it. In texish neither.
+- **The frame of `\boxed`** has its sides between the top and the bottom rule in TeX, and in texish they reach over
+  both, which draws the same.
+- **`\varinjlim` and `\varprojlim`** are underlined with an arrow of the font made for that. amsmath makes one of a minus
+  and an arrow.
 - **`aligned` of one line** is 10pt wider at the right.
 
 Unicode-math chooses other characters than texish for `\bullet` and `\perp`, which look the same, and for `:`. That one is
