@@ -4,7 +4,8 @@ import texish.engine.FontChoice
 import texish.font.{MonoScale, Typefaces, featureNamed}
 import texish.lang.{Amount, Body, LastSetting, Setting}
 import texish.lang.{Command, Outcome, Position, TexishError, Token, Value, failure}
-import texish.layout.{GlyphExtents, shift}
+import texish.layout.{Box, GlyphExtents, shift}
+import texish.opentype.ScriptShape
 
 // How a command of the text goes on from the font it is in.
 private type FontChange = FontChoice -> FontChoice
@@ -18,18 +19,18 @@ private registerFonts(t: Typesetting)
 
   // `\ttdefault{family}` and `\sfdefault{family}`: the families whose typewriter and sans-serif stand in for
   // those of a family without one.
-  t.processor.register("ttdefault", (_, place) ->
+  t.processor.registerNote("ttdefault", (_, place) ->
     t.fonts.typewriterFamily = t.familyArgument("ttdefault", place)?
     Ok(()))
-  t.processor.register("sfdefault", (_, place) ->
+  t.processor.registerNote("sfdefault", (_, place) ->
     t.fonts.sansFamily = t.familyArgument("sfdefault", place)?
     Ok(()))
 
-  // `\textsub{…}` and `\textsup{…}`: a script in the text, smaller than it, below its baseline or above.
-  val script: Command = (_, place) -> t.changeFont(_.scaled(scriptSize), place)
-  for (name, drop) in [("textsub", subscriptDrop), ("textsup", -superscriptRise)]
-    t.processor.registerInLine(name, [Body(look = Some(script))], (_, place) ->
-      t.textScript(drop, place))
+  // `\textsubscript{…}` and `\textsuperscript{…}`: a script in the text.
+  for (name, raised) in [("textsubscript", false), ("textsuperscript", true)]
+    val look: Command = (_, place) -> t.changeFont(_.scaled(t.scriptShape(raised).size), place)
+    t.processor.registerInLine(name, [Body(look = Some(look))], (_, place) ->
+      t.textScript(raised, place))
 
 private registerFontChoices(t: Typesetting)
   val p = t.processor
@@ -37,7 +38,7 @@ private registerFontChoices(t: Typesetting)
   // `\typeface{name}`: another typeface, in the size, the weight and the shape of the text.
   p.registerChange("typeface", [Setting], (_, place) ->
     p.evalArgumentExpr(place)? match
-      Value.Text(name) -> t.declareFont(_.family(name), place)
+      Value.Text(name) -> t.changeFont(_.family(name), place)
       _ -> failure(raw"\typeface expects a typeface name", place))
 
   // `\font{typeface}{size}{style}`: the style is the tags of it, parted by spaces, or `regular`,
@@ -48,7 +49,7 @@ private registerFontChoices(t: Typesetting)
     val style = p.evalLastArgument(place)?.getOrElse(Value.Text(""))
     (typeface, t.amount(size), style) match
       (Value.Text(name), Some(points), Value.Text(tags)) ->
-        t.declareFont(
+        t.changeFont(
           _.family(name).sized(points) with {style = styleOf(tags)},
           place,
         )
@@ -57,7 +58,7 @@ private registerFontChoices(t: Typesetting)
   // `\fontsize{size}`: another size, in the typeface and style of the text.
   p.registerChange("fontsize", [Amount], (_, place) ->
     t.amount(p.evalAmount(p.readBareQuantity(place)?, place)?) match
-      Some(points) -> t.declareFont(_.sized(points), place)
+      Some(points) -> t.changeFont(_.sized(points), place)
       None -> failure(raw"\fontsize expects a number", place))
 
   // `\fontscale{factor}{style}`: the typeface of the text at a part of its size, in the style given, read as that of
@@ -67,13 +68,13 @@ private registerFontChoices(t: Typesetting)
     val style = p.evalLastArgument(place)?.getOrElse(Value.Text(""))
     (p.quantityOf(factor), style) match
       (Value.Num(by), Value.Text(tags)) ->
-        t.declareFont(font -> font.scaled(by) with {style = styleOf(tags)}, place)
+        t.changeFont(font -> font.scaled(by) with {style = styleOf(tags)}, place)
       _ -> failure(raw"\fontscale expects <factor> <style>", place))
 
   // `\loadfont style:tags {name}{file}`: a font file as a face of the typeface `name`, looked for from the directory of
   // the document it is named in. The face is that of the weight and slope the file says it has, or of the style given;
   // each file of a family is loaded so, under one name.
-  p.register("loadfont", (_, place) ->
+  p.registerNote("loadfont", (_, place) ->
     val given = t.optionsOf("loadfont", ["style"], place)?
     val style = given.get("style").map(tags -> styleOf(tags.toString))
     val name = p.evalArgumentExpr(place)?
@@ -105,7 +106,7 @@ private registerDeclarations(t: Typesetting)
   t.processor.registerChange("fontfeatures", [Setting], (_, place) ->
     val at = t.argumentPlace(place)
     val features = featuresIn(raw"\fontfeatures", t.textArgument(place)?, at)?
-    t.declareFont(_ featuringAll features, place))
+    t.changeFont(_ featuringAll features, place))
 
 // Commands that set their argument in another font.
 //
@@ -154,10 +155,10 @@ private registerGlyphMeasures(t: Typesetting)
 // A span this long or shorter is not broken: so many characters as `variable` says, or `unset`.
 private data SpanLimit(variable: string, unset: real)
 
-// The size of a script in the text, and how far it is from the baseline, as parts of the size of the text.
-private val scriptSize = 0.7
-private val subscriptDrop = 0.18
-private val superscriptRise = 0.42
+// The shape of a script in the text where the font says nothing of it. It is that of LaTeX, which sets one as in a
+// formula: 7 points in text of 10, and as far from the baseline as sub1 and sup2 of the font cmsy10 say.
+private val usualSubscript = ScriptShape(0.7, 0.15)
+private val usualSuperscript = ScriptShape(0.7, 0.362892)
 
 impl Typesetting
   // Sets the text in `choice` from here on. A typewriter is that of `monofont`, where the document names one.
@@ -166,11 +167,6 @@ impl Typesetting
 
   private changeFont(change: FontChange, place: Option[Position] = None) -> Outcome =
     chooseFont(change(engine.fontChoice), place)
-
-  // As [changeFont], for a command that is a declaration with an argument.
-  private declareFont(change: FontChange, place: Option[Position]) -> Outcome
-    changeFont(change, place)?
-    passBlanks()
 
   // The typewriter face for the text as it is now: of the family `monofont` names, or else the one that goes
   // with the text, and of a size `monoscale` says.
@@ -224,18 +220,52 @@ impl Typesetting
   // Whether what is read now is set, and neither dropped nor collected as a text.
   private setsText -> bool = not handler.outputSuppressed and not handler.capturing
 
-  // Reads content and sets it as a script, its baseline `drop` times the size of the text below that of the
-  // text.
-  private textScript(drop: real, place: Option[Position]) -> Outcome
+  private scriptShape(raised: bool) -> ScriptShape =
+    fonts.scriptShape(engine.font, raised).getOrElse(if raised then usualSuperscript
+      else usualSubscript)
+
+  // Reads content and sets it as a script.
+  private textScript(raised: bool, place: Option[Position]) -> Outcome
     val body = processor.readBareContentArgument(place)?
     if not setsText then return processor.processTokenList(body)
-    val size = engine.font.size
+    val text = plainText(body, place)?
     engine.leaveVertical()
     handler.flushSpace()?
-    val script = engine.hbox(body = () ->
-      changeFont(_.scaled(scriptSize), place)?
-      setTokens(body))?
-    engine.add(shift(script, size * drop))
+    engine.add(script(raised, text, () -> setTokens(body), place)?)
+
+  // The box of what `body` sets, as a script in the text, `raised` or lowered. `text` is what it sets, where that is
+  // characters and nothing more. If the font has letters of its own for them, they are those, which are drawn for the
+  // size of the text and stand where they belong; else the letters of the text are made smaller, and moved.
+  private script(
+      raised: bool,
+      text: Option[string],
+      body: () -> Outcome,
+      place: Option[Position] = None,
+  ) -> Result[Box, TexishError] =
+    text.flatMap(s -> fonts.scriptFeature(engine.font, s, raised)) match
+      Some(feature) -> engine.hbox(body = () ->
+        // each character has a letter of its own, and is not to be joined to the next before it has that
+        changeFont(_ featuringAll [feature, "-liga", "-clig"], place)?
+        body())
+      None ->
+        val shape = scriptShape(raised)
+        val distance = engine.font.size * shape.distance
+        val box = engine.hbox(body = () ->
+          changeFont(_.scaled(shape.size), place)?
+          body())?
+        Ok(shift(box, if raised then -distance else distance))
+
+  // The characters that `tokens` set, `None` where they set anything else or change how it looks.
+  private plainText(
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Option[string], TexishError]
+    if tokens is [Token.Text(s, _)] then return Ok(Some(s))
+    val value = processor.rehearse(() ->
+      processor.keepingContent(() -> processor.evalBodyExpr(tokens, place)))?
+    Ok(value match
+      Value.Material(_, _) | Value.Native(_) -> None
+      other -> Some(other.toString))
 
 impl FontChoice
   private featuringAll(features: Vector[string]) -> FontChoice =

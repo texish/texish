@@ -30,6 +30,9 @@ private data Pause
   // A space, to be set when something follows in the same list, the one in `mode`.
   Due(mode: Mode)
 
+  // The end of a line that a command has taken, which sets no space.
+  Taken(mode: Mode)
+
   // The end of a paragraph, which has been ended.
   Ended(mode: Mode)
 
@@ -125,7 +128,7 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
   private setParts(processor: Processor, content: Vector[Content]) -> Outcome
     for part in content
       part match
-        Content.Recorded(tokens, _, _) -> processor.processWhole(tokens)?
+        Content.Recorded(tokens, _, _) -> processor.processSettled(tokens)?
         Content.Group(parts) ->
           processor.enterScope()?
           val outcome = setParts(processor, parts)
@@ -138,11 +141,11 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
         Content.Symbol(name, _, place) ->
           val command = [Token.ControlSeq(name, place)]
           val tokens = if inFormula then command else FormulaForm.Inline.around(command, place)
-          processor.processWhole(tokens)?
+          processor.processSettled(tokens)?
         Content.Formula(body, FormulaForm.Inline | FormulaForm.Displayed, _, _) if inFormula ->
-          processor.processWhole(body)?
+          processor.processSettled(body)?
         Content.Formula(body, form, _, place) ->
-          processor.processWhole(form.around(body, place))?
+          processor.processSettled(form.around(body, place))?
     Ok(())
 
   // White space in a cell of a table is none after a command that is there for what follows it.
@@ -159,6 +162,7 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
     val broken = pause match
       Over -> false
       Due(seen) -> seen == engine.mode
+      Taken(seen) -> seen == engine.mode
       Ended(seen) -> seen == engine.mode
     if broken and engine.mode is not ReadingMode then Ok(())
     else if lineEnd then engine.lineEnd(tying)
@@ -198,17 +202,33 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
         watchBlock(blank)
         Ok(())
       line: HorizontalMode -> pause match
-        Due(seen) if seen == line ->
-          if blank
-            pause = Ended(line)
-            engine.endParagraph()
-          else Ok(())
+        Due(seen) if seen == line -> endLine(line, blank)
+        Taken(seen) if seen == line -> endLine(line, blank)
         Ended(seen) if seen == line -> Ok(())
         _ ->
           watch = None
           pause = Due(line)
           Ok(())
       _ -> Ok(())
+
+  // The end of a line whose space is settled: a blank one ends the paragraph.
+  private endLine(line: HorizontalMode, blank: bool) -> Outcome =
+    if blank then
+      pause = Ended(line)
+      engine.endParagraph()
+    else Ok(())
+
+  // A space that is due from the line before stays so.
+  override passLineEnd() -> Outcome = engine.mode match
+    _ if outputSuppressed or capturing -> Ok(())
+    _: CellMode ->
+      lineHasContent = false
+      Ok(())
+    line: HorizontalMode ->
+      lineHasContent = false
+      if pause is not Due(seen) or seen != line then pause = Taken(line)
+      Ok(())
+    _ -> newline()
 
   // Looks, at the end of a line in a vertical list, for the blank line that makes what follows a block a new
   // paragraph. One begun since the block ends the watch, though it has ended too.
@@ -366,8 +386,8 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
   private setTitle(processor: Processor, title: string) -> Outcome
     for piece in titlePieces(title)
       piece match
-        MarkedUp(source) -> processor.processContent("{" + source + "}")?
-        Formula(source) -> processor.processContent(source)?
+        MarkedUp(source) -> processor.processSettledContent("{" + source + "}")?
+        Formula(source) -> processor.processSettledContent(source)?
         Words(words) -> valueText(words)?
     Ok(())
 
@@ -406,7 +426,11 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
       Ok(reading.command(name, place)?.isDefined)
     _ -> Ok(false)
 
-  override get(name: string) -> Value = engine.params.get(name)
+  override get(name: string) -> Value =
+    if builtInNames.nonEmpty and builtInNames.contains(name) then Value.Undefined
+    else engine.params.get(name)
+
+  override hasCommand(name: string) -> bool = symbolText(name).isDefined
 
   override set(name: string, value: Value) -> Outcome =
     engine.params.set(name, assignable(name, value))
