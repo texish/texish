@@ -7,7 +7,8 @@ import avin.math
 // It holds nothing that a document may change. A name is the variable of that name, whatever its value, a parameter is
 // its number among the arguments of the call, and a size in `em` is measured when the expression is evaluated. `place`
 // is where the expression, or the sign or name that makes it, was written.
-data Expression(form: Form, place: Option[Position])
+// `isCommand` says that a name was written with a backslash.
+data Expression(form: Form, place: Option[Position], isCommand: bool = false)
 
 private data Form
   // A number, a length in units that no font changes, a text in quotes that is only characters, `true`, `none`.
@@ -24,8 +25,13 @@ private data Form
   Called(name: string, from: int, until: int)
   // `days.x`
   Field(map: Expression, key: string)
-  // `floor(x)`
-  Applied(name: string, function: Option[Function], arguments: Vector[Expression])
+  // `days[2]`: the entry of a map under a key, the item of a sequence or the character of a text by its number.
+  Item(holder: Expression, key: Expression)
+  // `floor(x)`: a macro of the name, which `variable` has if there is one, a function of numbers, or a command that
+  // gives a value.
+  Applied(name: string, function: Option[Function], variable: Variable, arguments: Arguments)
+  // `given(label)`: whether there is anything.
+  IsGiven(operand: Expression)
   // `0.5\hsize`: so many times a length.
   Times(factor: real, length: Expression)
   Negated(operand: Expression)
@@ -38,6 +44,9 @@ private data Form
   // `and` and `or`, of two or more.
   All(operands: Vector[Expression])
   Either(operands: Vector[Expression])
+
+// What stands between the parentheses of a call: the arguments in their order, and the options, `pad: 3pt`.
+private data Arguments(inOrder: Vector[Expression], byName: Vector[(string, Expression)])
 
 private data Operator
   Plus
@@ -56,6 +65,9 @@ private data Comparison
   AtMost
   Greater
   AtLeast
+  // `x in days`
+  Within
+  NotWithin
 
 private data ComparedTo(comparison: Comparison, operand: Expression)
 
@@ -97,7 +109,7 @@ impl Processor
       // an argument may be a piece of the expression that is none by itself, as `+ 3` is
       if expressionIn(span).isErr then return evalExpression(Code(span.tokens).whole(), place)
     val expression = expressionIn(span).mapErr(_.at(place))?
-    Evaluation(self, span, inWords).value(expression).mapErr(_.at(place))
+    Evaluation(self, span, inWords).value(expression).map(orNothing).mapErr(_.at(place))
 
   // As [evalExpression], for one that is to be a number or a length.
   evalNumber(
@@ -119,6 +131,147 @@ impl Processor
     val expression = expressionIn(span).mapErr(_.at(place))?
     Evaluation(self, span, false).holds(expression).mapErr(_.at(place))
 
+  // The expression that the condition `span` is, or `None` where it is written with commands alone: a comparison in
+  // front, `\\> {\\n} {2}`, or one command with its arguments. That is run, and any value but an empty one, 0 and `false` holds.
+  private conditionIn(span: Span) -> Result[Option[Expression], TexishError]
+    val inner = span.bareAsWritten
+    if inner.isEmpty then return Ok(None)
+    if not inner.first.isNamed then return expressionIn(inner).map(Some)
+    if inner.first is ControlSeq(name, _) and comparisonCommands.contains(name) then return Ok(None)
+    expressionIn(inner) match
+      Ok(expression) -> Ok(Option.when(not expression.isCommandAlone, expression))
+      Err(_) if readsLoosely(inner) -> Ok(None)
+      Err(error) -> Err(error)
+
+  // Whether `span`, which begins with a command, is that with its arguments parted from it by spaces, `\\isvoid name`.
+  private readsLoosely(span: Span) -> bool
+    val tokens = span.tokens
+    if not readsArguments(tokens.head) or tokens.length < 2 or not tokens(1).isBlank
+      return false
+    var depth = 0
+    for token in tokens
+      if depth == 0 and token is Text(s, _) and s.exists(c -> "<>=!".contains(c.toString))
+        return false
+      depth += token.nesting
+    true
+
+  // Whether the condition `span` holds, in either way of writing it.
+  conditionHolds(span: Span, place: Option[Position]) -> Result[bool, TexishError] =
+    conditionIn(span).mapErr(_.at(place))? match
+      Some(expression) -> Evaluation(self, span, false).holds(expression).mapErr(_.at(place))
+      None -> evalSpan(span.resolved, place).map(_.truthy)
+
+  // The expression that `span` is where a text may stand too, and `None` for a text or commands to run: one command
+  // alone, a comparison in front, and what has a command in it and is no expression.
+  private expressionOrText(span: Span) -> Result[Option[Expression], TexishError]
+    val inner = span.bareAsWritten
+    if inner.isEmpty then return Ok(None)
+    if inner.first is ControlSeq(name, _) and comparisonCommands.contains(name) then return Ok(None)
+    expressionIn(inner) match
+      Ok(expression) -> Ok(Option.when(not expression.isCommandAlone, expression))
+      Err(error) -> if inner.tokens.exists(_.isNamed) then Ok(None) else Err(error)
+
+  // What `span`, which is evaluated for each item of a list, is worth: an expression, or commands that are run.
+  evalForItem(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
+    expressionOrText(span).mapErr(_.at(place))? match
+      Some(expression) ->
+        Evaluation(self, span, false).value(expression).map(orNothing).mapErr(_.at(place))
+      None -> evalBodyExpr(span.resolved, place)
+
+  // Whether the condition `span`, which is evaluated for each item of a list, holds.
+  holdsForItem(span: Span, place: Option[Position]) -> Result[bool, TexishError] =
+    expressionOrText(span).mapErr(_.at(place))? match
+      Some(expression) -> Evaluation(self, span, false).holds(expression).mapErr(_.at(place))
+      None -> evalBodyExpr(span.resolved, place).map(_.truthy)
+
+  // The number, length or glue that the argument `span` writes. `asWritten` reads one that is written out, `12pt plus
+  // 2pt`, or is a command or a factor of a length, `0.5\\hsize`, and anything else is an expression. A word that names
+  // nothing, or none that is nearly a name, is left as the text it is, for whoever wants the number to say so.
+  amountIn(
+      span: Span,
+      place: Option[Position],
+      asWritten: () -> Result[Value, TexishError],
+      isPiece: bool = false,
+  ) -> Result[Value, TexishError]
+    if span.until == span.from + 1 and span.first is Text(s, _)
+      val value = quantityOf(asWritten()?)
+      if value is not Text(_) or not (isName(s.trim) or computes(s)) then return Ok(value)
+      return if isName(s.trim) then amountNamed(s.trim, span, value, place, isPiece)
+        else quantityAt(span, place, isPiece)
+    val inner = span.bareAsWritten
+    if inner.isEmpty then return asWritten()
+    if inner.until == inner.from + 1 and inner.first is Text(s, _) and isName(s)
+      return amountNamed(s, inner, asWritten()?, place, isPiece)
+    expressionIn(inner) match
+      Ok(expression) ->
+        if expression.isWrittenAmount then asWritten() else quantityAt(inner, place, isPiece)
+      Err(error) ->
+        // the names in it stand for parts of what is written, `{\\n pt}`
+        val value = quantityOf(asWritten()?)
+        if value is Num(_) | Dimen(_) | Glue(_, _, _, _, _) then Ok(value) else Err(error.at(place))
+
+  // The amount that the word `name` alone is.
+  private amountNamed(
+      name: string,
+      span: Span,
+      written: Value,
+      place: Option[Position],
+      isPiece: bool,
+  ) -> Result[Value, TexishError]
+    val isUnknown = (span.code.parameters.lastIndexOf(name) < 0
+      and handler.get(name) is Undefined
+      and primitives.get(name).forall(not _.givesValue)
+      and name != "pi"
+      and name != "tau"
+      and meantBy(name, namesInExpressions ++ span.code.parameters).isEmpty)
+    if isUnknown then Ok(written) else quantityAt(span, place, isPiece)
+
+  // What the expression `span` is worth, which has to be a quantity, or where it is a piece of a list of numbers may be
+  // a point or a sequence.
+  private quantityAt(
+      span: Span,
+      place: Option[Position],
+      isPiece: bool,
+  ) -> Result[Value, TexishError]
+    val expression = expressionIn(span).mapErr(_.at(place))?
+    if isPiece
+      val value = Evaluation(self, span, false).value(expression).mapErr(_.at(place))?
+      if value is Point(_, _) | Sequence(_) then return Ok(value)
+    Evaluation(self, span, false).amount(expression).mapErr(_.at(place))
+
+  // The value of a piece of a list of numbers and points, which is a number or a length as [evalAmount] has it, or worth
+  // a point or a sequence of numbers.
+  private evalPiece(item: Span, place: Option[Position]) -> Result[Value, TexishError] =
+    // what a list does not part at a space, for want of a parenthesis, is no expression
+    if not item.isGroup and item.tokens.exists(_.isBlank) then evalWrittenAmount(item, place)
+    else amountIn(item, place, () -> evalWrittenAmount(item, place), isPiece = true)
+
+  // As [amountIn], for an option of a command, whose value was read as a text before it was known that a number is
+  // wanted. `None` where it is a word that names nothing.
+  amountOfOption(span: Span, place: Option[Position]) -> Result[Option[Value], TexishError]
+    // several numbers are a list, and no expression that has gone wrong
+    if splitWords(sourceText(span.tokens)).forall(_.toRealOption.isDefined) then return Ok(None)
+    amountIn(span, place, () -> Ok(Text(sourceText(span.tokens))))? match
+      Text(_) | Nil | Undefined -> Ok(None)
+      value -> Ok(Some(value))
+
+  // What stands for the amount `span` in a command that is recorded, where it is an expression: its value, or where it has
+  // a size in it that the font gives, `2em + gap`, that with the values of all else. `None` where it is an amount written
+  // out, or a word that names nothing.
+  private settledExpression(
+      span: Span,
+      place: Option[Position],
+  ) -> Result[Option[Vector[Token]], TexishError]
+    val inner = span.bareAsWritten
+    if inner.isEmpty then return Ok(None)
+    if inner.until == inner.from + 1 and inner.first is Text(s, _)
+      if parseScalar(s, handler.fontUnit) is not Text(_) or not (isName(s) or computes(s))
+        return Ok(None)
+      if isName(s) and amountNamed(s, inner, Text(s), place, false)? is Text(_) then return Ok(None)
+    // what is wrong with it is said when it is read as an amount written out has been tried
+    if expressionIn(inner) is not Ok(expression) or expression.isWrittenAmount then return Ok(None)
+    Evaluation(self, inner, false).settled(expression).mapErr(_.at(place)).map(Some)
+
   // The number that `text` writes as an expression, for one that a document has put together as a text.
   evalWritten(text: string, place: Option[Position]) -> Result[real, TexishError] =
     text.trim.toRealOption match
@@ -134,11 +287,12 @@ impl Processor
 
   // The expression that `span` is, which is read the first time it is asked for.
   private expressionIn(span: Span) -> Result[Expression, TexishError] =
-    if span.known.expression is Some(expression) then Ok(expression)
-    else
-      val expression = ExpressionParser(span, handler.variables).whole()?
-      span.known.expression = Some(expression)
-      Ok(expression)
+    span.known.expression.getOrElse
+      val read = ExpressionParser(span, handler.variables, isFunction).whole()
+      span.known.expression = Some(read)
+      read
+
+  private isFunction(name: string) -> bool = primitives.get(name).exists(_.called.isDefined)
 
   // The point that `span` is, and the part of a code that it was read in; `None` where it is something else.
   pointWritten(span: Span) -> Result[Option[(PointForm, Span)], TexishError]
@@ -161,7 +315,7 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
     Constant(value) -> Ok(value)
     Named(name, variable, isLength) -> meant(name, variable) match
       Num(points) if isLength -> Ok(Dimen(points))
-      Undefined -> unset(name, expression.place)
+      Undefined -> unset(name, expression)
       Macro([], body, place) ->
         processor.evalMacroExpr([], body, Code([]).whole(), expression.place.orElse(place))
       Macro(params, _, _) -> Err(TexishError(
@@ -181,12 +335,24 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
     Called(_, from, until) ->
       processor.walled(() -> processor.evalSpan(span.part(from, until), expression.place))
     Field(map, key) -> fieldOf(map, key)
-    Compared(_, _) | Not(_) | All(_) | Either(_) -> holds(expression).map(Bool)
+    Item(holder, key) -> itemOf(holder, key)
+    Compared(_, _) | Not(_) | All(_) | Either(_) | IsGiven(_) -> holds(expression).map(Bool)
+    Applied(name, function, variable, arguments) -> meant(name, variable) match
+      Macro(params, body, _) if isMacro(name, variable) ->
+        callMacro(name, params, body, arguments, expression.place).map(orNothing)
+      _ -> function match
+        Some(function) -> apply(name, function, arguments, expression.place).map(_.value)
+        None -> callCommand(name, arguments, expression.place)
     _ -> quantity(expression).map(_.value)
 
   // What the variable `variable` of an expression is worth, which is nothing where its name is read as a built-in one.
   private meant(name: string, variable: Variable) -> Value =
     if processor.handler.builtInNames.contains(name) then Undefined else variable.value
+
+  // Whether `name(…)` calls the macro of the name. One called as a function of numbers is comes before that, but in
+  // `\calc`, whose functions no macro has ever hidden.
+  private isMacro(name: string, variable: Variable) -> bool =
+    meant(name, variable) is Macro(_, _, _) and not (inWords and functions.contains(name))
 
   // What `expression` is worth as a number or a length.
   quantity(expression: Expression) -> Result[Measured, TexishError] = expression.form match
@@ -211,9 +377,8 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
           s"a factor needs a length after it, but ${nameOf(length)} is a number, not a length",
           length.place,
         ))
-    Applied(name, None, _) ->
-      Err(TexishError(s"there is no function or macro '$name'", expression.place))
-    Applied(name, Some(function), arguments) -> apply(name, function, arguments, expression.place)
+    Applied(name, Some(function), variable, arguments) if not isMacro(name, variable) ->
+      apply(name, function, arguments, expression.place)
     _ -> value(expression)? match
       Num(amount) -> Ok(Measured(amount, false))
       Dimen(points) -> Ok(Measured(points, true))
@@ -227,9 +392,48 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
           None -> Err(noNumber(expression, other))
         _ -> Err(noNumber(expression, other))
 
+  // As [Evaluation.quantity], where a glue stays one.
+  amount(expression: Expression) -> Result[Value, TexishError] = expression.form match
+    Named(_, _, _) | Given(_, _) | Field(_, _) | Item(_, _) | Applied(
+      _,
+      _,
+      _,
+      _,
+    ) | Called(_, _, _) ->
+      val given = value(expression)?
+      processor.quantityOf(given) match
+        glue @ Glue(_, _, _, _, _) -> Ok(glue)
+        Num(amount) -> Ok(Num(amount))
+        Dimen(points) -> Ok(Dimen(points))
+        _ -> Err(noNumber(expression, given))
+    _ -> quantity(expression).map(_.value)
+
+  // `expression` with everything in it settled but the sizes that the font gives.
+  settled(expression: Expression) -> Result[Vector[Token], TexishError]
+    val at = expression.place
+    sign(s: string) -> Token = Token.Text(s, at)
+    if not expression.dependsOnFont
+      return Ok([Token.Held(Variable("amount", amount(expression)?), at)])
+    expression.form match
+      InFont(size, suffix) -> Ok([sign(BigDecimal.fromRealShortest(size).toString + suffix)])
+      Negated(operand) -> Ok(([sign("("), sign("-")] ++ settled(operand)?) :+ sign(")"))
+      Chain(first, steps) ->
+        var tokens = sign("(") +: settled(first)?
+        for step in steps
+          tokens = (tokens :+ sign(step.operator.shown)) ++ settled(step.operand)?
+        Ok(tokens :+ sign(")"))
+      Applied(name, Some(_), variable, arguments) if not isMacro(name, variable) ->
+        var tokens = [sign(name + "(")]
+        for (argument, i) in arguments.inOrder.zipWithIndex
+          if i > 0 then tokens = tokens :+ sign(",")
+          tokens = tokens ++ settled(argument)?
+        Ok(tokens :+ sign(")"))
+      _ -> Ok([Token.Held(Variable("amount", amount(expression)?), at)])
+
   // Whether `expression` holds as a condition: a truth value, a number other than 0. Nothing at all does not.
   holds(expression: Expression) -> Result[bool, TexishError] = expression.form match
     Not(operand) -> holds(operand).map(answer -> not answer)
+    IsGiven(operand) -> isThere(operand)
     All(operands) ->
       for operand in operands do if not holds(operand)? then return Ok(false)
       Ok(true)
@@ -255,9 +459,41 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
       other -> processor.quantityOf(other).number match
         Some(amount) -> Ok(amount != 0.0)
         None -> Err(TexishError(
-          s"${nameOf(expression)} is ${kindOf(other)}, not true or false",
+          s"${nameOf(expression)} is ${kindOf(other)}, not true or false${conditionAdvice(expression, other)}",
           expression.place,
         ))
+
+  // What may have been meant by a condition that is `value`, a text or a sequence.
+  private conditionAdvice(written: Expression, value: Value) -> string = written.form match
+    Named(_, _, _) | Given(_, _) | Field(_, _) | Item(_, _) ->
+      val name = nameOf(written)
+      val question = s"; given($name) asks whether there is one"
+      value match
+        Text(s) if processor.isCondition(s) -> written.form match
+          Given(_, _) -> s"; a parameter written $name= takes a value"
+          Named(_, _, _) -> s"; \\set $name = {$s} computes it"
+          _ -> question
+        _ -> question
+    Constant(_) -> "; a text is compared with something, name = \"…\""
+    _ -> ""
+
+  // Whether `operand` is worth anything: a text with a character in it, a sequence or a map that holds something, or any
+  // other value. Only a name that is not set, and an entry of one, is nothing here and no mistake.
+  private isThere(operand: Expression) -> Result[bool, TexishError]
+    if isUnset(operand) then return Ok(false)
+    if operand.form is Named(name, variable, _) and meant(name, variable) is Macro([_, _*], _, _)
+      return Ok(true)
+    Ok(value(operand)? match
+      Sequence(items) -> items.nonEmpty
+      Mapping(entries) -> not entries.isEmpty
+      Material(s, content) -> s.nonEmpty or content.nonEmpty
+      other -> not other.isAbsent)
+
+  private isUnset(operand: Expression) -> bool = operand.form match
+    Named(name, variable, _) -> meant(name, variable) is Undefined
+    Field(map, _) -> isUnset(map)
+    Item(holder, _) -> isUnset(holder)
+    _ -> false
 
   private compare(
       left: Value,
@@ -268,6 +504,8 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
   ) -> Result[bool, TexishError] = comparison match
     Equal -> Ok(left sameAs right)
     Unequal -> Ok(not (left sameAs right))
+    Within -> isIn(left, right, rightWritten)
+    NotWithin -> isIn(left, right, rightWritten).map(found -> not found)
     _ -> (left.plain, right.plain) match
       (Text(x), Text(y)) -> Ok(comparison.accepts(if x < y then -1 elif x == y then 0 else 1))
       _ ->
@@ -276,6 +514,39 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
         // what is not a number stands in no order to anything
         if x.isNaN or y.isNaN then Ok(false)
         else Ok(comparison.accepts(if x < y then -1 elif x == y then 0 else 1))
+
+  // Whether `wanted` is a key of a map, equal to an item of a sequence, or a piece of a text. Nothing is in nothing.
+  private isIn(
+      wanted: Value,
+      holder: Value,
+      written: Expression,
+  ) -> Result[bool, TexishError] = holder.plain match
+    Mapping(entries) -> Ok(entries.contains(wanted.toString))
+    Sequence(items) -> Ok(items.exists(_ sameAs wanted))
+    other if other.isAbsent -> Ok(false)
+    // digits are a text too, `"1" in year`
+    other @ (Text(_) | Num(_)) -> Ok(other.toString contains wanted.toString)
+    other -> Err(TexishError(
+      s"${nameOf(written)} is ${kindOf(other)}, and nothing can be in it; 'in' asks about a list, a map or a text",
+      written.place,
+    ))
+
+  // What `holder` has under `key`: nothing where there is no such key or number.
+  private itemOf(holder: Expression, key: Expression) -> Result[Value, TexishError]
+    val held = value(holder)?
+    if held.isAbsent then return Ok(Nil)
+    held match
+      Mapping(entries) -> Ok(orNothing(entries.getOrElse(value(key)?.toString, Nil)))
+      Sequence(_) | Text(_) | Material(_, _) | Num(_) ->
+        val number = value(key)?
+        processor.quantityOf(number) match
+          Num(n) -> Ok(itemAt(held, wholePart(n) - 1).getOrElse(Nil))
+          _ -> Err(TexishError(
+            s"${nameOf(holder)} is ${kindOf(held)}, whose items go by number, and ${nameOf(key)} is ${kindOf(number)}",
+            key.place,
+          ))
+      _ ->
+        Err(TexishError(s"${nameOf(holder)} is ${kindOf(held)}, which has no items", holder.place))
 
   private numberOf(value: Value, written: Expression) -> Result[real, TexishError] =
     processor.quantityOf(value).number.okOrElse(() -> noNumber(written, value))
@@ -297,9 +568,11 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
   private apply(
       name: string,
       function: Function,
-      arguments: Vector[Expression],
+      given: Arguments,
       place: Option[Position],
   ) -> Result[Measured, TexishError]
+    if given.byName is [(option, _), _*] then return noOptions(name, option, place)
+    val arguments = given.inOrder
     if not function.takes(arguments.length)
       return Err(TexishError(
         s"$name takes ${function.takenAs}, and ${givenAs(arguments.length)}",
@@ -319,24 +592,143 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
           total = Measured(f(total.amount, next.amount), total.isLength or next.isLength)
         Ok(total with {isLength = total.isLength and function.keepsLength})
 
+  private noOptions[A](
+      name: string,
+      option: string,
+      place: Option[Position],
+  ) -> Result[A, TexishError] = failure(s"$name takes no options, and $option: is given", place)
+
+  // What the macro `name` gives for `given`, each evaluated once and from the left. What it sets is its own.
+  private callMacro(
+      name: string,
+      params: Vector[MacroParam],
+      body: Code,
+      given: Arguments,
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    val needed = params.count(_.kind is Mandatory | Raw)
+    if given.inOrder.length != needed
+      return Err(TexishError(
+        s"\\$name takes ${countOf(needed, "argument")}, and ${givenAs(given.inOrder.length)}${optionAdvice(params, given.inOrder.length > needed)}",
+        place,
+      ))
+    val options = params.filter(_.kind is Optional(_)).map(_.name)
+    if given.byName.find((option, _) -> not options.contains(option)) is Some((option, _))
+      return Err(TexishError(
+        s"\\$name has no option '$option:'${meantBy(option, options)}${if options.isEmpty then "" else s" (it takes ${options.map(_ + ":").mkString(", ")})"}",
+        place,
+      ))
+    if processor.nesting >= nestingLimit
+      return Err(TexishError(
+        s"\\$name: macros call one another more than $nestingLimit deep in an expression",
+        place,
+      ))
+    held(param: MacroParam, argument: Expression) -> Result[Span, TexishError] =
+      Ok(Code([Token.Held(Variable(param.name, value(argument)?), argument.place)]).whole())
+    val inOrder = given.inOrder.iterator()
+    val arguments = Vector.newBuilder[Span]()
+    for param in params
+      arguments.addOne(param.kind match
+        Mandatory -> held(param, inOrder.next())?
+        Raw -> Code([Token.Text(value(inOrder.next())?.toString, place)]).whole()
+        Star -> Code([Token.Text("0", place)]).whole()
+        Optional(default) -> given.byName.findLast((option, _) -> option == param.name) match
+          Some((_, argument)) -> held(param, argument)?
+          None if param.takesValue -> processor.valueGiven(param.name, default.whole(), place)?
+          None -> default.whole())
+    val taken = arguments.result()
+    if processor.expressionOfBody(body, taken) is Some(whole)
+      return nested(() -> processor.evalExpression(whole, place))
+    processor.handler.enterScope()?
+    val outcome = processor.evalBodyExpr(body.whole(taken), place)
+    val closed = processor.handler.exitScope()
+    val given_ = outcome?
+    closed?
+    Ok(given_)
+
+  private optionAdvice(params: Vector[MacroParam], isTooMany: bool) -> string =
+    params.find(param -> isTooMany and param.kind is Optional(_)).fold("", param ->
+      s"; an option goes by its name, ${param.name}: …")
+
+  // What the command `name` gives, `\\nth{…}{…}` for `nth(…, …)`.
+  private callCommand(
+      name: string,
+      given: Arguments,
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    if processor.lookupPrimitive(name) is not Some(primitive) then return noFunction(name, place)
+    if primitive.called is not Some(called) then return noFunction(name, place)
+    if given.byName is [(option, _), _*] then return noOptions(name, option, place)
+    if given.inOrder.length != called.count
+      return Err(TexishError(
+        s"$name takes ${countOf(called.count, "argument")}, and ${givenAs(given.inOrder.length)}",
+        place,
+      ))
+    val tokens = Vector.newBuilder[Token]()
+    for (argument, i) in given.inOrder.zipWithIndex
+      val worth = value(argument)?
+      if i == 0 and called.first == AsName then tokens.addOne(Token.Text(worth.toString, place))
+      elif i == 0 and called.first == AsVariable
+        tokens.addOne(Token.Held(Variable(name, worth), place))
+      else
+        tokens.addAll([
+          BeginGroup(place),
+          Token.Held(Variable(name, worth), place),
+          EndGroup(place),
+        ])
+    processor.checkNesting()?
+    processor.nesting += 1
+    defer processor.nesting -= 1
+    processor.valueOfCommand(primitive, tokens.result(), place).map(orNothing)
+
+  // Why `name(…)` can be no call.
+  private noFunction[A](name: string, place: Option[Position]) -> Result[A, TexishError]
+    val variable = processor.handler.variables.variableOf(name)
+    if meant(name, variable) is not Undefined
+      return failure(
+        s"$name is ${kindOf(variable.value)}, and no function; to multiply, write $name * (…)",
+        place,
+      )
+    val said = s"there is no function or macro '$name'"
+    if functionAdvice.get(name) is Some(advice) then return failure(s"$said; $advice", place)
+    if processor.lookupPrimitive(name).isDefined
+      return failure(
+        s"\\$name is a command that gives no value, and cannot be called in an expression",
+        place,
+      )
+    failure(said + meantBy(name, processor.functionNames), place)
+
   private fieldOf(map: Expression, key: string) -> Result[Value, TexishError] = value(map)? match
-    Mapping(entries) -> Ok(entries.getOrElse(key, Nil))
+    Mapping(entries) -> Ok(orNothing(entries.getOrElse(key, Nil)))
     other if other.isAbsent -> Ok(Nil)
     other ->
       Err(TexishError(s"${nameOf(map)} is ${kindOf(other)}, which has no '.$key'", map.place))
 
   // A name that is no variable: a command that gives a value, or a constant.
-  private unset(name: string, place: Option[Position]) -> Result[Value, TexishError]
+  private unset(name: string, expression: Expression) -> Result[Value, TexishError]
+    val place = expression.place
     if processor.lookupPrimitive(name) is Some(primitive)
-      if primitive.givesValue or primitive.fixedText.isDefined
+      if primitive.called is Some(called) and called.count > 0
+        return failure(
+          s"$name takes ${countOf(called.count, "argument")}, and none is given: $name(…)",
+          place,
+        )
+      // one with a backslash may be a command that hands back what it has made and is no value by itself
+      if expression.isCommand and not primitive.givesValue and primitive.fixedText.isEmpty
+        val made =
+          processor.walled(() -> processor.evalTokensExpr([ControlSeq(name, place)], place))?
+        if made is not Undefined then return Ok(made)
+      elif primitive.givesValue or primitive.fixedText.isDefined
         return processor.walled(() -> processor.evalTokensExpr([ControlSeq(name, place)], place))
     name match
       "pi" -> Ok(Num(math.Pi))
       "tau" -> Ok(Num(2.0 * math.Pi))
-      _ -> Err(TexishError(
-        s"'$name' is not set; a text in an expression stands in quotes, \"$name\"",
-        place,
-      ))
+      _ ->
+        val nearest = meantBy(name, processor.namesInExpressions ++ span.code.parameters)
+        val advice =
+          if nearest.nonEmpty then nearest
+          else s"; a text in an expression stands in quotes, \"$name\""
+        Err(TexishError(s"'$name' is not set$advice", place))
 
   private nested[A](body: () -> Result[A, TexishError]) -> Result[A, TexishError]
     processor.checkNesting()?
@@ -356,10 +748,36 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
     TexishError(said + advice, written.place)
 
 impl Processor
+  // The expression that the body of a macro is where it is `\\the{…}` and nothing else, with `arguments` for its
+  // parameters.
+  private expressionOfBody(body: Code, arguments: Vector[Span]) -> Option[Span]
+    val isExpression = (body.length >= 3
+      and body.tokens(0) is ControlSeq("the", _)
+      and body.parameterAt(0) < 0
+      and body.tokens(1) is BeginGroup(_)
+      and body.endOfGroup(1) == Some(body.length)
+      and handler.get("the") is Undefined)
+    Option.when(isExpression, body.spanAsWritten(2, body.length - 1, arguments))
+
+  // The names that an expression may call, for one that is misspelled.
+  private functionNames -> Vector[string] =
+    (functions.keys.toVector
+      ++ primitives.iterator().filter((_, p) -> p.called.isDefined).map(_.0).toVector
+      ++ handler.variables.namesOf(_ is Macro(_, _, _)))
+
+  // The names that have a value in an expression.
+  private namesInExpressions -> Vector[string] =
+    handler.variables.namesOf(_ -> true) ++ ["pi", "tau", "true", "false", "none"]
+
+  // Whether a text writes a condition.
+  private isCondition(text: string) -> bool =
+    ExpressionParser(Code(tokensOf(text)).whole(), Scopes()).whole() is Ok(Expression(form, _, _))
+      and form is Compared(_, _) | Not(_) | All(_) | Either(_) | IsGiven(_)
+
   // Whether a text writes something to compute.
   private isSum(text: string) -> bool =
-    ExpressionParser(Code(tokensOf(text)).whole(), Scopes()).whole() is Ok(Expression(form, _))
-      and form is Chain(_, _) | Applied(_, _, _) | Power(_, _) | Negated(_)
+    ExpressionParser(Code(tokensOf(text)).whole(), Scopes()).whole() is Ok(Expression(form, _, _))
+      and form is Chain(_, _) | Applied(_, _, _, _) | Power(_, _) | Negated(_)
 
 impl Comparison
   // Whether it holds of two that stand so: below 0 for less, 0 for equal, above for greater.
@@ -370,6 +788,63 @@ impl Comparison
     AtMost -> order <= 0
     Greater -> order > 0
     AtLeast -> order >= 0
+    Within | NotWithin -> false
+
+impl Operator
+  private shown -> string = self match
+    Plus -> "+"
+    Minus -> "-"
+    Multiply -> "*"
+    Divide -> "/"
+    Remainder -> "%"
+
+impl Expression
+  // Whether a size in it is one of the font.
+  private dependsOnFont -> bool = form match
+    InFont(_, _) -> true
+    Negated(operand) -> operand.dependsOnFont
+    Chain(first, steps) -> first.dependsOnFont or steps.exists(_.operand.dependsOnFont)
+    Applied(_, _, _, arguments) -> arguments.inOrder.exists(_.dependsOnFont)
+    _ -> false
+
+  // Whether it is one command, with the groups or the field after it.
+  private isCommandAlone -> bool = form match
+    Called(_, _, _) -> true
+    Named(_, _, _) | Given(_, _) -> isCommand
+    Field(map, _) -> map.isCommandAlone
+    _ -> false
+
+  // Whether it is an amount as TeX writes one: a number, a command, or either with a sign or a factor before it.
+  private isWrittenAmount -> bool = form match
+    Constant(_) | InFont(_, _) | Times(_, _) -> true
+    Negated(operand) -> operand.isWrittenAmount
+    _ -> isCommandAlone
+
+// The commands that compare or compute, with what they do it with after them.
+private val comparisonCommands: Set[string] = {
+  "=", "!=", "<", ">", "<=", ">=", "+", "-", "*", "/", "round",
+}
+
+// Whether one run of characters that is no number, `gap*2`, is written as something to compute.
+private computes(s: string) -> bool =
+  (s.exists(_.isLetterOrDigit)
+    and s.exists(c -> "+-*/%^([\"".contains(c.toString))) or (s.head.isLetter and s.contains("."))
+
+// A value of an expression, in which a name that was never set and an entry that is not there are nothing.
+private orNothing(value: Value) -> Value = if value is Undefined then Nil else value
+
+// What is said of functions that go by another name here, or that are only commands.
+private val functionAdvice: Map[string, string] = {
+  "seq": raw"a sequence is written \seq{a b c}",
+  "map": raw"a map is written \map{key value …}",
+  "defined": "given(x) asks whether there is anything",
+  "isset": "given(x) asks whether there is anything",
+  "len": "size(x) is how many items or characters there are",
+  "length": "size(x) is how many items or characters there are",
+  "count": "size(x) is how many items or characters there are",
+  "int": "trunc(x) is the whole part of a number",
+  "str": "a number is a text wherever one is wanted",
+}
 
 // An expression as an error names it.
 private nameOf(expression: Expression) -> string = expression.form match
@@ -377,6 +852,8 @@ private nameOf(expression: Expression) -> string = expression.form match
   Given(name, _) -> name
   Called(name, _, _) -> s"\\$name"
   Field(map, key) -> s"${nameOf(map)}.$key"
+  Item(holder, _) -> s"${nameOf(holder)}[…]"
+  Applied(name, _, _, _) -> s"$name(…)"
   _ -> "this"
 
 // A value as an error says what it is.

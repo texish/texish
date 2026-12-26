@@ -6,23 +6,32 @@ private val expressionDepth: int = 500
 // The words of the language itself, which name nothing.
 private val reservedWords: Set[string] = {"and", "or", "not", "in", "true", "false", "none"}
 
+// The question whether there is anything, `given(label)`, which may name what nobody has set.
+private val givenWord: string = "given"
+
 // Reads an expression from the tokens of `span`, as they are written there: a parameter in it is a name, whatever its
-// argument is. `variables` has the variables that names are.
+// argument is. `variables` has the variables that names are, and `isFunction` says of which commands
+// `\name{…}` may be written as `name(…)`, for what is said of a mistake.
 //
 //     expression  = conjunction { "or" conjunction }
 //     conjunction = negation { "and" negation }
 //     negation    = "not" negation | comparison
-//     comparison  = sum { ("=" | "!=" | "<" | "<=" | ">" | ">=") sum }
+//     comparison  = sum { ("=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "not" "in") sum }
 //     sum         = product { ("+" | "-") product }
 //     product     = sign { ("*" | "/" | "%") sign }
 //     sign        = ("-" | "+") sign | power
 //     power       = postfix [ "^" sign ]
-//     postfix     = atom { "." name }
+//     postfix     = atom { "." name | "[" expression "]" }
 //     atom        = number [unit] | number command | text | name | name "(" [arguments] ")"
 //                 | command { group } | \if … \fi | "(" expression ")" | "{" expression "}"
+//     arguments   = [option ":"] expression { "," [option ":"] expression }
 //
 // White space parts words and means nothing else, and a character that is active is that character.
-private class ExpressionParser(span: Span, variables: Scopes)
+private class ExpressionParser(
+    span: Span,
+    variables: Scopes,
+    isFunction: (string) -> bool = _ -> false,
+)
   private val code: Code = span.code
 
   // The token to be read next, and the byte in its text.
@@ -34,6 +43,10 @@ private class ExpressionParser(span: Span, variables: Scopes)
   // What was read last, as an error names it, and where that is.
   private var last = ""
   private var lastPlace: Option[Position] = None
+
+  // Where the last number ended that has no unit, and the command that was read last with no braces after it.
+  private var numberEnd = (-1, 0)
+  private var bareCommand: Option[string] = None
 
   // The place worked out last, of the byte `placedAt` in the token `placedIndex`. None where it cannot be told.
   private var placedIndex = -1
@@ -147,14 +160,28 @@ private class ExpressionParser(span: Span, variables: Scopes)
   private acceptComparison() -> Result[Option[Comparison], TexishError]
     skipBlanks()
     val place = here
-    if accept("!=") then return Ok(Some(Unequal))
+    if accept("!=")
+      return if peek() == '=' then wrong(insteadOf("!=", "!=="), place) else Ok(Some(Unequal))
     if accept("<=") then return Ok(Some(AtMost))
     if accept(">=") then return Ok(Some(AtLeast))
-    if accept("<") then return Ok(Some(Less))
+    if accept("<") then return if peek() == '>' then wrong(insteadOf("!=", "<>"), place)
+      else Ok(Some(Less))
     if accept(">") then return Ok(Some(Greater))
-    if not accept("=") then return Ok(None)
-    if peek() == '=' then return wrong("equality is written with one =", place)
-    Ok(Some(Equal))
+    if accept("=")
+      return peek() match
+        '=' -> wrong("equality is written with one =", place)
+        '<' -> wrong(insteadOf("<=", "=<"), place)
+        '>' -> wrong(insteadOf(">=", "=>"), place)
+        _ -> Ok(Some(Equal))
+    if acceptWord("in") then return Ok(Some(Within))
+    val (keptIndex, keptAt) = (index, at)
+    val (keptLast, keptPlace) = (last, lastPlace)
+    if acceptWord("not")
+      if acceptWord("in") then return Ok(Some(NotWithin))
+      index = keptIndex
+      at = keptAt
+      noted(keptLast, keptPlace)
+    Ok(None)
 
   private sum() -> Result[Expression, TexishError] =
     chain(() -> product(), [("+", Plus), ("-", Minus)])
@@ -174,6 +201,8 @@ private class ExpressionParser(span: Span, variables: Scopes)
       val place = here
       operators.find((sign, _) -> accept(sign)) match
         Some((_, operator)) ->
+          if operator == Multiply and peek() == '*'
+            return wrong(insteadOf("^", "**") + " for a power", place)
           steps.addOne(Step(operator, part()?, place))
           count += 1
         None -> break
@@ -203,11 +232,18 @@ private class ExpressionParser(span: Span, variables: Scopes)
 
   private postfix() -> Result[Expression, TexishError]
     var operand = atom()?
-    while peek() == '.' and isNameChar(peekSecond())
+    loop
       val place = here
-      advance()
-      operand = Expression(Field(operand, takeWhile(isNameChar)), operand.place.orElse(place))
-    Ok(operand)
+      if peek() == '.' and isNameChar(peekSecond())
+        advance()
+        operand = Expression(Field(operand, takeWhile(isNameChar)), operand.place.orElse(place))
+      elif peek() == '['
+        advance()
+        noted("[", place)
+        val key = disjunction()?
+        if not accept("]") then return if atEnd then unclosed("[", place) else unexpected()
+        operand = Expression(Item(operand, key), operand.place.orElse(place))
+      else return Ok(operand)
 
   private atom() -> Result[Expression, TexishError]
     skipBlanks()
@@ -216,12 +252,19 @@ private class ExpressionParser(span: Span, variables: Scopes)
     if index < span.until and code.parameterAt(index) >= 0
       val number = code.parameterAt(index)
       nextToken()
-      return Ok(read(code.parameters(number), Given(code.parameters(number), number), place))
+      val given = read(code.parameters(number), Given(code.parameters(number), number), place)
+      return Ok(given with {isCommand = true})
+    // a command of the older way with its braces right after it is one with a value, `\+{1}{2}`
+    val isCall = (code.tokens(index) is ControlSeq(_, _)
+      and index + 1 < span.until
+      and code.tokens(index + 1) is BeginGroup(_))
+    if not isCall and foreignSign() is Some(message) then return wrong(message, place)
     code.tokens(index) match
       ControlSeq(name, _) -> Ok(command(name, place))
       Held(variable, _) ->
         nextToken()
-        Ok(read(variable.name, Named(variable.name, variable, false), place))
+        val held = read(variable.name, Named(variable.name, variable, false), place)
+        Ok(held with {isCommand = true})
       BeginGroup(_) ->
         nextToken()
         noted("{", place)
@@ -253,7 +296,8 @@ private class ExpressionParser(span: Span, variables: Scopes)
         and code.endOfGroup(index) is Some(end) and end <= span.until
       index = end
     val form = if index > from + 1 then Called(name, from, index) else named(name)
-    read(s"\\$name", form, place)
+    bareCommand = Option.when(index == from + 1, name)
+    read(s"\\$name", form, place) with {isCommand = true}
 
   private named(name: string) -> Form =
     Named(name, variables.variableOf(name), lengthParameters.contains(name))
@@ -271,6 +315,7 @@ private class ExpressionParser(span: Span, variables: Scopes)
     index = unitIndex
     at = unitAt
     noted(digits, place)
+    numberEnd = (index, at)
     if index < span.until and code.tokens(index).isNamed and not isBlankAt(index)
       return Ok(Expression(Times(size, postfix()?), place))
     Ok(Expression(Constant(Num(size)), place))
@@ -290,20 +335,47 @@ private class ExpressionParser(span: Span, variables: Scopes)
       _ -> ()
     noted(name, place)
     if peek() == '('
-      return Ok(Expression(Applied(name, functions.get(name), arguments()?), place))
+      val given = arguments()?
+      if name == givenWord
+        if given is Arguments([operand], []) then return Ok(Expression(IsGiven(operand), place))
+        return wrong(
+          s"given takes 1 argument, the name of what may be there, and ${givenAs(given.inOrder.length + given.byName.length)}",
+          place,
+        )
+      return Ok(Expression(
+        Applied(name, functions.get(name), variables.variableOf(name), given),
+        place,
+      ))
     val number = code.parameters.lastIndexOf(name)
     Ok(Expression(if number >= 0 then Given(name, number) else named(name), place))
 
   // The arguments of a function, whose opening parenthesis comes next.
-  private arguments() -> Result[Vector[Expression], TexishError]
+  private arguments() -> Result[Arguments, TexishError]
     val place = here
     accept("(")
-    if accept(")") then return Ok([])
-    var given = [disjunction()?]
-    while accept(",") do given = given :+ disjunction()?
-    if accept(")") then Ok(given)
+    if accept(")") then return Ok(Arguments([], []))
+    var inOrder: Vector[Expression] = []
+    var byName: Vector[(string, Expression)] = []
+    loop
+      optionName() match
+        Some(name) -> byName = byName :+ (name, disjunction()?)
+        None -> inOrder = inOrder :+ disjunction()?
+      if not accept(",") then break
+    if accept(")") then Ok(Arguments(inOrder, byName))
     elif atEnd then unclosed("(", place)
     else unexpected()
+
+  // The name of an option, if a name with a colon after it comes next. Both are taken.
+  private optionName() -> Option[string]
+    skipBlanks()
+    val (keptIndex, keptAt) = (index, at)
+    val (keptLast, keptPlace) = (last, lastPlace)
+    val name = takeWhile(isNameChar)
+    if isName(name) and accept(":") then return Some(name)
+    index = keptIndex
+    at = keptAt
+    noted(keptLast, keptPlace)
+    None
 
   // A text that ends with the next `quote`. Commands and formulas in it are run when it is evaluated.
   private quoted(quote: char, place: Option[Position]) -> Result[Expression, TexishError]
@@ -453,20 +525,79 @@ private class ExpressionParser(span: Span, variables: Scopes)
 
   // An operand should come next, and does not.
   private missing[A]() -> Result[A, TexishError]
+    if last == "%" and atEnd
+      return wrong(
+        "something is missing after '%', the remainder of a division; half of w is written 0.5 * w",
+        lastPlace,
+      )
     if last.nonEmpty then return wrong(s"something is missing after '$last'", lastPlace)
     if atEnd then wrong("an expression is missing here", None)
     else wrong(s"something is missing before '$shownNext'", here)
 
   // What comes next cannot stand there.
   private unexpected[A]() -> Result[A, TexishError]
+    // whether it stands against a number that was read last
+    val afterNumber = (index, at) == numberEnd
+    val afterCommand = bareCommand.filter(name -> last == s"\\$name")
     skipBlanks()
     val shown = shownNext
     val c = shown.head
     if atEnd then missing()
+    elif foreignSign() is Some(message) then wrong(message, here)
     elif c == ')' then wrong("there is no '(' for this ')'", here)
+    elif c == ']' then wrong("there is no '[' for this ']'", here)
+    elif shown == "plus" or shown == "minus"
+      wrong(
+        s"'$shown' is written only in a glue, 12pt plus 2pt, and not in an expression; \\set gap {12pt plus 2pt} keeps a glue",
+        here,
+      )
+    elif c != shown.toLower.head and ["and", "or", "not", "in"].contains(shown.toLower)
+      wrong(insteadOf(shown.toLower, shown), here)
+    elif afterNumber and (c.isLetter or c == '(')
+      if unitsElsewhere.contains(shown)
+        wrong(s"there is no unit '$shown'; a length is in pt, pc, in, cm, mm, em or ex", here)
+      elif c == '('
+        wrong(s"expected an operator before '('; $last times a sum is written $last * (…)", here)
+      else
+        wrong(
+          s"expected an operator before '$shown'; $last times $shown is written $last * $shown",
+          here,
+        )
+    elif afterNumber and c == ',' and peekSecond().isDigit
+      wrong("',' has no meaning here; a decimal is written with a point, 1.5", here)
+    elif afterCommand is Some(name) and c == '('
+      wrong(s"a macro or function called with parentheses has no backslash: $name(…)", here)
+    elif afterCommand is Some(name) and isFunction(name)
+      val advice = name match
+        "mapget" -> "an entry of a map is written map[key]"
+        "maphas" -> "whether a map has a key is written key in map"
+        "contains" -> "whether something is in a list or a text is written item in list"
+        _ ->
+          s"the arguments of \\$name stand in parentheses, $name(…), or in braces right after it, \\$name{…}"
+      wrong(s"expected an operator before '$shown'; $advice", here)
     elif c.isLetterOrDigit or "_.\\({\"'".contains(c.toString)
       wrong(s"expected an operator before '$shown'", here)
     else wrong(s"'$shown' has no meaning here", here)
+
+  // What is wrong where a sign of another language or of TeX comes next, one that is written in another way here.
+  private foreignSign() -> Option[string]
+    if index >= span.until then return None
+    code.tokens(index) match
+      ControlSeq(name, _) if signs.contains(name) ->
+        // a variable or a macro may have such a name, `\times`
+        val isFree = variables.variableOf(name).value is Undefined and code.parameterAt(index) < 0
+        Option.when(isFree, insteadOf(signs(name), s"\\$name"))
+      _ ->
+        val c = peek()
+        val pair = if c == peekSecond() then s"$c$c" else c.toString
+        c match
+          '&' -> Some(insteadOf("and", pair))
+          '|' -> Some(insteadOf("or", pair))
+          '!' if peekSecond() != '=' -> Some(insteadOf("not", "!"))
+          '“' | '”' | '„' | '‘' | '’' | '`' -> Some(
+            "a text stands in straight quotes, \"…\" or '…'"
+          )
+          _ -> typographicSigns.get(c).map(sign -> insteadOf(sign, c.toString))
 
   // What comes next, as an error names it.
   private shownNext -> string
@@ -486,6 +617,63 @@ private class ExpressionParser(span: Span, variables: Scopes)
 
 // The units of length that are sizes of the font.
 private val fontUnits: Set[string] = {"em", "ex", "mu"}
+
+// Units that other programs have.
+private val unitsElsewhere: Set[string] = {
+  "px", "bp", "sp", "dd", "cc", "rem", "vw", "vh", "Q", "q"
+}
+
+// How commands that TeX and the older way of writing conditions have for signs are written in an expression.
+private val signs: Map[string, string] = {
+  "=": "=",
+  "!=": "!=",
+  "<": "<",
+  ">": ">",
+  "<=": "<=",
+  ">=": ">=",
+  "+": "+",
+  "-": "-",
+  "*": "*",
+  "/": "/",
+  "lt": "<",
+  "gt": ">",
+  "le": "<=",
+  "leq": "<=",
+  "ge": ">=",
+  "geq": ">=",
+  "ne": "!=",
+  "neq": "!=",
+  "times": "*",
+  "cdot": "*",
+  "div": "/",
+  "land": "and",
+  "wedge": "and",
+  "&": "and",
+  "lor": "or",
+  "vee": "or",
+  "lnot": "not",
+  "neg": "not",
+  "not": "not",
+  "in": "in",
+  "%": "%",
+}
+
+private val typographicSigns: Map[char, string] = {
+  '≤': "<=",
+  '≥': ">=",
+  '≠': "!=",
+  '×': "*",
+  '·': "*",
+  '÷': "/",
+  '−': "-",
+  '–': "-",
+  '∧': "and",
+  '∨': "or",
+  '¬': "not",
+  '∈': "in",
+}
+
+private insteadOf(sign: string, written: string) -> string = s"write '$sign', not '$written'"
 
 impl Position
   // The place after `text`, which begins here and is written on one line. None where the source has something else, as it

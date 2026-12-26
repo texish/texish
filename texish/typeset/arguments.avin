@@ -3,7 +3,8 @@ module texish.typeset
 import texish.engine.{AsGiven, AsLine, AsRead, HorizontalMode, Param, glueIn}
 
 import texish.lang.{
-  Outcome, Position, Processor, TexishError, Token, Value, failure, parseDimension
+  Code, GivenOptions, Outcome, Position, Processor, Span, TexishError, Token, Value, failure,
+  parseDimension
 }
 
 import texish.layout.{Box, Content, Glue, Natural, Spread, Target, To}
@@ -49,30 +50,43 @@ impl Typesetting
       what: string = "a number",
   ) -> Result[real, TexishError]
     val at = argumentPlace(place)
-    val tokens = processor.readBareQuantity(place)?
-    val value = processor.evalAmount(tokens, place)?
+    val written = processor.readQuantitySpan(place)?
+    val value = processor.evalAmount(written, place)?
     amount(value).okOrElse(() ->
-      TexishError(s"\\$name expects $what, not '${shownAs(value, tokens)}'", at))
+      TexishError(s"\\$name expects $what, not '${shownAs(value, written.tokens)}'", at))
 
   // As [amountArgument], with the error `expected` for an argument that is none.
   number(expected: string, place: Option[Position]) -> Result[real, TexishError]
     val at = argumentPlace(place)
-    val tokens = processor.readBareQuantity(place)?
-    amount(processor.evalAmount(tokens, place)?).okOr(TexishError(expected, at))
+    val written = processor.readQuantitySpan(place)?
+    amount(processor.evalAmount(written, place)?).okOr(TexishError(expected, at))
 
   // The number or length among the options `given` to `command` under `name`. One that is left out or empty is
   // None, and anything else that is not `what` the option takes is an error.
   amountOption(
       command: string,
-      given: Map[string, Value],
+      given: GivenOptions,
       name: string,
       place: Option[Position],
       what: string = "a dimension",
   ) -> Result[Option[real], TexishError] = given.get(name) match
     None | Some(Value.Nil | Value.Text("")) -> Ok(None)
-    Some(value) -> amount(value) match
+    Some(value) -> optionAmount(given, name, place)? match
       None -> failure(s"\\$command $name: expects $what, not '$value'", place)
       points -> Ok(points)
+
+  // The number or length among the options `given` under `name`, written out or as an expression. None where it is left
+  // out, or is a text.
+  optionAmount(
+      given: GivenOptions,
+      name: string,
+      place: Option[Position],
+  ) -> Result[Option[real], TexishError]
+    if given.get(name) is not Some(value) then return Ok(None)
+    val points = amount(value)
+    if points.isDefined or value.isAbsent then return Ok(points)
+    if given.written.get(name) is not Some(written) then return Ok(None)
+    Ok(processor.amountOfOption(written, place)?.flatMap(amount))
 
   // The number or length that the variable `name` is, None where it is not set or empty. Anything else is an error.
   amountNamed(name: string) -> Result[Option[real], TexishError] = handler.get(name) match
@@ -116,7 +130,7 @@ impl Typesetting
   callOptions(
       name: string,
       place: Option[Position],
-  ) -> Result[Map[string, Value], TexishError]
+  ) -> Result[GivenOptions, TexishError]
     processor.skipSpaces()
     if processor.peekToken() is Token.Text(s, _) and s.startsWith("[")
       failure(
@@ -131,16 +145,16 @@ impl Typesetting
       command: string,
       known: Vector[string],
       place: Option[Position],
-  ) -> Result[Map[string, Value], TexishError] =
+  ) -> Result[GivenOptions, TexishError] =
     onlyKnown(command, processor.readOptionalParams(place, known = known)?, known, place)
 
   // The options `given` to `command`, if all of them are `known`.
   private onlyKnown(
       command: string,
-      given: Map[string, Value],
+      given: GivenOptions,
       known: Vector[string],
       place: Option[Position],
-  ) -> Result[Map[string, Value], TexishError] = given.keys.find(not known.contains(_)) match
+  ) -> Result[GivenOptions, TexishError] = given.keys.find(not known.contains(_)) match
     Some(other) ->
       val names = known.map(_ + ":").mkString(", ")
       failure(s"\\$command: unknown option '$other:' (it takes $names)", place)
@@ -168,7 +182,15 @@ impl Typesetting
       tokens: Vector[Token],
       command: string,
       place: Option[Position],
+  ) -> Result[real, TexishError] = lengthIn(Code(tokens).whole(), command, place)
+
+  // As [lengthIn], for a part of a code, which may be an expression too, `hsize / 2`.
+  lengthIn(
+      span: Span,
+      command: string,
+      place: Option[Position],
   ) -> Result[real, TexishError]
+    val tokens = span.tokens
     val written = sourceText(tokens)
     // a number before a variable that is a length or a number of points is how many times that
     val isMultiple = tokens match
@@ -177,8 +199,12 @@ impl Typesetting
     // a value that a macro was given has no name to be found by
     if isMultiple and tokens is [Token.Text(factor, _), Token.Held(variable, _)]
       return lengthOf(factor + "\\" + handler.variables.nameOf(variable), command, place)
-    if tokens.exists(computes) and not isMultiple
-      amount(processor.evalAmount(tokens, place)?).okOr(TexishError(
+    // one without a command in it is an expression where it is no length written out
+    val isExpression = (parseDimension(written.trim, handler.fontUnit).isEmpty
+      and not written.contains("\\")
+      and written.trim.toRealOption.isEmpty)
+    if isExpression or (tokens.exists(computes) and not isMultiple)
+      amount(processor.evalAmount(span, place)?).okOr(TexishError(
         s"$command: '${written.trim}' is not a length",
         place,
       ))
@@ -249,7 +275,7 @@ impl Typesetting
   // own.
   private boxTarget(
       command: string,
-      given: Map[string, Value],
+      given: GivenOptions,
       place: Option[Position],
   ) -> Result[Target, TexishError]
     (

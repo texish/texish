@@ -25,8 +25,8 @@ impl Processor
       known: Vector[string] = [],
       lengths: Vector[string] = [],
       endsAtUnit: bool = false,
-  ) -> Result[Map[string, Value], TexishError]
-    var params = Map.empty[string, Value]()
+  ) -> Result[GivenOptions, TexishError]
+    var params = GivenOptions({}, {})
     loop
       skipSpaces()
       if peekToken() is Newline(_) and not known.isEmpty then toOptionBelow(known)
@@ -47,11 +47,28 @@ impl Processor
             s"$name:$number has no unit; write $name:${number}pt, or mm, cm or in",
             place,
           )
+      if rest.isEmpty
+        skipSpaces()
+        // it may be a text, which is not read as an expression before a number is wanted
+        if peekToken() is BeginGroup(_)
+          val written = readWrittenSpan(place)?
+          val value = evalOptionText(written, place)?
+          params = params.adding(name, value, Option.when(value is Text(_), written))
+          continue
       val value =
         if rest.isEmpty then evalSignedArgumentExpr(place)?
         elif isSignRun(rest) then applySigns(rest, evalSignedArgumentExpr(place)?, place)?
         else applyFactor([Text(rest, place)], parseScalar(rest, handler.fontUnit), place)?
-      params = params.updated(name, value)
+      params = params.adding(
+        name,
+        value,
+        Option.when(rest.nonEmpty and value is Text(_), Code([Text(rest, place)]).whole()),
+      )
+
+  // The value of an option in braces, as a text or as an amount that is written out.
+  private evalOptionText(span: Span, place: Option[Position]) -> Result[Value, TexishError]
+    val group = [BeginGroup(place)] ++ span.tokens ++ [EndGroup(place)]
+    evalQuantity(group, place, true, sources.length)
 
   // Goes on to the next line where it begins with an option, one of `known` or a slip for one.
   private toOptionBelow(known: Vector[string])
@@ -109,10 +126,14 @@ impl Processor
       pushBack([Text(quantity, at), Text(rest, at)])
 
   // As `readBareArgument`, for an argument that is a number or a length. A length without braces ends with its unit.
-  readBareQuantity(place: Option[Position]) -> Result[Vector[Token], TexishError]
+  readBareQuantity(place: Option[Position]) -> Result[Vector[Token], TexishError] =
+    Ok(readQuantitySpan(place)?.tokens)
+
+  // The same as a part of a code, for [evalAmount] to read as an expression.
+  readQuantitySpan(place: Option[Position]) -> Result[Span, TexishError]
     skipSpaces()
     partAfter(lengthAndRest)
-    readBareArgument(place)
+    readWrittenSpan(place)
 
   private takeSpaces() -> Vector[Token]
     val spaces = Vector.newBuilder[Token]()
@@ -137,7 +158,8 @@ impl Processor
       skipSpaces()
       partAfter(lengthAndRest)
       val depth = sources.length
-      val read = readArgument(place)?
+      val written = readSpan(place)?
+      val read = written.tokens
       val argument = read match
         [Text(s, at)] if mayEqual and s.startsWith("=") -> [Token.Text(s.stripPrefix("="), at)]
         _ -> read
@@ -145,7 +167,10 @@ impl Processor
       argument match
         [Text("", _)] -> skipSpaces()
         [Text(s, _)] if isSignRun(s) -> signs += s
-        _ -> return applySigns(signs, evalQuantity(argument, place, factor, depth)?, place)
+        _ ->
+          val span = if written.isGroup then written.insideAsWritten else Code(argument).whole()
+          val value = amountIn(span, place, () -> evalQuantity(argument, place, factor, depth))?
+          return applySigns(signs, value, place)
 
   private evalQuantity(
       argument: Vector[Token],
@@ -246,9 +271,12 @@ impl Processor
 
   // As `evalAmount`, for a part of a code.
   evalAmount(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
+    amountIn(span, place, () -> evalWrittenAmount(span, place))
+
+  private evalWrittenAmount(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
     stripOuterBraces(span.tokens) match
       [Text(s, _), length] if isNumber(s) and isLength(length) -> scaleBy(s.toReal, length)
-      _ -> evalSpan(span, place).map(quantityOf)
+      _ -> evalSpan(span.resolved, place).map(quantityOf)
 
   // Whether a token stands for a length.
   private isLength(token: Token) -> bool = not isCommand(token) and (meaningOf(token) match
@@ -259,6 +287,31 @@ impl Processor
   // A text that writes a number, a length or a glue, as a macro or a conditional gives, as that quantity. Any other
   // value is itself.
   quantityOf(value: Value) -> Value = asQuantity(value, handler.fontUnit)
+
+// The options given to a command, by their names. One that was read as a text is kept as it was written too, since it may
+// be an expression, if a number is wanted there.
+data GivenOptions(values: Map[string, Value], written: Map[string, Span])
+
+impl GivenOptions
+  get(name: string) -> Option[Value] = values.get(name)
+
+  apply(name: string) -> Value = values(name)
+
+  contains(name: string) -> bool = values.contains(name)
+
+  keys -> Vector[string] = values.keys.toVector
+
+  isEmpty -> bool = values.isEmpty
+
+  // These and one more, in place of one of the name.
+  private adding(name: string, value: Value, asWritten: Option[Span]) -> GivenOptions =
+    GivenOptions(values.updated(name, value), asWritten match
+      Some(span) -> written.updated(name, span)
+      None -> written.removed(name))
+
+  // These and the `later` ones, which come before them.
+  followedBy(later: GivenOptions) -> GivenOptions =
+    GivenOptions(values ++ later.values, written ++ later.written)
 
 // Whether `text` begins as a number does.
 private writesNumber(text: string) -> bool
