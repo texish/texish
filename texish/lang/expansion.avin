@@ -4,12 +4,10 @@ impl Processor
   // Expands tokens to source text, as TeX's `\edef` does: a macro is expanded, a variable and a command
   // that gives a value are replaced by the value, and any other command is written as it is, with what is
   // in its arguments expanded in turn. What the text holds is live when it is read again, but for what an
-  // escape, like `\$`, wrote. With `formula`, the tokens are a formula's, whose escapes and symbols are
-  // commands to keep.
+  // escape, like `\$`, wrote.
   expandToSource(
       tokens: Vector[Token],
       place: Option[Position],
-      formula: bool = false,
   ) -> Result[string, TexishError]
     val out = SourceWriter()
     val outerFloor = floor
@@ -26,14 +24,13 @@ impl Processor
       lastResult = outerResult
       resultText = outerText
       dropSourcesAbove(below)
-    handler.suppressing(true, () -> expandAll(source, below, out, formula)).mapErr(_.at(place))?
+    handler.suppressing(true, () -> expandAll(source, below, out)).mapErr(_.at(place))?
     Ok(out.text)
 
   private expandAll(
       source: TokenSource,
       below: int,
       out: SourceWriter,
-      formula: bool,
   ) -> Outcome
     while hasMoreTokensAbove(below)
       if top === source then expansions = 0
@@ -41,7 +38,7 @@ impl Processor
         ControlSeq(name, at) -> handler.get(name) match
           Macro(params, body, _) -> expandMacro(name, params, body, at)?
           Undefined ->
-            expandPrimitive(name, at, out, formula)?
+            expandPrimitive(name, at, out)?
           value ->
             if value is Mapping(entries) and takeField(peekTokenAbove(below)) is Some((field, rest))
               if entries.get(field) is Some(entry) then out.write(entry.toString)
@@ -55,10 +52,9 @@ impl Processor
       name: string,
       place: Option[Position],
       out: SourceWriter,
-      formula: bool,
   ) -> Outcome
     if primitives.get(name) is Some(primitive)
-      if primitive.fixedText is Some(text) and not formula
+      if primitive.fixedText is Some(text)
         out.write(escapeText(text))
         return Ok(())
       if primitive.givesValue
@@ -68,6 +64,75 @@ impl Processor
         return Ok(())
     out.writeCommand(name)
     Ok(())
+
+  // Collects a formula, whose tokens are `body`. It is run once, as the words around it are, with its
+  // assignments in a group of its own: what the language gives a meaning to is settled, and what sets
+  // something is kept as it is, to be set where the formula is used. The current result is left as it was.
+  collectFormula(
+      body: Vector[Token],
+      form: FormulaForm,
+      place: Option[Position],
+  ) -> Outcome
+    if handler.outputSuppressed or handler.sink is not Some(collector) then return Ok(())
+    val outerResult = lastResult
+    val outerText = resultText
+    defer
+      lastResult = outerResult
+      resultText = outerText
+    handler.enterScope()?
+    val outcome = collector.addFormula(form, place, () -> processWhole(body))
+    val closed = handler.exitScope()
+    outcome.mapErr(_.at(place))?
+    closed
+
+  // Takes a token for the formula that is being collected.
+  private record(token: Token, formula: FormulaRecorder) -> Outcome = token match
+    ControlSeq(name, place) -> recordCommand(name, place, token, formula)
+    BeginGroup(_) | EndGroup(_) | EndOfInput(_) -> perform(token)
+    _ -> Ok(formula.add(token))
+
+  // Takes a command for the formula. A macro is expanded, one that acts is run, and one that gives a value
+  // is that value, as a variable is. Any other is kept.
+  private recordCommand(
+      name: string,
+      place: Option[Position],
+      token: Token,
+      formula: FormulaRecorder,
+  ) -> Outcome
+    val value = handler.get(name)
+    if value is Macro(params, body, _) then return expandMacro(name, params, body, place)
+    primitiveBefore(value, name) match
+      Some(primitive) if primitive.acts -> primitive.run(self, place)
+      Some(primitive) if primitive.givesValue ->
+        clearResult()
+        handler.suppressing(true, () -> primitive.run(self, place))?
+        Ok(takeResult().foreach(result -> recordValue(name, result, place, formula)))
+      Some(_) -> Ok(formula.add(token))
+      None -> value match
+        Undefined -> Ok(formula.add(token))
+        Mapping(entries) -> takeField(peekTokenAbove(floor)) match
+          Some((field, rest)) ->
+            recordValue(name, entries.getOrElse(field, Undefined), place, formula)
+            if rest.nonEmpty then formula.add(Token.Text(rest, place))
+            Ok(())
+          None -> Ok(recordValue(name, value, place, formula))
+        _ -> Ok(recordValue(name, value, place, formula))
+
+  // Takes a value for the formula, as one token: the name of a variable that only this place has.
+  private recordValue(
+      name: string,
+      value: Value,
+      place: Option[Position],
+      formula: FormulaRecorder,
+  ) = value match
+    Nil -> ()
+    Undefined -> formula.add(Token.Text(value.toString, place))
+    // a parameter that is a length keeps being one under another name
+    Num(points) if formula.measures and lengthParameters.contains(name) ->
+      formula.addValue(value, ControlSeq(handler.give(name, Dimen(points)), place))
+    _ ->
+      val own = if isGivenName(name) then name else handler.give(name, value)
+      formula.addValue(value, ControlSeq(own, place))
 
   // The body of a macro or an environment as it is stored. Outside a package it is as written.
   //
