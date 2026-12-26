@@ -54,6 +54,9 @@ private val clustersShrink = 1
 // line may end too, though no space follows, and none begins with a shad. The separator of Ethiopic
 // words, and other marks like it, stay at the end of a line, and the space on both sides of them stretches.
 //
+// The reading of a ruby that is longer than what it is for hangs over the kana and the empty half of the marks beside it,
+// but not at the end of a line, and two readings of letters are kept apart.
+//
 // Text in a typewriter face keeps to its columns, and is only cut. An address is spaced from the text around it and is
 // not cut, for lines end in it where [addressBreaks] says. The boxes are the very ones given where there is no such text.
 spacedByScript(
@@ -71,6 +74,7 @@ spacedByScript(
 
 private hasUnspacedScript(box: Box) -> bool = box.content match
   Glyphs(run) -> run.text.exists(isUnspaced)
+  Ruby -> true
   _ -> decorated(box).exists(_.exists(hasUnspacedScript))
 
 // Whether `c` is of one of the scripts whose text is cut.
@@ -181,6 +185,12 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
   // Whether a formula has begun here that is not at its end.
   private var inFormula = false
 
+  // The right end of the ruby that `last` is the last character of, where it is of one.
+  private var ruby: Option[RubyEdge] = None
+
+  // How far the reading before `last` hangs over it.
+  private var hung = 0.0
+
   boxes -> Vector[Box] = out.toVector
 
   // Adds `box`, the one at `index`, which `next` comes after.
@@ -189,7 +199,8 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
     if not box.isControl then afterWord = false
     box.content match
       FormulaEdge(begins) ->
-        if begins then out ++= between(last, formulaLetter)
+        if begins then out ++= spaceBefore(formulaLetter)
+        ruby = None
         out += box
         last = Some(formulaLetter)
         begun = true
@@ -201,6 +212,9 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
         if isBeside and lines and mayBeginLine(run.text.head) then
           out += scriptSpace(wordGlue(characterAt(run, run.text.head, 0)))
         addRun(box, run, next, index)
+      Ruby(word) if edges(box) is Some(found) ->
+        addWhole(box, found, Some(word.left))
+        ruby = Some(word.right)
       Penalty ->
         endText(Some(box))
         out += box
@@ -220,10 +234,11 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
           afterWord = isWord and mayStandAfter(box)
     if next.isEmpty then endText(None)
 
-  // `box`, which is not cut, spaced from what is before it by the characters it begins and ends with.
-  private addWhole(box: Box, found: (Character, Character))
+  // `box`, which is not cut, spaced from what is before it by the characters it begins and ends with. `left` is its left
+  // end where it is a ruby.
+  private addWhole(box: Box, found: (Character, Character), left: Option[RubyEdge] = None)
     val (first, final) = found
-    out ++= between(last, first)
+    out ++= spaceBefore(first, left)
     out += box
     last = Some(final)
     begun = true
@@ -234,6 +249,7 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
         and not run.text.exists(isUnspaced) then
       out += box
       last = Some(Character(run.text.last, monospace = run.font.monospace))
+      ruby = None
       begun = true
     else
       val cs = run.text.chars
@@ -268,7 +284,7 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
         else if not isAttached(c) then
           val letter =
             letterAt(run, cs, i, korean, cs.lift(i + 1).orElse(following), joints.before(index, i))
-          val space = between(last, letter)
+          val space = spaceBefore(letter)
           if space.nonEmpty or letter.isMark or mark.kind != MarkKind.Plain then
             addPiece(i)
             from = i
@@ -336,11 +352,61 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
           _ -> out += rigid(letter.blank.after, letter, false)
     )
     last = None
+    ruby = None
+    hung = 0.0
 
   // The empty part of the square of the mark `letter`, where there is no character on that side of it.
   private rigid(size: real, letter: Character, breaks: bool) -> Box
     val glue = Glue(size, shrink = shrinkOf(size, letter), shrinkTurn = shrinkTurnOf(letter))
     scriptSpace(if breaks then glue else glue.unbreakable)
+
+  // What goes between `last` and `b`, which a ruby with the end `left` begins with where that is given. A reading that is
+  // longer than its characters hangs over what is beside it as far as it may, and the ruby is moved so much nearer.
+  private spaceBefore(b: Character, left: Option[RubyEdge] = None) -> Vector[Box]
+    val space = between(last, b)
+    val move = (ruby, left, last) match
+      (Some(before), Some(after), _) ->
+        val apart = math.max(before.space, after.space)
+        math.max(apart - before.within - after.within, 0.0)
+      (Some(before), None, _) -> -math.min(
+        before.beyond,
+        roomOver(b, before.size, isBefore = false),
+      )
+      (None, Some(after), Some(a)) ->
+        // two readings over one character are as far apart as a character of theirs is wide (JLREQ 3.3.8)
+        val room = roomOver(a, after.size, isBefore = true)
+        val free = if hung > 0.0 then math.max(a.width - hung - after.size, 0.0) else room
+        -math.min(after.beyond, math.min(room, free))
+      _ -> 0.0
+    hung = if left.isEmpty and move < 0.0 then -move else 0.0
+    ruby = None
+    moved(space, move)
+
+  // `space` made `by` larger, or smaller where that is negative. The space of a mark that a reading hangs over gives way by
+  // no more than is left of it.
+  private moved(space: Vector[Box], by: real) -> Vector[Box] =
+    if math.abs(by) <= slack then space
+    else
+      val at = space.lastIndexWhere(_.content is Flex(_))
+      if at < 0 then space :+ scriptSpace(Glue(by, noBreak = true))
+      else space.zipWithIndex.map((box, i) -> box.content match
+        Flex(glue) if i == at ->
+          val size = glue.natural + by
+          val shrink = if by < 0.0 then math.max(math.min(glue.shrink, size), 0.0) else glue.shrink
+          flex(glue with {natural = size, shrink = shrink})
+        _ -> box)
+
+  // How far a reading whose characters are `size` large may hang over `letter`, which is before the ruby or after it, by
+  // JLREQ 3.3.8: a character of the reading over kana, an ellipsis or a dash, a dot, and a bracket or a stop that belongs to
+  // the ruby, and no further than the empty half of any other mark.
+  private roomOver(letter: Character, size: real, isBefore: bool) -> real =
+    if letter.monospace then 0.0
+    else letter.blank.kind match
+      MarkKind.Dot -> size
+      MarkKind.Opening -> if isBefore then size else math.min(size, letter.blank.before)
+      MarkKind.Closing | MarkKind.FullStop ->
+        if isBefore then math.min(size, letter.blank.after) else size
+      MarkKind.Plain -> if isHungOver(letter.c) then size else 0.0
 
   // What goes between two characters.
   private between(before: Option[Character], b: Character) -> Vector[Box] = before match
@@ -472,15 +538,28 @@ private edgeLetter(box: Box, atEnd: bool) -> Option[char] = box.content match
 private mayBeginLine(c: char) -> bool = WrittenScript.of(c).exists(not _.continues(c))
 private mayEndLine(c: char) -> bool = isPartingMark(c) or WrittenScript.of(c).exists(not _.leads(c))
 
-// The first and the last character of `box`, a link or text with a line over or under it, where it begins and ends with text.
-private edges(box: Box) -> Option[(Character, Character)] = decorated(box).flatMap(row ->
+// The first and the last character of `box`, a ruby, a link, or text with a line over or under it, where it begins and ends
+// with text.
+private edges(box: Box) -> Option[(Character, Character)] = innerRow(box).flatMap(row ->
   val inner = row.filterNot(part -> part.isControl or isScriptSpace(part))
-  (inner.headOption.map(_.content), inner.lastOption.map(_.content)) match
-    (Some(Glyphs(first)), Some(Glyphs(end))) if first.text.nonEmpty and end.text.nonEmpty ->
-      Some(ends(first, end))
+  (inner.headOption.flatMap(textEdge), inner.lastOption.flatMap(textEdge)) match
+    (Some((first, _)), Some((_, final))) -> Some((first, final))
     _ -> None
 
 )
+
+// The boxes that the text of `box` is in, where it is a ruby, a link, or has a line over or under it.
+private innerRow(box: Box) -> Option[Vector[Box]] = box.content match
+  Ruby(word) -> Some(word.characters.flatMap(part -> part.content match
+    HBox(boxes) -> boxes
+    _ -> [part]))
+  _ -> decorated(box)
+
+// Whether the reading beside `c` may hang over it: a kana, the sign that makes one long, an ellipsis or a dash.
+private isHungOver(c: char) -> bool =
+  Cjk.isCjk(c) and {Script.Hiragana, Script.Katakana}.contains(script(c)) or c == 'ー'
+    or lineBreakClass(c) == LineBreakClass.Inseparable
+    or lineBreakClass(c) == LineBreakClass.BreakBoth
 
 // Whether `box` is space that the text beside it has by its script, set or not.
 private isScriptSpace(box: Box) -> bool = box.content match

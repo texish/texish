@@ -1,0 +1,286 @@
+module texish.layout
+
+import avin.math
+
+// Characters of the text with their reading over them, as the furigana of Japanese and the pinyin of Chinese are, by the
+// rules of "Requirements for Japanese Text Layout" (JLREQ 3.3), "Simple Ruby", "Requirements for Chinese Text Layout"
+// (CLREQ) and JIS X 4051.
+//
+// `pairs` has more than one pair for a word with a reading for each of its characters: a line may end between two of
+// them, and what is on each line is then set anew. `base` holds the characters and `reading` what is over them, both on
+// the baseline of the text. `left` and `right` are the two ends.
+data RubyWord(
+    pairs: Vector[RubyPair],
+    base: Box,
+    reading: Box,
+    left: RubyEdge,
+    right: RubyEdge,
+)
+
+// Characters of the text and what is read for them.
+data RubyPair(base: Vector[RubyPiece], reading: Vector[RubyPiece])
+
+// What stands together in a ruby: one character of Chinese, Japanese or Korean, which `isSquare` tells and which space
+// may be set beside, or else a word of letters, or a box.
+data RubyPiece(box: Box, isSquare: bool)
+
+// How the reading stands at one end of a ruby: how far it goes `beyond` the characters there, or how far `within` them
+// it begins. `size` is that of its characters. `space` is the least there is to be between it and another reading, which
+// is the space between words for one of letters, and none for one of kana.
+data RubyEdge(beyond: real, within: real, size: real, space: real)
+
+// The boxes of what `base` holds with `reading` over it. Either may be in parts, which bars part, one for each
+// character of the base or one for each part of it. A part with no reading is set as text. An `Err` says that the parts
+// do not go together; `joined` is what they are to be then.
+rubyBoxes(
+    base: Vector[Box],
+    reading: Vector[Box],
+    setText: TextSetter,
+) -> Result[Vector[Box], RubyMismatch]
+  val readings = partsAtBars(reading, setText).map(rubyPieces(_, setText))
+  if readings.length == 1
+    return Ok(rubyOver([RubyPair(rubyPieces(base, setText), readings(0))]))
+  val written = partsAtBars(base, setText).map(rubyPieces(_, setText))
+  val bases = written match
+    [only] if only.length == readings.length -> only.map(piece -> [piece])
+    _ -> written
+  if bases.length != readings.length
+    val whole = RubyPair(written.flatten, readings.flatten)
+    return Err(RubyMismatch(bases.map(_.length).sum, readings.length, rubyOver([whole])))
+  // a character without a reading is one of the text around the others
+  val boxes = Buffer[Box]()
+  val pairs = Buffer[RubyPair]()
+  for (under, over) in bases.zip(readings)
+    if over.isEmpty
+      boxes ++= rubyOver(pairs.toVector)
+      pairs.clear()
+      boxes ++= under.map(_.box)
+    else pairs += RubyPair(under, over)
+  Ok(boxes.toVector ++ rubyOver(pairs.toVector))
+
+// That there are `readings` parts of a reading for `characters`, and the boxes with all of it over all of them.
+data RubyMismatch(characters: int, readings: int, joined: Vector[Box])
+
+// The box of `pairs`. There is none where there are none, and the characters alone where nothing is read for them.
+private rubyOver(pairs: Vector[RubyPair]) -> Vector[Box] =
+  if pairs.isEmpty then []
+  else if pairs.forall(_.reading.isEmpty) then pairs.flatMap(_.base).map(_.box)
+  else [rubyBox(pairs)]
+
+// `boxes` cut at the bars in their text, which are left out.
+private partsAtBars(boxes: Vector[Box], setText: TextSetter) -> Vector[Vector[Box]]
+  val parts = Buffer[Vector[Box]]()
+  val part = Buffer[Box]()
+  for box in boxes
+    box.content match
+      Glyphs(run) if run.text.contains("|") ->
+        val cs = run.text.chars
+        val cuts = (1..<cs.length).filter(i -> cs(i) == '|' or cs(i - 1) == '|').toVector
+        for piece in cutText(box, run, cuts, setText)
+          if isBar(piece)
+            parts += part.toVector
+            part.clear()
+          else part += piece
+      _ -> part += box
+  parts += part.toVector
+  parts.toVector
+
+private isBar(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.text == "|"
+  _ -> false
+
+// `boxes` as the pieces of a ruby, without the space at their ends. Space between two pieces is one with that before it,
+// and so is what only marks a point.
+private rubyPieces(boxes: Vector[Box], setText: TextSetter) -> Vector[RubyPiece]
+  val pieces = Buffer[RubyPiece]()
+  // what sets nothing before the first of them
+  val leading = Buffer[Box]()
+  val word = Buffer[Box]()
+  addPiece(parts: Vector[Box], isSquare: bool)
+    pieces += RubyPiece(inOneBox(leading.toVector ++ parts), isSquare)
+    leading.clear()
+  endWord()
+    if word.nonEmpty
+      addPiece(word.toVector, false)
+      word.clear()
+  val end = boxes.lastIndexWhere(not _.isSpace) + 1
+  for box in boxes.take(end).dropWhile(_.isSpace)
+    for part in atCharacters(box, setText)
+      if isCharacter(part)
+        endWord()
+        addPiece([part], true)
+      else if word.nonEmpty or part.isMaterial then word += part
+      else if pieces.isEmpty then leading += part
+      else
+        val before = pieces.last
+        pieces(pieces.length - 1) = before with {box = inOneBox([before.box, part])}
+  endWord()
+  if leading.nonEmpty then addPiece([], false)
+  pieces.toVector
+
+private inOneBox(boxes: Vector[Box]) -> Box = boxes match
+  [only] -> only
+  _ -> hpack(boxes, Natural, _ -> ())
+
+// The text `box` cut into its characters where they are of Chinese, Japanese or Korean, a mark with the one it is on.
+private atCharacters(box: Box, setText: TextSetter) -> Vector[Box] = box.content match
+  Glyphs(run) if run.text.exists(isSquareCharacter) ->
+    val cs = run.text.chars
+    val cuts = (1..<cs.length).filter(i ->
+      not isAttached(cs(i)) and (isSquareCharacter(cs(i)) or isSquareCharacter(cs(i - 1))
+        or isAttached(cs(i - 1)))).toVector
+    cutText(box, run, cuts, setText)
+  _ -> [box]
+
+private isSquareCharacter(c: char) -> bool = Cjk.isCjk(c) or Cjk.isHangul(c)
+
+private isCharacter(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.text.headOption.exists(isSquareCharacter)
+  _ -> false
+
+private widthIn(pieces: Vector[RubyPiece]) -> real = pieces.map(_.box.width).sum
+
+// Pieces in their places along a line, and from where to where they go.
+private data RubyRow(parts: Vector[Part], start: real, end: real)
+
+// `pieces` in the middle of the room from `left` on that is `room` wide. What is over goes before, between and after
+// them where there is a character among them and they are not `solid`: twice as much between two as at each end, where
+// there is at most `most`.
+private rubyRow(
+    pieces: Vector[RubyPiece],
+    left: real,
+    room: real,
+    solid: bool,
+    most: real,
+) -> RubyRow
+  val over = room - widthIn(pieces)
+  val gaps = pieces.length - 1
+  val spreads = not solid and gaps > 0 and over > slack and pieces.exists(_.isSquare)
+  val edge = if spreads then math.min(over / (2.0 * real(pieces.length)), most) else over / 2.0
+  val between = if spreads then (over - 2.0 * edge) / real(gaps) else 0.0
+  var x = left + edge
+  val parts = Buffer[Part]()
+  for piece in pieces
+    parts += Part(piece.box, dx = x)
+    x += piece.box.width + between
+  RubyRow(parts.toVector, left + edge, x - between)
+
+// The box of the characters of `pairs` with their readings, which are not empty.
+//
+// - A reading for one character stands over the middle of it, its letters side by side.
+// - One for several is spread over them where it is shorter, and they are spread under it where it is longer. Letters of
+//   Latin and the like are not spread.
+// - Of a word with a reading for each character, each stands over its own if all are short enough, and otherwise all of
+//   the word is as if it had one reading. Readings of letters each stay over their own, a space apart.
+private rubyBox(pairs: Vector[RubyPair]) -> Box
+  val readings = pairs.flatMap(_.reading)
+  val isLettered = not readings.exists(_.isSquare)
+  val isLonger = pairs.exists(pair -> widthIn(pair.reading) > widthIn(pair.base) + slack)
+  val spans =
+    if pairs.length > 1 and isLonger and not isLettered then
+      [RubyPair(pairs.flatMap(_.base), readings)]
+    else pairs
+  val isMerged = spans.length < pairs.length
+  val size = largestFont(readings.map(_.box)).fold(0.0, _.size)
+  val space = if isLettered then largestFont(readings.map(_.box)).fold(0.0, _.space) else 0.0
+
+  val bases = Buffer[RubyRow]()
+  val overs = Buffer[RubyRow]()
+  var center = 0.0
+  var before: Option[(real, real)] = None
+  for span in spans
+    val (under, over) = (widthIn(span.base), widthIn(span.reading))
+    center += before match
+      None -> math.max(under, over) / 2.0
+      Some((lastUnder, lastOver)) ->
+        math.max((lastUnder + under) / 2.0, (lastOver + over) / 2.0 + space)
+    before = Some((under, over))
+    val room = math.max(under, over)
+    val isSolid = pairs.length > 1 and not isMerged or span.base is [RubyPiece(_, true)]
+    bases += rubyRow(span.base, center - room / 2.0, room, isSolid, room)
+    // JLREQ 3.3.6: no more than a character of the reading is left free at its ends
+    overs += rubyRow(span.reading, center - room / 2.0, room, isSolid, size)
+  val width = math.max(bases.last.end, overs.last.end)
+
+  // the squares of the reading stand on those of the characters (Simple Ruby 3.1)
+  val under = pairs.flatMap(_.base).map(_.box)
+  val rise = extent(under.map(squareAscent))
+    + extent(readings.map(piece -> squareDescent(piece.box)))
+  val base = rubyLine(bases.flatMap(_.parts).toVector, width)
+  val reading = shift(rubyLine(overs.flatMap(_.parts).toVector, width), -rise)
+  edge(under: real, over: real) -> RubyEdge =
+    RubyEdge(math.max(under - over, 0.0), math.max(over - under, 0.0), size, space)
+  val ruby = RubyWord(
+    pairs,
+    base,
+    reading,
+    edge(bases.head.start, overs.head.start),
+    edge(width - bases.last.end, width - overs.last.end),
+  )
+  val metrics = Metrics(width, math.max(base.ascent, reading.ascent + rise), base.descent)
+  Box(metrics, Ruby(ruby))
+
+private rubyLine(parts: Vector[Part], width: real) -> Box
+  val boxes = parts.map(_.box)
+  placed(parts, Metrics(width, extent(boxes.map(_.ascent)), extent(boxes.map(_.descent))))
+
+// The largest font that the text of `boxes` asks for.
+private largestFont(boxes: Vector[Box]) -> Option[Font]
+  val fonts = Buffer[Font]()
+  look(box: Box) -> unit = box.content match
+    Glyphs(run) -> fonts += run.font
+    _ -> box.eachInner(look)
+  boxes foreach look
+  fonts.maxByOption(_.size)
+
+// How far the square that the characters of `box` are made in goes above the baseline, and below it. It is that of the
+// font, whatever ink they have, so that all readings of a line stand on one height. Where a font does not say, and for
+// what is no text, it is the box.
+private squareAscent(box: Box) -> real = squareOf(box).fold(box.ascent, _.0)
+private squareDescent(box: Box) -> real = squareOf(box).fold(box.descent, _.1)
+
+private squareOf(box: Box) -> Option[(real, real)] = box.content match
+  Glyphs(run) ->
+    val squares = run.glyphs.flatMap(g -> run.fontOf(g).square)
+    if squares.isEmpty then None else Some((squares.map(_.0).max, squares.map(_.1).max))
+  HBox(boxes) ->
+    val squares = boxes.flatMap(squareOf)
+    if squares.isEmpty then None else Some((squares.map(_.0).max, squares.map(_.1).max))
+  _ -> None
+
+// The ruby of `first` and `second`, two parts of one word that no line has parted.
+private joinedRuby(first: Box, second: Box) -> Box = (first.content, second.content) match
+  (Ruby(a), Ruby(b)) -> rubyBox(a.pairs ++ b.pairs)
+  _ -> hbox([first, second])
+
+impl RubyWord
+  // The characters it is set over, each with the space beside it.
+  characters -> Vector[Box] = pairs.flatMap(_.base).map(_.box)
+
+  // This with each box in it made another by `change`.
+  mapped(change: Box -> Box) -> Box =
+    eachPiece(pieces: Vector[RubyPiece]) -> Vector[RubyPiece] =
+      pieces.map(piece -> piece with {box = change(piece.box)})
+    rubyBox(pairs.map(pair -> RubyPair(eachPiece(pair.base), eachPiece(pair.reading))))
+
+  // The parts that a line may end between, each with how much more room it and what comes after it take where a line
+  // begins with it than they have here. The widths of the parts add up so that a line ended after any of them is as wide
+  // as that part of the word set by itself.
+  private parted -> Vector[(Box, real)]
+    val whole = rubyBox(pairs).width
+    val cuts = 0 +: (1..<pairs.length).filter(at ->
+      (textAtEnd(pairs(at - 1).base), textAtStart(pairs(at).base)) match
+        (Some(a), Some(b)) -> Cjk.breakableBetween(a, b)
+        _ -> false).toVector
+    val ends = cuts.map(at -> if at == 0 then 0.0 else rubyBox(pairs.take(at)).width) :+ whole
+    cuts.zip(cuts.drop(1) :+ pairs.length).zipWithIndex.map((cut, i) ->
+      val (from, until) = cut
+      val part = rubyBox(pairs.slice(from, until))
+      val narrowed = part with {metrics = part.metrics with {width = ends(i + 1) - ends(i)}}
+      (narrowed, rubyBox(pairs.drop(from)).width - (whole - ends(i))))
+
+private textAtEnd(pieces: Vector[RubyPiece]) -> Option[char] =
+  pieces.lastOption.flatMap(piece -> edgeLetter(piece.box, true))
+
+private textAtStart(pieces: Vector[RubyPiece]) -> Option[char] =
+  pieces.headOption.flatMap(piece -> edgeLetter(piece.box, false))
