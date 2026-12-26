@@ -1,7 +1,8 @@
 module texish.typeset
 
-import texish.lang.{Body, AsTyped}
-import texish.layout.{Address, Color}
+import texish.engine.{Param, ParagraphMode}
+import texish.lang.{AsTyped, Body, Outcome, Setting}
+import texish.layout.{Address, AddressBreak, Color, addressParts, looseJoint, widened}
 
 private val linkBlue = Color(0.0, 0.0, 1.0)
 
@@ -17,18 +18,59 @@ private registerAddresses(t: Typesetting)
     val body = t.contentArgument(place)?
     t.link(Address(uri), () -> p.processTokenList(body), "urlcolor", Some(linkBlue)))
 
-  // `\url{address}`: the address itself as a link, in the monospaced face, its characters as they are.
+  // `\url{address}`: the address itself as a link, in the monospaced face, its characters as they are. In a paragraph a
+  // line may end in it, without a hyphen, where [addressParts] says, or anywhere in a `\breakanywhere`.
   p.registerInLine("url", [AsTyped], (_, place) ->
     val uri = p.readRawArgument(place)?
-    t.link(
-      Address(uri),
-      () ->
-        if t.handler.outputSuppressed or t.handler.capturing then return t.handler.text(uri)
-        engine.enterGroup()
-        defer engine.exitGroup()
-        val choice = engine.fontChoice
-        engine.selectFont(choice with {style = choice.style.incl("mono")})?
-        engine.add(engine.textBox(uri)),
-      "urlcolor",
-      Some(linkBlue),
-    ))
+    setPart(text: string) -> Outcome =
+      t.link(
+        Address(uri),
+        () ->
+          if t.handler.outputSuppressed or t.handler.capturing then return t.handler.text(text)
+          engine.enterGroup()
+          defer engine.exitGroup()
+          val choice = engine.fontChoice
+          engine.selectFont(choice with {style = choice.style.incl("mono")})?
+          engine.add(engine.textBox(text)),
+        "urlcolor",
+        Some(linkBlue),
+      )
+    if t.handler.outputSuppressed or t.handler.capturing or t.handler.inFormula then
+      return setPart(uri)
+    engine.leaveVertical()
+    if engine.mode is not ParagraphMode then return setPart(uri)
+    if engine.breaksAnywhere
+      for (c, i) in uri.chars.zipWithIndex
+        if i > 0 then engine.glue(looseJoint(engine.font.size))?
+        setPart(c.toString)?
+      return Ok(())
+    for part in addressParts(uri)
+      addressBreak(t, part.kind)?
+      setPart(part.text)?
+    Ok(()))
+
+  // `\breakaddress{…}`: an address as text in the face around it, that a line may end in as in that of `\url`.
+  p.registerInLine("breakaddress", [Setting], (_, place) ->
+    val address = t.textArgument(place)?
+    if t.handler.outputSuppressed or t.handler.capturing or t.handler.inFormula then
+      return t.handler.text(address)
+    engine.leaveVertical()
+    t.handler.flushSpace()?
+    val parts = addressParts(address)
+    for (part, i) in parts.zipWithIndex
+      addressBreak(t, part.kind)?
+      val box = engine.textBox(part.text)
+      // the letters on both sides of a place where no line ends are kerned as if it were not there
+      val kern = parts.lift(i + 1).fold(0.0, next ->
+        engine.textBox(part.text + next.text).width - box.width - engine.textBox(next.text).width)
+      engine.add(widened(box, kern))?
+    Ok(()))
+
+// Puts the place a line may end at that is of the kind `kind`, at the prices the package url has: those of a break in a
+// formula, after a relation for a colon and after an operator for the other signs.
+private addressBreak(t: Typesetting, kind: AddressBreak) -> Outcome
+  val params = t.engine.params
+  kind match
+    Start -> Ok(())
+    AfterColon -> t.engine.penalty(params.number(Param.relPenalty).toInt)
+    AfterSign -> t.engine.penalty(params.number(Param.binOpPenalty).toInt)
