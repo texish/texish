@@ -10,6 +10,7 @@ import texish.code.{
 }
 
 import texish.engine.{FontChoice, Param, VerticalMode, codeRow, usualLeading}
+import texish.font.{Cluster, glyphClusters, joinsNeighbours}
 import texish.highlight.{AssetGrammars, Grammar}
 
 import texish.lang.{
@@ -18,8 +19,8 @@ import texish.lang.{
 }
 
 import texish.layout.{
-  BlockSkip, Box, Color, Finite, Glue, ListingStrip, aligned, StripDecoration, hbox, inSurroundings,
-  inhibitBreak, listingStrip
+  BlockSkip, Box, Color, Finite, Glue, Glyphs, ListingStrip, aligned, StripDecoration, hbox,
+  inSurroundings, inhibitBreak, listingStrip, zeroGlue
 }
 
 import texish.shaping.needsBidi
@@ -418,37 +419,42 @@ impl Typesetting
       first -> lines.indices.map(i -> i + first.getOrElse(1)).toVector
     val isMarked = lines.indices.map(i ->
       marked.contains(numbers(i)) or given.notes.nonEmpty and given.notes(i).isMarked).toVector
-    val (boxes, leading) = listingBoxes(lines, numbers, isMarked, look, family, place)?
+    val (boxes, leadings) = listingBoxes(lines, numbers, isMarked, look, family, place)?
     val names = given.notes.map(_.labels)
-    addLines(boxes, look.penalties(lines.map(isBlank)), leading, numbers, names, place)?
+    addLines(boxes, look.penalties(lines.map(isBlank)), leadings, numbers, names, place)?
     if look.below != 0.0 then engine.glue(Glue(look.below) from BlockSkip)?
     handler.endBlock()
 
-  // Adds the lines of a listing, their baselines `leading` apart, each but the first after its penalty.
+  // Adds the lines of a listing, the baseline of each as far below that of the one before as `leadings` says, and each but the
+  // first after its penalty.
   // A line with labels is what these name, by its number.
   private addLines(
       boxes: Vector[Box],
       penalties: Vector[int],
-      leading: Glue,
+      leadings: Vector[Glue],
       numbers: Vector[int],
       names: Vector[Vector[string]],
       place: Option[Position],
   ) -> Outcome
     engine.enterGroup()
     defer engine.exitGroup()
-    engine.params.set(Param.baselineSkip, leading)
     // code is read from the left and stands at the left, whatever the paragraphs around it are
     engine.params.set(Param.parDir, 0.0)
+    val usual = engine.params.glue(Param.lineSkip)
     for (box, i) in boxes.zipWithIndex
       if i > 0 and penalties(i - 1) != 0 then engine.penalty(penalties(i - 1))?
       if names.nonEmpty and not isRepeated and not handler.isRehearsal
         val kind = labelWord(self, "codelinename", place)?
         val site = (place orElse engine.position).toVector
         for name in names(i) do nameHere(self, name, numbers(i).toString, kind, "", site)?
+      engine.params.set(Param.baselineSkip, leadings(i))
+      // the slices of lines set further apart are as much higher, and nothing is between them
+      val isOpened = leadings(i).natural > leadings.head.natural
+      engine.params.set(Param.lineSkip, if isOpened then zeroGlue else usual)
       engine.add(box)?
     Ok(())
 
-  // The boxes of a listing's lines, and the distance between their baselines. The listing is as wide as the text
+  // The boxes of a listing's lines, and the distance of the baseline of each from the one before. The listing is as wide as the text
   // around it and begins where that does, though the text may be centred. A line too wide for it is reported.
   private listingBoxes(
       lines: Vector[Vector[CodeRun]],
@@ -457,7 +463,7 @@ impl Typesetting
       look: ListingLook,
       family: Family,
       place: Option[Position],
-  ) -> Result[(Vector[Box], Glue), TexishError]
+  ) -> Result[(Vector[Box], Vector[Glue]), TexishError]
     engine.enterGroup()
     defer engine.exitGroup()
     selectListingFont(family, look.size, place)?
@@ -475,16 +481,21 @@ impl Typesetting
     val numberRight = if look.numbers is Outside then -look.numberSep else look.leftInset + gutter
     val room = width - inset - look.rightInset
     val inStrips = look.isDecorated or look.numbers is not Unnumbered or isMarked.contains(true)
+    val rows = lines.traverse(runs -> lineOf(runs).map(row -> codeRow(row, engine.textSetter)))?
+    val opened = if inStrips then openings(rows, leading.natural) else rows.map(_ -> 0.0)
+    val padded = if look.isDecorated then look.padding + look.edge else 0.0
+    // what is deep in a line has its ground in the slice of that line, which that of the next would cover
+    val sinks = rows.zipWithIndex.map((row, i) ->
+      beyond(row, strut.descent + (if i == rows.length - 1 then padded else 0.0), _.descent))
     val boxes = Buffer[Box]()
     for (runs, i) in lines.zipWithIndex
-      val line = hbox(codeRow(lineOf(runs)?, engine.textSetter))
+      val line = hbox(rows(i))
       if line.width - room > 0.01 then reportOverfull(i + 1, runs, line.width - room)
       val (first, last) = (i == 0, i == lines.length - 1)
       if not inStrips
         val isPlain = left == 0.0 and margin.stretchOrder == Finite
         boxes += (if isPlain then line else aligned(line, left))
       else
-        val edge = if look.isDecorated then look.padding + look.edge else 0.0
         boxes += listingStrip(ListingStrip(
           line,
           width,
@@ -495,15 +506,33 @@ impl Typesetting
           first = first,
           last = last,
           blank = isBlank(runs),
-          above = if first then edge else 0.0,
-          below = if last then edge else 0.0,
+          above = if first then padded else 0.0,
+          below = if last then padded else 0.0,
           padding = if look.isDecorated then look.padding else 0.0,
           mark = Option.when(isMarked(i), look.markFill),
           number = printed(i),
           numberRight = numberRight,
           left = left,
+          rise = if first then beyond(rows(i), strut.ascent + padded, _.ascent)
+            else opened(i) - sinks(i - 1),
+          sink = sinks(i),
         ))
-    Ok((boxes.toVector, leading))
+    Ok((boxes.toVector, opened.map(more -> leading plus more)))
+
+  // How much further each line of `rows` is set below the one before it than `leading`, where one of the two has letters of
+  // another font: those were not drawn for lines so close, and a mark over them would be drawn into the line above. The
+  // lines are as far apart then as those of any paragraph with something as high in it.
+  private openings(rows: Vector[Vector[Box]], leading: real) -> Vector[real]
+    val foreign = rows.map(hasForeignLetters)
+    if not foreign.contains(true) then return rows.map(_ -> 0.0)
+    val limit = engine.params.number(Param.lineSkipLimit)
+    val least = engine.params.glue(Param.lineSkip).natural
+    val reaches = rows.map(reachOf)
+    rows.indices.map(i ->
+      if i == 0 or not (foreign(i) or foreign(i - 1)) then 0.0
+      else
+        val taken = reaches(i - 1).descent + reaches(i).ascent
+        if leading - taken < limit then math.max(taken + least - leading, 0.0) else 0.0).toVector
 
   // The number of each line, set as `codenumberstyle` has it over the font of the listing. A line whose number is not
   // printed has none.
@@ -544,3 +573,32 @@ impl Typesetting
     val shown = if text.charCount > 40 then text.take(40) + "…" else text
     val report = engine.reporter(engine.position)
     report(f"overfull listing line $number (${excess}%.2fpt too wide): \"$shown\"")
+
+// How far the text of a line reaches above its baseline and below it.
+private data Reach(ascent: real = 0.0, descent: real = 0.0)
+
+// How far the letters of `row` reach, but for the pieces of frames, which are drawn to meet those of the next line.
+private reachOf(row: Vector[Box]) -> Reach =
+  row.flatMap(textClusters).filterNot(cluster -> joinsNeighbours(cluster.text.head)).foldLeft(
+    Reach(),
+    (reach, cluster) ->
+      Reach(
+        math.max(reach.ascent, cluster.ascent - cluster.y),
+        math.max(reach.descent, cluster.descent + cluster.y),
+      ),
+  )
+
+private textClusters(box: Box) -> Vector[Cluster] = box.content match
+  Glyphs(run) -> glyphClusters(run, box.width).filter(_.text.nonEmpty)
+  _ -> []
+
+// Whether `row` has letters that its own font lacks.
+private hasForeignLetters(row: Vector[Box]) -> bool = row.exists(box -> box.content match
+  Glyphs(run) ->
+    run.glyphs.exists(_.font.isDefined)
+      and run.byFont.exists(part -> part.font != run.font and part.text.exists(_.isLetter))
+  _ -> false)
+
+// How much further than `room` the text of `row` reaches where it has letters of another font, as `side` measures it.
+private beyond(row: Vector[Box], room: real, side: Reach -> real) -> real =
+  if hasForeignLetters(row) then math.max(side(reachOf(row)) - room, 0.0) else 0.0
