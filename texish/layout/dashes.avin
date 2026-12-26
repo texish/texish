@@ -1,0 +1,90 @@
+module texish.layout
+
+import avin.unicode.{GeneralCategory, Script, generalCategory, script}
+
+// `boxes` with a place to break after each hyphen and each dash of the text that a line may end after: the discretionary
+// with nothing in it that TeX puts after `-`, `--` and `---`, whose price is that of a hyphen the word has.
+//
+// It is only where the hyphen or the dash is between two things: `well-known`, `1914–18`, `harbor—crowded`. After a space,
+// an opening quotation mark or a bracket it begins what comes after it, as in `(—he said)` and `-5`, and before a space, a
+// closing mark or another dash no line ends, by UAX #14. A line may end between a hyphen and a digit, as it may in TeX. In
+// a typewriter face there is no such place, since there a hyphen is a part of the word, nor beside a character of a script
+// that has rules of its own.
+private withDashBreaks(boxes: Vector[Box], setText: TextSetter) -> Vector[Box]
+  if not boxes.exists(hasDash) then return boxes
+  val out = Vector.newBuilder[Box]()
+  for (box, i) in boxes.zipWithIndex
+    box.content match
+      Glyphs(run) if hasDash(box) ->
+        val cs = run.text.chars
+        val before = if isDash(cs.head) then preceding(boxes, i) else Blank
+        val after = if isDash(cs.last) then afterDash(boxes, i) else Blank
+        val places =
+          (1..cs.length)
+            .filter(at -> isDash(cs(at - 1)) and endsLine(run, cs, at, before, after))
+            .toVector
+        val pieces = cutText(box, run, places.filter(_ < cs.length), setText)
+        out.addOne(pieces.head)
+        for (left, right) in pieces.zip(pieces.drop(1))
+          out.addOne(kernedBetween(discretionary(), left, right, setText))
+          out.addOne(right)
+        if places.lastOption == Some(cs.length) then out.addOne(discretionary())
+      _ -> out.addOne(box)
+  out.result()
+
+private hasDash(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.text.exists(isDash) and not run.font.monospace and not run.breaksAnywhere
+  _ -> false
+
+private isDash(c: char) -> bool = c == '-' or '\u{2010}' <= c <= '\u{2014}' and c != noBreakHyphen
+
+private val noBreakHyphen = '\u{2011}'
+
+// What comes after the box at `at`, which ends with a dash. A penalty or a discretionary there says for itself whether a line
+// may end.
+private afterDash(boxes: Vector[Box], at: int) -> Neighbour =
+  boxes.lift(at + 1).map(_.content) match
+    Some(Penalty) | Some(Discretionary) -> Blank
+    _ -> following(boxes, at)
+
+// Whether a line may end before the place `at` of `cs`, the characters of `run`, which is after a dash. `before` and
+// `after` are what is on either side of the run.
+private endsLine(
+    run: GlyphRun,
+    cs: Vector[char],
+    at: int,
+    before: Neighbour,
+    after: Neighbour,
+) -> bool
+  val word = cs.lastIndexWhere(c -> not isDash(c), at - 1)
+  val left = if word >= 0 then Letter(cs(word), run) else before
+  val right = if at < cs.length then Letter(cs(at), run) else after
+  (left, right) match
+    // a hyphen after a Hebrew letter holds what is not Hebrew to it, by rule 21a
+    (
+      Letter(a, _),
+      Letter(b, _),
+    ) if isHyphen(cs(at - 1)) and isHebrew(a) and not isHebrew(b) -> false
+    _ -> endsWord(left) and beginsWord(right)
+
+private isHyphen(c: char) -> bool = c == '-' or c == '\u{2010}'
+private isHebrew(c: char) -> bool = c >= firstMark and script(c) == Script.Hebrew
+
+private endsWord(before: Neighbour) -> bool = before match
+  Blank -> false
+  Thing(box) -> box.content is HBox
+  Letter(c, _) ->
+    not (opens(c) or "\"'" contains c or c.isWhitespace or breaksByCharacter(c))
+
+// A formula is a row of boxes. The mark of a footnote is none, and stays with what it is on.
+private beginsWord(after: Neighbour) -> bool = after match
+  Blank -> false
+  Thing(box) -> box.content is HBox
+  Letter(c, _) ->
+    (c.isLetter or opens(c) or "¿¡" contains c or isNumeric(c)) and not breaksByCharacter(c)
+
+// Whether `c` is a digit, a number or the sign of a currency.
+private isNumeric(c: char) -> bool = generalCategory(c) match
+  GeneralCategory.DecimalNumber | GeneralCategory.OtherNumber -> true
+  GeneralCategory.LetterNumber | GeneralCategory.CurrencySymbol -> true
+  _ -> false
