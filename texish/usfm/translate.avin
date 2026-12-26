@@ -1,5 +1,8 @@
 module texish.usfm
 
+import avin.collections.mutable
+import avin.math
+
 // Translates USFM (Unified Standard Format Markers, the format Bible translations are exchanged in)
 // into texish source.
 //
@@ -8,134 +11,26 @@ module texish.usfm
 // `\usfm…` macro, so that all styling is the `usfm` package's:
 //
 // - Metadata (`\id`, `\usfm`, `\ide`, `\rem`, `\sts`) is dropped with its line.
-// - A number marker (`\c`, `\v`) becomes `\usfmc{N}` or `\usfmv{N}`.
+// - A number marker (`\c`, `\v`) becomes `\usfmc{N}` or `\usfmv{N}`. The number a verse is published under, `\vp`,
+//   takes the place of its own, and another one, `\va`, comes after it as `\usfmva{N}`.
 // - A title or heading (`\h`, `\mt`, `\s`, `\r`, `\d`, …) takes the rest of its block as a braced
-//   argument: `\usfms{1}{The Beginning}`.
+//   argument: `\usfms{1}{The Beginning}`. One with nothing in it is left out. A `\cl` before the first chapter
+//   is what all of them are called, `\usfmclall{Psalm}`.
 // - A paragraph or poetry line (`\p`, `\m`, `\q`, `\li`, …) becomes `\usfmp{level}` and the like,
 //   and the running text flows after it.
 // - A character span (`\wj…\wj*`) becomes `\usfmwj{…}`; a `\ref` link `\usfmref{display}{target}`.
 // - A footnote (`\f …\f*`) becomes `\usfmfootnote{caller}{…}` and a cross-reference note
 //   `\usfmxref{caller}{…}`, each inner marker (`\fr`, `\ft`, `\fqa`, …) a nested segment macro.
 // - A run of table rows becomes one `\usfmtable{columns}{cells}`.
+// - A milestone (`\qt-s |who="Pilate"\*`) prints nothing.
 //
-// The backslash, braces, tilde, dollar and a doubled slash in the text are escaped.
-
-private data Tok
-  // An opening marker: its full name, the letters of the name, and its level.
-  Open(name: string, base: string, level: int)
-  // A closing marker, `\name*`.
-  Close(name: string, base: string)
-  // Literal text, with line breaks and tabs made spaces.
-  Txt(text: string)
-
-// Markers whose line is discarded: book identification and the end-of-introduction sentinel.
-private val ignored = {"id", "usfm", "ide", "rem", "sts", "toca", "ie"}
-
-// Titles and headings, whose content up to the next block marker is a braced argument.
-private val headings = {
-  "h", "toc", "mt", "mte", "ms", "mr", "s", "sr", "r", "d", "sp", "qa", "cl", "cp", "imt", "imte",
-  "is", "iot", "io"
-}
-
-// Paragraphs, poetry lines, list items and blank lines, after which the text flows.
-private val bodies = {
-  "p", "m", "pc", "pmo", "pi", "pr", "ph", "pm", "pmc", "pmr", "po", "mi", "nb", "cls", "q", "qr",
-  "qc", "qm", "qd", "li", "lim", "lh", "lf", "b", "ip", "ipi", "ipq", "ipr", "im", "imi", "imq",
-  "iq", "ili", "iex", "ib"
-}
-
-// Character spans, closed by `\name*`, each with a `\usfm…` macro.
-private val spans = {
-  "wj", "nd", "add", "bk", "tl", "qt", "qs", "sc", "em", "it", "bd", "bdit", "sup", "k", "rq", "w",
-  "fv", "ior", "iqt", "no", "dc", "pn", "png", "ord", "sig", "sls", "rb", "pro", "wg", "wh", "wa",
-  "qac", "lit"
-}
-
-// Markers inside a note, each running on to the next one or to the note's close.
-private val noteSegments = {
-  "fr", "ft", "fq", "fqa", "fqb", "fk", "fl", "fp", "fw", "fdc", "fm", "xo", "xt", "xq", "xk",
-  "xot", "xnt", "xta"
-}
-
-private val footnoteMarkers = {"f", "fe"}
-
-private val crossReferenceMarkers = {"x"}
-
-private val tableCells = {"tc", "tcc", "tcr", "th", "thc", "thr"}
-
-// The markers of the book introduction.
-private val introduction = {
-  "imt", "imte", "is", "iot", "io", "ior", "iqt", "ip", "ipi", "ipq", "ipr", "im", "imi", "imq",
-  "iq", "ili", "iex", "ib"
-}
-
-// Whether a marker ends a heading or a table cell. A verse does not: a psalm's title carries one.
-private endsBlock(base: string) -> bool =
-  base == "c" or base == "tr" or headings(base) or bodies(base)
-
-private isNamePart(c: char) -> bool = c.isLetter or c.isDigit
-
-private isDelimiter(c: char) -> bool = c == ' ' or c == '\n' or c == '\r' or c == '\t'
-
-private openMarker(name: string) -> Tok
-  val base = name.takeWhile(_.isLetter)
-  val level = name.sliceFrom(base.byteLength).toIntOption.getOrElse(1)
-  Tok.Open(name, base, level)
-
-private tokenize(src: string) -> Buffer[Tok]
-  val toks = Buffer[Tok]()
-  val end = src.byteLength
-  var at = 0
-  while at < end
-    val slash = src.indexOf('\\', at)
-    val stop = if slash < 0 then end else slash
-    if stop > at then
-      toks += Tok.Txt(src.slice(at, stop).replace("\n", " ").replace("\r", " ").replace("\t", " "))
-    if slash < 0 then break
-    at = slash + 1
-    // `\+w` nests a marker inside another and means what `\w` does.
-    if src.startsWith("+", at) then at += 1
-    val after = src.indexWhere(not isNamePart(_), at)
-    val nameEnd = if after < 0 then end else after
-    val name = src.slice(at, nameEnd)
-    at = nameEnd
-    if src.startsWith("*", at) then
-      at += 1
-      toks += Tok.Close(name, name.takeWhile(_.isLetter))
-    else
-      // One white space character after an opening marker delimits it and is not text.
-      if at < end and isDelimiter(src.charAt(at)) then at += 1
-      toks += openMarker(name)
-  toks
-
-private isAsciiSpace(c: char) -> bool = c == ' ' or '\t' <= c <= '\r'
-
-private isKeyPart(c: char) -> bool =
-  'a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_'
-
-// The first byte offset from `from` on whose character fails `f`, or the end.
-private skip(s: string, from: int, f: (char) -> bool) -> int
-  val at = s.indexWhere(c -> not f(c), from)
-  if at < 0 then s.byteLength else at
-
-// The `key="value"` pairs of an attribute list, read in one pass. Text that is not one is passed over.
-private attributes(s: string) -> Buffer[(string, string)]
-  val found = Buffer[(string, string)]()
-  val end = s.byteLength
-  var at = 0
-  while at < end
-    val start = skip(s, at, not isKeyPart(_))
-    val keyEnd = skip(s, start, isKeyPart)
-    val equals = skip(s, keyEnd, isAsciiSpace)
-    at = keyEnd
-    if keyEnd == start or not s.startsWith("=", equals) then continue
-    val quote = skip(s, equals + 1, isAsciiSpace)
-    if not s.startsWith("\"", quote) then continue
-    val close = s.indexOf('"', quote + 1)
-    if close < 0 then break
-    found += ((s.slice(start, keyEnd), s.slice(quote + 1, close)))
-    at = close + 1
-  found
+// The backslash, braces, dollar and ampersand in the text are escaped. A tilde is a space that no line ends at, as in
+// texish, and `//` a place where a line may end, `\usfmoptbreak`, but in an address after `:`.
+//
+// **No text is lost in silence.** A pair that is not closed ends where the specification has it end, at the next
+// paragraph or chapter, or at the next verse, since Scripture would else go on in a note or in the colour of what
+// somebody says; there is a warning that names the chapter and the verse. A marker that is not known is warned of once,
+// and its text is kept.
 
 // Makes text safe to read as texish source. The empty group breaks a doubled slash, which would
 // start a comment; the second pass takes the pairs the first leaves in a longer run.
@@ -143,11 +38,30 @@ private escape(s: string) -> string =
   s
     .flatMap(c ->
       if c == '\\' then raw"\textbackslash{}"
-      elif c == '~' then raw"\~{}"
-      elif "{}$".contains(c.toString) then s"\\$c"
+      elif "{}$&".contains(c.toString) then s"\\$c"
       else c.toString)
     .replace("//", "/{}/")
     .replace("//", "/{}/")
+
+// `s` as texish source, a `//` in it a place where a line may end.
+private escapeText(s: string) -> string
+  if not s.contains("//") then return escape(s)
+  val out = StringWriter()
+  var at = 0
+  loop
+    val pair = s.indexOf("//", at)
+    if pair < 0
+      out.write(escape(s.sliceFrom(at)))
+      return out.text
+    val before = s.slice(at, pair)
+    val end = skip(s, pair, _ == '/')
+    if end - pair == 2 and not before.endsWith(":")
+      at = skip(s, end, _ == ' ')
+      out.write(escape(before.stripTrailing))
+      out.write(s"\\usfmoptbreak{${if before.endsWith(" ") or at > end then " " else ""}}")
+    else
+      at = end
+      out.write(escape(s.slice(pair - before.byteLength, end)))
 
 // The first word of a text and what follows the space after it, None when no space follows.
 private splitWord(text: string) -> (string, Option[string])
@@ -156,10 +70,71 @@ private splitWord(text: string) -> (string, Option[string])
   if space < 0 then (s, None) else (s.sliceUntil(space), Some(s.sliceFrom(space + 1)))
 
 // Translates a USFM document into texish source, in time linear in its length. With `skipIntro`,
-// the book introduction (from its first marker to the first chapter) is left out.
-translate(src: string, skipIntro: bool = false) -> string = Walker(tokenize(src), skipIntro).run()
+// the book introduction (from its first marker to the first chapter) is left out. `warn` is given what is wrong with
+// the file, with the chapter and verse it is at.
+translate(
+    src: string,
+    skipIntro: bool = false,
+    warn: string -> unit = _ -> (),
+) -> string = Walker(tokenize(src), skipIntro, warn).run()
 
-private class Walker(toks: Buffer[Tok], skipIntro: bool)
+// Translates the part `passage` of a USFM document, with no title and no introduction. An `Err` says what of it the
+// document does not have.
+translatePart(
+    src: string,
+    passage: Passage,
+    warn: string -> unit = _ -> (),
+) -> Result[string, string] =
+  select(tokenize(src), passage).map(toks -> Walker(toks, false, warn).run())
+
+// Something open in the output that has to be closed: `macro` is what began it, `at` the place in the book where it was
+// opened, and `closer` where the marker is that closes it, -1 where there is none. One that is `quiet` needs none.
+private class Frame(
+    val kind: Kind,
+    val name: string,
+    val base: string,
+    val macro: string,
+    val closer: int,
+    val at: string,
+    val quiet: bool = false,
+)
+  // The attribute that is given to its macro after the text.
+  var shown: string = ""
+
+  ending -> string =
+    if macro.isEmpty then ""
+    elif shownAttributes contains base then s"}{${escape(shown)}}"
+    else "}"
+
+// A cell of a table as it is written, and how many columns it goes over.
+private data CellText(source: string, columns: int)
+
+// How many characters a cell has that is set on one line in any table.
+private val shortCell = 20
+
+// About how many characters a source prints, its commands left out.
+private printedLength(source: string) -> int
+  var count = 0
+  var inName = false
+  for c in source.chars
+    if c == '\\' then inName = true
+    elif inName and isSmall(c) then ()
+    else
+      inName = false
+      if not "{}".contains(c.toString) then count += 1
+  count
+
+// A table of which rows are being read. `outside` is where the output goes on after it.
+private class Table(val outside: StringWriter)
+  val rows = Buffer[Buffer[CellText]]()
+
+  // The marker of the cell that is open.
+  var cell: Option[string] = None
+
+  used -> int = rows.lastOption.fold(0, _.map(_.columns).sum)
+
+private class Walker(toks: Buffer[Tok], skipIntro: bool, warn: string -> unit)
+  private val closes = closers(toks)
   private var i = 0
   private var out = StringWriter()
 
@@ -167,18 +142,188 @@ private class Walker(toks: Buffer[Tok], skipIntro: bool)
   // figure is a block, which a span, heading, note or table cell cannot contain.
   private var figures = StringWriter()
 
+  private val frames = Buffer[Frame]()
+  private var table: Option[Table] = None
+  private var inSidebar = false
+
+  // The number of the chapter and of the verse being read, empty before the first.
+  private var chapter = ""
+  private var verse = ""
+
+  // Whether a chapter has begun and no paragraph in it yet.
+  private var awaitsParagraph = false
+
+  // Whether the output ends with the name of a macro that takes nothing, which a letter would be read as a part of.
+  private var isBare = false
+
+  // The markers warned of that are not known, and how many of each name have been closed ahead of their closing marker.
+  private val unknown = mutable.Set[string]()
+  private val closedEarly = mutable.Map[string, int]()
+
   run() -> string
     while i < toks.length
       step()
-      val held = figures.text
-      if held.nonEmpty then
-        figures = StringWriter()
-        emit(held)
+      flushFigures()
+    popTo(0, "at the end")
+    endTable()
+    flushFigures()
+    endSidebar("at the end")
     out.text
 
-  private emit(s: string) = out.write(s)
+  private emit(s: string)
+    if s.nonEmpty
+      isBare = false
+      out.write(s)
 
-  private emitText(s: string) = out.write(escape(s))
+  // Writes the call of a macro that takes nothing.
+  private emitBare(s: string)
+    emit(s)
+    isBare = true
+
+  private emitText(s: string)
+    if isBare and s.headOption.exists(c -> c.isLetter or c.isDigit) then emit("{}")
+    if s.exists(_ != ' ') then beginParagraph()
+    emit(escapeText(s))
+
+  // Sets the figures that wait, unless something is open that cannot hold one.
+  private flushFigures()
+    val held = figures.text
+    if held.nonEmpty and frames.isEmpty and table.isEmpty
+      figures = StringWriter()
+      emit(held)
+
+  // The place in the book, for a warning.
+  private place -> string =
+    if chapter.isEmpty then "before chapter 1"
+    elif verse.isEmpty then s"chapter $chapter"
+    else s"$chapter:$verse"
+
+  private say(message: string, at: string = place) = warn(s"$at: $message")
+
+  // Text that comes in a chapter ahead of any paragraph has one of its own.
+  private beginParagraph()
+    if awaitsParagraph and table.isEmpty and not frames.exists(_.kind is Title)
+      awaitsParagraph = false
+      emit("\\usfmp{1}")
+
+  // Closes what is open beyond the first `depth`. What has no closing marker ends `where`, which is said.
+  private popTo(depth: int, where: string)
+    while frames.length > depth
+      val frame = frames.last
+      frames.trimEnd(1)
+      emit(frame.ending)
+      if not frame.quiet
+        if frame.closer < 0 then say(s"\\${frame.name} is not closed, and ends $where", frame.at)
+        closedEarly(frame.name) = closedEarly.getOrElse(frame.name, 0) + 1
+
+  private push(
+      kind: Kind,
+      name: string,
+      base: string,
+      macro: string,
+      closer: int,
+      quiet: bool = false,
+  )
+    emit(macro)
+    frames += Frame(kind, name, base, macro, closer, place, quiet)
+
+  // Ends the paragraph before the marker `name`, with all that is open in it.
+  private endParagraph(name: string, keepsTable: bool = false)
+    popTo(0, s"at \\$name")
+    if not keepsTable then endTable()
+    flushFigures()
+
+  private step()
+    val at = i
+    i += 1
+    toks(at) match
+      Txt(s) -> words(s)
+      Close(name, _) -> close(at, name)
+      Unended(name) ->
+        say(s"the milestone \\$name does not end in \\*")
+        // its attributes, if they can be told from the text
+        if toks.lift(i) is Some(Txt(s)) and s.trim.startsWith("|")
+          val rest = s.sliceFrom(s.indexOf('|') + 1)
+          val end = attributesEnd(rest)
+          if end > 0 then toks(i) = Tok.Txt(rest.sliceFrom(end))
+      Open(name, base, level, nests) -> open(at, name, base, level, nests)
+
+  private open(at: int, name: string, base: string, level: int, nests: bool)
+    kinds.get(base) match
+      Some(kind) if skipIntro and chapter.isEmpty and kind.endsParagraph and introduction(base) ->
+        endParagraph(name)
+        while i < toks.length and not (toks(i) is Open(_, next, _, _) and afterIntroduction(next))
+          i += 1
+      Some(Dropped) ->
+        endParagraph(name)
+        while i < toks.length
+          and not (toks(i).endsParagraph or toks(i).kind is Some(Verse))
+          i += 1
+      Some(Chapter) ->
+        endParagraph(name)
+        endSidebar(s"at \\$name")
+        beginChapter()
+      Some(Verse) -> beginVerse()
+      Some(Title) -> title(name, base, level)
+      Some(Paragraph) ->
+        endParagraph(name)
+        awaitsParagraph = false
+        emit(s"\\usfm$base{$level}")
+      Some(Blank) ->
+        endParagraph(name)
+        if base == "sd" then emit(s"\\usfmsd{$level}")
+        elif base != "ie" then emitBare(s"\\usfm$base")
+      Some(Sidebar) ->
+        endParagraph(name)
+        endSidebar(s"at \\$name")
+        inSidebar = true
+        awaitsParagraph = false
+        emitBare(raw"\usfmesb")
+      Some(SidebarEnd) ->
+        endParagraph(name)
+        if inSidebar then endSidebar("") else say(raw"\esbe ends no sidebar")
+      Some(Row) ->
+        endParagraph(name, keepsTable = true)
+        beginRow()
+      Some(Cell) -> beginCell(name, base, level)
+      Some(Span) -> beginSpan(at, name, base, nests)
+      Some(Segment) -> beginSegment(at, name, base, nests)
+      Some(Note) -> beginNote(at, name, base)
+      Some(Category) ->
+        if closes(at) >= 0 then i = closes(at) + 1
+        else
+          say(raw"\cat is not closed, and is taken to be one word")
+          leadingWord()
+      Some(Figure) -> figure(at)
+      Some(Reference) -> reference(at)
+      Some(OtherNumber) -> otherNumber(at, name, base)
+      None -> beginUnknown(at, name, base, nests)
+
+  // ---- Text ----
+
+  private words(s: string)
+    val bar = s.indexOf('|')
+    frames.lastOption match
+      Some(frame) if bar >= 0 and frame.kind is not Note ->
+        val rest = s.sliceFrom(bar + 1)
+        if frame.kind is Title
+          // a division of the front or back matter has its attributes after its name
+          emitText(if frame.base == "periph" then s.sliceUntil(bar) else s)
+        elif frame.closer == i
+          // They are at the end of the span, and all that is there. One without a name is the usual one of its marker.
+          val given = attributes(rest)
+          emitText(s.sliceUntil(bar))
+          shownAttributes.get(frame.base).foreach(key ->
+            frame.shown = given.find(_.0 == key).map(_.1)
+              .getOrElse(if given.isEmpty then rest.trim else ""))
+        else
+          // the closing marker does not follow: only what has the form of an attribute is one
+          val end = attributesEnd(rest)
+          if end == 0 then emitText(s)
+          else
+            emitText(s.sliceUntil(bar))
+            emitText(rest.sliceFrom(end))
+      _ -> emitText(s)
 
   // Takes the word that opens the next text, leaving the rest of that text to be read.
   private leadingWord() -> string
@@ -192,120 +337,197 @@ private class Walker(toks: Buffer[Tok], skipIntro: bool)
         word
       _ -> ""
 
-  private step()
-    val tok = toks(i)
-    i += 1
-    tok match
-      Txt(s) -> emitText(s)
-      // A closing marker with no open span.
-      Close(_, _) -> ()
-      Open(name, base, level) ->
-        if skipIntro and introduction(base) then skipToChapter()
-        elif base.isEmpty or ignored(base) then skipLine()
-        elif base == "c" or base == "v" then number(base)
-        elif headings(base) then heading(base, level)
-        elif footnoteMarkers(base) or crossReferenceMarkers(base) then note(base)
-        elif base == "tr" then
-          i -= 1
-          table()
-        elif not inline(name, base) and bodies(base) then
-          // A blank line has no level.
-          if base == "b" or base == "ib" then emit(s"\\usfm$base")
-          else emit(s"\\usfm$base{$level}")
-    // Any other marker is dropped and the text after it kept.
+  // Takes the number that is to follow the marker `name`. Where a word stands in its place, that stays in the text.
+  private leadingNumber(name: string) -> string
+    val number = toks.lift(i) match
+      Some(Txt(s)) -> splitWord(s).0
+      _ -> ""
+    if number.headOption.exists(_.isDigit) then leadingWord()
+    else
+      say(s"\\$name has no number")
+      ""
 
-  private skipToChapter()
-    while i < toks.length and not (toks(i) is Tok.Open(_, "c", _)) do i += 1
+  // The text from the place `from` up to `until`, without the markers in it.
+  private plainText(from: int, until: int) -> string =
+    toks.slice(from, until).flatMap(match
+      Txt(s) -> Some(s)
+      _ -> None).mkString("")
 
-  private skipLine()
-    if i < toks.length and toks(i) is Tok.Txt(_) then i += 1
+  // ---- Chapters and verses ----
 
-  private number(base: string) = emit(s"\\usfm$base{${escape(leadingWord())}}")
+  private beginChapter()
+    val number = leadingNumber("c")
+    verse = ""
+    awaitsParagraph = true
+    if number.nonEmpty
+      chapter = number
+      emit(s"\\usfmc{${escape(number)}}")
 
-  private heading(base: string, level: int)
-    emit(s"\\usfm$base{$level}{")
-    headingContent()
-    emit("}")
+  private beginVerse()
+    if frames.headOption is Some(frame) and frame.kind is Title and not versedTitles(frame.base)
+      endParagraph("v")
+      awaitsParagraph = true
+    // A note does not go on over a verse, nor does a span that is never closed.
+    val unclosed = frames.indexWhere(frame -> frame.kind is not Title and frame.closer < 0)
+    val note = frames.indexWhere(_.kind is Note)
+    val ended = [unclosed, note].filter(_ >= 0)
+    if ended.nonEmpty then popTo(ended.min, raw"at the next \v")
+    val number = leadingNumber("v")
+    if number.isEmpty then return ()
+    verse = number
+    var printed = number
+    var other = ""
+    while otherAfter() is Some((base, at))
+      val text = plainText(at + 1, closes(at)).trim
+      if base == "vp" then printed = text else other = text
+      i = closes(at) + 1
+      if toks.lift(i) is Some(Txt(s)) and s.startsWith(" ")
+        toks(i) = Tok.Txt(s.dropWhile(_ == ' '))
+    emitNumber(s"\\usfmv{${escape(printed)}}"
+      + (if other.isEmpty then "" else s"\\usfmva{${escape(other)}}"))
 
-  // Translates a `\ref` link, a figure or a character span, and answers whether the marker was one.
-  private inline(name: string, base: string) -> bool
-    if base == "ref" then
-      reference()
-      true
-    elif base == "fig" then
-      figure()
-      true
-    elif spans(base) then
-      emit(s"\\usfm$base{")
-      span(name, base)
-      emit("}")
-      true
-    else false
+  // The `\va` or `\vp` that comes next, and where it is.
+  private otherAfter() -> Option[(string, int)]
+    var at = i
+    while at < toks.length and toks(at).isBlank do at += 1
+    toks.lift(at) match
+      Some(Open(_, base, _, _)) if (base == "va" or base == "vp") and closes(at) >= 0 ->
+        Some((base, at))
+      _ -> None
 
-  private headingContent()
-    while i < toks.length
-      toks(i) match
-        Txt(s) ->
-          i += 1
-          emitText(s)
-        Close(_, _) -> i += 1
-        Open(name, base, _) ->
-          if endsBlock(base) then break
-          i += 1
-          if base == "v" then number(base)
-          elif footnoteMarkers(base) or crossReferenceMarkers(base) then note(base)
-          else inline(name, base)
+  // Writes the number of a verse. It belongs to no span: those that are open are closed before it and opened again.
+  private emitNumber(number: string)
+    beginParagraph()
+    val held = frames.filter(_.kind is not Title)
+    for frame in held.reverse do emit(frame.ending)
+    emit(number)
+    for frame in held do emit(frame.macro)
 
-  // A character span's content, up to its own closing marker.
-  private span(name: string, base: string)
-    while i < toks.length
-      val tok = toks(i)
-      i += 1
-      tok match
-        Close(closing, _) -> if closing == name then break
-        Txt(s) ->
-          // A pipe begins the span's attributes (`word|strong="G2532"`), which are not shown.
-          val bar = s.indexOf('|')
-          if bar < 0 then emitText(s)
-          else
-            emitText(s.sliceUntil(bar))
-            while i < toks.length and not closes(toks(i), name) do i += 1
-        Open(inner, innerBase, _) ->
-          if footnoteMarkers(innerBase) or crossReferenceMarkers(innerBase) then note(innerBase)
-          elif innerBase == "v" or innerBase == "c" then
-            // A number belongs to no span: close this one, set the number, and open it again.
-            emit("}")
-            number(innerBase)
-            emit(s"\\usfm$base{")
-          else inline(inner, innerBase)
+  private otherNumber(at: int, name: string, base: string)
+    val number =
+      if closes(at) >= 0 then plainText(at + 1, closes(at)).trim
+      else leadingNumber(name)
+    if closes(at) >= 0 then i = closes(at) + 1
+    elif number.nonEmpty then say(s"\\$name is not closed, and is taken to be its number alone")
+    if number.nonEmpty
+      base match
+        "ca" -> emit(s"\\usfmca{${escape(number)}}")
+        "vp" -> emitNumber(s"\\usfmv{${escape(number)}}")
+        _ -> emitNumber(s"\\usfmva{${escape(number)}}")
 
-  private closes(tok: Tok, name: string) -> bool = tok match
-    Close(closing, _) -> closing == name
-    _ -> false
+  // ---- Titles ----
 
-  // The text up to the closing marker `\name*`, any other markers in it dropped.
-  private gather(name: string) -> string
-    val content = StringWriter()
-    while i < toks.length
-      val tok = toks(i)
-      i += 1
-      if closes(tok, name) then break
-      tok match
-        Txt(s) -> content.write(s)
-        _ -> ()
-    content.text
+  private title(name: string, base: string, level: int)
+    endParagraph(name)
+    var next = i
+    while next < toks.length and toks(next).isBlank do next += 1
+    val isEmpty = next >= toks.length
+      or toks(next).endsParagraph
+      or toks(next).kind is Some(Verse) and not versedTitles(base)
+    if isEmpty then i = next
+    else
+      val macro =
+        if base == "cl" and chapter.isEmpty then raw"\usfmclall{" else s"\\usfm$base{$level}{"
+      push(Kind.Title, name, base, macro, -1, quiet = true)
+
+  private endSidebar(where: string)
+    if inSidebar
+      if where.nonEmpty then say(s"\\esb is not closed, and ends $where")
+      inSidebar = false
+      emitBare(raw"\usfmesbe")
+
+  // ---- Words of a kind ----
+
+  private close(at: int, name: string)
+    val k = frames.lastIndexWhere(_.closer == at)
+    if k >= 0
+      popTo(k + 1, s"at \\$name*")
+      emit(frames.last.ending)
+      frames.trimEnd(1)
+    elif closedEarly.getOrElse(name, 0) > 0 then closedEarly(name) = closedEarly(name) - 1
+    else say(s"\\$name* closes nothing")
+
+  // Before nesting there was in USFM, a marker without `+` ended the span before it. One that has a closing marker of
+  // its own further on holds it.
+  private endUnclosedSpans(name: string)
+    while frames.lastOption is Some(frame) and frame.closer < 0
+      and (frame.kind is Span or frame.kind is Segment and not frame.quiet)
+      popTo(frames.length - 1, s"at \\$name")
+
+  private beginSpan(at: int, name: string, base: string, nests: bool)
+    beginParagraph()
+    if not nests then endUnclosedSpans(name)
+    push(Kind.Span, name, base, s"\\usfm$base{", closes(at))
+
+  private beginUnknown(at: int, name: string, base: string, nests: bool)
+    if name.isEmpty then say(raw"a backslash with no marker after it")
+    elif unknown.add(name)
+      say(s"there is no marker \\$name in USFM that texish knows; its text is set as it is")
+    if closes(at) >= 0
+      if not nests then endUnclosedSpans(name)
+      push(Kind.Span, name, base, "", closes(at))
+
+  // ---- Notes ----
+
+  // A note. The first word is the caller: `+` to number the note, `-` for no mark, or the mark itself.
+  private beginNote(at: int, name: string, base: string)
+    val holder = frames.lastIndexWhere(_.kind is Note)
+    if holder >= 0 and frames(holder).closer < 0 then popTo(holder, s"at \\$name")
+    beginParagraph()
+    val caller = leadingWord()
+    if frames.exists(_.kind is Note)
+      // a note in a note is a part of its text
+      if caller != "+" and caller != "-" and caller.nonEmpty then emitText(caller + " ")
+      push(Kind.Span, name, base, "", closes(at))
+    else push(Kind.Note, name, base, s"\\${noteMacros(base)}{${escape(caller)}}{", closes(at))
+
+  // A part of a note, which ends where the next begins. One written `\+xt`, or in one that has a closing marker further
+  // on, is inside that.
+  private beginSegment(at: int, name: string, base: string, nests: bool)
+    val closer = closes(at)
+    val note = frames.lastIndexWhere(_.kind is Note)
+    if note < 0 then beginSpan(at, name, base, nests)
+    else
+      val isInside = closer >= 0
+        and (nests
+          or frames.drop(note + 1).exists(frame -> frame.kind is Segment and frame.closer > closer))
+      if not isInside then popTo(note + 1, s"at \\$name")
+      push(Kind.Segment, name, base, s"\\usfm$base{", closer, quiet = true)
+
+  // ---- References and figures ----
 
   // `display|target`; with no pipe the text is both.
-  private reference()
-    val raw = gather("ref")
-    val (display, target) = raw.splitOnce("|").getOrElse((raw, raw))
+  private reference(at: int)
+    beginParagraph()
+    if closes(at) < 0
+      say(raw"\ref is not closed, and its text is set as it is")
+      return ()
+    val raw = plainText(at + 1, closes(at))
+    i = closes(at) + 1
+    val (display, written) = raw.splitOnce("|").getOrElse((raw, raw))
+    val target =
+      if written.contains("=") then attributes(written).find(_.0 == "loc").fold(display, _.1)
+      else written
     emit(s"\\usfmref{${escape(display.trim)}}{${escape(target.trim)}}")
 
   // An illustration, written `caption|src="file" size="col" alt="…"`, or positionally as
   // `desc|file|size|loc|copy|caption|ref`. One with no image file is left out.
-  private figure()
-    val raw = gather("fig")
+  private figure(at: int)
+    val closer = closes(at)
+    if closer < 0
+      say(raw"\fig is not closed, and what is not one of its attributes is set as text")
+      if toks.lift(i) is Some(Txt(s)) and s.splitOnce("|") is Some((before, after))
+        val end = attributesEnd(after)
+        if end > 0
+          toks(i) = Tok.Txt(after.sliceFrom(end))
+          placeFigure(before, after.sliceUntil(end))
+      return ()
+    val raw = plainText(at + 1, closer)
+    i = closer + 1
     val (before, after) = raw.splitOnce("|").getOrElse((raw, ""))
+    placeFigure(before, after)
+
+  private placeFigure(before: string, after: string)
     val attrs = after.trim
     var src = ""
     var size = "col"
@@ -322,99 +544,75 @@ private class Walker(toks: Buffer[Tok], skipIntro: bool)
       if fields.length >= 1 and fields(0).nonEmpty then src = fields(0)
       if fields.length >= 2 and fields(1).nonEmpty then size = fields(1)
       if fields.length >= 5 and fields(4).nonEmpty then caption = fields(4)
-    if src.nonEmpty then
-      figures.write(s"\\usfmfig{${escape(src)}}{${escape(size)}}{${escape(caption)}}")
+    if src.isEmpty then say(raw"a \fig that names no file is left out")
+    else figures.write(s"\\usfmfig{${escape(src)}}{${escape(size)}}{${escape(caption)}}")
 
-  // A footnote or cross-reference note. The first word is the caller: `+` to number the note, `-`
-  // for no mark, or the mark itself.
-  private note(base: string)
-    val footnote = footnoteMarkers(base)
-    val wrapper = if footnote then "usfmfootnote" else "usfmxref"
-    val closers = if footnote then footnoteMarkers else crossReferenceMarkers
-    emit(s"\\$wrapper{${escape(leadingWord())}}{")
-    while i < toks.length
-      toks(i) match
-        Txt(s) ->
-          i += 1
-          emitText(s)
-        Close(_, closing) ->
-          i += 1
-          if closers(closing) then break
-        Open(name, inner, _) ->
-          if closers(inner) then break
-          i += 1
-          if not inline(name, inner) and noteSegments(inner) then
-            emit(s"\\usfm$inner{")
-            noteSegment(closers)
-            emit("}")
-    emit("}")
+  // ---- Tables ----
 
-  // One segment of a note, up to the next segment or the note's close, neither of which it takes.
-  private noteSegment(closers: Set[string])
-    while i < toks.length
-      toks(i) match
-        Txt(s) ->
-          i += 1
-          emitText(s)
-        Close(_, base) ->
-          if closers(base) or noteSegments(base) then break
-          i += 1
-        Open(name, base, _) ->
-          if noteSegments(base) or closers(base) then break
-          i += 1
-          inline(name, base)
+  // While a table is read the output goes to its cells. It is written whole, as the number of columns is known at its
+  // end only.
+  private beginRow()
+    if table is Some(open) then endCell(open)
+    else
+      table = Some(Table(out))
+      out = StringWriter()
+    table.foreach(open -> open.rows += Buffer[CellText]())
 
-  // A run of rows, gathered whole so that the number of columns is known.
-  private table()
-    val rows = Buffer[Buffer[string]]()
-    while i < toks.length and toks(i) is Tok.Open(_, "tr", _)
-      i += 1
-      while i < toks.length and isBlankText(toks(i)) do i += 1
-      rows += row()
-    val columns = rows.map(_.length).maxOption.getOrElse(0)
-    if columns == 0 then return
-    emit(s"\\usfmtable{${"l".repeat(columns)}}{")
-    for (cells, r) in rows.zipWithIndex
-      for c in 0..<columns
-        if c > 0 then emit(" & ")
-        if c < cells.length then emit(cells(c))
-      if r < rows.length - 1 then emit(" \\\\ ")
-    emit("}")
+  private beginCell(name: string, base: string, level: int)
+    popTo(0, s"at \\$name")
+    if table.isEmpty then beginRow()
+    if table is Some(open)
+      // what is between `\tr` and the first cell, the number of a verse, belongs to that
+      val before = if open.cell.isEmpty then out.text else ""
+      if open.cell.isDefined then endCell(open)
+      for _ in open.used..<level - 1 do open.rows.last += CellText("", 1)
+      open.cell = Some(name)
+      out = StringWriter()
+      emit(before)
 
-  private isBlankText(tok: Tok) -> bool = tok match
-    Txt(s) -> s.trim.isEmpty
-    _ -> false
-
-  // The cells of a row, each already wrapped in the command of its marker: `\usfmth` or `\usfmtc`, with a `c` or an
-  // `r` after it for one that is in the middle of its column or at the right.
-  private row() -> Buffer[string]
-    val cells = Buffer[string]()
-    while i < toks.length
-      toks(i) match
-        Open(_, base, _) if tableCells(base) ->
-          i += 1
-          cells += s"\\usfm$base{${captured(() -> cellContent()).trim}}"
-        _ -> break
-    cells
-
-  // What `body` writes, kept out of the output.
-  private captured(body: () -> unit) -> string
-    val saved = out
+  // Ends the cell that is open, or makes one of a text that is in none.
+  private endCell(open: Table)
+    val content = out.text.trim
     out = StringWriter()
-    body()
-    val result = out.text
-    out = saved
-    result
+    val name = open.cell.getOrElse("tc1")
+    if content.nonEmpty or open.cell.isDefined
+      val base = name.takeWhile(isSmall)
+      val (first, last) = name.sliceFrom(base.byteLength).splitOnce("-").getOrElse(("1", "1"))
+      val columns = last.toIntOption.getOrElse(1) - first.toIntOption.getOrElse(1) + 1
+      open.rows.last +=
+        (if columns <= 1 then CellText(s"\\usfm$base{$content}", 1)
+          else
+            val side = if base.endsWith("r") then "r" elif base.byteLength == 3 then "c" else "l"
+            CellText(s"\\multicolumn{$columns}{$side}{\\usfm${base.take(2)}{$content}}", columns))
+    open.cell = None
 
-  private cellContent()
-    while i < toks.length
-      toks(i) match
-        Txt(s) ->
-          i += 1
-          emitText(s)
-        Close(_, _) -> i += 1
-        Open(name, base, _) ->
-          if tableCells(base) or endsBlock(base) then break
-          i += 1
-          if footnoteMarkers(base) or crossReferenceMarkers(base) then note(base)
-          else inline(name, base)
+  private endTable()
+    if table is not Some(open) then return ()
+    endCell(open)
+    out = open.outside
+    table = None
+    val columns = open.rows.map(_.map(_.columns).sum).maxOption.getOrElse(0)
+    if columns == 0 then return ()
+    awaitsParagraph = false
+    val wide = wideColumns(open)
+    if wide.nonEmpty then emit(s"\\usfmtablewide{$wide}")
+    emit(s"\\usfmtable{${"l".repeat(columns)}}{")
+    for (cells, r) in open.rows.zipWithIndex
+      emit(cells.map(_.source).mkString(" & "))
+      emit(" & ".repeat(columns - math.max(1, cells.map(_.columns).sum)))
+      if r < open.rows.length - 1 then emit(" \\\\ ")
+    emit("}")
+
+  // The columns of a table with long cells for where it is wider than the page: those with long ones share what the
+  // others leave of its width, by the longest in each, and their lines break. Empty for a table of short cells.
+  private wideColumns(open: Table) -> string
+    val longest = Buffer[int]()
+    for cells in open.rows
+      var column = 0
+      for cell in cells
+        while longest.length < column + cell.columns do longest += 0
+        if cell.columns == 1
+          longest(column) = math.max(longest(column), printedLength(cell.source))
+        column += cell.columns
+    if longest.forall(_ <= shortCell) then ""
+    else longest.map(n -> if n <= shortCell then "l" else s"X{$n}").mkString("")

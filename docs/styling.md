@@ -313,6 +313,12 @@ the head on each page after the first, `\continuedlayout name num`, `\continueds
 | | `\usfmchapfig` | `\usfmclayout num`; new `\usfmcstyle`, `usfmcabove`, `usfmclines`, `usfmcsep` |
 | | `\usfmversenum n` | `\usfmverselayout num`; new `usfmverseraise`, `usfmversesep` |
 | | the footnote's font and caller, the look of a figure | `\usfmfootnotestyle`, `\usfmxrefstyle`, `\usfmcallerstyle`; `\usfmfiglayout file width caption`, `\usfmfigcaptionstyle`, `usfmfigcaptionabove` |
+| | `\usfmcenter`, `\usfmleftpar` in the styles of headings | `usfmmtalign`, `usfmsalign` and so on, by the marker: `left`, `center` or `right`; they still work in a style |
+| | no setting for how far a run-over line is in | `usfmqhang`, `usfmlihang`, `usfmilihang`, `usfmiohang`, `usfmphhang` |
+| | no indent for a text in the text | `usfmpmindent`, `usfmmiindent` |
+| | the color written into `\usfmwjstyle` | `usfmwjcolor`; `usfmredletter` |
+| | a macro defined as nothing, to leave something out | `usfmnotes`, `usfmxrefs`, `usfmverses`, with `usfmintro` and `usfmfigures`; `usfmragged`, `usfmnotesby` |
+| | no label for chapters, no range of verses | `\usfmcllayout label num`, `\usfmclstyle`, `usfmclalign`, `usfmclabove`, `usfmclbelow`; `\usfmrangelayout chapter verse tochapter toverse`; `\usfmcalayout num`, `\usfmvalayout num` |
 
 **Packages of drawings.** A size goes into the style beside it, an ink ends in `color` and an area in `fill`. Measures of
 the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and may keep their names.
