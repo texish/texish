@@ -250,6 +250,10 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\epigraphfont t`, `\epigraphsourcefont s` | `\epigraphstyle`, `\epigraphsourcestyle` |
 | `epigraphskip`, `epigraphwidth` | `epigraphbelow`, `epigraphwidth`; new `epigraphtextsep`, `\epigraphlayout text source` |
 
+**Listings.** New: `\codenumberstyle`, `codenumbers` (`none`, `inside`, `outside`), `codenumberfirst`, `codenumberstep`,
+`codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
+`listingcaptionabove`, `listingcaptionbelow`; for the list, `\lolstyle`, `lolabove` and so on, which follow those of `lof`.
+
 **Packages of text.**
 
 | Package | Now | Becomes |

@@ -1,0 +1,118 @@
+module tests.font
+
+// A family from font files of the document's own, each the face for the style its tables say.
+import avin.c.{ByteBlock, ByteView}
+import texish.assets.{DirectoryAssets, MemoryAssets}
+import texish.engine.FontChoice
+import texish.font.{DocumentFonts, Face, FontFiles, Ligatures, TypefaceSource}
+import texish.lang.TexishError
+import texish.layout.{Color, Font}
+
+// The bytes of a font file that has a weight, the bits of `selection` and those of `mac`, and nothing else.
+private styled(weight: int, selection: int = 0, mac: int = 0) -> Array[byte]
+  val numbers = Buffer[int]()
+  // the version, two tables, and each with its tag, its checksum, its place and its length
+  numbers ++= [1, 0, 2, 0, 0, 0]
+  numbers ++= [0x4f53, 0x2f32, 0, 0, 0, 44, 0, 64]
+  numbers ++= [0x6865, 0x6164, 0, 0, 0, 108, 0, 46]
+  numbers ++= (0..<32).map(i -> if i == 2 then weight else if i == 31 then selection else 0)
+  numbers ++= (0..<23).map(i -> if i == 22 then mac else if i == 9 then 1000 else 0)
+  numbers.flatMap(n -> [byte(n >> 8), byte(n & 255)]).toArray()
+
+private class StyledFace(file: string, bytes: Array[byte]): Face
+  private val block = ByteBlock(bytes.length)
+  block.write(0, bytes)
+  override at(typeface: string, size: real, syntheticBold: bool) -> Font =
+    FakeFont(file, typeface, size, syntheticBold, everything, even)
+  override data -> ByteView = block
+
+// Opens a file for its name, which says what style its tables have.
+private class StyledSource: TypefaceSource
+  override open(bytes: Array[byte], file: string) -> Result[Face, TexishError] =
+    Ok(StyledFace(file, tablesOf(file.afterLast("/").get)))
+
+private tablesOf(name: string) -> Array[byte] = name match
+  "Regular.otf" -> styled(400, 0x40)
+  "Italic.otf" -> styled(400, 0x1)
+  "MacItalic.otf" -> styled(400, 0, 0x2)
+  "Bold.otf" -> styled(700, 0x20)
+  "HeavyBold.otf" -> styled(800, 0x20)
+  "Black.otf" -> styled(900, 0x40)
+  "BoldItalic.otf" -> styled(700, 0x21, 0x3)
+  "Oblique.otf" -> styled(400, 0x201)
+  "Thin.otf" -> styled(250)
+  "Seven.otf" -> styled(7)
+  "Medium.otf" -> styled(530)
+  _ -> [].toArray()
+
+private styledFonts() -> DocumentFonts
+  val names = ("Regular Italic MacItalic Bold HeavyBold Black BoldItalic Oblique Thin Seven Medium "
+    + "Bare Mono").words
+  val files = names.map(name -> (s"/doc/$name.otf", "font")).toMap
+  DocumentFonts(FontFiles(MemoryAssets(files, "/work", []), StyledSource()), _ -> (), [])
+
+private loaded(names: string*) -> DocumentFonts
+  val fonts = styledFonts()
+  for name in names do assertEq(message2(fonts.load("own", s"$name.otf", "/doc")), "")
+  fonts
+
+private message2(r: Result[unit, TexishError]) -> string = r.err.fold("", _.message)
+
+private faceOf(fonts: DocumentFonts, style: string*) -> string =
+  fileOf(fonts.font(FontChoice("own", 10.0, style.toSet)).ok.get).stripSuffix(".otf")
+
+@test("each file of a family is the face for the weight and slope its tables say")
+styledByTables()
+  val own = loaded("Regular", "Italic", "Bold", "BoldItalic", "Black", "Thin", "Medium")
+  assertEq(faceOf(own), "Regular")
+  assertEq(faceOf(own, "italic"), "Italic")
+  assertEq(faceOf(own, "bold"), "Bold")
+  assertEq(faceOf(own, "bold", "italic"), "BoldItalic")
+  assertEq(faceOf(own, "black"), "Black")
+  assertEq(faceOf(own, "thin"), "Thin")
+  assertEq(faceOf(own, "medium"), "Medium")
+
+@test("a style is known by either table, and a bold is one whatever weight it has")
+eitherTable()
+  assertEq(faceOf(loaded("Regular", "MacItalic"), "italic"), "MacItalic")
+  assertEq(faceOf(loaded("Regular", "HeavyBold", "Black"), "bold"), "HeavyBold")
+  assertEq(faceOf(loaded("Regular", "Seven"), "bold"), "Seven")
+  assertEq(faceOf(loaded("Regular", "Italic", "Oblique"), "slanted"), "Oblique")
+
+@test("a file by itself is the plain face, whatever its style, and one that says nothing is plain")
+alone()
+  for name in ["Black", "Italic", "Bare"] do assertEq(faceOf(loaded(name)), name)
+
+@test("a style that is given goes before the one in the file")
+givenStyle()
+  val fonts = loaded("Regular")
+  assertEq(message2(fonts.load("own", "Black.otf", "/doc", Some({"Bold"}))), "")
+  assertEq(faceOf(fonts, "bold"), "Black")
+  assertEq(
+    message2(fonts.load("own", "Bold.otf", "/doc")),
+    "font for typeface 'own' with style 'bold' has already been loaded",
+  )
+  assertEq(message2(fonts.load("own", "None.otf", "/doc")), "font file 'None.otf' not found")
+
+@test("a loaded face forms the ligatures of running text, and a typewriter none")
+loadedLigatures()
+  val fonts = loaded("Regular")
+  formed(name: string) = fonts.settingOf(fonts.font(FontChoice(name, 10.0)).ok.get).get.ligatures
+  assertEq(formed("own"), Ligatures.body)
+  assertEq(message2(fonts.load("code", "Mono.otf", "/doc")), "")
+  // the fake font of a file with `mono` in its name is a typewriter
+  assertEq(formed("code"), Set.empty[char]())
+
+@test("the tables of real files give their styles")
+realFiles() = withFontTree(tree ->
+  val files = FontFiles(DirectoryAssets(tree), library)
+  defer files.close()
+  val fonts = DocumentFonts(files, message -> fail(message), [])
+  val base = "fonts/EB_Garamond/static/EBGaramond"
+  for name in ["Regular", "Italic", "SemiBold", "Bold", "BoldItalic"]
+    assertEq(message2(fonts.load("own", s"$base-$name.ttf", tree)), "")
+  for style in [["italic"], ["semibold"], ["bold"], ["bold", "italic"], []]
+    val font = fonts.font(FontChoice("own", 10.0, style.toSet)).ok.get
+    assertEq(font.emboldenWidth, 0.0)
+    _ = fonts.setText(font, "office", Color.black)
+)

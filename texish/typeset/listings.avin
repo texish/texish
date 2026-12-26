@@ -5,38 +5,73 @@ import avin.math
 import texish.assets.Listing
 
 import texish.code.{
-  CodeRun, CodeStyle, CodeTheme, Excerpt, bodyLines, excerpt, languageFor, themeNamed
+  CodeRun, CodeStyle, CodeTheme, Excerpt, LineNote, LineSet, bodyLines, excerpt, languageFor,
+  lineNote, themeNamed
 }
 
-import texish.engine.{FontChoice, Param, visualRow}
+import texish.engine.{FontChoice, Param, codeRow, usualLeading}
 import texish.highlight.{AssetGrammars, Grammar}
 
 import texish.lang.{
-  Outcome, Position, Processor, TexishError, Value, failure, readFileName, unreadableFile
+  Delimited, Grouped, Macro, Outcome, Token, Position, Processor, TexishError, Value, failure,
+  readFileName, unreadableFile
 }
 
 import texish.layout.{
-  Box, Color, Glue, ListingStrip, StripDecoration, hbox, inSurroundings, inhibitBreak, listingStrip
+  Box, Color, Finite, Glue, ListingStrip, aligned, StripDecoration, hbox, inSurroundings,
+  inhibitBreak, listingStrip
 }
+
+import texish.shaping.needsBidi
 
 // Source code and the output of programs in a document: `\verb` in a line, and listings, which are blocks of
 // lines set as they are written, one to a line.
 private registerListings(t: Typesetting)
   t.processor.register("verb", (p, place) -> t.verb(p.readVerb(place)?))
+  t.processor.literalForms("verb") = Delimited
+  t.processor.literalForms("code") = Grouped
   t.processor.register("code", (p, place) ->
     val from = p.sourceDir
-    val language = p.readOptionalRawBracket().getOrElse("")
-    t.placeCode(language, p.readRawArgument(place)?, from, place)
+    val options = t.bracketOptions(codeOptions, raw"\code", place)?
+    t.placeCode(
+      options.get("lang").getOrElse(""),
+      options,
+      p.readRawArgument(place)?,
+      from,
+      place,
+    )
   )
   t.processor.register("codefile", (_, place) -> t.codeFile(place))
   t.processor.register("verbatimfile", (_, place) ->
-    val (_, _, taken) = t.readListing("verbatimfile", ["lines", "region"], false, place)?
-    t.placePlain(taken.lines, Verbatim, place)
+    val (options, _, taken) =
+      t.readListing(Verbatim, "verbatimfile", ["lines", "region"] ++ lineOptions, place)?
+    t.placePlain(taken.lines, Verbatim, linesTaken(options, taken), place)
   )
   t.handler.registerRawEnvironment("code", (body, from) ->
-    t.placeCode(t.word("codelang"), body, from, None))
+    val (written, code) = headOptions(body)
+    val options = listingOptions(written, codeOptions, raw"\begin{code}", None)?
+    t.placeCode(options.get("lang").getOrElse(t.word("codelang")), options, code, from, None))
   t.handler.registerRawEnvironment("verbatim", (body, _) ->
-    t.placePlain(bodyLines(body), Verbatim, None))
+    val (written, text) = headOptions(body)
+    val options = listingOptions(written, lineOptions, raw"\begin{verbatim}", None)?
+    t.placePlain(bodyLines(text), Verbatim, ListingLines(options), None))
+
+// What is given with the lines of a listing: its options, what the comments at their ends say, and the numbers they have
+// in their file. Without notes there is nothing said, and without numbers they are of no file.
+private data ListingLines(
+    options: ListingOptions,
+    notes: Vector[LineNote] = [],
+    numbers: Vector[int] = [],
+)
+
+private linesTaken(options: ListingOptions, taken: Excerpt) -> ListingLines =
+  ListingLines(options, taken.takenNotes, taken.takenNumbers)
+
+// Where the numbers of the lines stand: nowhere, in the listing before the code, or to the left of the listing.
+private data NumberPlace
+  Unnumbered
+  Inside
+  Outside
 
 // The two kinds of listing. Each is styled by variables of its own, whose names begin with `prefix`, so that
 // what a program prints can look different from the program.
@@ -75,7 +110,20 @@ private data ListingLook(
     // an empty line.
     linePenalty: int,
     blankPenalty: int,
+    // `codenumbers`: `none`, `inside` or `outside`.
+    numbers: NumberPlace,
+    // `codenumberfirst`: the number of the first line, or `file` for those the lines have in their file.
+    firstNumber: Option[int],
+    // `codenumberstep`: the numbers printed are the multiples of this.
+    numberStep: int,
+    // `codenumbersep`: from the numbers to the code, or to the listing where they are outside it.
+    numberSep: real,
+    // `codemarkfill`: the tint of a line set apart.
+    markFill: Color,
 )
+
+// The tint of a line set apart, where the document names none: a pale yellow.
+private val defaultMarkFill = "#fff3c4"
 
 impl ListingLook
   private isDecorated -> bool =
@@ -104,7 +152,8 @@ impl ListingLook
 private isBlank(runs: Vector[CodeRun]) -> bool = runs.forall(_.text.forall(_ == ' '))
 
 impl Typesetting
-  // `\verb|…|`: sets `s` in the line exactly as it is written, in the typewriter face. No line ends in it.
+  // `\verb|…|`: sets `s` in the line exactly as it is written, in the typewriter face. No line ends in it. It is read
+  // as a line of a listing is, and where that is not the order the text around it would give it, it is a box by itself.
   private verb(s: string) -> Outcome
     if handler.outputSuppressed then return Ok(())
     if handler.capturing then return handler.text(s)
@@ -116,14 +165,49 @@ impl Typesetting
     engine.enterGroup()
     defer engine.exitGroup()
     enterTypewriter()?
-    Ok(engine.exactBox(s))
+    val box = engine.exactBox(s)
+    if engine.params.isOn(Param.parDir) or needsBidi(s) then
+      Ok(hbox(codeRow([box], engine.textSetter)))
+    else Ok(box)
 
   // The value of a variable as a word; empty where it is not set.
   private word(name: string) -> string = handler.get(name) match
     Value.Undefined -> ""
     value -> value.toString.trim
 
-  private look(family: Family) -> Result[ListingLook, TexishError]
+  // Reads the options of a listing in brackets, if they come next.
+  private bracketOptions(
+      allowed: Vector[string],
+      command: string,
+      place: Option[Position],
+  ) -> Result[ListingOptions, TexishError] =
+    listingOptions(
+      processor.readOptionalArg().map(bracketText).getOrElse(""),
+      allowed,
+      command,
+      place,
+    )
+
+  private look(family: Family, options: ListingOptions) -> Result[ListingLook, TexishError]
+    // what the option says, or else the setting
+    chosen(option: string, name: string) -> string =
+      options.get(option) getOrElse word(family.prefix + name)
+    whole(written: string, name: string, least: int) -> Result[int, TexishError] =
+      written.trim.toIntOption.filter(_ >= least).okOrElse(() ->
+        TexishError(s"${family.prefix}$name: '$written' is no whole number from $least"))
+    val numbers = chosen("numbers", "numbers") match
+      "" | "none" -> Unnumbered
+      "inside" -> Inside
+      "outside" -> Outside
+      other ->
+        return failure(s"${family.prefix}numbers: '$other' is none of none, inside, outside", None)
+    val first = chosen("first", "numberfirst") match
+      "" -> Some(1)
+      "file" -> None
+      written -> Some(whole(written, "numberfirst", 0)?)
+    val step = chosen("step", "numberstep") match
+      "" -> 1
+      written -> whole(written, "numberstep", 1)?
     setting(name: string) -> Result[Option[real], TexishError] = amountNamed(family.prefix + name)
     count(name: string, unset: int) -> Result[int, TexishError] =
       Ok(setting(name)?.fold(unset, n -> int(math.round(n))))
@@ -147,6 +231,11 @@ impl Typesetting
       keepLines = count("keeplines", 0)?,
       linePenalty = count("linepenalty", 0)?,
       blankPenalty = count("blankpenalty", 0)?,
+      numbers = numbers,
+      firstNumber = first,
+      numberStep = step,
+      numberSep = setting("numbersep")?.getOrElse(8.0),
+      markFill = inkOf(family.prefix + "markfill")?.getOrElse(Color.parse(defaultMarkFill).ok.get),
     ))
 
   // The colour a variable names; `None` where it is not set, or is `none`.
@@ -155,39 +244,48 @@ impl Typesetting
     named -> Color.parse(named).map(Some).mapErr(message -> TexishError(s"$name: $message"))
 
   // Chooses the font of a listing: the typeface that `codefont` or `verbatimfont` names, or else the code
-  // face for code, and for the rest the typewriter face of the text.
-  // A size that is asked for stands as it is, whatever `monoscale` says.
+  // face for code, and for the rest the typewriter face of the text, which is the one named `mono`.
+  // A size that is asked for stands as it is, whatever `monoscale` says. The features of the text are not those of a
+  // listing, which has the ones `codefeatures` or `verbatimfeatures` names.
   private selectListingFont(family: Family, size: Option[real], place: Option[Position]) -> Outcome
     val variable = family.prefix + "font"
     val named = word(variable)
     val points = size.getOrElse(engine.font.size)
-    if named.nonEmpty
-      engine.selectFont(FontChoice(named, points)).mapErr(_ ->
+    val features = featuresIn(s"${family.prefix}features", word(family.prefix + "features"), place)?
+    if named == "mono" or named.isEmpty and family is Verbatim
+      val text = typewriter()?
+      val sized = text with {size = size.getOrElse(text.size), features = Set.empty()}
+      engine.selectFont(sized featuringAll features)
+    elif named.nonEmpty
+      engine.selectFont(FontChoice(named, points) featuringAll features).mapErr(_ ->
         TexishError(s"$variable: typeface '$named' is not loaded", place)
       )
-    else
-      family match
-        Code -> engine.selectFont(FontChoice(codeTypeface, points))
-        Verbatim ->
-          val code = typewriter()?
-          engine.selectFont(code with {size = size.getOrElse(code.size)})
+    else engine.selectFont(FontChoice(codeTypeface, points) featuringAll features)
 
   // Sets a listing written in the document, coloured as `language`, whose grammar is looked for from the
   // directory `from`. It is plain where `language` is empty.
   private placeCode(
       language: string,
+      options: ListingOptions,
       body: string,
       from: string,
       place: Option[Position],
   ) -> Outcome
     if handler.outputSuppressed then return Ok(())
-    val lines = bodyLines(body)
-    if language.isEmpty then return placePlain(lines, Code, place)
+    val notes = bodyLines(body).map(lineNote)
+    val lines = notes.map(_.text)
+    val given = ListingLines(options, notes)
+    if language.isEmpty then return placePlain(lines, Code, given, place)
     val grammar = grammarOf(language, from).mapErr(message -> TexishError(message, place))?
-    placeLines(grammar.styled(lines.mkString("\n"), theme), Code, place)
+    placeLines(grammar.styled(lines.mkString("\n"), theme(place)?), Code, given, place)
 
-  private placePlain(lines: Vector[string], family: Family, place: Option[Position]) -> Outcome =
-    placeLines(lines.map(line -> [CodeRun(line, CodeStyle(engine.color))]), family, place)
+  private placePlain(
+      lines: Vector[string],
+      family: Family,
+      given: ListingLines,
+      place: Option[Position],
+  ) -> Outcome =
+    placeLines(lines.map(line -> [CodeRun(line, CodeStyle(engine.color))]), family, given, place)
 
   private grammarOf(language: string, from: string) -> Result[Grammar, string] =
     grammars.forLanguage(
@@ -196,43 +294,49 @@ impl Typesetting
     )
 
   // The theme that `codetheme` names, or else the default one.
-  private theme -> CodeTheme = themeNamed(word("codetheme"))
+  private theme(place: Option[Position]) -> Result[CodeTheme, TexishError] =
+    themeNamed(word("codetheme")).mapErr(message -> TexishError(s"codetheme: $message", place))
 
-  // `\codefile lang:L lines:A-B region:R {file}`: a listing of a file, or of a part of it with the
+  // `\codefile lang:L lines:A-B region:R {file}`, or with these and the options of the lines in brackets: a listing of a file, or of a part of it with the
   // indentation common to its lines left out. The language is that of the file's extension, if there is a
   // grammar for it. A part is coloured as it stands in the file, unless `lang:` names another language than
   // the file's own: the rest of the file is then not in that language.
   private codeFile(place: Option[Position]) -> Outcome
     val from = processor.sourceDir
     val (options, name, taken) =
-      readListing("codefile", ["lang", "lines", "region"], true, place)?
+      readListing(Code, "codefile", ["lang", "lines", "region"] ++ lineOptions, place)?
     if handler.outputSuppressed then return Ok(())
     val guess = languageFor(name)
     val grammar = options.get("lang") match
       Some("") -> None
       Some(language) ->
         Some(grammarOf(language, from).mapErr(message -> TexishError(message, place))?)
-      None -> if guess.isEmpty then None else grammarOf(guess, from).ok
+      None if guess.nonEmpty and grammars.knows(guess, [AssetGrammars(processor.assets, from)]) ->
+        Some(grammarOf(guess, from).mapErr(message -> TexishError(message, place))?)
+      None -> None
+    val given = linesTaken(options, taken)
     grammar match
       Some(known) ->
         val inContext = options.get("lang").forall(_ == guess)
-        placeLines(known.styledExcerpt(taken, theme, inContext), Code, place)
-      None -> placePlain(taken.lines, Code, place)
+        placeLines(known.styledExcerpt(taken, theme(place)?, inContext), Code, given, place)
+      None -> placePlain(taken.lines, Code, given, place)
 
   // Reads the options and the file of `\codefile` or `\verbatimfile`: what was given, the file's name, and the
-  // lines taken from it.
+  // lines taken from it. The indent common to a part of a program is taken off.
   private readListing(
+      family: Family,
       command: string,
       allowed: Vector[string],
-      dedents: bool,
       place: Option[Position],
-  ) -> Result[(Map[string, string], string, Excerpt), TexishError]
+  ) -> Result[(ListingOptions, string, Excerpt), TexishError]
     val from = processor.sourceDir
-    val given = processor.readOptionalParams(place)?
+    val bracketed = bracketOptions(allowed, s"\\$command", place)?
+    val given = processor.readOptionalParams(place, known = allowed)?
     if given.keys.find(name -> not (allowed contains name)) is Some(unknown)
       val known = allowed.map(name -> s"$name:").mkString(", ")
       return failure(s"\\$command: unknown option '$unknown:' (it takes $known)", place)
-    val options = given.map((name, value) -> (name, value.toString.trim))
+    val options =
+      ListingOptions(bracketed.values ++ given.map((name, value) -> (name, value.toString.trim)))
     val name = readFileName(processor, place)?
     if name.isEmpty then return failure(s"\\$command expects a file path", place)
     val text = processor
@@ -240,8 +344,9 @@ impl Typesetting
       .flatMap(_.text())
       .mapErr(unreadableFile(command, name, _, place))?
     val (lines, region) = (options.get("lines"), options.get("region"))
-    val dedent = dedents and (lines.isDefined or region.isDefined)
-    val taken = excerpt(text, lines, region, dedent).mapErr(message ->
+    val isCode = family is Code
+    val dedent = isCode and (lines.isDefined or region.isDefined)
+    val taken = excerpt(text, lines, region, dedent, noted = isCode).mapErr(message ->
       TexishError(s"\\$command{$name}: $message", place)
     )?
     Ok((options, name, taken))
@@ -255,33 +360,65 @@ impl Typesetting
   private placeLines(
       lines: Vector[Vector[CodeRun]],
       family: Family,
+      given: ListingLines,
       place: Option[Position],
   ) -> Outcome
     if handler.outputSuppressed then return Ok(())
-    val look = look(family).mapErr(_.at(place))?
+    val look = look(family, given.options).mapErr(_.at(place))?
+    val marked = given.options.marks.mapErr(message -> TexishError(s"mark: $message", place))?
     engine.endParagraph()?
     if look.above != 0.0
       engine.penalty(inhibitBreak)?
       engine.glue(Glue(look.above))?
-    val (boxes, leading) = listingBoxes(lines, look, family, place)?
-    addLines(boxes, look.penalties(lines.map(isBlank)), leading)?
+    // the lines have the numbers of their file or go on from the first, and `mark` names them by these
+    val numbers = look.firstNumber match
+      None if given.numbers.nonEmpty -> given.numbers
+      first -> lines.indices.map(i -> i + first.getOrElse(1)).toVector
+    val isMarked = lines.indices.map(i ->
+      marked.contains(numbers(i)) or given.notes.nonEmpty and given.notes(i).isMarked).toVector
+    val (boxes, leading) = listingBoxes(lines, numbers, isMarked, look, family, place)?
+    val names = given.notes.map(_.labels)
+    addLines(boxes, look.penalties(lines.map(isBlank)), leading, numbers, names, place)?
     if look.below != 0.0 then engine.glue(Glue(look.below))?
     handler.endBlock()
 
   // Adds the lines of a listing, their baselines `leading` apart, each but the first after its penalty.
-  private addLines(boxes: Vector[Box], penalties: Vector[int], leading: Glue) -> Outcome
+  // A line with labels is what these name, by its number.
+  private addLines(
+      boxes: Vector[Box],
+      penalties: Vector[int],
+      leading: Glue,
+      numbers: Vector[int],
+      names: Vector[Vector[string]],
+      place: Option[Position],
+  ) -> Outcome
     engine.enterGroup()
     defer engine.exitGroup()
     engine.params.set(Param.baselineSkip, leading)
+    // code is read from the left and stands at the left, whatever the paragraphs around it are
+    engine.params.set(Param.parDir, 0.0)
     for (box, i) in boxes.zipWithIndex
       if i > 0 and penalties(i - 1) != 0 then engine.penalty(penalties(i - 1))?
+      if names.nonEmpty and not isRepeated and not handler.isRehearsal
+        val kind = lineName(place)?
+        val site = (place orElse engine.position).toVector
+        for name in names(i) do nameHere(self, name, numbers(i).toString, kind, "", site)?
       engine.add(box)?
     Ok(())
 
-  // The boxes of a listing's lines, and the distance between their baselines. A line too wide for the page is
-  // reported.
+  // What `\codelinename` gives, the word for a line that is referred to; empty where there is none.
+  private lineName(
+      place: Option[Position]
+  ) -> Result[string, TexishError] = handler.get("codelinename") match
+    Value.Undefined -> Ok("")
+    _ -> processor.evalTokensExpr([Token.ControlSeq("codelinename", place)], place).map(_.toString)
+
+  // The boxes of a listing's lines, and the distance between their baselines. The listing is as wide as the text
+  // around it and begins where that does, though the text may be centred. A line too wide for it is reported.
   private listingBoxes(
       lines: Vector[Vector[CodeRun]],
+      numbers: Vector[int],
+      isMarked: Vector[bool],
       look: ListingLook,
       family: Family,
       place: Option[Position],
@@ -289,33 +426,64 @@ impl Typesetting
     engine.enterGroup()
     defer engine.exitGroup()
     selectListingFont(family, look.size, place)?
-    if look.leading is Some(leading) then engine.params.set(Param.baselineSkip, Glue(leading))
-    val leading = engine.params.glue(Param.baselineSkip)
+    val leading = look.leading.fold(usualLeading(engine.font.size), points -> Glue(points))
+    engine.params.set(Param.baselineSkip, leading)
     val strut = engine.strut
-    val width = engine.params.number(Param.hsize)
-    val room = width - look.leftInset - look.rightInset
+    val margin = engine.params.glue(Param.leftSkip)
+    val left = margin.natural
+    val width =
+      engine.params.number(Param.hsize) - left - engine.params.glue(Param.rightSkip).natural
+    val printed = numberBoxes(numbers, look, family)?
+    val gutter =
+      if look.numbers is Inside then printed.flatten.map(_.width).maxOption.getOrElse(0.0) else 0.0
+    val inset = look.leftInset + (if gutter > 0.0 then gutter + look.numberSep else 0.0)
+    val numberRight = if look.numbers is Outside then -look.numberSep else look.leftInset + gutter
+    val room = width - inset - look.rightInset
+    val inStrips = look.isDecorated or look.numbers is not Unnumbered or isMarked.contains(true)
     val boxes = Buffer[Box]()
     for (runs, i) in lines.zipWithIndex
-      // code is read from the left, whatever the paragraphs around it are
-      val line = hbox(visualRow(lineOf(runs)?, false, engine.textSetter))
+      val line = hbox(codeRow(lineOf(runs)?, engine.textSetter))
       if line.width - room > 0.01 then reportOverfull(i + 1, runs, line.width - room)
       val (first, last) = (i == 0, i == lines.length - 1)
-      boxes += (if not look.isDecorated then line
-        else listingStrip(ListingStrip(
+      if not inStrips
+        val isPlain = left == 0.0 and margin.stretchOrder == Finite
+        boxes += (if isPlain then line else aligned(line, left))
+      else
+        val edge = if look.isDecorated then look.padding + look.edge else 0.0
+        boxes += listingStrip(ListingStrip(
           line,
           width,
-          look.leftInset,
+          inset,
           strut.ascent,
           strut.descent,
           decoration = look.decoration,
           first = first,
           last = last,
           blank = isBlank(runs),
-          above = if first then look.padding + look.edge else 0.0,
-          below = if last then look.padding + look.edge else 0.0,
-          padding = look.padding,
-        )))
+          above = if first then edge else 0.0,
+          below = if last then edge else 0.0,
+          padding = if look.isDecorated then look.padding else 0.0,
+          mark = Option.when(isMarked(i), look.markFill),
+          number = printed(i),
+          numberRight = numberRight,
+          left = left,
+        ))
     Ok((boxes.toVector, leading))
+
+  // The number of each line, set as `codenumberstyle` has it over the font of the listing. A line whose number is not
+  // printed has none.
+  private numberBoxes(
+      numbers: Vector[int],
+      look: ListingLook,
+      family: Family,
+  ) -> Result[Vector[Option[Box]], TexishError]
+    if look.numbers is Unnumbered then return Ok(numbers.map(_ -> None))
+    engine.enterGroup()
+    defer engine.exitGroup()
+    val style = family.prefix + "numberstyle"
+    if handler.get(style) is Macro then setTokens([Token.ControlSeq(style, None)])?
+    Ok(numbers.map(n ->
+      Option.when(n rem look.numberStep == 0, engine.exactBox(n.toString))))
 
   // The boxes of a line's runs, each in the cut its style asks for. An empty line is a space, so that it is as
   // high as the others.
