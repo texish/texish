@@ -1,20 +1,10 @@
 module texish.cli
 
-import avin.collections.mutable
 import avin.fs
 import avin.io
 import avin.process
-import texish.assets.{AssetSource, DirectoryAssets, DiskStore, NotingStore, StoredAssets}
-import texish.font.{DocumentFonts, FontFiles}
-import texish.hyphenation.{Hyphenator, PatternLibrary, PatternSource}
-import texish.lang.Position
-
-import texish.render.{
-  CairoImages, DocumentInfo, FontLibrary, PdfNavigation, Photographs, writeImages, writePdf
-}
-
-import texish.typeset.{DocumentFailure, DocumentOptions, TypesetDocument, typesetDocument}
-import texish.view.{FileNotes, view}
+import avin.target
+import texish.{Document, installedTrees, noPages, readDocument, setDocument}
 
 // What the program is started in.
 trait Surroundings
@@ -28,6 +18,13 @@ trait Surroundings
   // The trees that fonts, packages, patterns and grammars are installed in, the first to be looked in first.
   installed -> Vector[string]
 
+  // The system, and what the environment has under a name.
+  os -> process.Os
+  variable(name: string) -> Option[string]
+
+  // Starts a program that opens a file, and answers what went wrong, if anything did.
+  open(start: Start) -> Result[unit, string]
+
 // The process itself. This is all that reads the environment.
 class ThisProcess: Surroundings
   override input() -> Option[string] =
@@ -38,6 +35,10 @@ class ThisProcess: Surroundings
 
   override installed -> Vector[string] =
     installedTrees(process.env("TEXISHHOME"), process.executable())
+
+  override os -> process.Os = target.os
+  override variable(name: string) -> Option[string] = process.env(name)
+  override open(start: Start) -> Result[unit, string] = startProgram(start)
 
 private val standardInput = 0
 
@@ -59,163 +60,67 @@ run(arguments: Vector[string], around: Surroundings) -> int
       around.complain("Try --help for more information.\n")
       1
     Typeset(options) ->
-      val done = options.input match
-        Some(file) if options.view -> show(file, options, around)
-        _ -> typeset(options, around)
-      done match
+      typeset(options, around) match
         Ok(_) -> 0
         Err(message) ->
           around.complain(s"texish: $message\n")
           1
 
+// Sets the document, writes it, and opens what was written where that is asked for.
 private typeset(options: Options, around: Surroundings) -> Result[unit, string]
   val source = readSource(options.input, around)?
   val base = outputBase(options.input, options.output)
-  val assets = DirectoryAssets(installed = around.installed)
-  setIn(source, options, assets, CairoImages(), around.complain, document ->
-    document match
-      Ok(done) -> write(done, base, options, around)
-      Err(message) ->
-        // An earlier PDF left there would pass for this document's.
-        if options.outputType == Pdf then
-          val stale = ensureExtension(base, "pdf")
-          if fs.isFile(stale) then _ = fs.remove(stale)
-        Err(message))?
-
-// Shows the document at `file` in a window until that is closed.
-private show(file: string, options: Options, around: Surroundings) -> Result[unit, string]
-  val installed = around.installed
-  val photographs = Photographs(mostPhotographBytes)
-  view(file, (notes, use) -> typesetNoting(file, options, installed, photographs, notes, use))
-
-// The most bytes of decoded photographs that a window keeps from one typesetting of its document to the next.
-private val mostPhotographBytes: long = 268435456
-
-// Typesets the document at `file` for the window, noting the files that are read. What the document says and what is
-// wrong with it go to standard error as well.
-private typesetNoting(
-    file: string,
-    options: Options,
-    installed: Vector[string],
-    photographs: Photographs,
-    notes: FileNotes,
-    use: TypesetDocument -> unit,
-) -> Result[unit, string]
-  notes.note(file)
-  val complain = (text: string) -> eprint(text)
-  val assets =
-    StoredAssets(NotingStore(DiskStore(), path -> notes.note(path)), installed = installed)
-  val done = readFile(file).flatMap(source ->
-    setIn(source, options, assets, CairoImages(photographs), complain, document ->
-      document.flatMap(done ->
-        if done.sheets.isEmpty then Err(noPages) else Ok(use(done)))).flatten)
-  if done is Err(message) then complain(s"texish: $message\n")
-  done
-
-private val noPages = "the document has no pages"
-
-// Typesets `source`, telling `complain` what it says and what is to be warned of, and gives the document to `use`, or
-// what is wrong with it. The fonts are open until `use` returns. An `Err` says why nothing could be typeset.
-private setIn[A](
-    source: string,
-    options: Options,
-    assets: AssetSource,
-    images: CairoImages,
-    complain: string -> unit,
-    use: Result[TypesetDocument, string] -> A,
-) -> Result[A, string]
-  val directory =
-    options.input.flatMap(file -> fs.absolute(file).ok).flatMap(fs.parent).getOrElse(".")
-  val library = FontLibrary.make().mapErr(_.message)?
-  defer library.close()
-  val files = FontFiles(assets, library)
-  defer files.close()
-  val document = typesetDocument(
+  val written = setDocument(
     source,
-    () -> DocumentFonts(files),
-    DocumentOptions(
-      assets,
-      options.input,
-      directory,
-      paper = Some(options.paper),
-      patterns = patternsOf(assets, directory, complain),
-      images = images,
-    ),
-  )
-  val (messages, warnings) = document match
-    Ok(done) -> (done.messages, done.warnings)
-    Err(failure) -> (failure.messages, failure.warnings)
-  for message in messages do complain(message + "\n")
-  for warning in warnings
-    val shown = described(warning, warning.position, options.input)
-    complain(s"Warning: $shown\n")
-  Ok(use(document.mapErr(failure ->
-    described(failure.error, failure.error.position, options.input))))
-
-// A mistake in a document, or a warning, as the command line reports it: the file it is in, what it is, and the
-// line, with a caret under the place.
-private described[A: Display](
-    what: A,
-    place: Option[Position],
-    input: Option[string],
-) -> string
-  val file = place.flatMap(_.source.name).orElse(input).getOrElse("<stdin>")
-  s"$file: $what"
+    options.input,
+    around.installed,
+    report ->
+      for message in report.messages do around.complain(message + "\n")
+      for warning in report.warnings do around.complain(s"Warning: $warning\n")
+      report.document match
+        Ok(document) -> write(document, base, options, around)
+        Err(message) ->
+          // An earlier PDF left there would pass for this document's.
+          if options.outputType == Pdf then
+            val stale = ensureExtension(base, "pdf")
+            if fs.isFile(stale) then _ = fs.remove(stale)
+          Err(message),
+    paper = options.paper,
+  )?
+  if options.view then view(written, around) else Ok(())
 
 private readSource(
     input: Option[string],
     around: Surroundings,
 ) -> Result[string, string] = input match
   None -> around.input().okOr("no input file given and standard input is a terminal")
-  Some(file) -> readFile(file)
+  Some(file) -> readDocument(file)
 
-private readFile(file: string) -> Result[string, string] =
-  if not fs.exists(file) then Err(s"file '$file' not found")
-  else if not fs.isFile(file) then Err(s"'$file' is not a regular file")
-  else if not fs.isReadable(file) then Err(s"file '$file' is not readable")
-  else fs.readText(file).mapErr(e -> s"cannot read '$file': ${e.kind.description}")
-
-// The patterns of each language, a document's own first. A file of them that cannot be read is warned of, and the
-// words of its language are then not broken.
-private patternsOf(
-    assets: AssetSource,
-    directory: string,
-    complain: string -> unit,
-) -> string -> Option[Hyphenator]
-  val library = PatternLibrary(PatternSource(assets, [directory]))
-  val unreadable = mutable.Set[string]()
-  tag -> library.language(tag) match
-    Ok(found) -> found
-    Err(e) ->
-      if not unreadable.contains(tag)
-        unreadable += tag
-        complain(s"Warning: cannot read the hyphenation patterns of '$tag': ${e.message}\n")
-      None
-
+// Writes the document, and answers the files that show its pages.
 private write(
-    document: TypesetDocument,
+    document: Document,
     base: string,
     options: Options,
     around: Surroundings,
-) -> Result[unit, string]
-  if document.sheets.isEmpty then return Err(noPages)
+) -> Result[Vector[string], string]
+  if document.pages.isEmpty then return Err(noPages)
   if options.labels is Some(file)
     fs.writeText(file, document.labels).mapErr(e -> s"cannot write $file: ${e.kind.description}")?
     around.say(s"wrote $file\n")
-  options.outputType match
+  val files = options.outputType match
     Pdf ->
       val file = ensureExtension(base, "pdf")
-      writePdf(
-        file,
-        document.sheets,
-        DocumentInfo.of(document.information),
-        document.background,
-        PdfNavigation(document.outline, document.destinations, document.sheetLabels),
-      ).mapErr(_.message)?
-      around.say(s"wrote $file\n")
+      document.writePdf(file)?
+      [file]
     Png ->
-      val files = imageFiles(base, document.sheets.length)
-      writeImages(files.zip(document.pages), options.dpi, document.background)
-        .mapErr(_.message)?
-      for file in files do around.say(s"wrote $file\n")
-  Ok(())
+      val files = imageFiles(base, document.pages.length)
+      document.writeImages(files, options.dpi)?
+      files
+  for file in files do around.say(s"wrote $file\n")
+  Ok(files)
+
+// Opens `files`, which have been written.
+private view(files: Vector[string], around: Surroundings) -> Result[unit, string] =
+  viewerOf(files, around.os, around.variable)
+    .flatMap(around.open)
+    .mapErr(why -> s"${files.head} is written, but could not be opened: $why")

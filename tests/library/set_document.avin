@@ -1,0 +1,115 @@
+module tests.library
+
+import avin.fs
+import avin.threads.{Atomic, Channel, withTimeout}
+import avin.time.seconds
+import tests.cli.{file, inDirectory, tree}
+import texish.{Document, Report, readDocument, setDocument}
+import texish.document.Sheet
+import texish.layout.{Color, rule}
+import texish.typeset.TypesetDocument
+
+// What came of setting `source`, for `use` to look at while its fonts are open.
+private setting[A](source: string, use: Report -> A) -> A =
+  setDocument(source, None, [tree], use, paper = (300.0, 400.0))
+
+// The document that `source` makes, which must be sound.
+private documentOf[A](source: string, use: Document -> A) -> A = setting(source, report ->
+  report.document match
+    Ok(document) -> use(document)
+    Err(message) -> fail(message))
+
+@test("a document that is set has its pages, its links, and what it said")
+report()
+  setting(raw"\message{hello}\warning{odd}one\newpage two", report ->
+    assertEq(report.messages, ["hello"])
+    assertEq(report.warnings.length, 1)
+    assert(
+      report.warnings.head.startsWith("<stdin>: odd (line 1, column 16):"),
+      report.warnings.head,
+    )
+    val document = report.document.ok.get
+    assertEq(document.pages, [(300.0, 400.0), (300.0, 400.0)])
+    assertEq(document.links, [[], []]))
+
+@test("a mistake is told with its place, and with what was said before it")
+mistakes()
+  setDocument("\\message{first}\n\\nosuch", Some("a/b.texish"), [tree], report ->
+    assertEq(report.messages, ["first"])
+    assertEq(
+      report.document.err,
+      Some("a/b.texish: Unknown command: \\nosuch (line 2, column 1):\n\\nosuch\n^\n"),
+    ))
+
+@test("a page is drawn at the scale that is asked for, on paper that nothing shows through")
+drawing()
+  documentOf(raw"\pagecolor{red}x", document ->
+    val image = document.draw(0, 2.0).ok.get
+    assertEq((image.width, image.height), (600, 800))
+    assertEq(image.pixel(0, 0), Color(1.0, 0.0, 0.0))
+    image.close()
+    assert(document.draw(0, 0.0).isErr))
+  val sheer = Document(TypesetDocument(
+    [Sheet(rule(10.0, 20.0, 0.0, Color.black))],
+    Color(1.0, 0.0, 0.0, 0.0),
+    [],
+    [],
+    Map.empty(),
+    [],
+    Map.empty(),
+    "",
+    1,
+    true,
+  ))
+  assertEq(sheer.pages, [(10.0, 20.0)])
+  val image = sheer.draw(0, 1.0).ok.get
+  assertEq(image.pixel(5, 5), Color.black)
+  image.close()
+
+@test("a document is written as a PDF, or an image a page")
+writing()
+  inDirectory(dir ->
+    documentOf(raw"one\newpage two", document ->
+      assertEq(document.writePdf(s"$dir/a.pdf"), Ok(()))
+      assertEq(document.writeImages([s"$dir/1.png", s"$dir/2.png"], 72.0), Ok(()))
+      assertEq(fs.listDir(dir).ok.get.sorted, ["1.png", "2.png", "a.pdf"])
+      assert(document.writePdf(s"$dir/none/a.pdf").err.get.startsWith(s"cannot write $dir/none/a.pdf"))))
+
+@test("each file that a document reads or looks for is told, those that are not there too, and not its own")
+reading()
+  inDirectory(dir ->
+    val source = file(dir, "doc.texish", raw"\include{part.texish}x")
+    val part = file(dir, "part.texish", raw"\include{missing.texish}")
+    val seen = Buffer[string]()
+    setDocument(
+      readDocument(source).ok.get,
+      Some(source),
+      [tree],
+      report -> assert(report.document.isErr),
+      reading = path -> seen += path,
+    )
+    assert(seen contains part, seen.mkString("\n"))
+    assert(seen contains s"$dir/missing.texish", seen.mkString("\n"))
+    assert(not (seen contains source)))
+
+@test("a file that is no document is refused with the reason")
+unreadable()
+  inDirectory(dir ->
+    assertEq(readDocument(s"$dir/no"), Err(s"file '$dir/no' not found"))
+    assertEq(readDocument(dir), Err(s"'$dir' is not a regular file"))
+    assertEq(readDocument(file(dir, "a", "text")), Ok("text")))
+
+@test("a document is no longer set once the scope of its thread is cancelled")
+stopping()
+  val began = Channel[unit](1)
+  val done = Atomic(false)
+  // far more turns than there is time for
+  val endless = raw"\while{1}{\while{1}{}}"
+  val stopped = withTimeout(seconds(60), s ->
+    s.spawn(() ->
+      began.send(())
+      setting(endless, _ -> done.store(true)))
+    _ = began.receive()
+    s.cancel())
+  assert(stopped.isDefined)
+  assert(not done.load(), "it was not set to its end")
