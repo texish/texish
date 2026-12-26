@@ -106,10 +106,9 @@ class ParagraphMode(
     val between = placeIn(galley).wrapCost(params)
     if between != 0 then galley.addPenalty(between)
     if not goesOn then galley.spaceParagraph(spaceAbove)?
-    val place = placeIn(galley)
     val fromRight = params.number(Param.parDir) == 1.0
     val report = engine.paragraphReporter(origin)
-    val (breaker, lines, below) = brokenBeside(engine, place, settled)
+    val Broken(breaker, lines, below, place) = brokenInPlace(engine, galley)
     val last = lines.length - 1
     val parted = lines.map(partsOf)
     // the order is that of the paragraph as a whole: a line may begin inside text that runs the other way
@@ -135,15 +134,75 @@ class ParagraphMode(
         if box.content is Below(glue) then galley.add(flex(glue))?
     Ok(())
 
+  // The paragraph broken for where it stands on `galley`. The room a line has beside a figure depends on how far down it
+  // is, and that on how high the lines before it are, which is known when they are broken. So it is broken first for
+  // lines a baseline's distance apart, and where they come to be elsewhere, by something tall in one, and would have
+  // other room there, again for the places they had. If that does not settle in a few tries, as where a formula goes to
+  // another line each time, a line keeps the least room that any try gave it, so that none runs into a figure.
+  private brokenInPlace(engine: Engine, galley: VerticalMode) -> Broken
+    val content = settled
+    var place = placeIn(galley)
+    var tries = 0
+    loop
+      val broken = brokenBeside(engine, place, content)
+      if place.bands.isEmpty then return broken
+      val found = placeOf(broken, galley)
+      val beside = broken.lines.indices.filter(n -> broken.below.forall(n < _))
+      val fits = beside.forall(n ->
+        val (left, right) = place.insets(n)
+        val (needLeft, needRight) = found.insets(n)
+        needLeft <= left + hairsbreadth
+          and needRight <= right + hairsbreadth
+          and (tries >= freeTries
+            or left <= needLeft + hairsbreadth and right <= needRight + hairsbreadth))
+      tries += 1
+      if fits or tries >= maxTries then return broken with {place = found}
+      place = if tries < freeTries then found else found.narrowedTo(place, broken.lines.length)
+
+  // The place that the lines have on `galley`, for what stands at the margins beside them. Those a baseline's distance
+  // apart take that each, wherever in it their letters are. One that is further from the line before, for something tall
+  // in it or deep in that, goes from its top, or from the end of the one before where that is higher, to its foot.
+  private placeOf(broken: Broken, galley: VerticalMode) -> Place
+    val Broken(breaker, lines, _, place) = broken
+    val leading = leadingOf(params)
+    val slots = Buffer[Slot]()
+    var above: Option[Box] = None
+    var baseline = place.start
+    // where the line before ends, where the slot of it does, and the space that the document put below it
+    var foot = place.start
+    var end = place.start
+    var space = 0.0
+    for (line, n) in lines.zipWithIndex
+      val follows = n > 0 and not lines(n - 1).ended
+      val (migrating, staying) = partsOf(line)
+      val own = line with {boxes = staying}
+      val box = breaker.set(own, n, n == lines.length - 1, _ -> (), follows)
+      val gap = above match
+        Some(before) -> leading.between(before.descent, box.ascent).natural
+        None -> galley.list.roomAbove(box)
+      val top = foot + space + gap
+      val distance = above.fold(0.0, _.descent) + gap + box.ascent
+      val isEven = distance <= place.leading + hairsbreadth
+        and (n == 0 or distance >= place.leading - hairsbreadth)
+      if n == 0 then baseline = top + box.ascent
+      if isEven then slots += Slot(end + space, end + space + place.leading)
+      else
+        if n > 0 then slots(n - 1) = slots(n - 1) with {bottom = math.max(end, foot)}
+        slots += Slot(math.min(end + space, top), top + box.height)
+      foot = top + box.height
+      end = slots.last.bottom
+      space = migrating.map(item -> item.content match
+        Below(glue) -> glue.natural
+        _ -> item.height
+      ).sum
+      above = Some(box)
+    place with {baseline = baseline, slots = slots.toVector}
+
   // The lines of `content` at `place`, what they were broken by, and the first of those that go below the figures there,
   // where one does. What has too little room beside them begins a line, the one before it ending short, and that and
   // those after it have the whole measure.
-  private brokenBeside(
-      engine: Engine,
-      place: Place,
-      content: Vector[Box],
-  ) -> (LineBreaker, Vector[TextLine], Option[int])
-    val insets = bandInsets(place.bands, place.start, place.leading)
+  private brokenBeside(engine: Engine, place: Place, content: Vector[Box]) -> Broken
+    val insets = (n: int) -> place.insets(n)
     var below: Option[int] = None
 
     // The content as it is broken, and what has been put at the beginning of a line for want of room.
@@ -181,14 +240,15 @@ class ParagraphMode(
             below = at
             moves += 1
           else
-            return (breaker, lines, below)
+            return Broken(breaker, lines, below, place)
 
   // Where the paragraph stands on `galley`. It is found once, before any line is added: a line may ship a
   // page and move the figures, and all the lines are to keep the place beside them they were broken for.
   private placeIn(galley: VerticalMode) -> Place
     val start = naturalHeight(galley.items)
-    val bands = bandsOf(galley.items).filter(_.bottom > start + hairsbreadth)
-    Place(start, params.glue(Param.baselineSkip).natural, bands)
+    val leading = params.glue(Param.baselineSkip).natural
+    val bands = bandsOf(galley.items).filter(b -> b.hangs or b.bottom > start + hairsbreadth)
+    Place(start, leading, bands, start + leading)
 
   // What a page break costs between two lines.
   private lineBreakCost(afterFirst: bool, beforeLast: bool) -> int
@@ -203,20 +263,67 @@ private partsOf(line: TextLine) -> (Vector[Box], Vector[Box])
   val staying = line.boxes.exists(box -> not box.migrates and box.holdsNotes)
   line.boxes.partition(box -> box.migrates and not (staying and box.isNote))
 
-// Where the lines of a paragraph stand on a vertical list: how far down the first begins, how far they
-// are apart, and the regions beside them that the text flows around.
-private data Place(start: real, leading: real, bands: Vector[Band])
+// A paragraph broken into `lines` by `breaker`, for `place`, where the line `below` and those after it go below the
+// figures.
+private data Broken(
+    breaker: LineBreaker,
+    lines: Vector[TextLine],
+    below: Option[int],
+    place: Place,
+)
+
+// How often a paragraph beside a figure is broken for the places its lines had before, and how often in all.
+private val freeTries = 4
+private val maxTries = 40
+
+// From where to where down a vertical list a line is.
+private data Slot(top: real, bottom: real)
+
+// Where the lines of a paragraph stand on a vertical list: how far down the first begins, how far they are apart, and the
+// regions beside them that the text flows around. `slots` are the places of the first lines, where they are known; those
+// after them are a baseline's distance apart. `baseline` is that of the first, which a region may hang from. No line has
+// more room than `least` leaves it at the left and the right.
+private data Place(
+    start: real,
+    leading: real,
+    bands: Vector[Band],
+    baseline: real,
+    slots: Vector[Slot] = [],
+    least: Vector[(real, real)] = [],
+)
 
 impl Place
+  // The regions where they are, one that hangs from the first line too.
+  private regions -> Vector[Band] = bands.map(_ hungFrom baseline)
+
+  // The place of line `n`.
+  private slot(n: int) -> Slot =
+    if n < slots.length then slots(n)
+    else
+      val from = slots.lastOption.fold(start, _.bottom)
+      val after = real(n - slots.length)
+      Slot(from + after * leading, from + (after + 1.0) * leading)
+
+  // What the regions take at the left and the right of line `n`.
+  private insets(n: int) -> (real, real)
+    val Slot(top, bottom) = slot(n)
+    val (left, right) = bandInsets(regions, top, bottom, leading)
+    if n < least.length then (math.max(left, least(n).0), math.max(right, least(n).1))
+    else (left, right)
+
+  // This place, where the first `count` lines have no more room than at `other` either.
+  private narrowedTo(other: Place, count: int) -> Place =
+    self with {least = (0..<count).map(other.insets).toVector}
+
   // The place of what comes after line `n`.
-  private below(n: int) -> Place = self with {start = start + real(n + 1) * leading}
+  private below(n: int) -> Place = self with {start = slot(n).bottom, slots = [], least = []}
 
   // What a page break costs here for coming beside a figure, which would leave the figure on one page and
   // take its text to the next. Beside one higher than a page it costs nothing, for otherwise there would
   // be nowhere to break.
   private wrapCost(params: Parameters) -> int
     val vsize = params.number(Param.vsize)
-    val beside = bands.exists(band ->
+    val beside = regions.exists(band ->
       band.top + hairsbreadth < start < band.bottom - hairsbreadth
         and band.bottom - band.top <= vsize
     )
