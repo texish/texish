@@ -114,6 +114,32 @@ A family is one repository because its members are built on one another and are 
 was released. So `brew install` gives everything and works with no network, and a release of `music` does not wait for
 one of the engine.
 
+## Sorted lists in a package
+
+A package that prints a sorted list takes the order and the headings from the engine, so that they are those of the
+document's language, or of the one that `\set sortlanguage` names.
+
+- **A list with pages**, filed with `\addcontentsline`, is printed by `\indexlist group:macro {list}{format}`. The macro is
+  run before each group as `\macro{kind}{heading}`. `index` and `glossary` are made so.
+- **Any other list** is given by `\sortedgroups\w{items}{text}`, with the text to sort each item by. It is a sequence of
+  maps, one for each group: `\g.kind`, `\g.label` and `\g.items`.
+
+`levelsep:macro` names what stands between an entry and its subentry in a cross-reference, `continued:macro` is run after an
+entry that has subentries, and `ranges:marked` leaves pages one after another apart.
+
+A command that prints a list takes `note:`, text to stand between the heading and the list, and gives it to `\headnote{\note}`
+of `document` after the heading, so that the notes of all lists look alike: `\printindex note:{…}`, `\printglossary note:{…}`,
+`\printacronyms note:{…}` and `\printbibliography note:{…}` do.
+
+The kind is `letter`, with the heading of the language beside it, or `number`, `symbol` or `other` with none. For these
+`\indexgroupname{kind}{heading}` of `document` has the words, which a document may change; so a package uses it and
+prints no words of its own.
+
+    \for\g{\sortedgroups\w{\names}{\w}}{
+      {\bfseries\indexgroupname{\g.kind}{\g.label}}\par
+      \for\w{\g.items}{\w\par}
+    }
+
 ## Tests
 
 A package's tests go with it. They are avin programs, as now, that set a document and look at its boxes, so a package's
