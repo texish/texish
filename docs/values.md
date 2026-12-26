@@ -60,6 +60,12 @@ So `$n=\n$` stored in a loop keeps the number of its step, and a later `\def` or
 `\label` or a matrix in a formula. The fonts, the size and the colour are those in force there, so a stored formula is
 large in a heading and small in a footnote.
 
+**A built-in command that is left in a value stays that command.** A later `\def` or `\set` of its name does not reach
+it, and neither does the value's own: `\set alpha {$\alpha + 1$}` is the letter and 1, and `\def fbox a {…}` leaves a badge
+made with `\fbox` as it is. It is the same for a title in the contents, the running heads, an index and references. Where the
+value is set, `Processor.processSettled` reads those names past the document's variables and macros
+(`Handler.builtInNames`). A name that meant nothing where it was written is looked up where the value is used.
+
 **A command that is a part of a line is recorded**, outside a formula too, and carried out where the material is used:
 changes of the font, its features, the size and the colour; `\hbox`, `\mbox`, `\makebox`, `\raise`, `\lower`, `\phantom`
 and `\smash`; the language of the text, `\foreign` and `\breakanywhere`; places to break; the frames, lines, turns and
@@ -67,7 +73,8 @@ scalings of `framing.avin`; spaces and kerns, `\vrule`, leaders of dots and
 rules; links. So `\set badge {\fbox{\bfseries New}}` is large in a large title and small in the contents. Its arguments
 are settled where it is written, and its content is a material itself. What depends on the font, as a kern of `.5em`, is measured where it
 is used. A change is carried out where it is written as well, for what is held as a box after it, and ends with the value.
-A setting that such commands go by, as `fboxsep`, is recorded where it is set in a value.
+A setting that such commands go by, as `fboxsep`, is recorded where it is set in a value. The space after a change is
+dropped in a value as it is in the text, so `\set new {\bfseries New}` begins with its N.
 
 **A thing with a layout of its own is made where it is written** and held as its box: a `\vbox`, a table, a picture, an
 image, a bar code. So is what any other command adds.
