@@ -1,11 +1,11 @@
 module texish.typeset
 
-import texish.lang.{Outcome, Position, Processor, TexishError, Token, failure}
+import texish.lang.{Outcome, Position, Processor, TexishError, Token, failure, stripOuterBraces}
 import texish.layout.{Box, hbox}
 
 import texish.math.{
-  AllCentered, AllLeft, Alternating, ArrayPattern, ColumnSpec, Gathered, MathClass, MathStyle,
-  ScriptLines, SmallCentered, equationSep,
+  ArrayBox, AllCentered, AllLeft, Alternating, ArrayPattern, ArraySpan, ColumnSpec, Gathered,
+  MathClass, MathStyle, ScriptLeft, ScriptLines, SmallCentered, equationSep,
 }
 
 // A kind of array: how its columns are lined up, and the fences around it.
@@ -61,28 +61,50 @@ private registerMathArrays(t: Typesetting)
   // A matrix is a command, `\pmatrix{…}`, and an environment.
   for kind in matrices
     t.formulaCommand(kind.name, (formula, place) ->
-      addArray(formula, kind, t.processor.readBareArgument(place)?))
+      addArray(t, formula, kind, t.processor.readBareArgument(place)?))
   for kind in matrices ++ blocks
     mathEnvironment(t, kind.name, (formula, place) ->
       val row = if placedBlocks contains kind.name then readPlace(t) else None
       // `\begin{alignedat}{2}` says how many equations a line has, which the rows show
       if kind.name == "alignedat" then t.processor.readBareArgument(place)?
-      addArray(formula, kind, t.processor.collectEnvBody(kind.name, place)?, row))
+      addArray(t, formula, kind, t.processor.collectEnvBody(kind.name, place)?, row))
   mathEnvironment(t, "array", (formula, place) -> columnArray(t, formula, place))
+
+  // `\hdotsfor` is taken from the cells of an array before those are read.
+  t.formulaCommand(
+    "hdotsfor",
+    (_, place) -> failure(
+      raw"\hdotsfor{…} belongs at the beginning of a cell of a matrix, and stands for that and the ones after it",
+      place,
+    ),
+  )
 
   // `\cases{…}`: a brace over rows of a value and, in words, when it holds. Formulas in the words are in `$…$`.
   t.formulaCommand("cases", (formula, place) ->
-    val rows = splitRows(t.processor.readBareArgument(place)?)
-    val cells = eachCell(rows, (cell, column) ->
+    val rows = splitRows(t, t.processor.readBareArgument(place)?)
+    val cells = eachCell(t, formula, rows, (cell, column) ->
       if column == 0 then formula.part(MathStyle.Text, cell) else textCell(t, cell))?
-    val array = formula.builder.array(cells, AllLeft)
+    val array = cells.lines(formula, AllLeft, equationSep).box
     Ok(formula.put(formula.builder.delimited(Some('{'), array, None), MathClass.Inner)))
 
   // `\substack{…}`: centred lines, for a script of more than one.
   t.formulaCommand("substack", (formula, place) ->
-    val rows = splitRows(t.processor.readBareArgument(place)?)
-    val cells = eachCell(rows, (cell, _) -> formula.part(MathStyle.Script, cell))?
-    Ok(formula.put(formula.builder.array(cells, ScriptLines), MathClass.Ordinary)))
+    addArray(
+      t,
+      formula,
+      ArrayKind("substack", ScriptLines),
+      t.processor.readBareArgument(place)?,
+    ))
+
+  // `\begin{subarray}{l}`: the same, the lines flush left with `l` and centred with `c`.
+  mathEnvironment(t, "subarray", (formula, place) ->
+    val column = sourceText(t.processor.readBareArgument(place)?).trim
+    val pattern: ArrayPattern = column match
+      "l" -> ScriptLeft
+      "c" -> ScriptLines
+      _ -> return failure(raw"\begin{subarray} takes {l} or {c}, not " + s"{$column}", place)
+    val body = t.processor.collectEnvBody("subarray", place)?
+    addArray(t, formula, ArrayKind("subarray", pattern), body))
 
 // Makes `name` an environment of formulas. Outside one it is the document's, if it has one of the name.
 private mathEnvironment(
@@ -102,17 +124,18 @@ private mathEnvironment(
 // Between fences an array is an inner formula, as what stands between `\left` and `\right` is, and else an ordinary
 // atom, as a `\vcenter` is.
 private addArray(
+    t: Typesetting,
     formula: FormulaMode,
     kind: ArrayKind,
     body: Vector[Token],
     onRow: Option[RowChoice] = None,
 ) -> Outcome
-  val cells =
-    eachCell(splitRows(body), (cell, column) -> arrayCell(formula, kind.pattern, cell, column))?
-  val lines = formula.builder.lines(cells, kind.pattern, kind.pairSep)
+  val cells = eachCell(t, formula, splitRows(t, body), (cell, column) ->
+    arrayCell(formula, kind.pattern, cell, column))?
+  val lines = cells.lines(formula, kind.pattern, kind.pairSep)
   val array = onRow match
-    Some(First) if cells.nonEmpty -> lines.onRow(0).box
-    Some(Last) if cells.nonEmpty -> lines.onRow(cells.length - 1).box
+    Some(First) if cells.rows.nonEmpty -> lines.onRow(0).box
+    Some(Last) if cells.rows.nonEmpty -> lines.onRow(cells.rows.length - 1).box
     _ -> lines.box
   if kind.left.isEmpty and kind.right.isEmpty then formula.put(array, MathClass.Ordinary)
   else formula.put(formula.builder.delimited(kind.left, array, kind.right), MathClass.Inner)
@@ -133,10 +156,11 @@ arrayCell(
 private columnArray(t: Typesetting, formula: FormulaMode, place: Option[Position]) -> Outcome
   val columns = sourceText(t.processor.readBareArgument(place)?)
   val spec = ColumnSpec.parse(columns).mapErr(message -> TexishError(message, place))?
-  val (body, hrules) = takeRules(t.processor.collectEnvBody("array", place)?)?
-  val cells = eachCell(splitRows(body), (cell, _) -> formula.part(MathStyle.Text, cell))?
+  val body = t.processor.collectEnvBody("array", place)?
+  val (rows, hrules) = takeRules(everyRow(t, body))?
+  val cells = eachCell(t, formula, rows, (cell, _) -> formula.part(MathStyle.Text, cell))?
   val array = formula.builder
-    .columnArray(cells, spec, hrules)
+    .columnArray(cells.rows, spec, hrules, cells.extras, cells.spans)
     .mapErr(message -> TexishError(message, place))?
   Ok(formula.put(array, MathClass.Ordinary))
 
@@ -145,28 +169,119 @@ private textCell(t: Typesetting, cell: Vector[Token]) -> Result[Box, TexishError
   val words = cell.dropWhile(_.isBlank).reverse.dropWhile(_.isBlank).reverse
   if words.isEmpty then Ok(hbox([])) else t.engine.hbox(body = () -> t.setTokens(words))
 
+// The cells of an array that have been set: its rows, the space asked for after each, and what spans columns.
+private data CellRows(rows: Vector[Vector[Box]], extras: Vector[real], spans: Vector[ArraySpan])
+
+impl CellRows
+  private lines(formula: FormulaMode, pattern: ArrayPattern, pairSep: real) -> ArrayBox =
+    formula.builder.lines(rows, pattern, pairSep, extras = extras, spans = spans)
+
 // The boxes `set` makes of the cells of `rows`, each given with its column.
+//
+// `\hdotsfor[stretch]{count}` in the place of a cell is dots across so many columns, further apart than usual by
+// `stretch` times.
 private eachCell(
-    rows: Vector[Vector[Token]],
+    t: Typesetting,
+    formula: FormulaMode,
+    rows: Vector[SourceRow],
     set: (Vector[Token], int) -> Result[Box, TexishError],
-) -> Result[Vector[Vector[Box]], TexishError]
+) -> Result[CellRows, TexishError]
   val built = Vector.newBuilder[Vector[Box]]()
-  for row in rows
-    val boxes = Vector.newBuilder[Box]()
-    for (cell, column) in splitCells(row).zipWithIndex do boxes.addOne(set(cell, column)?)
-    built.addOne(boxes.result())
-  Ok(built.result())
+  val spans = Vector.newBuilder[ArraySpan]()
+  for (row, i) in rows.zipWithIndex
+    val boxes = Buffer[Box]()
+    for cell in splitCells(row.tokens)
+      val begun = cell.dropWhile(_.isBlank)
+      if begun.headOption is Some(Token.ControlSeq("hdotsfor", place))
+        val (count, stretch) = dotsAcross(t, begun.tail, place)?
+        val builder = formula.builder
+        spans.addOne(ArraySpan(i, boxes.length, count, width -> builder.dotsAcross(width, stretch)))
+        for _ in 0..<count do boxes += hbox([])
+      else boxes += set(cell, boxes.length)?
+    built.addOne(boxes.toVector)
+  Ok(CellRows(built.result(), rows.map(_.extra), spans.result()))
+
+// How many columns the `\hdotsfor` with the arguments `tokens` spans, and how far apart its dots are.
+private dotsAcross(
+    t: Typesetting,
+    tokens: Vector[Token],
+    place: Option[Position],
+) -> Result[(int, real), TexishError]
+  val (given, rest) = takeBrackets(tokens).getOrElse(([], tokens))
+  val stretch = sourceText(given).trim
+  val apart = if stretch.isEmpty then Some(1.0) else stretch.toRealOption.filter(_ >= 0.0)
+  if apart.isEmpty then
+    return failure(
+      s"\\hdotsfor[…] takes how much further apart its dots are, not '$stretch'",
+      place,
+    )
+  val count = sourceText(
+    stripOuterBraces(rest.dropWhile(_.isBlank).reverse.dropWhile(_.isBlank).reverse)
+  ).trim
+  count.toIntOption match
+    Some(n) if n > 0 -> Ok((n, apart.get))
+    _ -> failure(s"\\hdotsfor takes the number of columns its dots stand for, not '$count'", place)
 
 private isRowEnd(token: Token) -> bool = token is Token.ControlSeq("cr" | "\\", _)
 
+// A row of an array as it is written: its cells, the space asked for after it, and whether `\\*` ends it, so that no
+// page ends there.
+data SourceRow(tokens: Vector[Token], extra: real = 0.0, isKept: bool = false)
+
+impl SourceRow
+  private isBlank -> bool =
+    tokens.forall(token -> token.isBlank or token is Token.Active('&', _))
+
 // The rows of the body of an array, those of an array inside it left whole. One after the last row end that has
 // nothing in it is none.
-splitRows(body: Vector[Token]) -> Vector[Vector[Token]]
-  val rows = splitAt(body, isRowEnd)
-  if rows.last.forall(token -> token.isBlank or token is Token.Active('&', _))
-    rows.init
-  else
-    rows
+//
+// `\\[6pt]` asks for that much more space after a row, or less with a minus. What stands in brackets there and is no
+// length, `\\[0,1]`, belongs to the next row, as does all that a space or a line break parts from the `\\`.
+splitRows(t: Typesetting, body: Vector[Token]) -> Vector[SourceRow]
+  val rows = everyRow(t, body)
+  if rows.last.isBlank then rows.init else rows
+
+// As [splitRows], with the one after the last row end, whatever is in it.
+private everyRow(t: Typesetting, body: Vector[Token]) -> Vector[SourceRow]
+  val parts = splitAt(body, isRowEnd)
+  val rows = Buffer[SourceRow](SourceRow(parts.head))
+  for part in parts.tail
+    val (kept, after) = part.headOption match
+      Some(Token.Text(s, at)) if s.startsWith("*") ->
+        val rest = s.sliceFrom(1)
+        (true, (if rest.isEmpty then [] else [Token.Text(rest, at)]) ++ part.tail)
+      _ -> (false, part)
+    val (extra, rest) = takeBrackets(after)
+      .flatMap((inside, others) ->
+        t.lengthIn(inside, "\\\\", None).ok.map(length -> (length, others)))
+      .getOrElse((0.0, after))
+    rows(rows.length - 1) = rows.last with {extra = extra, isKept = kept}
+    rows += SourceRow(rest)
+  rows.toVector
+
+private isText(token: Token, holds: string -> bool) -> bool = token match
+  Token.Text(s, _) -> holds(s)
+  _ -> false
+
+// What the `[…]` that `tokens` begin with holds, and what comes after it.
+private takeBrackets(tokens: Vector[Token]) -> Option[(Vector[Token], Vector[Token])]
+  if not tokens.headOption.exists(token -> isText(token, _.startsWith("["))) then return None
+  val ends = tokens.indexWhere(token -> isText(token, _.contains("]")))
+  if ends < 0 then return None
+  tokens(ends) match
+    Token.Text(s, at) ->
+      val close = s.indexOf(']')
+      val inside = tokens.take(ends) :+ Token.Text(s.sliceUntil(close), at)
+      inside.head match
+        Token.Text(first, from) ->
+          val held = Token.Text(first.sliceFrom(1), from) +: inside.tail
+          val rest = s.sliceFrom(close + 1)
+          Some((
+            held,
+            (if rest.isEmpty then [] else [Token.Text(rest, at)]) ++ tokens.drop(ends + 1),
+          ))
+        _ -> None
+    _ -> None
 
 // The cells of a row.
 splitCells(row: Vector[Token]) -> Vector[Vector[Token]] =
@@ -186,30 +301,32 @@ private splitAt(tokens: Vector[Token], ends: Token -> bool) -> Vector[Vector[Tok
   parts.addOne(part.result())
   parts.result()
 
-// The body of an array without its `\hline`s, and how many there are above each row and below the last.
-private takeRules(body: Vector[Token]) -> Result[(Vector[Token], Vector[int]), TexishError]
-  val rest = Vector.newBuilder[Token]()
-  val counts = Buffer[int](0)
-  var depth = 0
-  var begun = false
-  var ruled = false
-  for token in body
-    token match
-      Token.ControlSeq("hline", at) if depth == 0 ->
-        if begun
-          return failure(
-            raw"\hline in an array must begin a row: put it right after a \\",
-            at,
-          )
-        counts(counts.length - 1) += 1
-        ruled = true
+// The `rows` of an array without their `\hline`s, and how many there are above each row and below the last. A last row
+// with nothing but those is none.
+private takeRules(
+    rows: Vector[SourceRow],
+) -> Result[(Vector[SourceRow], Vector[int]), TexishError]
+  val counts = Vector.newBuilder[int]()
+  val rest = Vector.newBuilder[SourceRow]()
+  for row in rows
+    var count = 0
+    var line = row.tokens
+    while line.dropWhile(_.isBlank).headOption is Some(Token.ControlSeq("hline", _))
+      count += 1
       // the line that had a rule and nothing else on it is no blank line
-      Token.Newline(_) if ruled -> ruled = false
-      _ ->
-        if depth == 0 and isRowEnd(token)
-          counts += 0
-          begun = false
-        elif not token.isBlank then begun = true
-        depth += token.nesting
-        rest.addOne(token)
-  Ok((rest.result(), counts.toVector))
+      line = line.dropWhile(_.isBlank).tail.dropWhile(_ is Token.Space(_, _))
+      if line.headOption is Some(Token.Newline(_)) then line = line.tail
+    if ruleIn(line) is Some(at) then
+      return failure(raw"\hline in an array must begin a row: put it right after a \\", at)
+    counts.addOne(count)
+    rest.addOne(row with {tokens = line})
+  val found = rest.result()
+  Ok((if found.last.isBlank then found.init else found, counts.result()))
+
+// Where the first `\hline` outside every group and environment in `tokens` is.
+private ruleIn(tokens: Vector[Token]) -> Option[Option[Position]]
+  var depth = 0
+  for token in tokens
+    depth += token.nesting
+    if depth == 0 and token is Token.ControlSeq("hline", at) then return Some(at)
+  None

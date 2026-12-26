@@ -1,7 +1,10 @@
 module texish.math
 
 import avin.math
-import texish.layout.{Box, Color, Flex, Glue, Glyphs, Part, Penalty, flex, hbox, hspace}
+
+import texish.layout.{
+  Box, Color, Flex, Glue, Glyphs, Metrics, Part, Penalty, flex, hbox, hspace, placed, strut
+}
 
 // What opened a list of a formula, and so what may close it.
 data ListOpener
@@ -40,6 +43,9 @@ class MathBuilder(
 
   // The style in force.
   style -> MathStyle = current
+
+  // Whether nothing has been added.
+  isEmpty -> bool = nodes.isEmpty and split.isEmpty
 
   // The font of the style in force.
   font -> MathFont = family.at(current)
@@ -158,6 +164,22 @@ class MathBuilder(
   // Add a word set upright as one atom, as `\sin` is. `limits` is as in [MathAtom].
   addName(text: string, cls: MathClass = Op, limits: Option[bool] = Some(false)) =
     add(Atom(MathAtom(cls, font.wordBox(text, ink), limits = limits)))
+
+  // Add an integral over any number of variables: two signs with dots between them.
+  addDottedIntegral()
+    val sign = '\u{222B}'
+    add(Atom(MathAtom(Op, font.glyphBox(sign, ink), bigOp = Some(sign), isDotted = true)))
+
+  // Add the word `text`, upright with the arrow or the bar `mark` over or under it, as an operator whose limits go above
+  // and below it in a display.
+  addMarkedName(text: string, mark: Option[char], side: VerticalSide)
+    val word = font.wordBox(text, ink)
+    add(mark.fold(bar(word, side), c -> spanned(word, c, side)), Op)
+
+  // The atom that is all of the list, where it is one.
+  onlyAtom -> Option[MathAtom] = nodes.toVector match
+    [Atom(atom)] if split.isEmpty -> Some(atom)
+    _ -> None
 
   // Add a space of so many math units of the font in force.
   addSpace(units: real) = add(Space(Glue(mu(units, font.size))))
@@ -345,6 +367,10 @@ class MathBuilder(
     val (upper, lower) = if side == Over then (Some(note), None) else (None, Some(note))
     limits(box, upper, lower, font.metrics.limits)
 
+  // `box` with `over` and `under` centred over and under it, as limits stand to an operator.
+  annotated(box: Box, over: Box, under: Box) -> Box =
+    limits(box, Some(over), Some(under), font.metrics.limits)
+
   // An array of `rows`, the cells set by [MathBuilder.cell]. Every row is at least as high as a line of the text
   // around the formula, those of an [ArrayPattern.AllLeft] array `casesStretch` times that. The lines of a display stand
   // `displayLineSep` further apart than lines of type do. The rows of an [ArrayPattern.SmallCentered] array and of
@@ -353,12 +379,15 @@ class MathBuilder(
   array(rows: Vector[Vector[Box]], pattern: ArrayPattern) -> Box = lines(rows, pattern).box
 
   // As [MathBuilder.array], with the baseline of each row. `pairSep` is the gap between two equations on a
-  // line, and `wide` has what stands across a row in its place.
+  // line, `wide` has what stands across a row in its place, `extras` the space asked for after each row, and `spans`
+  // what spans columns.
   lines(
       rows: Vector[Vector[Box]],
       pattern: ArrayPattern,
       pairSep: real = equationSep,
       wide: Vector[Option[WideRow]] = [],
+      extras: Vector[real] = [],
+      spans: Vector[ArraySpan] = [],
   ) -> ArrayBox
     val em = family.text.size
     val count = rows.map(_.length).maxOption.getOrElse(0)
@@ -389,12 +418,13 @@ class MathBuilder(
           Vector.fill(count, smallColumnSep * em),
           pitch = Some(RowPitch(smallRowSkip * point, smallRowSep * point)),
         )
-      ScriptLines ->
+      ScriptLines | ScriptLeft ->
         val stack = family.script.metrics stack false
         ArrayLayout(
           font.metrics.axisHeight,
           0.0,
-          layout.columns,
+          if pattern == ScriptLeft then Vector.fill(count, ColumnAlign.FlushLeft)
+          else layout.columns,
           [],
           pitch = Some(RowPitch(stack.topShiftUp + stack.bottomShiftDown, stack.gapMin)),
         )
@@ -406,19 +436,38 @@ class MathBuilder(
           lineSkip = tallLineSep,
         }
       Gathered -> layout with {rowSep = displayLineSep, lineSkip = tallLineSep}
-    val array = arrayBox(rows, measured, ink)
+    val array = arrayBox(
+      rows,
+      measured with {extras = extras, extraInRow = pattern.extraInRow, spans = spans},
+      ink,
+    )
     if pattern != SmallCentered then return array
     // a small matrix has a thin space on each side
     val side = hspace(mu(3.0, font.size))
     array with {box = hbox([side, array.box, side])}
 
+  // Dots that fill `width`, as `\hdotsfor` sets them: each has 1.5 math units on either side, `stretch` times that, but
+  // for the room before the first and after the last, and what is over is shared between them and the ends.
+  dotsAcross(width: real, stretch: real) -> Box
+    val dot = family.text.glyphBox('.', ink)
+    val beside = mu(1.5, family.text.size) * stretch
+    val each = dot.width + 2.0 * beside
+    val room = width + 2.0 * beside
+    val count = math.max(0, math.floor(room / each).toInt)
+    val between = (room - real(count) * each) / real(count + 1)
+    val parts = (0..<count).map(i -> Part(dot, between + real(i) * (each + between))).toVector
+    placed(parts, Metrics(width, dot.ascent, dot.descent))
+
   // LaTeX's `array`: columns as `spec` has them, `columnPad` either side of each, and rows at least a line
   // high with no gap, so that rules touch them. The cells are set in text style. `hrules` counts the rules
-  // at each edge of a row, from the top. No row may have more cells than `spec` has columns.
+  // at each edge of a row, from the top. No row may have more cells than `spec` has columns. `extras` and `spans` are as
+  // in [MathBuilder.lines].
   columnArray(
       rows: Vector[Vector[Box]],
       spec: ColumnSpec,
       hrules: Vector[int] = [],
+      extras: Vector[real] = [],
+      spans: Vector[ArraySpan] = [],
   ) -> Result[Box, string]
     if rows.exists(_.length > spec.columns.length) then
       return Err(
@@ -434,6 +483,9 @@ class MathBuilder(
       hrules = hrules,
       minAscent = strutAscent * family.leading,
       minDescent = strutDescent * family.leading,
+      extras = extras,
+      extraInRow = true,
+      spans = spans,
     )
     Ok(matrix(rows, layout, ink))
 
@@ -518,6 +570,10 @@ class MathBuilder(
       val denom = hbox(setList(resized(nodes.toVector, current.denom), current.denom))
       fraction(num, denom, current, if bar then None else Some(0.0))
 
+  // How much wider the list is for the atom it begins with.
+  widthOfFirst -> real =
+    result.width - hbox(setList(nodes.toVector.drop(1), current)).width
+
   // The list as the boxes of a line of text, with the glue and the penalties of the formula between them, so that the
   // line stretches its spaces and, with `breaks`, may end in it. No line ends at its glue. A list that is a fraction is
   // one box.
@@ -555,7 +611,10 @@ class MathBuilder(
   private resized(items: Vector[MathNode], style: MathStyle) -> Vector[MathNode]
     val font = family.at(style)
     isBare(atom: MathAtom) -> bool =
-      (atom.sup.isEmpty or atom.primes > 0) and atom.sub.isEmpty and atom.accent.isEmpty
+      (atom.sup.isEmpty or atom.primes > 0)
+        and atom.sub.isEmpty
+        and atom.accent.isEmpty
+        and atom.corners.isEmpty
     again(atom: MathAtom) -> MathAtom = atom.nucleusChar match
       Some(c) if isBare(atom) ->
         val color = inkOf(atom)
@@ -576,14 +635,17 @@ class MathBuilder(
     val scripts = atom.sup.isDefined or atom.sub.isDefined
     val (nucleus, slant) = atom.largeOperator(style.isDisplay) match
       Some((c, grown)) ->
-        (font.largeOperator(c, grown, inkOf(atom)), font.operatorCorrection(c, grown))
+        val sign = font.largeOperator(c, grown, inkOf(atom))
+        val whole = if atom.isDotted then dotted(sign, font, style, inkOf(atom)) else sign
+        (whole, font.operatorCorrection(c, grown))
       None if atom.cls == Op and atom.isSymbol ->
         // an operator has its italic correction in its width
         (operatorCentered(atom.leaning, font.metrics.axisHeight), atom.italicCorrection)
       None if atom.accent.isDefined and not scripts -> (atom.leaning, atom.italicCorrection)
       None -> (atom.nucleus, atom.italicCorrection)
     val whole =
-      if not scripts then nucleus
+      if atom.corners is Some(corners) then cornered(atom, corners, nucleus, slant, font, style)
+      elif not scripts then nucleus
       elif atom.usesLimits(style.isDisplay) then
         limits(nucleus, atom.sup, atom.sub, font.metrics.limits, slant)
       else
@@ -601,6 +663,62 @@ class MathBuilder(
           ),
         )
     atom.accent.fold(whole, accented(whole, _))
+
+  // Two of `sign` with dots between them, in the space that operators and dots have about them. In a display the dots
+  // are the sign of three, and else three of one.
+  private dotted(sign: Box, font: MathFont, style: MathStyle, color: Color) -> Box
+    val thin = if style.isScript then 0.0 else mu(3.0, font.size)
+    val dots =
+      if style.isDisplay then [font.glyphBox('\u{22EF}', color)]
+      else
+        val dot = font.glyphBox('\u{B7}', color)
+        val between = hspace(mu(1.5, font.size))
+        [dot, between, dot, between, dot]
+    hbox([sign, hspace(thin)] ++ dots ++ [hspace(thin), sign])
+
+  // The operator `op` with scripts at its corners. Its limits, in a display, are centred on the operator alone, and stand
+  // clear of what is at its corners; to the side its scripts stand after those.
+  private cornered(
+      atom: MathAtom,
+      corners: Corners,
+      op: Box,
+      slant: real,
+      font: MathFont,
+      style: MathStyle,
+  ) -> Box
+    val params = font.metrics.scripts
+    // the scripts at the left are on nothing, which is as high and deep as the operator
+    val left = scripted(
+      strut(op.ascent, op.descent),
+      corners.left.sup,
+      corners.left.sub,
+      params,
+      style.cramped,
+    )
+    val right = scripted(
+      op,
+      corners.right.sup,
+      corners.right.sub,
+      params,
+      style.cramped,
+      offsets = atom.scriptOffsets(slant),
+    )
+    val row = hbox([left, right])
+    if not atom.usesLimits(style.isDisplay) then
+      return scripted(row, atom.sup, atom.sub, params, style.cramped)
+    val room = strut(row.ascent, row.descent)
+    val between = Box(room.metrics with {width = op.width}, room.content)
+    val limited = limits(between, atom.sup, atom.sub, font.metrics.limits, slant)
+    val over = (limited.width - op.width) / 2.0
+    val at = math.max(left.width, over)
+    placed(
+      [Part(row, at - left.width), Part(limited, at - over)],
+      Metrics(
+        at + math.max(right.width, op.width + over),
+        limited.ascent,
+        limited.descent,
+      ),
+    )
 
   // The colour an atom's glyph was made in.
   private inkOf(atom: MathAtom) -> Color = atom.nucleus.content match

@@ -20,6 +20,9 @@ data ArrayPattern
   // Every column centred, the rows being lines of a script that has more than one.
   ScriptLines
 
+  // As [ScriptLines], with every column flush left.
+  ScriptLeft
+
   // Every column flush left.
   AllLeft
 
@@ -34,8 +37,11 @@ impl ArrayPattern
   // The style of the cells, which the style around the array does not change.
   cellStyle -> MathStyle = self match
     AllCentered | AllLeft -> MathStyle.Text
-    SmallCentered | ScriptLines -> MathStyle.Script
+    SmallCentered | ScriptLines | ScriptLeft -> MathStyle.Script
     Alternating | Gathered -> MathStyle.Display
+
+  // Whether the space asked for after a row makes the row deeper, as [ArrayLayout] has it.
+  private extraInRow -> bool = self == AllCentered or self == AllLeft
 
 // How rows of no least height are spaced: their baselines are `baselineSkip` apart, or further where that would leave
 // less than `least` between one and the next. It is how TeX sets lines, with `\baselineskip` and `\lineskip`.
@@ -44,6 +50,10 @@ data RowPitch(baselineSkip: real, least: real)
 // Something that stands in the place of a row, across all the columns and as wide as it is, with more space above it and
 // below it than there is between rows: words between the lines of a display.
 data WideRow(box: Box, above: real, below: real)
+
+// Something that spans `count` columns of the row `row` from the column `column` on, and the space between them, as
+// `make` sets it in that width: dots that stand for a row.
+data ArraySpan(row: int, column: int, count: int, make: real -> Box)
 
 // The measures of an array. `columnSeps` holds the gap after each column but the last, and `pad` the room
 // on both sides of every column. `vrules` counts the rules at each edge of a column, from the left of the
@@ -56,8 +66,13 @@ data WideRow(box: Box, above: real, below: real)
 //
 // Where `wide` has something for a row, that takes the row's place and its cells are left out.
 //
-// With a `pitch` the rows are as far apart as that says. Else they are `rowSep` apart, and `lineSkip` further where one is deeper than `minDescent` or the next higher
-// than `minAscent`, as TeX parts lines too tall to stand at their usual distance.
+// With a `pitch` the rows are as far apart as that says. Else they are `rowSep` apart, and `lineSkip` further where one is
+// deeper than `minDescent` or the next higher than `minAscent`, as TeX parts lines too tall to stand at their usual
+// distance.
+//
+// `extras` holds the space a document asks for after each row. With `extraInRow` a row is that much deeper than
+// `minDescent` at least, as LaTeX's arrays have it, so that one that is deep anyway is parted no further; a space less
+// than none is added to the one there is, as all are without it.
 data ArrayLayout(
     axisHeight: real,
     rowSep: real,
@@ -73,14 +88,25 @@ data ArrayLayout(
     wide: Vector[Option[WideRow]] = [],
     ruleWidth: real = arrayRuleWidth,
     ruleSep: real = doubleRuleSep,
+    spans: Vector[ArraySpan] = [],
+    extras: Vector[real] = [],
+    extraInRow: bool = false,
 )
 
 impl ArrayLayout
   private wideAt(row: int) -> Option[WideRow] = wide.lift(row).flatten
 
+  private extraAfter(row: int) -> real = extras.lift(row).getOrElse(0.0)
+
   // How much further apart than others the rows `row` and the one after it are.
-  private spaceAfter(row: int) -> real =
-    wideAt(row).fold(0.0, _.below) + wideAt(row + 1).fold(0.0, _.above)
+  private spaceAfter(row: int) -> real
+    val extra = extraAfter(row)
+    val between = if extraInRow then math.min(0.0, extra) else extra
+    between + wideAt(row).fold(0.0, _.below) + wideAt(row + 1).fold(0.0, _.above)
+
+  // How deep the row `row` is at least.
+  private leastDescent(row: int) -> real =
+    if extraInRow then minDescent + math.max(0.0, extraAfter(row)) else minDescent
 
   // The space between a row `descent` deep and one under it `ascent` high.
   private rowGap(descent: real, ascent: real) -> real = pitch match
@@ -131,19 +157,34 @@ private columnAlign(c: char) -> Option[ColumnAlign] = c match
 
 // The cells of `rows` in columns and rows, with the middle of the whole on the axis. A column is as wide as
 // its widest cell, a row as high and deep as its highest and deepest. A row shorter than the longest ends in
-// empty cells.
+// empty cells. What spans columns makes none of them wider.
 matrix(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> Box =
   arrayBox(rows, layout, color).box
 
+// A row of an array by itself: its cells where they stand in the width of the array, or with `isWide` what stands across
+// it, and the space above it, which the first has none of.
+data ArrayRow(box: Box, above: real = 0.0, isWide: bool = false)
+
 // An array that has been set, and how far below its reference point the baseline of each row is. What stands across a
-// row is not in the box: `wide` has it with its baseline.
-data ArrayBox(box: Box, baselines: Vector[real], wide: Vector[(Box, real)] = [])
+// row is not in the box: `wide` has it with its baseline. `rows` has the same rows one by one, without the rules, for
+// lines that a page may end between.
+data ArrayBox(
+    box: Box,
+    baselines: Vector[real],
+    wide: Vector[(Box, real)] = [],
+    rows: Vector[ArrayRow] = [],
+)
 
 impl ArrayBox
   // The array with the baseline of the row `row` for its own.
   onRow(row: int) -> ArrayBox
     val down = baselines(row)
-    ArrayBox(raise(box, down), baselines.map(_ - down), wide.map((inner, y) -> (inner, y - down)))
+    ArrayBox(
+      raise(box, down),
+      baselines.map(_ - down),
+      wide.map((inner, y) -> (inner, y - down)),
+      rows,
+    )
 
 // As [matrix], with the baseline of each row.
 arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayBox
@@ -155,8 +196,9 @@ arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayB
   val ascents =
     rows.indices.map(i -> greatest(boxesOf(i).map(_.ascent), layout.minAscent)).toVector
   val descents =
-    rows.indices.map(i -> greatest(boxesOf(i).map(_.descent), layout.minDescent)).toVector
+    rows.indices.map(i -> greatest(boxesOf(i).map(_.descent), layout.leastDescent(i))).toVector
   val cells = Vector.newBuilder[Part]()
+  val lines = Vector.newBuilder[ArrayRow]()
   val rules = Vector.newBuilder[Part]()
 
   // across: the rules at the left of each column, then the column between its pads
@@ -203,14 +245,30 @@ arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayB
     if ends then top = y
     if i < rows.length then
       baselines.addOne(y + ascents(i))
+      val line = Vector.newBuilder[Part]()
       for (cell, j) in rows(i).zipWithIndex
         val room = widths(j) - cell.width
         val align = layout.columns.lift(j).getOrElse(ColumnAlign.Centered)
-        cells.addOne(Part(cell, lefts(j) + indent(align, room), y + ascents(i)))
+        line.addOne(Part(cell, lefts(j) + indent(align, room)))
+      for span in layout.spans.filter(_.row == i)
+        val last = span.column + span.count - 1
+        val make = span.make
+        line.addOne(Part(make(lefts(last) + widths(last) - lefts(span.column)), lefts(span.column)))
+      val parts = line.result()
+      cells.addAll(parts.map(part -> part with {dy = y + ascents(i)}))
+      val above = if i == 0 then 0.0 else gaps(i - 1)
+      lines.addOne(layout.wideAt(i) match
+        Some(wide) -> ArrayRow(wide.box, above, isWide = true)
+        None -> ArrayRow(placed(parts, Metrics(width, ascents(i), descents(i))), above))
       y += ascents(i) + descents(i)
-  val lines = baselines.result()
-  val across = lines.zipWithIndex.flatMap((y, i) -> layout.wideAt(i).map(wide -> (wide.box, y)))
-  ArrayBox(placed(rules.result() ++ cells.result(), metrics), lines, across)
+  val stands = baselines.result()
+  val across = stands.zipWithIndex.flatMap((y, i) -> layout.wideAt(i).map(wide -> (wide.box, y)))
+  ArrayBox(
+    placed(rules.result() ++ cells.result(), metrics),
+    stands,
+    across,
+    lines.result(),
+  )
 
 // How far something stands from the left of its column, with `room` left over.
 indent(align: ColumnAlign, room: real) -> real = align match

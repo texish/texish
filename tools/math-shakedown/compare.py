@@ -9,6 +9,7 @@ README.md says what is measured and how."""
 
 import argparse
 import concurrent.futures
+import glob
 import json
 import os
 import re
@@ -25,12 +26,17 @@ POINT = 65536.0
 STYLES = [("inline", r"\textstyle"), ("display", r"\displaystyle")]
 SIZES = [10, 20]
 
+# A formula of `corpus/displays` is a whole display, with the environment it is, in a text whose lines are so many times
+# as wide as its type is large.
+WHOLE, MEASURE = "whole", 30
+
 
 def corpus(pattern=None, files=None):
-    """The formulas, as (subject, name, for TeX, for texish), in the order of the files."""
+    """The formulas, as (subject, name, for TeX, for texish, styles), in the order of the files."""
     result, seen = [], set()
     folder = os.path.join(HERE, "corpus")
-    for path in files or sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".txt")):
+    for path in files or sorted(glob.glob(f"{folder}/*.txt")) + sorted(glob.glob(f"{folder}/displays/*.txt")):
+        styles = [(WHOLE, "")] if "displays" in path.split(os.sep) else STYLES
         subject = ""
         with open(path) as f:
             for number, line in enumerate(f, 1):
@@ -45,7 +51,7 @@ def corpus(pattern=None, files=None):
                 seen.add(name)
                 tex, _, other = formula.strip().partition(" ==> ")
                 if pattern is None or re.search(pattern, name):
-                    result.append((subject, name, tex, other or tex))
+                    result.append((subject, name, tex, other or tex, styles))
     return result
 
 
@@ -74,10 +80,13 @@ def set_with_tex(formulas, folder, fonts, script_forms, preamble=""):
     lines = []
     for size in SIZES:
         lines.append(rf"\fontsize{{{size}}}{{{size * 1.2}}}\selectfont\mathfont")
-        for _, name, tex, _ in formulas:
-            for style, command in STYLES:
+        for _, name, tex, _, styles in formulas:
+            for style, command in styles:
                 lines.append(rf"\typeout{{@@ {name} {style} {size}}}")
-                lines.append(rf"\formula{{{name} {style} {size}}}{{{{{command} {tex}}}}}")
+                if style == WHOLE:
+                    lines.append(rf"\whole{{{name} {style} {size}}}{{{size * MEASURE}pt}}{{{tex}}}")
+                else:
+                    lines.append(rf"\formula{{{name} {style} {size}}}{{{{{command} {tex}}}}}")
     with open(os.path.join(HERE, "formulas.tex")) as f:
         source = f.read()
     out = os.path.join(folder, "tex.dump")
@@ -126,7 +135,8 @@ def set_with_tex(formulas, folder, fonts, script_forms, preamble=""):
             elif kind == "R":
                 items.append(("r", *(int(v) / POINT for v in values)))
             elif kind == "W":
-                result[key] = (items, [int(v) / POINT for v in values])
+                box = [int(v) / POINT for v in values]
+                result[key] = from_first(items) if key[1] == WHOLE else (items, box)
     for text in failed:
         if text:
             name, style, size = text.split()
@@ -134,17 +144,32 @@ def set_with_tex(formulas, folder, fonts, script_forms, preamble=""):
     return result, failed
 
 
+def from_first(items):
+    """A whole display between two lines of a letter each, its places counted from that of the first letter."""
+    _, _, x, y, _ = items[0]
+    return [("g", i[1], i[2] - x, i[3] - y, i[4]) if i[0] == "g" else ("r", i[1] - x, i[2] - y, *i[3:])
+            for i in items], [0.0]
+
+
 # --- texish
+
+def whole_or_boxed(size, style, command, formula):
+    if style != WHOLE:
+        return f"\\noindent\\hbox{{A${{{command} {formula}}}$B}}\\vfill\\eject"
+    return (f"\\hsize {size * MEASURE}pt\\setcounter{{equation}}{{0}}\\noindent A{formula}\\noindent B"
+            f"\\vfill\\eject")
+
 
 def set_with_texish(formulas, folder, fonts, program, home, size):
     """As set_with_tex, for one size. The box is its width alone: a letter after the formula tells it."""
-    jobs = [(name, style, f"\\noindent\\hbox{{A${{{command} {texish}}}$B}}\\vfill\\eject")
-            for _, name, _, texish in formulas for style, command in STYLES]
+    jobs = [(name, style, whole_or_boxed(size, style, command, texish))
+            for _, name, _, texish, styles in formulas for style, command in styles]
     failed = {}
     source, trace = os.path.join(folder, f"{size}.texish"), os.path.join(folder, f"{size}.trace")
     while jobs:
         with open(source, "w") as f:
-            f.write(f"\\font lmroman {size} regular\n")
+            f.write(f"\\font lmroman {size} regular\\baselineskip {size * 1.2}pt"
+                    "\\abovedisplayskip 10pt\\belowdisplayskip 10pt\\parskip 0pt\n")
             f.write("\n".join(line for _, _, line in jobs) + "\n")
         error = tracer.run(program, home, source, trace, os.path.join(folder, f"{size}.pdf"))
         if error is None:
@@ -169,16 +194,17 @@ def set_with_texish(formulas, folder, fonts, program, home, size):
         first, last = page[0], page[-1]
         if (first[1], last[1]) != marks:
             sys.exit(f"the page of {name} does not begin and end with its marks: {page}")
-        x, y = first[2] + start, first[3]
+        whole = style == WHOLE
+        x, y = first[2] + (0.0 if whole else start), first[3]
         items = []
-        for item in page[1:-1]:
+        for item in page if whole else page[1:-1]:
             if item[0] == "g":
                 items.append(("g", item[1], item[2] - x, y - item[3], item[4]))
             elif item[0] == "r":
                 items.append(("r", item[1] - x, y - item[2] - item[4], item[3], item[4]))
             else:
                 sys.exit(f"{name}: the trace has something that is no glyph or rule: {item[1]}")
-        result[(name, style, size)] = (items, [last[2] - x])
+        result[(name, style, size)] = (items, [0.0 if whole else last[2] - x])
     return result, failed
 
 
@@ -306,9 +332,9 @@ def place(item):
 def report(formulas, ours, theirs, fonts, tolerance, show):
     """A record for each setting of each formula, printed as they are made."""
     records = []
-    for subject, name, _, _ in formulas:
+    for subject, name, _, _, styles in formulas:
         for size in SIZES:
-            for style, _ in STYLES:
+            for style, _ in styles:
                 key = (name, style, size)
                 if key not in ours or key not in theirs:
                     continue
@@ -412,6 +438,7 @@ def main():
     parser.add_argument("--only", metavar="REGEX", help="only the formulas whose name this finds")
     parser.add_argument("--corpus", metavar="FILE", action="append", help="this file of formulas instead of the corpus")
     parser.add_argument("--formula", metavar="TEXT", help="this formula instead of the corpus, all of it shown")
+    parser.add_argument("--whole", action="store_true", help="the --formula is a whole display with its environment")
     parser.add_argument("--show", action="store_true", help="list every glyph and rule of each")
     parser.add_argument("--no-script-forms", action="store_true",
                         help="have LuaLaTeX set scripts without the font's forms for them (its ssty feature)")
@@ -431,7 +458,9 @@ def main():
     fonts = Fonts(options.home)
     if options.self_test:
         sys.exit(0 if self_test(program, options.home, folder, fonts) else 1)
-    formulas = [("", "formula", options.formula, options.formula)] if options.formula else corpus(options.only, options.corpus)
+    styles = [(WHOLE, "")] if options.whole else STYLES
+    formulas = ([("", "formula", options.formula, options.formula, styles)] if options.formula
+                else corpus(options.only, options.corpus))
     preamble = ""
     if options.preamble:
         with open(options.preamble) as f:

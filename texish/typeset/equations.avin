@@ -1,48 +1,72 @@
 module texish.typeset
 
+import avin.math
+import texish.engine.{Param, VerticalMode}
+
 import texish.lang.{
   FormulaForm, Num, Outcome, Position, Processor, TexishError, Token, Value, failure,
   stripOuterBraces
 }
 
-import texish.layout.Box
+import texish.layout.{Box, forceBreak, inhibitBreak, strut}
 
 import texish.math.{
-  Alternating, ArrayBox, ArrayPattern, Gathered, MathBuilder, WideRow, equationSep, shortWordsSep
+  Alternating, ArrayBox, ArrayPattern, Centered, ColumnAlign, FlushLeft, FlushRight, Gathered,
+  MathStyle, WideRow, displayLineSep, equationSep, multlineGap, shortWordsSep, strutAscent,
+  strutDescent, tallLineSep
 }
-
-import texish.engine.{Param, VerticalMode}
 
 // The counter of numbered equations, what prints it, and what prints the word that `\autoref` puts before a number.
 private val equationCounter = "equation"
 private val printedEquation = "theequation"
 private val equationWord = "equationname"
 
-// An environment that is a display: of one formula, or, with a `pattern`, of the rows of an array.
-// `spreads` says that the equations on a line are parted by what room there is, and not close together, which is for a
-// display that is told how many columns it has.
-private data DisplayKind(
-    name: string,
-    pattern: Option[ArrayPattern],
-    isNumbered: bool,
-    spreads: bool = true,
-)
+// What a display is made of.
+private data DisplayShape
+  // One formula.
+  Single
+
+  // One formula on several lines, the first at the left and the last at the right.
+  Broken
+
+  // The rows of an array, the equations on a line standing as `spread` says.
+  Rows(pattern: ArrayPattern, spread: PairSpread = Evenly)
+
+// How the equations on a line of a display are parted.
+private data PairSpread
+  // Each as far from the next as the outer ones are from the margins, as amsmath has it for `align`.
+  Evenly
+
+  // The first begins at the left margin and the last ends at the right one: `flalign`.
+  ToMargins
+
+  // Not at all: `alignat` leaves it to the document.
+  Together
+
+// An environment that is a display.
+private data DisplayKind(name: string, shape: DisplayShape, isNumbered: bool)
 
 private val displays = [
-  DisplayKind("equation", None, true),
-  DisplayKind("equation*", None, false),
-  DisplayKind("align", Some(Alternating), true),
-  DisplayKind("align*", Some(Alternating), false),
-  DisplayKind("alignat", Some(Alternating), true, spreads = false),
-  DisplayKind("alignat*", Some(Alternating), false, spreads = false),
-  DisplayKind("gather", Some(Gathered), true),
-  DisplayKind("gather*", Some(Gathered), false),
-]
+  ("equation", Single),
+  ("multline", Broken),
+  ("align", Rows(Alternating)),
+  ("flalign", Rows(Alternating, ToMargins)),
+  ("alignat", Rows(Alternating, Together)),
+  ("gather", Rows(Gathered)),
+].flatMap((name, shape) ->
+  [DisplayKind(name, shape, true), DisplayKind(s"$name*", shape, false)])
+
+// What `\displaybreak[n]` costs, by the number: 0 lets a page end there, and 4 makes it. The three between are the
+// `\@lowpenalty`, `\@medpenalty` and `\@highpenalty` of LaTeX's classes.
+private val breakCosts = [0, -51, -151, -301, forceBreak]
+
+// What a page that ends between two lines costs after `\allowdisplaybreaks[n]`: from never to freely.
+private val allowedCosts = [inhibitBreak, 9999, 6999, 2999, 0]
 
 // Displays that are environments, and the numbers of their rows.
 //
-// In `equation`, `align` and `gather` each row has a number, which `\theequation` prints and `\label` sees as
-// `currentlabel`. A document that defines an environment of one of those names has its own.
+// In `equation`, `align` and `gather` each row has a number, and `multline` has one for all its lines. `\theequation`
+// prints it and `\label` sees it as `currentlabel`. A document that defines an environment of one of those names has its own.
 private registerEquations(t: Typesetting)
   val rows = RowNumbers(t)
   for kind in displays
@@ -78,6 +102,22 @@ private registerEquations(t: Typesetting)
         place,
       ),
     )
+
+  // `\allowdisplaybreaks[n]`: a page may end between two lines of a display from here to the end of the group, more
+  // readily the larger `n` is, from 0, never, to 4, which it is where it is left out.
+  t.processor.registerAction("allowdisplaybreaks", (p, place) ->
+    val cost = byLevel("allowdisplaybreaks", p.readOptionalArg(), allowedCosts, place)?
+    t.assign(Param.interDisplayLinePenalty.name, Num(real(cost))))
+
+  for (name, belongs) in [
+    (
+      "displaybreak",
+      raw"in a line of an align, gather or multline, right before the \\ that ends it",
+    ),
+    ("shoveleft", "around a whole line of a multline"),
+    ("shoveright", "around a whole line of a multline"),
+  ]
+    t.formulaCommand(name, (_, place) -> failure(s"\\$name belongs $belongs", place))
 
   // `\nonumber` and `\notag`: no number on this row.
   for name in ["nonumber", "notag"]
@@ -186,7 +226,9 @@ private display(
       place,
     )
   // `\begin{alignat}{2}` says how many equations a line has, which the rows show
-  val count = if kind.spreads then [] else inBraces(p.readBareArgument(place)?, place)
+  val count = kind.shape match
+    Rows(_, Together) -> inBraces(p.readBareArgument(place)?, place)
+    _ -> []
   val body = p.collectEnvBody(kind.name, place)?
   if t.handler.outputSuppressed or t.handler.capturing
     p.collectFormula(count ++ body, FormulaForm.InEnvironment(kind.name), place)?
@@ -194,9 +236,11 @@ private display(
 
   t.beginFormula(true, place)?
   t.engine.mode match
-    formula: FormulaMode -> kind.pattern match
-      Some(pattern) -> setRows(t, rows, formula, pattern, body, kind, place)?
-      None -> setEquation(t, rows, formula, body, kind.isNumbered, place)?
+    formula: FormulaMode -> kind.shape match
+      Single -> setEquation(t, rows, formula, body, kind.isNumbered, place)?
+      Broken -> setBroken(t, rows, formula, body, kind.isNumbered, place)?
+      Rows(pattern, spread) ->
+        setRows(t, rows, formula, pattern, spread, body, kind.isNumbered, place)?
     _ -> ()
   Ok(true)
 
@@ -223,33 +267,174 @@ private setRows(
     rows: RowNumbers,
     formula: FormulaMode,
     pattern: ArrayPattern,
+    spread: PairSpread,
     body: Vector[Token],
-    kind: DisplayKind,
+    numbered: bool,
     place: Option[Position],
 ) -> Outcome
-  val cells = Vector.newBuilder[Vector[Box]]()
-  val numbers = Vector.newBuilder[Option[Box]]()
-  val wide = Vector.newBuilder[Option[WideRow]]()
-  for row in splitRows(body)
-    val (between, line) = takeWords(row)?
+  val set = Vector.newBuilder[SetRow]()
+  for row in splitRows(t, body)
+    val (between, line) = takeWords(row.tokens)?
     for (name, words) in between
-      wide.addOne(Some(t.rowOfWords(name, words)?))
-      cells.addOne([])
-      numbers.addOne(None)
-    wide.addOne(None)
-    val (marks, rest) = takeMarks(line)
+      set.addOne(SetRow([], wide = Some(t.rowOfWords(name, words)?), cost = inhibitBreak))
+    val (asked, unbroken) = takeBreak(line)?
+    val (marks, rest) = takeMarks(unbroken)
     val boxes = Vector.newBuilder[Box]()
-    numbers.addOne(rows.row(kind.isNumbered, marks, place, () ->
+    val number = rows.row(numbered, marks, place, () ->
       for (cell, column) in splitCells(rest).zipWithIndex
         boxes.addOne(arrayCell(formula, pattern, cell, column)?)
-      Ok(()))?)
-    cells.addOne(boxes.result())
-  val builder = formula.builder
-  val beside = numbers.result()
+      Ok(()))?
+    set.addOne(SetRow(boxes.result(), number, extra = row.extra, cost = costAfter(t, row, asked)))
+  val lines = set.result()
   t.engine.take()?
   t.engine.exitGroup()
-  val lines = t.spreadLines(builder, cells.result(), beside, pattern, kind.spreads, wide.result())
-  t.placeLines(lines, beside, false)
+  build(sep: real) -> ArrayBox =
+    formula.builder.lines(lines.map(_.cells), pattern, sep, lines.map(_.wide), lines.map(_.extra))
+  if t.engine.mode is not VerticalMode
+    val whole = build(if spread == Together then 0.0 else equationSep)
+    return t.engine.add(numberedInLine(whole, lines.map(_.number), t.engine.font.size))
+  val spreading = Spreading(t, pattern, spread, lines)
+  val stands = spreading.stands
+  val parted = build(stands.sep).rows
+  // a line with its number under it is deeper than one of type, and so parted from the next by more
+  isDeep(i: int) -> bool = not parted(i).isWide and spreading.placeOf(i, stands).1
+  aboveOf(i: int) -> real =
+    if i == 0 or not isDeep(i - 1) then parted(i).above
+    else math.max(parted(i).above, displayLineSep + tallLineSep + lines(i - 1).extra)
+  t.placeLines(lines.indices.map(i ->
+    val (line, row) = (lines(i), parted(i))
+    // a page may end before words between the lines, as below any display, and not after them
+    val beforeWords = lines.lift(i + 1).exists(_.wide.isDefined) and line.cost == t.lineCost
+    val cost = if beforeWords then t.engine.params.number(Param.postDisplayPenalty).toInt else line.cost
+    if row.isWide then DisplayLine(row.box, 0.0, above = aboveOf(i), cost = cost)
+    else
+      val (left, below) = spreading.placeOf(i, stands)
+      DisplayLine(row.box, left, line.number, below, aboveOf(i), cost)).toVector)
+
+// A row of a display that has been set: its cells, its number, and the space asked for and the cost of a page that ends
+// after it; or `wide`, the words in its place.
+private data SetRow(
+    cells: Vector[Box],
+    number: Option[Box] = None,
+    wide: Option[WideRow] = None,
+    extra: real = 0.0,
+    cost: int = inhibitBreak,
+)
+
+// Sets `multline`: the first line `multlineGap` from the left margin, the last as far from the right one or from the
+// number, and those between in the middle, but for one in `\shoveleft` or `\shoveright`. One line alone is an equation.
+private setBroken(
+    t: Typesetting,
+    rows: RowNumbers,
+    formula: FormulaMode,
+    body: Vector[Token],
+    numbered: bool,
+    place: Option[Position],
+) -> Outcome
+  val written = splitRows(t, body)
+  if written.length <= 1 then return setEquation(t, rows, formula, body, numbered, place)
+  val lines = Vector.newBuilder[BrokenLine]()
+  val marks = Vector.newBuilder[Token]()
+  val bare = Vector.newBuilder[(SourceRow, Option[int], Vector[Token])]()
+  for row in written
+    val (asked, unbroken) = takeBreak(row.tokens)?
+    val (its, rest) = takeMarks(unbroken)
+    marks.addAll(its)
+    bare.addOne((row, asked, rest))
+  val number = rows.row(numbered, marks.result(), place, () ->
+    for ((row, asked, tokens), i) in bare.result().zipWithIndex
+      if splitCells(tokens).length > 1 then
+        return failure(
+          "a line of a multline has no & in it: the lines are placed by themselves",
+          place,
+        )
+      val (shove, line) = takeShove(tokens)?
+      // as in amsmath a line begins after an empty atom, so that a sign it begins with has the space of an operator
+      val (box, wider) = formula.begunPart(MathStyle.Display, line)?
+      val usual: ColumnAlign =
+        if i == 0 then FlushLeft elif i == written.length - 1 then FlushRight else Centered
+      // one that is shoved to the left gives back half of what that adds, so that a plus sign is at the margin itself
+      val back = if shove is Some(FlushLeft) then wider / 2.0 else 0.0
+      val cost = costAfter(t, row, asked)
+      lines.addOne(BrokenLine(box, shove.getOrElse(usual), back, row.extra, cost))
+    Ok(()))?
+  val set = lines.result()
+  t.engine.take()?
+  t.engine.exitGroup()
+  val whole =
+    formula.builder.lines(set.map(line -> [line.box]), Gathered, extras = set.map(_.extra))
+  if t.engine.mode is not VerticalMode
+    val numbers = set.indices.map(i -> if i == set.length - 1 then number else None).toVector
+    return t.engine.add(numberedInLine(whole, numbers, t.engine.font.size))
+  val room = t.engine.params.number(Param.hsize)
+  val fromLeft = t.engine.params.isOn(Param.parDir)
+  val taken = number.fold(0.0, _.width + multlineGap)
+  val below = number.isDefined and set.last.box.width + taken > room
+  // in text read from the right the number is at the left, and the lines at the right keep their gap there
+  val beside = if below or number.isEmpty or fromLeft then multlineGap else taken
+  t.placeLines(
+    set.zipWithIndex.map((line, i) ->
+      val box = line.box
+      val shown = if i == set.length - 1 then number else None
+      val left = line.align match
+        FlushLeft -> multlineGap - line.back
+        Centered -> (room - box.width) / 2.0
+        FlushRight -> room - beside - box.width
+      val kept = math.max(0.0, math.min(left, room - box.width))
+      DisplayLine(strutted(whole, i, box), kept, shown, below, whole.rows(i).above, line.cost)),
+    lead = displayLineSep,
+  )
+
+// A line of a `multline` that has been set: where it stands, how far it is moved back to the left from there, the space
+// asked for after it and what a page costs that ends there.
+private data BrokenLine(box: Box, align: ColumnAlign, back: real, extra: real, cost: int)
+
+// `box` as high and deep as the row `i` of `lines` is.
+private strutted(lines: ArrayBox, i: int, box: Box) -> Box =
+  Box(lines.rows(i).box.metrics with {width = box.width}, box.content)
+
+// The `\shoveleft{…}` or `\shoveright{…}` that `line` is in, as the side it goes to, and what is in that with what comes
+// after it.
+private takeShove(
+    line: Vector[Token],
+) -> Result[(Option[ColumnAlign], Vector[Token]), TexishError]
+  val begun = line.dropWhile(_.isBlank)
+  begun.headOption match
+    Some(Token.ControlSeq(name, at)) if name == "shoveleft" or name == "shoveright" ->
+      val side: ColumnAlign = if name == "shoveleft" then FlushLeft else FlushRight
+      takeGroup(begun.tail) match
+        Some((inside, rest)) -> Ok((Some(side), inside ++ rest))
+        None -> failure(s"\\$name needs a line in braces", at)
+    _ -> Ok((None, line))
+
+// What a page costs that ends after `row`, where the document asked for `asked`.
+private costAfter(t: Typesetting, row: SourceRow, asked: Option[int]) -> int =
+  asked.getOrElse(if row.isKept then inhibitBreak else t.lineCost)
+
+// The `\displaybreak` of a line, as what a page costs that ends there, and the rest of the line.
+private takeBreak(line: Vector[Token]) -> Result[(Option[int], Vector[Token]), TexishError]
+  var depth = 0
+  for (token, i) in line.zipWithIndex
+    depth += token.nesting
+    if depth == 0 and token is Token.ControlSeq("displaybreak", at)
+      val after = line.drop(i + 1)
+      val (level, rest) = takeBrackets(after) match
+        Some((inside, others)) -> (Some(inside), others)
+        None -> (None, after)
+      return Ok((Some(byLevel("displaybreak", level, breakCosts, at)?), line.take(i) ++ rest))
+  Ok((None, line))
+
+// The one of the `costs` that the `[n]` of the command `name` chooses, the last where it is left out.
+private byLevel(
+    name: string,
+    given: Option[Vector[Token]],
+    costs: Vector[int],
+    place: Option[Position],
+) -> Result[int, TexishError] = given.map(tokens -> sourceText(tokens).trim) match
+  None | Some("") -> Ok(costs.last)
+  Some(level) -> level.toIntOption.flatMap(costs.lift) match
+    Some(cost) -> Ok(cost)
+    None -> failure(s"\\$name[…] takes a number from 0 to ${costs.length - 1}, not '$level'", place)
 
 // The words that a row begins with, each with the name of the command that has them, and the rest of the row.
 private takeWords(
@@ -262,24 +447,40 @@ private takeWords(
     begun.headOption match
       Some(Token.ControlSeq(name, at)) if name == "intertext" or name == "shortintertext" ->
         val after = begun.tail.dropWhile(_.isBlank)
-        if not after.headOption.exists(_ is Token.BeginGroup(_)) then
-          return failure(s"\\$name needs words in braces", at)
-        // the group ends where as many have ended as have begun
-        val depths = after.scanLeft(0, (depth, token) -> depth + token.nesting).drop(1)
-        val length = depths.indexOf(0) + 1
-        words.addOne((name, stripOuterBraces(after.take(length))))
-        rest = after.drop(length)
+        takeGroup(after) match
+          Some((inside, others)) ->
+            words.addOne((name, inside))
+            rest = others
+          None -> return failure(s"\\$name needs words in braces", at)
       _ -> return Ok((words.result(), rest))
   Ok((words.result(), rest))
 
+// What is in the group that `tokens` begin with, and what comes after it.
+private takeGroup(tokens: Vector[Token]) -> Option[(Vector[Token], Vector[Token])]
+  val begun = tokens.dropWhile(_.isBlank)
+  if not begun.headOption.exists(_ is Token.BeginGroup(_)) then return None
+  // the group ends where as many have ended as have begun
+  val depths = begun.scanLeft(0, (depth, token) -> depth + token.nesting).drop(1)
+  val length = depths.indexOf(0) + 1
+  Some((stripOuterBraces(begun.take(length)), begun.drop(length)))
+
 impl Typesetting
+  // What a page costs that ends between two lines of a display.
+  private lineCost -> int = engine.params.number(Param.interDisplayLinePenalty).toInt
+
   // Words between two lines of a display, as a paragraph on the width of the text with no indent. `\intertext` has the
   // space above and below it that a display has around it, and `\shortintertext` that of mathtools.
   private rowOfWords(name: string, words: Vector[Token]) -> Result[WideRow, TexishError]
-    val box = engine.vbox(body = () ->
+    // the first line is as high and the last as deep as a line of type, so that they stand as far from the formulas as
+    // those do from each other
+    val leading = engine.params.glue(Param.baselineSkip).natural
+    val lines = engine.vbox(body = () ->
       engine.noIndent()
+      engine.add(strut(strutAscent * leading, 0.0))?
       setTokens(words)?
       engine.endParagraph())?
+    val deep = math.max(lines.descent, strutDescent * leading)
+    val box = Box(lines.metrics with {descent = deep}, lines.content)
     if name == "shortintertext" then return Ok(WideRow(box, shortWordsSep, shortWordsSep))
     val params = engine.params
     Ok(WideRow(
@@ -288,26 +489,99 @@ impl Typesetting
       params.glue(Param.aboveDisplaySkip).natural,
     ))
 
-  // The lines of a display with their equations as far apart as each is from the margin, as amsmath spreads them
-  // over the width of the text, or `equationSep` where there is less. Where the numbers would then be nearer than
-  // [placeLines] lets them, it is what the numbers leave that is shared out. In a line there is nothing to share.
-  private spreadLines(
-      builder: MathBuilder,
-      rows: Vector[Vector[Box]],
-      numbers: Vector[Option[Box]],
-      pattern: ArrayPattern,
-      spreads: bool,
-      wide: Vector[Option[WideRow]],
-  ) -> ArrayBox
-    if not spreads then return builder.lines(rows, pattern, 0.0, wide)
-    val close = builder.lines(rows, pattern, wide = wide)
-    val pairs = (rows.map(_.length).maxOption.getOrElse(0) + 1) / 2
-    if pattern != Alternating or pairs < 2 or engine.mode is not VerticalMode then return close
-    val widest = numbers.flatten.map(_.width).maxOption.getOrElse(0.0)
-    val room = engine.params.number(Param.hsize) - close.box.width + real(pairs - 1) * equationSep
-    val even = room / real(pairs + 1)
-    val shared = if even >= 2.0 * widest then even else (room - widest) / real(pairs + 1)
-    if shared <= equationSep then close else builder.lines(rows, pattern, shared, wide)
+// Where the lines of a display stand: how far apart the equations on a line are, and how far the first is from the left
+// margin.
+private data Stands(sep: real, left: real)
+
+// How wide each of the `count` columns of `lines` is.
+private columnWidths(lines: Vector[SetRow], count: int) -> Vector[real] =
+  (0..<count).map(j -> lines.map(line -> line.cells.lift(j).fold(0.0, _.width)).max).toVector
+
+// Works out where the lines of a display stand, as amsmath does.
+//
+// The equations are spread over the width of the text, `equationSep` apart at least. A number has to be clear of what is
+// on its own line: twice as far from the margin as it is wide where the display is centred, and half an em from what
+// reaches to the margins. Where one is not, it is what the numbers leave that is shared out; and where that would bring
+// a line within half an em of its number too, the lines stand as if there were none and that number goes below its line.
+//
+// Each line of a `gather` is centred by itself.
+private class Spreading(
+    t: Typesetting,
+    pattern: ArrayPattern,
+    spread: PairSpread,
+    lines: Vector[SetRow],
+)
+  private val room = t.engine.params.number(Param.hsize)
+  private val clear = t.engine.font.size / 2.0
+  private val onLeft = t.engine.params.isOn(Param.parDir)
+  private val columns = lines.map(_.cells.length).maxOption.getOrElse(0)
+  private val widths = columnWidths(lines, columns)
+  private val content = widths.sum
+
+  // How many gaps there are between the equations of a line, which has two columns to each.
+  private val gaps =
+    if pattern == Alternating then real(math.max(1, (columns + 1) / 2) - 1) else 0.0
+
+  // Whether the lines reach to the margins, which one equation alone does not.
+  private val reaches = spread == ToMargins and gaps > 0.0
+
+  // How the lines stand where a number `width` wide has its room, or with 0 none has.
+  private standing(width: real) -> Stands
+    val before = if onLeft then width else 0.0
+    if reaches
+      val beside = if width > 0.0 then width + clear else 0.0
+      val sep = math.max(equationSep, (room - beside - content) / gaps)
+      Stands(sep, if onLeft then beside else 0.0)
+    else
+      val free = room - width - content
+      val sep = if spread == Together then 0.0 else math.max(equationSep, free / (gaps + 2.0))
+      Stands(sep, before + math.max(0.0, (free - gaps * sep) / 2.0))
+
+  // How far what is on the line `i` is from the margin its number is at.
+  private besideLine(i: int, stands: Stands) -> real
+    val cells = lines(i).cells
+    val shown = cells.indices.filter(j -> cells(j).width > 0.0)
+    if shown.isEmpty then return room
+    // where the cell in the column `j` begins
+    start(j: int) -> real
+      val within = if j rem 2 == 0 then widths(j) - cells(j).width else 0.0
+      stands.left + widths.take(j).sum + real(j / 2) * stands.sep + within
+    if onLeft then start(shown.head) else room - start(shown.last) - cells(shown.last).width
+
+  private numberWidth(i: int) -> real = lines(i).number.fold(0.0, _.width)
+
+  // Whether the number of the line `i` is where TeX has one beside a display in the middle.
+  private isClear(i: int, stands: Stands) -> bool
+    val width = numberWidth(i)
+    width == 0.0
+      or besideLine(i, stands) >= (if reaches then width + clear else 2.0 * width)
+
+  private isBeside(i: int, stands: Stands) -> bool
+    val width = numberWidth(i)
+    width == 0.0 or besideLine(i, stands) >= width + clear - 0.0001
+
+  // How the lines stand, all but those of a `gather`, which are centred one by one.
+  stands -> Stands
+    val alone = standing(0.0)
+    val inTheWay = lines.indices.filter(i -> not isClear(i, alone)).map(numberWidth).maxOption
+    inTheWay match
+      None -> alone
+      Some(width) ->
+        val beside = standing(width)
+        if lines.indices.forall(i -> isBeside(i, beside)) then beside else alone
+
+  // How far the line `i`, set as wide as the widest, is from the left margin, and whether its number goes below it.
+  placeOf(i: int, stands: Stands) -> (real, bool)
+    if pattern != Gathered then return (stands.left, not isBeside(i, stands))
+    val own = lines(i).cells.headOption.fold(0.0, _.width)
+    val number = numberWidth(i)
+    val middle = (room - own) / 2.0
+    val beside = (room - number - own) / 2.0
+    val (left, below) =
+      if number == 0.0 or middle >= 2.0 * number then (middle, false)
+      elif beside >= clear - 0.0001 then (if onLeft then number + beside else beside, false)
+      else (middle, true)
+    (math.max(0.0, left) - (content - own) / 2.0, below)
 
 // The `\tag`, `\nonumber` and `\notag` of a row, with what they take, and the rest of it.
 private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])

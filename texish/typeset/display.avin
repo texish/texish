@@ -3,8 +3,12 @@ module texish.typeset
 import avin.math
 import texish.engine.{Mode, Param, VerticalMode}
 import texish.lang.Outcome
-import texish.layout.{Box, Metrics, Part, To, filGlue, hbox, hspace, inhibitBreak, placed}
-import texish.math.{ArrayBox, EquationNumber}
+
+import texish.layout.{
+  Box, Metrics, Part, To, filGlue, hbox, hspace, inhibitBreak, placed, vspace
+}
+
+import texish.math.{ArrayBox, EquationNumber, strutAscent, strutDescent}
 
 // A display that has been set: the list it is on and how many items that then had, the room at its right that is free, and
 // how far above its bottom its last baseline is.
@@ -13,80 +17,113 @@ data SetDisplay(on: Mode, items: int, beside: real, below: real)
 impl SetDisplay
   private isLastIn(list: VerticalMode, count: int) -> bool = on == list and items == count
 
+// A line of a display: what is on it, how far that is from the left margin, and its number, which with `numberBelow` has
+// a line of its own under it. `above` is the space between the line and the one before it, and `cost` how bad it is
+// for a page to end after it.
+data DisplayLine(
+    box: Box,
+    left: real,
+    number: Option[Box] = None,
+    numberBelow: bool = false,
+    above: real = 0.0,
+    cost: int = inhibitBreak,
+)
+
+// What a page costs that ends between two lines of a display that is higher than a page and has no better place: a page
+// may end there, and will end anywhere else first.
+private val lastResort = inhibitBreak - 1
+
 // Displayed formulas, on the vertical list between `\abovedisplayskip` and `\belowdisplayskip`.
 impl Typesetting
   // Sets a displayed formula, with its number where it has one.
-  placeDisplay(box: Box, number: Option[EquationNumber]) -> Outcome =
-    placeLines(ArrayBox(box, [0.0]), [number.map(_.box)], number.exists(_.onLeft))
-
-  // Sets a display of one or more lines, `numbers` holding the number of each that has one.
   //
-  // The whole is centred on the width of the lines of text. Where that would leave less room beside it than
-  // twice the widest number it is centred on what the numbers leave, as TeX does it. A formula of one line
-  // too wide for its number has it on a line of its own, below at the right or above at the left.
+  // It is centred on the width of the lines of text. Where that would leave less room beside it than twice the number
+  // it is centred on what the number leaves, as TeX does it. A formula too wide for its number has it on a line of its
+  // own, below at the right or above at the left.
   //
-  // The numbers are where the reading of a line ends, or where it begins if they come `first`: at the right or the left,
-  // and the other way round in text read from the right.
+  // The number is where the reading of a line ends, or where it begins if it is one of `\leqno`: at the right or the
+  // left, and the other way round in text read from the right.
   //
   // In a line there is no place for a display: the formula stands there as it is, its number after it.
-  private placeLines(
-      lines: ArrayBox,
-      numbers: Vector[Option[Box]],
-      first: bool,
-  ) -> Outcome
+  placeDisplay(formula: Box, number: Option[EquationNumber]) -> Outcome
+    val first = number.exists(_.onLeft)
     val onLeft = first != engine.params.isOn(Param.parDir)
-    val formula = lines.box
-    val widest = numbers.flatten.map(_.width).maxOption.getOrElse(0.0)
+    val shown = number.map(_.box).filter(_.width > 0.0)
     val quad = engine.font.size
     if engine.mode is not VerticalMode
-      if widest == 0.0 then return engine.add(formula)
-      return engine.add(numbered(lines, numbers, 0.0, formula.width + quad, widest))
-    val room = engine.params.number(Param.hsize)
-    engine.glue(engine.params.glue(Param.aboveDisplaySkip))?
-    val alone = widest == 0.0 or numbers.lastOption.flatten.isEmpty
-    if widest == 0.0 and lines.wide.nonEmpty then
-      engine.add(numbered(lines, numbers, (room - formula.width) / 2.0, room, 0.0))?
-    elif widest == 0.0 then engine.add(centred(formula)?)?
-    elif formula.width + quad + widest <= room
-      val middle = (room - formula.width) / 2.0
-      val beside = (room - formula.width - widest) / 2.0
-      val left =
-        if middle >= 2.0 * widest then middle else if onLeft then widest + beside else beside
-      engine.add(numbered(
-        lines,
-        numbers,
-        left,
-        if onLeft then 0.0 else room - widest,
-        widest,
-        onLeft,
-        room,
-      ))?
-    elif numbers.length == 1
-      val number = numbers.flatten.head
-      val alone = engine.hbox(To(room), () ->
-        if not onLeft then engine.glue(filGlue)?
-        engine.add(number)?
-        if onLeft then engine.glue(filGlue) else Ok(()))?
-      val (above, below) =
-        if first then (alone, centred(formula)?) else (centred(formula)?, alone)
-      engine.add(above)?
-      engine.penalty(inhibitBreak)?
-      engine.add(below)?
-    else
-      val left = if onLeft then widest + quad else 0.0
-      val at = if onLeft then 0.0 else formula.width + quad
-      engine.add(centred(numbered(lines, numbers, left, at, widest, onLeft))?)?
+      return engine.add(shown.fold(formula, box -> hbox([formula, hspace(quad), box])))
+    val room = displayRoom
+    beginDisplay()?
+    val below = shown match
+      None ->
+        engine.add(centred(formula)?)?
+        formula.descent
+      Some(box) if formula.width + quad + box.width <= room ->
+        val margin = (room - formula.width) / 2.0
+        val beside = margin - box.width / 2.0
+        val left =
+          if margin >= 2.0 * box.width
+            margin
+          elif onLeft
+            box.width + beside
+          else
+            beside
+        val line = lineOf(DisplayLine(formula, left, Some(box)), onLeft)
+        engine.add(line)?
+        line.descent
+      Some(box) ->
+        val alone = engine.hbox(To(room), () ->
+          if not onLeft then engine.glue(filGlue)?
+          engine.add(box)?
+          if onLeft then engine.glue(filGlue) else Ok(()))?
+        val lines = if first then [alone, centred(formula)?] else [centred(formula)?, alone]
+        engine.add(lines(0))?
+        engine.penalty(inhibitBreak)?
+        engine.add(lines(1))?
+        lines(1).descent
+    val beside = if shown.isEmpty then (room - formula.width) / 2.0 - quad else 0.0
+    endDisplay(beside, below)
+
+  // Sets a display of `lines`, each an item of the list, so that a page may end between two of them where its `cost`
+  // lets it. In one higher than a page it may between any two.
+  placeLines(lines: Vector[DisplayLine], lead: real = 0.0) -> Outcome
+    val onLeft = engine.params.isOn(Param.parDir)
+    val room = displayRoom
+    beginDisplay()?
+    if lead > 0.0 then engine.add(vspace(lead))?
+    val boxes = lines.map(line -> lineOf(line, onLeft))
+    val height = boxes.map(_.height).sum + lines.map(_.above).sum
+    val most = if height > engine.params.number(Param.vsize) then lastResort else inhibitBreak
+    for (box, i) in boxes.zipWithIndex
+      if i > 0
+        engine.penalty(math.min(lines(i - 1).cost, most))?
+        engine.add(vspace(lines(i).above))?
+        engine.mode.noInterlineSkip()?
+      // one that is too wide for the text is reported as a line of it is
+      engine.add(if box.width <= room + 0.001 then box
+        else engine.hbox(To(room), () -> engine.add(box))?)?
+    lines.lastOption match
+      Some(line) ->
+        val free = if line.number.isDefined then 0.0 else room - line.left - line.box.width
+        endDisplay(free - engine.font.size, boxes.last.descent)
+      None -> endDisplay(0.0, 0.0)
+
+  // How wide the lines of the text are that a display stands between.
+  private displayRoom -> real = engine.params.number(Param.hsize)
+
+  // The space above a display, at which no page ends unless `\predisplaypenalty` lets it.
+  private beginDisplay() -> Outcome
+    if itemsNow > 0 then engine.penalty(engine.params.number(Param.preDisplayPenalty).toInt)?
+    engine.glue(engine.params.glue(Param.aboveDisplaySkip))
+
+  // The space below a display whose last line has `beside` free at its right and its baseline `below` its bottom.
+  private endDisplay(beside: real, below: real) -> Outcome
+    // a page may end at the space as it is
+    val cost = engine.params.number(Param.postDisplayPenalty).toInt
+    if cost != 0 then engine.penalty(cost)?
     engine.glue(engine.params.glue(Param.belowDisplaySkip))?
     handler.endBlock()?
-    // a display wider than the page, or numbered on its last line, has no room there for anything else
-    val beside =
-      if alone then (room - formula.width) / 2.0 - (if widest == 0.0 then 0.0 else widest) else 0.0
-    lastDisplay = Some(SetDisplay(
-      engine.mode,
-      itemsNow,
-      beside - quad,
-      formula.descent - lines.baselines.last,
-    ))
+    lastDisplay = Some(SetDisplay(engine.mode, itemsNow, beside, below))
     Ok(())
 
   private itemsNow -> int = engine.mode match
@@ -113,26 +150,43 @@ impl Typesetting
       engine.add(box)?
       engine.glue(filGlue))
 
-// The formula of `lines` with its left at `left`, and beside each line its number, in a column `widest` wide that
-// begins at `at`: flush left in it where `onLeft`, and else flush right. The box is at least `room` wide. What stands across
-// a row begins at the margin.
-private numbered(
-    lines: ArrayBox,
-    numbers: Vector[Option[Box]],
-    left: real,
-    at: real,
-    widest: real,
-    onLeft: bool = false,
-    room: real = 0.0,
-) -> Box
-  val beside = numbers.zip(lines.baselines).flatMap((number, baseline) -> number.map(box ->
-    Part(box, if onLeft then at else at + widest - box.width, baseline)))
+  // A line as one box, at least as wide as the lines of the text, its number at the right margin, or at the left one
+  // where `onLeft`.
+  private lineOf(line: DisplayLine, onLeft: bool) -> Box
+    val room = displayRoom
+    val leading = engine.params.glue(Param.baselineSkip).natural
+    val beside = line.number.map(box ->
+      val x = if onLeft then 0.0 else room - box.width
+      val strut = strutDescent * leading
+      val down =
+        if line.numberBelow then math.max(line.box.descent, strut) + strutAscent * leading else 0.0
+      // a line of its own is as deep as one of the text
+      val deep = if line.numberBelow then math.max(box.descent, strut) else box.descent
+      Part(Box(box.metrics with {descent = deep}, box.content), x, down))
+    val parts = Part(line.box, line.left) +: beside.toVector
+    placed(
+      parts,
+      Metrics(
+        math.max(room, line.left + line.box.width),
+        parts.map(part -> part.box.ascent - part.dy).max,
+        parts.map(part -> part.box.descent + part.dy).max,
+      ),
+    )
+
+// The formula of `lines` with its number beside each line, flush right in a column that is `apart` from it: a display in
+// a line, which has no margins.
+private numberedInLine(lines: ArrayBox, numbers: Vector[Option[Box]], apart: real) -> Box
+  val widest = numbers.flatten.map(_.width).maxOption.getOrElse(0.0)
+  if widest == 0.0 and lines.wide.isEmpty then return lines.box
+  val end = lines.box.width + (if widest == 0.0 then 0.0 else apart + widest)
+  val beside = numbers.zip(lines.baselines).flatMap((number, baseline) ->
+    number.map(box -> Part(box, end - box.width, baseline)))
   val across = lines.wide.map((box, y) -> Part(box, 0.0, y))
-  val parts = [Part(lines.box, left)] ++ beside ++ across
+  val parts = [Part(lines.box)] ++ beside ++ across
   placed(
     parts,
     Metrics(
-      [left + lines.box.width, at + widest, room].max,
+      end,
       parts.map(part -> part.box.ascent - part.dy).max,
       parts.map(part -> part.box.descent + part.dy).max,
     ),
