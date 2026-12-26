@@ -137,11 +137,30 @@ impl Processor
     val inner = span.bareAsWritten
     if inner.isEmpty then return Ok(None)
     if not inner.first.isNamed then return expressionIn(inner).map(Some)
-    if inner.first is ControlSeq(name, _) and comparisonCommands.contains(name) then return Ok(None)
+    if inner.first is ControlSeq(name, _) and comparisonCommands.contains(name)
+      if not inner.known.isComparison
+        checkComparisonAlone(inner, name)?
+        inner.known.isComparison = true
+      return Ok(None)
     expressionIn(inner) match
       Ok(expression) -> Ok(Option.when(not expression.isCommandAlone, expression))
       Err(_) if readsLoosely(inner) -> Ok(None)
       Err(error) -> Err(error)
+
+  // Fails where a comparison written with the command `name` in front goes on with `and` or `or`. It would be a text, and
+  // so hold whatever is compared.
+  private checkComparisonAlone(span: Span, name: string) -> Outcome
+    var depth = 0
+    val tokens = span.tokens
+    for i in 1..<tokens.length
+      if depth == 0 and i > 2 and tokens(i) is Text(s, at) and ["and", "or"].contains(s)
+        if tokens.drop(i + 1).exists(not _.isBlank)
+          return Err(TexishError(
+            s"'$s' joins two expressions, and \\$name is a command; write a $name b $s …",
+            at,
+          ))
+      depth += tokens(i).nesting
+    Ok(())
 
   // Whether `span`, which begins with a command, is that with its arguments parted from it by spaces, `\\isvoid name`.
   private readsLoosely(span: Span) -> bool
@@ -702,7 +721,11 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
     Mapping(entries) -> Ok(orNothing(entries.getOrElse(key, Nil)))
     other if other.isAbsent -> Ok(Nil)
     other ->
-      Err(TexishError(s"${nameOf(map)} is ${kindOf(other)}, which has no '.$key'", map.place))
+      val advice = if other is Point(_, _) then "; its parts are xof(…) and yof(…)" else ""
+      Err(TexishError(
+        s"${nameOf(map)} is ${kindOf(other)}, which has no '.$key'$advice",
+        map.place,
+      ))
 
   // A name that is no variable: a command that gives a value, or a constant.
   private unset(name: string, expression: Expression) -> Result[Value, TexishError]
@@ -727,6 +750,7 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
         val nearest = meantBy(name, processor.namesInExpressions ++ span.code.parameters)
         val advice =
           if nearest.nonEmpty then nearest
+          elif widthsElsewhere.contains(name) then "; the width of the text is hsize"
           else s"; a text in an expression stands in quotes, \"$name\""
         Err(TexishError(s"'$name' is not set$advice", place))
 
@@ -743,6 +767,11 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
       Text(s) if processor.isSum(s) -> written.form match
         Given(_, _) -> "; a parameter written " + nameOf(written) + "= takes a value"
         Named(name, _, _) -> s"; \\set $name = {$s} computes it"
+        _ -> ""
+      Text(s) -> written.form match
+        Given(_, _) if processor.namesInExpressions.contains(s) ->
+          "; a parameter written " + nameOf(written) + "= takes a value"
+        Constant(_) -> "; cat(…) joins texts"
         _ -> ""
       _ -> ""
     TexishError(said + advice, written.place)
@@ -877,3 +906,6 @@ private givenAs(count: int) -> string = count match
   0 -> "none is given"
   1 -> "1 is given"
   _ -> s"$count are given"
+
+// What LaTeX calls the width of the text.
+private val widthsElsewhere: Set[string] = {"textwidth", "linewidth", "columnwidth"}

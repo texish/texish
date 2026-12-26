@@ -1,7 +1,9 @@
 # Expressions and scopes
 
 The design of texish's macro language: what may be computed and where, and how long a variable lasts. It replaces
-`\calc`, the prefix comparisons and the scope rules of today. Nothing here is built yet.
+`\calc`, the prefix comparisons and the scope rules of today. Steps 1 to 3 of section 7 are built: expressions work
+everywhere they are expected, the older commands work beside them, and the scopes are those of before. How to write them
+is in [expressions-guide.md](expressions-guide.md).
 
 ## The language by example
 
@@ -144,13 +146,15 @@ it.
 |---|---|
 | `style = bold` | `'bold' is not set; a text in an expression stands in quotes, "bold"` |
 | `n == 2` | `equality is written with one =` |
+| `n && m`, `n \= 2`, `!n`, `n mod 2` | `write 'and', not '&&'`, and so on |
+| `2n` | `expected an operator before 'n'; 2 times n is written 2 * n` |
 | `n > ` | `something is missing after '>'` |
 | `n 2` | `expected an operator before '2'` |
 | `w * 2`, `w` being the text `n + 1` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
 | `x * 2`, `x` a plain parameter given `1 + 2` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
 | `\if {title}` | `title is a text, not true or false; given(title) asks whether there is one` |
 | `sq(1, 2)` | `\sq takes 1 argument, and 2 are given` |
-| `sqr(2)` | `there is no function or macro 'sqr'` |
+| `sqr(2)` | `there is no function or macro 'sqr'; did you mean sqrt?` |
 | `1 / n` with `n` 0 | `division by zero` |
 
 **Rejected.** Bare words as text where no variable has the name (`style = bold`): a misspelt variable would silently be
@@ -410,14 +414,37 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 | 5 | Scopes: package loading at the outermost level; `\keep`, at first with nothing to do; loops without a scope; `\keep` into the 43 macros; then macro scopes | `scopes`, `processor`, `handler`, `typeset/handler`, `engine/parameters` | tests of leaking `\set` change, each named in the report |
 | 6 | Remove `\calc`, the prefix commands and the old reading of conditions; make the condition strict | `primitives_arithmetic`, `tokenizer` | `given` where the strict rule asks for it |
 
-**In step 3 old and new live side by side.** A group with an old command in front, `\> {\n} {2}`, is run as before; any
-other is an expression. So the engine sets unconverted packages at every step, and packages convert one at a time. This
-holds during the work only and goes in step 6.
+**In step 3 old and new live side by side.** The engine sets unconverted packages at every step, and packages convert
+one at a time. This holds during the work only and goes in step 6. Until then these are read as before:
+
+- a condition or a body with an old command in front, `\> {\n} {2}`; with `and` or `or` after it, it is an error;
+- a condition that is one command with its arguments, `\if {\isbold}`, `\if {\c}` with a plain parameter `c`: any value
+  but an empty one, 0 and `false` holds. `\if {c}` without the backslash is an expression, and strict;
+- an empty condition, which does not hold;
+- the body of `\filter`, `\sortby` or `\transform` with a command in it that is no expression;
+- an amount written TeX's way: `12pt plus 2pt`, `0.5\hsize`, `{\n pt}`, `-\gap`.
+
+`x=`, `\set x = {…}` and `\the{…}` are new, and nothing but expressions.
 
 **Until step 6, `\calc` and coordinates read a plain parameter as a part of the expression**, as they always have: its
 argument is an expression of its own, so `\x * 2` with `1 + 2` is 6, where it was 5. An argument that is none by itself,
 `+` in `\calc{7 \op 2}`, is put in as words, and the whole parsed for that call. Everywhere else the rule of section 2
 holds from the first. `\calc` gives the bare number of a length.
+
+**As built**, where the sections above leave it open:
+
+- `given` is a word of the grammar. It is false for an empty text, sequence or map, an absence, a name that is not set
+  and an entry of one; 0 and `false` are given.
+- `x in xs` compares as `=` does. `not in` binds as `in` does.
+- An item that is not there is an absence, also by a number of 0 or less; of an index such as 1.5 the whole part counts, as in `\nth`.
+- A word that names nothing, and nearly names nothing, is left as a text where a number is wanted, so that the command
+  says what it expects: `\vskip gap` gives `\vskip expects a dimension or glue`.
+- A macro called as a function has a scope of its own already. Its mandatory parameters take the arguments in order,
+  its options go only by name. In a clash of names a macro comes before a function of numbers, but not in `\calc`.
+- An option in brackets is a value without a name; `\f[pad=3pt]` is an error that shows `pad:`.
+- `linewidth` and `textwidth` are no names; the message points to `hsize`.
+- A turn of `\while` is a group until step 5, so a counter is set with `\global`.
+- `p.x` is for maps; the parts of a point are `xof(p)` and `yof(p)`.
 
 **A name in a coordinate is a text**, since it may be put together, `(n\i.east)`; the angle and distance after it, as in
 `(a.south 20)`, are read from that text each time.
@@ -459,9 +486,9 @@ different arguments, a redefined function, `em` in two sizes, a tail call that r
 twenty thousand times over, `\begin` and `\end` in separate macros. With step 5, `\use` in a group: today what the
 package defines is gone after the group, and a second `\use` does not load it again.
 
-## 8. Room for private names and records
+## 8. Room for private names, records and sorting
 
-Not in this item. Both fit without changing a tree or a scope:
+Not in this item. They fit without changing a tree or a scope:
 
 - **Private names** would be settled when a name is parsed. A tree holds a binding, not a spelling, so a package's
   `grid` can point to a binding of its own while the document's `grid` points to another; `Code` knows the package it
@@ -469,3 +496,8 @@ Not in this item. Both fit without changing a tree or a scope:
   dot is already the field of a map.
 - **Records** are maps with fixed fields. `p.x` and `p["x"]` read them already. Changing a field is `\mapset`, which
   obeys the scope rules like any assignment.
+- **Rows of a data file** are such maps, and `rows[2].name` and `row.name` read them.
+- **One `\sort`** with `by:name`, `order:descending`, a key or a comparison: as a command its options are read by it, so
+  `by:` may take a bare field name, and `->` is free for an expression with bound items, `a, b -> a.age < b.age`. Called
+  as a function, `sort(xs, by: name)`, the word would be a variable by the rule of section 1, so there the field is a
+  text, `by: "name"`.
