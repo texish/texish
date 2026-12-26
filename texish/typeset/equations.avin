@@ -1,29 +1,40 @@
 module texish.typeset
 
 import texish.lang.{
-  Code, FormulaForm, Num, Outcome, Position, Processor, TexishError, Token, Value, failure
+  Code, FormulaForm, Num, Outcome, Position, Processor, TexishError, Token, Value, failure,
+  stripOuterBraces
 }
 
 import texish.layout.Box
 
 import texish.math.{
-  Alternating, ArrayBox, ArrayPattern, Gathered, MathBuilder, MathStyle, equationSep
+  Alternating, ArrayBox, ArrayPattern, Gathered, MathBuilder, WideRow, equationSep, shortWordsSep
 }
 
 import texish.engine.{Param, VerticalMode}
 
-// The counter of numbered equations, and what prints it.
+// The counter of numbered equations, what prints it, and what prints the word that `\autoref` puts before a number.
 private val equationCounter = "equation"
 private val printedEquation = "theequation"
+private val equationWord = "equationname"
 
 // An environment that is a display: of one formula, or, with a `pattern`, of the rows of an array.
-private data DisplayKind(name: string, pattern: Option[ArrayPattern], isNumbered: bool)
+// `spreads` says that the equations on a line are parted by what room there is, and not close together, which is for a
+// display that is told how many columns it has.
+private data DisplayKind(
+    name: string,
+    pattern: Option[ArrayPattern],
+    isNumbered: bool,
+    spreads: bool = true,
+)
 
 private val displays = [
   DisplayKind("equation", None, true),
   DisplayKind("equation*", None, false),
   DisplayKind("align", Some(Alternating), true),
   DisplayKind("align*", Some(Alternating), false),
+  DisplayKind("alignat", Some(Alternating), true, spreads = false),
+  DisplayKind("alignat*", Some(Alternating), false, spreads = false),
   DisplayKind("gather", Some(Gathered), true),
   DisplayKind("gather*", Some(Gathered), false),
 ]
@@ -45,6 +56,27 @@ private registerEquations(t: Typesetting)
     val number = command("value", place) ++ inBraces([Token.Text(equationCounter, place)], place)
     p.outputValue(p.evalBodyExpr(Code(number).whole(), place)?))
 
+  // The word that `\autoref` puts before the number of an equation.
+  t.processor.registerValue(equationWord, (p, _) -> p.outputResult(Value.Text("Equation")))
+
+  // `\besidedisplay{…}{otherwise}`: sets the first at the right margin on the last line of the display just before it,
+  // where there is one and it has room, and else does the second.
+  t.processor.register("besidedisplay", (p, place) ->
+    val content = p.readBareArgument(place)?
+    val otherwise = p.readBareArgument(place)?
+    val box = t.engine.hbox(body = () -> t.setTokens(content))?
+    if t.addBesideDisplay(box) then Ok(()) else p.processTokenList(otherwise))
+
+  // `\intertext{…}` and `\shortintertext{…}` are taken from the rows of a display before those are read.
+  for name in ["intertext", "shortintertext"]
+    t.formulaCommand(
+      name,
+      (_, place) -> failure(
+        s"\\$name belongs at the beginning of a row of an align, alignat or gather, right after a \\\\",
+        place,
+      ),
+    )
+
   // `\nonumber` and `\notag`: no number on this row.
   for name in ["nonumber", "notag"]
     t.formulaCommand(name, (_, _) -> rows.withdraw())
@@ -55,6 +87,7 @@ private registerEquations(t: Typesetting)
     val text = t.processor.readBareArgument(place)?
     if rows.isOpen then rows.replace(text, starred, place)
     elif formula.isDisplay
+      rows.nameEquation(text, place)?
       located(formula.builder.setEquationNumber(rows.printed(text, starred, place)?, false), place)
     else failure(raw"\tag is only allowed in display math", place))
 
@@ -121,8 +154,15 @@ private class RowNumbers(t: Typesetting)
 
   private show(text: Vector[Token], bare: bool, place: Option[Position]) -> Outcome
     number = Some(printed(text, bare, place)?)
-    val label = t.processor.evalBodyExpr(Code(text).whole(), place)?.toString.trim
-    t.handler.set("currentlabel", Value.Text(label))
+    nameEquation(text, place)
+
+  // Has a `\label` after this name an equation with the number `text`.
+  nameEquation(text: Vector[Token], place: Option[Position]) -> Outcome
+    written(tokens: Vector[Token]) -> Result[Value, TexishError] =
+      t.processor.evalBodyExpr(Code(tokens).whole(), place).map(value ->
+        Value.Text(value.toString.trim))
+    t.handler.set("currentlabel", written(text)?)?
+    t.handler.set("currentlabeltype", written(command(equationWord, place))?)
 
   // A number as it is set: in the font of the text, and in parentheses unless `bare`.
   printed(text: Vector[Token], bare: bool, place: Option[Position]) -> Result[Box, TexishError]
@@ -144,15 +184,17 @@ private display(
       s"the ${kind.name} environment makes its own display, so it is not allowed in math mode",
       place,
     )
+  // `\begin{alignat}{2}` says how many equations a line has, which the rows show
+  val count = if kind.spreads then [] else inBraces(p.readBareArgument(place)?, place)
   val body = p.collectEnvBody(kind.name, place)?
   if t.handler.outputSuppressed or t.handler.capturing
-    p.collectFormula(body, FormulaForm.InEnvironment(kind.name), place)?
+    p.collectFormula(count ++ body, FormulaForm.InEnvironment(kind.name), place)?
     return Ok(true)
 
   t.beginFormula(true, place)?
   t.engine.mode match
     formula: FormulaMode -> kind.pattern match
-      Some(pattern) -> setRows(t, rows, formula, pattern, body, kind.isNumbered, place)?
+      Some(pattern) -> setRows(t, rows, formula, pattern, body, kind, place)?
       None -> setEquation(t, rows, formula, body, kind.isNumbered, place)?
     _ -> ()
   Ok(true)
@@ -181,15 +223,22 @@ private setRows(
     formula: FormulaMode,
     pattern: ArrayPattern,
     body: Vector[Token],
-    numbered: bool,
+    kind: DisplayKind,
     place: Option[Position],
 ) -> Outcome
   val cells = Vector.newBuilder[Vector[Box]]()
   val numbers = Vector.newBuilder[Option[Box]]()
+  val wide = Vector.newBuilder[Option[WideRow]]()
   for row in splitRows(body)
-    val (marks, rest) = takeMarks(row)
+    val (between, line) = takeWords(row)?
+    for (name, words) in between
+      wide.addOne(Some(t.rowOfWords(name, words)?))
+      cells.addOne([])
+      numbers.addOne(None)
+    wide.addOne(None)
+    val (marks, rest) = takeMarks(line)
     val boxes = Vector.newBuilder[Box]()
-    numbers.addOne(rows.row(numbered, marks, place, () ->
+    numbers.addOne(rows.row(kind.isNumbered, marks, place, () ->
       for (cell, column) in splitCells(rest).zipWithIndex
         boxes.addOne(arrayCell(formula, pattern, cell, column)?)
       Ok(()))?)
@@ -198,10 +247,46 @@ private setRows(
   val beside = numbers.result()
   t.engine.take()?
   t.engine.exitGroup()
-  val lines = t.spreadLines(builder, cells.result(), beside, pattern)
+  val lines = t.spreadLines(builder, cells.result(), beside, pattern, kind.spreads, wide.result())
   t.placeLines(lines, beside, false)
 
+// The words that a row begins with, each with the name of the command that has them, and the rest of the row.
+private takeWords(
+    row: Vector[Token],
+) -> Result[(Vector[(string, Vector[Token])], Vector[Token]), TexishError]
+  val words = Vector.newBuilder[(string, Vector[Token])]()
+  var rest = row
+  while true
+    val begun = rest.dropWhile(_.isBlank)
+    begun.headOption match
+      Some(Token.ControlSeq(name, at)) if name == "intertext" or name == "shortintertext" ->
+        val after = begun.tail.dropWhile(_.isBlank)
+        if not after.headOption.exists(_ is Token.BeginGroup(_)) then
+          return failure(s"\\$name needs words in braces", at)
+        // the group ends where as many have ended as have begun
+        val depths = after.scanLeft(0, (depth, token) -> depth + token.nesting).drop(1)
+        val length = depths.indexOf(0) + 1
+        words.addOne((name, stripOuterBraces(after.take(length))))
+        rest = after.drop(length)
+      _ -> return Ok((words.result(), rest))
+  Ok((words.result(), rest))
+
 impl Typesetting
+  // Words between two lines of a display, as a paragraph on the width of the text with no indent. `\intertext` has the
+  // space above and below it that a display has around it, and `\shortintertext` that of mathtools.
+  private rowOfWords(name: string, words: Vector[Token]) -> Result[WideRow, TexishError]
+    val box = engine.vbox(body = () ->
+      engine.noIndent()
+      setTokens(words)?
+      engine.endParagraph())?
+    if name == "shortintertext" then return Ok(WideRow(box, shortWordsSep, shortWordsSep))
+    val params = engine.params
+    Ok(WideRow(
+      box,
+      params.glue(Param.belowDisplaySkip).natural,
+      params.glue(Param.aboveDisplaySkip).natural,
+    ))
+
   // The lines of a display with their equations as far apart as each is from the margin, as amsmath spreads them
   // over the width of the text, or `equationSep` where there is less. Where the numbers would then be nearer than
   // [placeLines] lets them, it is what the numbers leave that is shared out. In a line there is nothing to share.
@@ -210,20 +295,23 @@ impl Typesetting
       rows: Vector[Vector[Box]],
       numbers: Vector[Option[Box]],
       pattern: ArrayPattern,
+      spreads: bool,
+      wide: Vector[Option[WideRow]],
   ) -> ArrayBox
-    val close = builder.lines(rows, pattern)
+    if not spreads then return builder.lines(rows, pattern, 0.0, wide)
+    val close = builder.lines(rows, pattern, wide = wide)
     val pairs = (rows.map(_.length).maxOption.getOrElse(0) + 1) / 2
     if pattern != Alternating or pairs < 2 or engine.mode is not VerticalMode then return close
     val widest = numbers.flatten.map(_.width).maxOption.getOrElse(0.0)
     val room = engine.params.number(Param.hsize) - close.box.width + real(pairs - 1) * equationSep
     val even = room / real(pairs + 1)
     val shared = if even >= 2.0 * widest then even else (room - widest) / real(pairs + 1)
-    if shared <= equationSep then close else builder.lines(rows, pattern, shared)
+    if shared <= equationSep then close else builder.lines(rows, pattern, shared, wide)
 
 // The `\tag`, `\nonumber` and `\notag` of a row, with what they take, and the rest of it.
 private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
-  val marks = Vector.newBuilder[Token]()
-  val rest = Vector.newBuilder[Token]()
+  val marks = Buffer[Token]()
+  val rest = Buffer[Token]()
   var depth = 0
   // the argument of a \tag: still to come, or the depth it is open at
   var awaited = false
@@ -231,9 +319,9 @@ private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
   for token in row
     if inTag > 0
       inTag += token.nesting
-      marks.addOne(token)
+      marks += token
     elif awaited
-      marks.addOne(token)
+      marks += token
       token match
         Token.BeginGroup(_) ->
           awaited = false
@@ -244,9 +332,15 @@ private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
       token match
         Token.ControlSeq("tag", _) if depth == 0 ->
           awaited = true
-          marks.addOne(token)
-        Token.ControlSeq("nonumber" | "notag", _) if depth == 0 -> marks.addOne(token)
+          marks += token
+        Token.ControlSeq("nonumber" | "notag", _) if depth == 0 -> marks += token
+        // the line that had a mark and nothing else on it is no blank line
+        Token.Newline(_) if marks.nonEmpty and lineIsEmpty(rest) -> ()
         _ ->
           depth += token.nesting
-          rest.addOne(token)
-  (marks.result(), rest.result())
+          rest += token
+  (marks.toVector, rest.toVector)
+
+// Whether nothing stands on the line that `tokens` end in.
+private lineIsEmpty(tokens: Seq[Token]) -> bool =
+  tokens.reverse.dropWhile(_ is Token.Space(_, _)).headOption.forall(_ is Token.Newline(_))

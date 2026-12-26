@@ -5,7 +5,7 @@ import texish.layout.{Box, hbox}
 
 import texish.math.{
   AllCentered, AllLeft, Alternating, ArrayPattern, ColumnSpec, Gathered, MathClass, MathStyle,
-  ScriptLines, SmallCentered,
+  ScriptLines, SmallCentered, equationSep,
 }
 
 // A kind of array: how its columns are lined up, and the fences around it.
@@ -14,6 +14,9 @@ private data ArrayKind(
     pattern: ArrayPattern,
     left: Option[char] = None,
     right: Option[char] = None,
+
+    // The room between two equations on a line.
+    pairSep: real = equationSep,
 )
 
 private val matrices = [
@@ -29,9 +32,29 @@ private val blocks = [
   ArrayKind("smallmatrix", SmallCentered),
   ArrayKind("cases", AllLeft, Some('{')),
   ArrayKind("aligned", Alternating),
+  ArrayKind("alignedat", Alternating, pairSep = 0.0),
   ArrayKind("split", Alternating),
   ArrayKind("gathered", Gathered),
 ]
+
+// The blocks that `[t]` puts on the baseline of their first row, and `[b]` on that of their last.
+private val placedBlocks: Set[string] = {"aligned", "alignedat", "gathered"}
+
+// Reads the `[t]`, `[b]` or `[c]` that a block may have, and answers which row its baseline is that of. Anything else in
+// brackets is left for the first cell.
+private readPlace(t: Typesetting) -> Option[RowChoice] =
+  t.processor.readOptionalArg().flatMap(tokens -> sourceText(tokens).trim match
+    "t" -> Some(First)
+    "b" -> Some(Last)
+    "c" -> None
+    _ ->
+      t.processor.pushBack([Token.Text("[", None)] ++ tokens ++ [Token.Text("]", None)])
+      None)
+
+// The row whose baseline is that of the whole.
+private data RowChoice
+  First
+  Last
 
 // Arrays in a formula. `&` ends a cell and `\\` or `\cr` a row.
 private registerMathArrays(t: Typesetting)
@@ -41,7 +64,10 @@ private registerMathArrays(t: Typesetting)
       addArray(formula, kind, t.processor.readBareArgument(place)?))
   for kind in matrices ++ blocks
     mathEnvironment(t, kind.name, (formula, place) ->
-      addArray(formula, kind, t.processor.collectEnvBody(kind.name, place)?))
+      val row = if placedBlocks contains kind.name then readPlace(t) else None
+      // `\begin{alignedat}{2}` says how many equations a line has, which the rows show
+      if kind.name == "alignedat" then t.processor.readBareArgument(place)?
+      addArray(formula, kind, t.processor.collectEnvBody(kind.name, place)?, row))
   mathEnvironment(t, "array", (formula, place) -> columnArray(t, formula, place))
 
   // `\cases{…}`: a brace over rows of a value and, in words, when it holds. Formulas in the words are in `$…$`.
@@ -75,10 +101,19 @@ private mathEnvironment(
 
 // Between fences an array is an inner formula, as what stands between `\left` and `\right` is, and else an ordinary
 // atom, as a `\vcenter` is.
-private addArray(formula: FormulaMode, kind: ArrayKind, body: Vector[Token]) -> Outcome
+private addArray(
+    formula: FormulaMode,
+    kind: ArrayKind,
+    body: Vector[Token],
+    onRow: Option[RowChoice] = None,
+) -> Outcome
   val cells =
     eachCell(splitRows(body), (cell, column) -> arrayCell(formula, kind.pattern, cell, column))?
-  val array = formula.builder.array(cells, kind.pattern)
+  val lines = formula.builder.lines(cells, kind.pattern, kind.pairSep)
+  val array = onRow match
+    Some(First) if cells.nonEmpty -> lines.onRow(0).box
+    Some(Last) if cells.nonEmpty -> lines.onRow(cells.length - 1).box
+    _ -> lines.box
   if kind.left.isEmpty and kind.right.isEmpty then formula.put(array, MathClass.Ordinary)
   else formula.put(formula.builder.delimited(kind.left, array, kind.right), MathClass.Inner)
   Ok(())
@@ -157,6 +192,7 @@ private takeRules(body: Vector[Token]) -> Result[(Vector[Token], Vector[int]), T
   val counts = Buffer[int](0)
   var depth = 0
   var begun = false
+  var ruled = false
   for token in body
     token match
       Token.ControlSeq("hline", at) if depth == 0 ->
@@ -166,6 +202,9 @@ private takeRules(body: Vector[Token]) -> Result[(Vector[Token], Vector[int]), T
             at,
           )
         counts(counts.length - 1) += 1
+        ruled = true
+      // the line that had a rule and nothing else on it is no blank line
+      Token.Newline(_) if ruled -> ruled = false
       _ ->
         if depth == 0 and isRowEnd(token)
           counts += 0
