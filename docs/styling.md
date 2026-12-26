@@ -206,6 +206,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | Now | Becomes |
 |---|---|
 | `quotetopsep` | `quoteabove`, `quotebelow` |
+| none | `centerabove`, `centerbelow`; `flushleftabove`, `flushleftbelow`, `flushrightabove`, `flushrightbelow` that follow them |
 | `quoteindent`, `quotationindent`, `\quotestyle` | the same; new `\quoteopen`, `\quoteclose`, and all five for `quotation` |
 | `\sectionstyle`, `\subsectionstyle`, `\subsubsectionstyle` | the same; new `…numberstyle`, `…above`, `…below`, `…numbersep`, `…layout` |
 | `\chapterstyle`, `\chapternumberstyle`, `\chaptername` | the same; new `chapterabove`, `chapterbelow`, `chapternumbersep`, `\chapterlayout` |
@@ -233,7 +234,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `labelsep` | `itemlabelsep` |
 | `\itemlabelstyle` | `\descriptionlabelstyle`; `\itemlabelstyle` is then for bullets and numbers |
 | `\labelitemi` to `iv`, `\labelenumi` to `iv` | `\itemizelabeli` to `iv`, `\enumeratelabeli` to `iv` |
-| `abovecaptionskip` | `captionabove`; new `captionbelow` |
+| `abovecaptionskip` | `captionabove`; new `captionbelow`, and `tablecaptionabove`, `tablecaptionbelow` that follow them. A caption at the top of its float has no space above it, and one at the foot none below |
 | `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
 | `marginparwidth`, `marginparsep`, `\marginparstyle` | the same |
 | `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages`; new `\indexentrystyle` |
@@ -253,7 +254,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 `codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
 `listingcaptionabove`, `listingcaptionbelow`; for the list, `\lolstyle`, `lolabove` and so on, which follow those of `lof`.
 
-**Tables over pages.** New: `longtableabove`, `longtablebelow`, `longtablecaptionabove`, `longtablecaptionbelow`; the line over
+**Tables over pages.** New: `longtableabove`, `longtablebelow`; its caption has the space of any table's, `tablecaptionabove` and `tablecaptionbelow`; the line over
 the head on each page after the first, `\continuedlayout name num`, `\continuedstyle`, `continuedbelow` and the word
 `\continuedname`; the line at the foot of each page before the last, `\tobecontinuedlayout`, `\tobecontinuedstyle`,
 `tobecontinuedabove` and `\tobecontinuedname`. A word that is empty leaves its line out.

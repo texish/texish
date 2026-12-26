@@ -53,3 +53,8 @@ compared for everything else. The reference engine uses the fonts beside its own
 
 `tools/math-shakedown/compare.py` sets 944 formulas with texish and with LuaLaTeX and reports where glyphs and rules
 stand differently, to 0.01pt; see its [README](math-shakedown/README.md).
+
+## Compare the shaping of scripts with HarfBuzz
+
+`tools/shaping-shakedown/compare.py` sets a chapter or a page of each of ten scripts with texish and with `hb-shape` and
+reports every glyph that is another or stands elsewhere; see its [README](shaping-shakedown/README.md).

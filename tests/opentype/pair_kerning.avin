@@ -1,7 +1,7 @@
 module tests.opentype
 
 // The pairs of glyphs a font kerns, from its own tables and from tables written here.
-import texish.opentype.{PairKern, PairKerning}
+import texish.opentype.{Gdef, GlyphBuffer, Placement, Positioning}
 
 // A `GPOS` table: the script `script`, whose usual language has the one feature `feature`, which is all of
 // `lookups`, each being of the kind `kind` and a list of its subtables.
@@ -31,10 +31,21 @@ private classPairs(first: int, seconds: Vector[int], kern: int) -> Array[byte] =
     words(seconds.flatMap(s -> [s, s, 1])*),
   )
 
-private kerningOf(gpos: Array[byte]) -> PairKerning = PairKerning.from(Some(gpos), None, 1000).get
+private readFrom(
+    gpos: Option[Array[byte]],
+    kern: Option[Array[byte]] = None,
+) -> Option[Positioning] =
+  Positioning.from(gpos, kern, Gdef.empty, _ -> 0)
 
-private firsts(kerning: PairKerning, pairs: (int, int)*) -> Vector[int] =
-  pairs.toVector.map((left, right) -> kerning.pair(left, right).first)
+private kerningOf(gpos: Array[byte]) -> Positioning = readFrom(Some(gpos)).get
+
+// How the two glyphs are placed that are side by side.
+private pair(kerning: Positioning, left: int, right: int) -> Vector[Placement] =
+  kerning.placements(GlyphBuffer.of([left, right]), true, false, false, "latn")
+
+// How much further the pen moves after the first of each pair.
+private firsts(kerning: Positioning, pairs: (int, int)*) -> Vector[int] =
+  pairs.toVector.map((left, right) -> pair(kerning, left, right).head.advance)
 
 @test("a class of second glyphs is kerned alike, and what is in no class not at all")
 byClass()
@@ -56,7 +67,7 @@ lookupsAdd()
 @test("the lookups of another feature are no kerning")
 otherFeature()
   val table = gpos([[glyphPairs(5, (7, -20))]], feature = "cpsp")
-  assert(PairKerning.from(Some(table), None, 1000).isEmpty)
+  assert(readFrom(Some(table)).isEmpty)
 
 @test("the kerning of the default script, or else of the first there is, is Latin's too")
 otherScripts()
@@ -77,25 +88,38 @@ extension()
   val table = gpos([[joined(words(1, 2, 0, 8), glyphPairs(5, (7, -20)))]], kind = 9)
   assertEq(firsts(kerningOf(table), (5, 7)), [-20])
   val marks = gpos([[joined(words(1, 4, 0, 8), glyphPairs(5, (7, -20)))]], kind = 9)
-  assert(PairKerning.from(Some(marks), None, 1000).isEmpty)
+  assert(readFrom(Some(marks)).isEmpty)
 
-@test("both glyphs of a pair may be given an advance, and where else they are moved is passed over")
+@test("both glyphs of a pair may be moved, along the line and across it, and given an advance")
 bothAdvances()
   // The first glyph's value has a move both ways and an advance, the second's a move and an advance.
   val table = gpos([[words(1, 12, 0x7, 0x5, 1, 18, 1, 1, 5, 1, 7, 100, 200, -20, 300, -3)]])
-  assertEq(kerningOf(table).pair(5, 7), PairKern(-20, -3))
+  assertEq(pair(kerningOf(table), 5, 7), [Placement(100, 200, -20), Placement(300, 0, -3)])
+  // The second has been moved, so it is not the first of another pair; where it has no value it is.
+  val again = words(1, 12, 0x4, 0x4, 1, 18, 1, 1, 5, 1, 5, -20, 0)
+  val run = GlyphBuffer.of([5, 5, 5])
+  assertEq(
+    kerningOf(gpos([[again]])).placements(run, true, false, false, "latn").map(_.advance),
+    [-20, 0, 0],
+  )
+  assertEq(
+    kerningOf(gpos([[glyphPairs(5, (5, -20))]]))
+      .placements(run, true, false, false, "latn")
+      .map(_.advance),
+    [-20, -20, 0],
+  )
 
 @test("a pair kerns the same however often and among however many others it is asked for")
 askedAgain()
   val kerning = kerningOf(gpos([[classPairs(5, [7, 9], -80)]]))
   for _ in 0..<2, right in 0..<9000
-    assertEq(kerning.pair(5, right).first, if right == 7 or right == 9 then -80 else 0)
+    assertEq(firsts(kerning, (5, right)).head, if right == 7 or right == 9 then -80 else 0)
 
 @test("tables cut short are no kerning")
 cutShort()
   for table in [gpos([[glyphPairs(5, (7, -20))]]), gpos([[classPairs(5, [7, 9], -80)]])]
     for length in 0..<table.length
-      assert(PairKerning.from(Some(table.slice(0, length)), None, 1000).isEmpty, length.toString)
+      assert(readFrom(Some(table.slice(0, length))).isEmpty, length.toString)
 
 // A subtable of a `kern` table in Microsoft's layout, with the coverage `coverage`.
 private kernSubtable(coverage: int, pairs: (int, int, int)*) -> Array[byte] =
@@ -107,29 +131,27 @@ private pairList(pairs: Vector[(int, int, int)]) -> Array[byte] =
     words(pairs.flatMap((left, right, kern) -> [left, right, kern])*),
   )
 
-private fromKern(table: Array[byte], unitsPerEm: int = 1000) -> Option[PairKerning] =
-  PairKerning.from(None, Some(table), unitsPerEm)
+private fromKern(table: Array[byte]) -> Option[Positioning] = readFrom(None, Some(table))
 
 @test("a font whose `GPOS` has no kerning has that of its `kern` table")
 kernTable()
   val table = joined(words(0, 1), kernSubtable(1, (3, 4, -60)))
-  val kerning = fromKern(table, 2048).get
-  assertEq(kerning.unitsPerEm, 2048)
+  val kerning = fromKern(table).get
   assertEq(firsts(kerning, (3, 4), (4, 3)), [-60, 0])
   val other = gpos([[glyphPairs(5, (7, -20))]], feature = "cpsp")
   for unusable in [other, words(1, 0, 10)]
-    val both = PairKerning.from(Some(unusable), Some(table), 1000)
+    val both = readFrom(Some(unusable), Some(table))
     assertEq(firsts(both.get, (3, 4)), [-60])
 
 @test("the `kern` feature is taken before the `kern` table")
 featureFirst()
   val table = joined(words(0, 1), kernSubtable(1, (3, 4, -60)))
-  val kerning = PairKerning.from(Some(gpos([[glyphPairs(3, (4, -10))]])), Some(table), 1000)
+  val kerning = readFrom(Some(gpos([[glyphPairs(3, (4, -10))]])), Some(table))
   assertEq(firsts(kerning.get, (3, 4)), [-10])
 
 @test("a font with neither table has no kerning")
 neither()
-  assert(PairKerning.from(None, None, 1000).isEmpty)
+  assert(readFrom(None).isEmpty)
 
 @test("the subtables of a `kern` table add, those of columns, of least values and across the line left out")
 kernSubtables()
@@ -158,5 +180,5 @@ kernCutShort()
   assertEq(firsts(fromKern(pairs).get, (3, 4), (3, 5)), [-60, -7])
   for length in 0..<pairs.length
     fromKern(pairs.slice(0, length)) foreach (kerning ->
-      assertEq(kerning.pair(3, 5).first, 0, length.toString)
+      assertEq(firsts(kerning, (3, 5)), [0], length.toString)
     )
