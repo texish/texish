@@ -18,7 +18,7 @@ OLD = {'calc', '+', '-', '*', '/', '=', '!=', '<', '>', '<=', '>=', 'round', 'ma
 COMPARE = {'=': '=', '!=': '!=', '<': '<', '>': '>', '<=': '<=', '>=': '>='}
 # commands that are functions too, and how many arguments they take
 CALLED = {
-    'append': 2, 'arabic': 1, 'cat': 2, 'characters': 1, 'chr': 1, 'chunk': 2, 'concat': 2, 'counterexists': 1, 'counterparent': 1, 'isoneline': 1,
+    'append': 2, 'arabic': 1, 'cat': 2, 'characters': 1, 'chr': 1, 'chunk': 2, 'concat': 2, 'counterexists': 1, 'counterparent': 1,
     'downcase': 1, 'endswith': 2, 'fixed': 2, 'haslabel': 1, 'head': 1, 'indexof': 2, 'isvoid': 1, 'join': 2,
     'keys': 1, 'last': 1, 'maximum': 1, 'minimum': 1, 'numeral': 1, 'ord': 1, 'padd': 2, 'pdist': 2, 'pmid': 2,
     'pnormalize': 1, 'pperp': 1, 'prepend': 2, 'pscale': 2, 'psub': 2, 'put': 3, 'range': 2, 'repeat': 2, 'replace': 3,
@@ -493,7 +493,8 @@ class Converter:
                 out += part[0]
             elif item[0] == 'cs' and item[1].isalpha():
                 macro = self.macro_called(item[1])
-                if macro and not macro.needed or not macro and item[1] not in CALLED and item[1] not in OLD:
+                takes = i + 1 < len(items) and isinstance(items[i + 1], Group)
+                if macro and not macro.needed or not macro and not takes and item[1] not in CALLED and item[1] not in OLD:
                     if re.search(r'[\d.]\Z', out):
                         self.param_used(item[1], 'computed')
                         out += '\\' + item[1]
@@ -502,6 +503,12 @@ class Converter:
                     i += 1
                     continue
                 called = self.called(items, i, True)
+                if not called and i + 1 < len(items) and isinstance(items[i + 1], Group):
+                    # a command that is no function keeps its braces, and is an operand with them
+                    end = i + 1
+                    while end < len(items) and isinstance(items[end], Group):
+                        end += 1
+                    called = (shown(self.text(items[i:end])), ATOM), end
                 if not called:
                     self.note(f'left in a sum: {shown(items)}')
                     out += '\\' + item[1]
@@ -1009,7 +1016,7 @@ def level(s):
 def opposite(condition):
     text, own = condition
     simple = re.fullmatch(r'([^<>=!"]+) (=|!=|<|<=|>|>=) ([^<>=!"]+|"[^"]*"|\'[^\']*\')', text)
-    if simple and own == TEST:
+    if simple and own == TEST and ' in ' not in simple[1]:
         turned = {'=': '!=', '!=': '=', '<': '>=', '<=': '>', '>': '<=', '>=': '<'}
         return f'{simple[1]} {turned[simple[2]]} {simple[3]}'
     if own == NOT and text.startswith('not '):
