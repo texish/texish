@@ -6,7 +6,8 @@ import texish.lang.{Outcome, Position, TexishError, Warner, Warning}
 import texish.layout
 
 import texish.layout.{
-  Box, Color, Discretionary, Font, Glue, Glyphs, LinkTarget, Natural, Reporter, Target, TextSetter
+  Anywhere, Box, Color, Discretionary, Division, Font, Glue, Glyphs, InAddress, InWords, LinkTarget,
+  Natural, Nowhere, Reporter, Target, TextSetter
 }
 
 import texish.layout.{WordHyphenator, WordSpace, flex, hspace, vspace}
@@ -18,20 +19,18 @@ val startingFont = FontChoice("lmroman", 10.0)
 usualLeading(size: real) -> Glue = Glue(size * 1.2)
 
 // What text is set with. `size` is the one the distance between its baselines goes by, that of the text where a
-// typewriter face is made to match it. `language` is its language by its tag, `None` where words are not to be
-// hyphenated. It `breaksAnywhere` where a line may end between any two characters. `notes` is what the font of its
-// footnotes goes by, where that is not its own. What is set leads to `link` where there is one, and the text is an
-// `address` or other text.
+// typewriter face is made to match it. `language` is its language by its tag, `None` where it is in none. A line may end
+// in it as `division` has it. `notes` is what the font of its footnotes goes by, where that is not its own. What is set
+// leads to `link` where there is one.
 private data Pen(
     font: Font,
     choice: FontChoice,
     color: Color,
     size: real,
     language: Option[string] = Some(defaultLanguage),
-    breaksAnywhere: bool = false,
+    division: Division = InWords,
     notes: Option[FontChoice] = None,
     link: Option[LinkTarget] = None,
-    address: bool = false,
 )
 
 // Typesets a document: takes what it says, piece by piece, and builds lines, boxes and pages of it.
@@ -117,9 +116,10 @@ class Engine private (
     pen = pen with {link = Some(target)}
     Ok(())
 
-  // Has the text from now on be that of an address, until the group closes. Its lines end where [addressBreaks] says.
+  // Has the text from now on be that of an address, until the group closes. Its lines end where [addressBreaks] says,
+  // or anywhere where that has been asked for.
   setAddress()
-    pen = pen with {address = true}
+    if pen.division != Anywhere then pen = pen with {division = InAddress}
 
   // The language of the text, by its tag, which decides how it is hyphenated and how its punctuation is
   // spaced; `None` where words are not to be hyphenated.
@@ -131,7 +131,7 @@ class Engine private (
 
   // Has a line end between any two characters of what follows, without a hyphen, until the group closes.
   breakAnywhere()
-    pen = pen with {breaksAnywhere = true}
+    pen = pen with {division = Anywhere}
 
   // The language outside every group, that of a page's own lines.
   documentLanguage -> Option[string] = pens.headOption.getOrElse(pen).language
@@ -185,8 +185,8 @@ class Engine private (
   // The box of `s` in the current font, colour and language. Where a line may end anywhere in it, and in an address, it is
   // set exactly as it is written, no two characters of it as one.
   textBox(s: string) -> Box =
-    if pen.breaksAnywhere or pen.address then exactBox(s)
-    else linked(fonts.setText(font, s, color, jointsOf) markedAs language)
+    if pen.division != InWords then exactBox(s)
+    else linked(fonts.setText(font, s, color, jointsOf, language) markedAs language)
 
   // Where the parts of `word` meet, as far as the language of the text can tell.
   private jointsOf(word: string) -> Vector[int] = language match
@@ -196,20 +196,21 @@ class Engine private (
     _ -> []
 
   // As [textBox], for a text that is set exactly as it is written, as source code is: two hyphens are two
-  // hyphens, and it is in no language.
+  // hyphens. No line ends inside it but at its spaces, unless the text is one that a line may end anywhere in, or an
+  // address.
   exactBox(s: string) -> Box =
-    linked(fonts.resetText(font, s, color).markedAs(None, free = pen.breaksAnywhere))
+    val division = if pen.division == InWords then Nowhere else pen.division
+    linked(fonts.resetText(font, s, color, language = language).markedAs(language, division))
 
-  // `box` as a part of the link and the address that are open. Space, and what only marks a point, is as it was.
-  private linked(box: Box) -> Box
-    if pen.link.isEmpty and not pen.address then return box
-    (box.content, pen.link) match
-      (Glyphs(run), _) if run.text.nonEmpty ->
-        box with {content = Glyphs(run with {link = pen.link, address = pen.address})}
-      (Discretionary(pre, post, noBreak), _) ->
+  // `box` as a part of the link that is open. Space, and what only marks a point, is as it was.
+  private linked(box: Box) -> Box = pen.link match
+    None -> box
+    Some(target) -> box.content match
+      Glyphs(run) if run.text.nonEmpty ->
+        box with {content = Glyphs(run with {link = Some(target)})}
+      Discretionary(pre, post, noBreak) ->
         layout.discretionary(pre.map(linked), post.map(linked), noBreak.map(linked))
-      (_, Some(target)) if box.isMaterial and box.width > 0.0 and box.height > 0.0 ->
-        layout.link(box, target)
+      _ if box.isMaterial and box.width > 0.0 and box.height > 0.0 -> layout.link(box, target)
       _ -> box
 
   // Adds a space between words. It sets nothing in a vertical list, at the start of a paragraph, or
@@ -450,6 +451,7 @@ class Engine private (
     var last = ""
     var its: Option[Hyphenator] = None
     run -> run.language match
+      _ if run.division != InWords -> None
       Some(tag) if tag != defaultLanguage or wantsDefault(run.text) ->
         if tag != last then
           its = found.getOrElseUpdate(tag, find(tag))
@@ -486,7 +488,10 @@ class Engine private (
     val depth = modes.length
     val groups = params.depth
     enterGroup()
-    pen = pen with {link = None, address = false}
+    pen = pen with {
+      link = None,
+      division = if pen.division == InAddress then InWords else pen.division,
+    }
     modes += mode
     val outcome = runIn(mode, body)
     modes.trimEnd(modes.length - depth)
@@ -514,8 +519,8 @@ object Engine
   ) -> Result[Engine, TexishError]
     val first = fonts.font(font)?
     params.setDefaults(first)
-    val resetText: TextSetter = (font, text, color, surroundings) ->
-      fonts.resetText(font, text, color, surroundings)
+    val resetText: TextSetter = (font, text, color, surroundings, language) ->
+      fonts.resetText(font, text, color, surroundings, language)
     Ok(Engine(
       params,
       page,
