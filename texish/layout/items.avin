@@ -38,18 +38,32 @@ impl LineBreaker
   // not hide.
   private itemsOf(boxes: Vector[Box]) -> Vector[Item]
     val items = Buffer[Item]()
-    for box in boxes
+    for (box, i) in boxes.zipWithIndex
       box.content match
+        FormulaEdge(begins) -> addEdge(items, begins, box.width, boxes.lift(i + 1))
         Flex(glue) -> items += Gap(box, glue)
         Penalty(value) -> items += Cost(real(value))
         Discretionary(pre, post, noBreak) ->
-          items += Choice(pre, post, noBreak, style.hyphenPenalty)
+          val penalty = if pre.isEmpty then style.exHyphenPenalty else style.hyphenPenalty
+          items += Choice(pre, post, noBreak, penalty)
         Glyphs(run) if run.address -> addAddress(items, box, run)
         Glyphs(run) if run.text.exists(breaksByCharacter) -> addCharacters(items, run)
         Glyphs(run) -> addWord(items, box, run)
         _ -> items += Solid(box)
     val end = items.lastIndexWhere(item -> not item.isDiscardable and not item.migrates) + 1
     items.take(end).toVector ++ items.drop(end).filter(_.migrates)
+
+  // The edge of a formula, with the `room` it is given there. A line that begins or ends at the edge does without the
+  // room; one may end after a formula where `next` is a space that it may end at.
+  private addEdge(items: Buffer[Item], begins: bool, room: real, next: Option[Box])
+    val glue = Glue(room)
+    val before = begins or not next.exists(box -> box.content match
+      Flex(space) -> not space.noBreak
+      _ -> false)
+    val gap = if before then glue.unbreakable else glue
+    if begins and room != 0.0 then items += Gap(flex(gap), gap)
+    items += Solid(formulaEdge(begins))
+    if not begins and room != 0.0 then items += Gap(flex(gap), gap)
 
   // The word `run`, which `box` holds, cut at its hyphenation points. The pieces are those of the word as it is set
   // whole, each as wide as from its start to that of the next, so an unbroken word is the same as an uncut one. A
@@ -58,14 +72,14 @@ impl LineBreaker
     val points = hyphenPoints(run)
     if points.isEmpty then items += Solid(box)
     else
-      val pieces = piecesOf(box, run, points)
-      for (piece, i) in pieces.zipWithIndex
+      val cuts = run.cuts.getOrElse([])
+      val inner = cuts.filter(cut -> points contains cut.chars)
+      val pieces = piecesOf(box, run, (cuts.head +: inner) :+ cuts.last)
+      for ((part, piece), i) in pieces.zipWithIndex
         items += Solid(piece)
-        if i < pieces.length - 1 then piece.content match
-          Glyphs(part) ->
-            val hyphened = like(part, part.text + "-").width
-            items += Cost(style.hyphenPenalty, true, hyphened - piece.width)
-          _ -> ()
+        if i < pieces.length - 1 then
+          val wider = like(part, part.text + "-").width - piece.width
+          items += Cost(style.hyphenPenalty, true, wider)
 
   // The address `run`, which `box` holds, cut where a line may end in it, with no hyphen: at the places
   // [addressBreaks] gives, and in a piece wider than a line between any two characters, as a last resort.
@@ -77,12 +91,12 @@ impl LineBreaker
     // what a break after each piece costs
     val pieces = Buffer[(Box, real)]()
     val places = addressBreaks(run.text)
-    val whole = piecesOf(box, run, places.map(_.0))
+    val whole = cutAt(box, run, places.map(_.0))
     for (piece, i) in whole.zipWithIndex
       val cost = if i < places.length then places(i).1 else 0.0
       piece.content match
         Glyphs(part) if piece.width > hsize ->
-          val parts = piecesOf(piece, part, charactersIn(part))
+          val parts = cutAt(piece, part, charactersIn(part))
           for (character, k) in parts.zipWithIndex
             pieces += (character, if k < parts.length - 1 then lastResortPenalty else cost)
         _ -> pieces += (piece, cost)
@@ -93,23 +107,12 @@ impl LineBreaker
         items += Choice([shortBy(pieces(i + 1).0.width)], [], [], cost + style.tolerance)
         items += Cost(cost)
 
-  // `box`, which holds `run`, cut at `points`, places in its text that are among its cuts. Each piece is as wide as
-  // from its start to that of the next.
-  private piecesOf(box: Box, run: GlyphRun, points: Vector[int]) -> Vector[Box]
+  // `box`, which holds `run`, cut at `points`, places in its text that are among its cuts.
+  private cutAt(box: Box, run: GlyphRun, points: Vector[int]) -> Vector[Box]
     val cuts = run.cuts.getOrElse([])
     val inner = cuts.filter(cut -> points contains cut.chars)
-    if inner.isEmpty then return [box]
-    val ends = (cuts.head +: inner) :+ cuts.last
-    // where a piece begins, or the last one ends
-    startOf(cut: RunCut) -> real =
-      if cut.glyphs == 0 then 0.0
-      else if cut.glyphs == run.glyphs.length then box.width
-      else run.glyphs(cut.glyphs).x
-    ends.zip(ends.drop(1)).map((from, until) ->
-      val part = run.between(from, until)
-      val left = startOf(from)
-      val moved = part.glyphs.map(g -> g with {x = g.x - left})
-      glyphRun(part with {glyphs = moved}, startOf(until) - left))
+    if inner.isEmpty then [box]
+    else piecesOf(box, run, (cuts.head +: inner) :+ cuts.last).map(_.1)
 
   // The run `run`, in a script that does not break at spaces alone, cut wherever a line may end.
   //
@@ -140,5 +143,19 @@ private charactersIn(run: GlyphRun) -> Vector[int]
   val cs = run.text.chars
   (1..<cs.length).filter(at ->
     cs(at - 1) != '%' and (at < 2 or cs(at - 2) != '%') and not isMark(cs(at))).toVector
+
+// What is between the places `ends` of the run `run`, which `box` holds, each with its box, as wide as from its start to
+// that of the next.
+private piecesOf(box: Box, run: GlyphRun, ends: Vector[RunCut]) -> Vector[(GlyphRun, Box)]
+  // where a piece begins, or the last one ends
+  startOf(cut: RunCut) -> real =
+    if cut.glyphs == 0 then 0.0
+    else if cut.glyphs == run.glyphs.length then box.width
+    else run.glyphs(cut.glyphs).x
+  ends.zip(ends.drop(1)).map((from, until) ->
+    val left = startOf(from)
+    val part = run.between(from, until)
+    val moved = part.glyphs.map(g -> g with {x = g.x - left})
+    (part, glyphRun(part with {glyphs = moved}, startOf(until) - left)))
 
 private breaksByCharacter(c: char) -> bool = Cjk.isCjk(c) or Cjk.isHangul(c) or Thai.isThai(c)

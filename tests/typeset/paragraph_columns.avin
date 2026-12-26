@@ -1,0 +1,230 @@
+module tests.typeset
+
+// Columns of a `\tabular` that hold paragraphs, `p`, `m`, `b` and `X`, and the space `\\[…]` puts under a row. The
+// strut of a row is 8.4 high and 3.6 deep, and lines are 12 apart.
+import tests.engine.{assertNear, inside, isLine}
+import texish.hyphenation.Hyphenator
+import texish.layout.{Box, Content}
+
+private heights(source: string) -> Vector[real] = tableIn(source).map(_.height)
+
+private def words5 -> string = "aaaa bbbb cccc dddd eeee"
+
+// The lines of the box of paragraphs in a cell.
+private linesIn(cell: Box) -> Vector[Box] = cell.content match
+  Content.VBox(items) -> items.filter(isLine)
+  Content.HBox(items) -> items.flatMap(linesIn)
+  Content.Placed(parts) -> parts.map(_.box).flatMap(linesIn)
+  _ -> []
+
+@test("\\\\[4pt] has the row be deeper, and is not printed")
+spaceAfterRow()
+  assertEq(heights(raw"\tabular{l}{a\\[4pt]b\\}"), [16.0, 12.0])
+  assertEq(entryTexts(raw"\tabular{l}{a\\ [4pt] b\\}"), ["a", "b"])
+  assertEq(heights(raw"\tabular{l}{a\\[-4pt]b\\[1pc]}"), [12.0, -4.0, 24.0])
+  // a vertical rule runs through it
+  val row = tableRows(raw"\tabular{|l|}{a\\[4pt]}")(0)
+  for bar in barsOf(row) do assertNear(bar.descent, 7.6)
+
+@test("a row that begins with a bracket is written {[}")
+bracketInRow()
+  assertEq(entryTexts(raw"\tabular{l}{a\\{[}b]\\}").map(_.replace("|", "")), ["a", "[b]"])
+  assertEq(entryTexts(raw"\tabular{ll}{a&[b]\\c&d}"), ["a|[b]", "c|d"])
+  assertEq(
+    errorOf(raw"\tabular{l}{a\\[b]}").0,
+    raw"\\[…]: 'b' is not a length (a row that begins with a bracket is written {[})",
+  )
+
+@test("a column p has lines of its width, and a row as high as lines in the text")
+paragraphColumn()
+  // 60 has two words of 24 and a space
+  val row = tableRows(raw"\tabular{|p{60pt}|l|}{" + words5 + raw"&b\\c&d}")(0)
+  assertNear(inside(row)(0).width, 72.4)
+  assertEq(linesIn(inside(row)(0)).length, 3)
+  assertNear(row.ascent, 8.4)
+  assertNear(row.height, 36.0)
+  // an empty entry and a short one take the width too
+  assertEq(
+    tableRows(raw"\tabular{p{60pt}}{\\a}").map(row -> (row.width, row.height)),
+    [(72.0, 12.0), (72.0, 12.0)],
+  )
+
+@test("columns m and b stand by their middle and on their last line")
+placedParagraphs()
+  size(letter: string) -> (real, real)
+    val row = tableRows(s"\\tabular{l$letter{60pt}}{x&$words5}")(0)
+    (row.ascent, row.descent)
+  for (letter, ascent) in [("p", 8.4), ("m", 20.4), ("b", 32.4)]
+    assertNear(size(letter).0, ascent)
+    assertNear(size(letter).1, 36.0 - ascent)
+  val single = tableRows(raw"\tabular{lm{60pt}}{x&a}")(0)
+  assertNear(single.ascent, 8.4)
+
+@test("paragraphs in a cell are justified whatever is around the table, and as the column says")
+paragraphsJustified()
+  first(source: string) -> Vector[real] =
+    inside(linesIn(tableRows(source)(0))(0)).map(_.width).filter(_ > 0.0)
+  val plain = first(raw"\tabular{p{58pt}}{" + words5 + "}")
+  assertEq(plain, [24.0, 10.0, 24.0])
+  assertEq(
+    first(raw"\set leftskip {0 plus 1fil}\set rightskip {0 plus 1fil}\tabular{p{58pt}}{"
+      + words5
+      + "}"),
+    plain,
+  )
+  assertEq(
+    first(raw"\tabular{>{\set rightskip {0 plus 1fil}}p{58pt}}{" + words5 + "}").take(3),
+    [24.0, 6.0, 24.0],
+  )
+
+@test("several paragraphs, a list and a group may stand in a cell of paragraphs")
+materialInParagraphs()
+  val two = tableRows("\\tabular{p{60pt}}{a\n\nb\\\\c}")
+  assertEq(two.map(_.height), [24.0, 12.0])
+  assertEq(tableRows(raw"\tabular{p{60pt}l}{a\par b&{c}\\}").length, 1)
+  val list = run("\\use{document}\\noindent\\tabular{p{120pt}l}{\\begin{itemize}\\item a\n\\item b\\end{itemize}&c\\\\d&e}")
+  assertEq(list.warnings, [])
+
+@test("&, \\\\ and # mean in a cell of paragraphs what they do in any other")
+signsInParagraphs()
+  assertEq(entryTexts(raw"\tabular{p{60pt}p{60pt}}{a&b\\c&d}"), ["a|b", "c|d"])
+  assertEq(errorOf(raw"\tabular{p{60pt}}{a#}").0, "no # in content cell")
+  assertEq(
+    errorOf(raw"\tabular{p{60pt}l}{{a&b}\\}").0,
+    raw"a cell of an \halign ends inside a group its template or entry opened",
+  )
+
+@test("the last line of a \\parbox in a cell keeps its distance to the row below")
+strutUnderBox()
+  assertNear(tableRows(raw"\tabular{l}{\parbox[t]{12pt}{ab cd}}")(0).height, 24.0)
+  assertNear(tableRows(raw"\tabular{l}{\parbox[b]{12pt}{ab cd}}")(0).height, 24.0)
+  assertNear(tableRows(raw"\tabular{l}{\vtop{\hbox{a}\hbox{b}\hrule}}")(0).descent, 14.4)
+
+@test("free columns share what the others leave of the table's width")
+freeColumns()
+  widthsOf(source: string) -> Vector[real] = cellWidths(tableRows(source)(0)).filter(_ > 0.0)
+  assertEq(widthsOf(raw"\tabular width:200 {lX}{a&b}"), [18.0, 182.0])
+  assertEq(widthsOf(raw"\tabular width:200 {XlX{3}}{a&b&" + words5 + "}"), [51.5, 18.0, 130.5])
+  assertEq(
+    widthsOf(raw"\tabular width:\linewidth {@{}X@{}}{a}"),
+    [run("").value("hsize").asPoints.get],
+  )
+  assertEq(
+    tableRows(raw"\tabular width:200 {lX}{\multicolumn{2}{c}{" + words5 + raw"}\\a&b}")
+      .map(_.width),
+    [200.0, 200.0],
+  )
+
+@test("the rows are read once more to measure them, and nothing in them is done twice")
+freeColumnsOnce()
+  val made = run(raw"\set n {0}\noindent\tabular width:200 {lX}{\global\set n {\+ \n 1}a&b}")
+  assertEq(made.value("n").toString, "1")
+  // nor does the measuring warn of anything
+  assertEq(run(raw"\noindent\tabular width:200 {lX}{a&" + words5 + "}").warnings, [])
+
+@test("a column is ragged where >{…} says so")
+raggedColumn()
+  val row = tableRows(raw"\use{base}\tabular{>{\raggedright}p{58pt}}{" + words5 + "}")(0)
+  assertEq(inside(linesIn(row)(0)).map(_.width).filter(_ > 0.0).take(3), [24.0, 6.0, 24.0])
+
+@test("a table of a width without free columns has its room between the columns")
+spreadColumns()
+  val row = tableRows(raw"\tabular width:100 {lr}{a&b}")(0)
+  assertNear(row.width, 100.0)
+  assertEq(cellWidths(row).filter(_ > 0.0), [18.0, 64.0, 18.0])
+
+@test("a wrong width, or none, is an error that names the columns")
+wrongFreeColumns()
+  assertEq(
+    errorOf(raw"\tabular{lX}{a&b}").0,
+    raw"\tabular: a column X needs the width of the table, as width:\linewidth",
+  )
+  assertEq(
+    errorOf(raw"\tabular width:20 {lX}{a&b}").0,
+    raw"\tabular: the other columns of {lX} leave nothing of its width for a column X",
+  )
+  for (spec, message) in [
+    ("lp", raw"\tabular: p needs a width, as p{2in}, column 2 of {lp}"),
+    ("m{0pt}", raw"\tabular: a column is wider than nothing, not 0pt, column 1 of {m{0pt}}"),
+    ("lX{a}", raw"\tabular: X{a}: a share is a number above 0, column 2 of {lX{a}}"),
+    (">{x}", raw"\tabular: a >{…} without a column after it, column 1 of {>{x}}"),
+    ("<{x}l", raw"\tabular: a <{…} without a column before it, column 1 of {<{x}l}"),
+    ("*{b}{l}", raw"\tabular: *{b}: how many times is a whole number, column 1 of {*{b}{l}}"),
+    ("l*{2}", raw"\tabular: * needs a number and columns, as *{3}{r}, column 2 of {l*{2}}"),
+  ]
+    assertEq(errorOf(s"\\tabular{$spec}{a}").0, message)
+
+@test("what is set around the entries of a column is one text with them")
+aroundEntries()
+  assertEq(
+    entryTexts(raw"\tabular{>{(}l<{)}r}{a&b\\c&d}").map(_.replace("|", "")),
+    ["(a)b", "(c)d"],
+  )
+  assertSetAs2(raw"\tabular{@{}>{$}c<{$}@{}}{x+1}", "$x+1$")
+  // the names and words in them are whole
+  assertEq(
+    entryTexts(raw"\tabular{*{1}{>{\set word {ab}\word}l}}{x}").map(_.replace("|", "")),
+    ["abx"],
+  )
+  // several are set in the order they are written in
+  assertEq(entryTexts(raw"\tabular{>{a}>{b}l<{c}<{d}}{x}").map(_.replace("|", "")), ["abxcd"])
+  // a cell that goes over columns has only what its own column says
+  assertEq(
+    entryTexts(raw"\tabular{>{(}l<{)}l}{\multicolumn{2}{>{[}l<{]}}{a}\\b&c}")
+      .map(_.replace("|", "")),
+    ["[a]", "(b)c"],
+  )
+
+private assertSetAs2(table: string, formula: string) =
+  assertNear(tableRows(table)(0).width, formulaWidth(formula))
+
+@test("@{…} takes the place of the space between columns, and !{…} stands in it")
+betweenColumns()
+  assertNear(tableRows(raw"\tabular{l@{}l}{a&b}")(0).width, 6.0 + 6.0 + 6.0 + 6.0)
+  assertNear(tableRows(raw"\tabular{@{}l@{:}l@{}}{a&b}")(0).width, 18.0)
+  assertNear(tableRows(raw"\tabular{l!{:}l}{a&b}")(0).width, 42.0)
+  assertEq(
+    entryTexts(raw"\tabular{@{}l@{:}l@{.}}{a&b\\c&d}").map(_.replace("|", "")),
+    ["a:b.", "c:d."],
+  )
+
+@test("*{3}{…} repeats columns")
+repeatedSpecs()
+  assertEq(cellWidths(tableRows(raw"\tabular{l*{3}{r}}{a&b&c&d}")(0)), [18.0, 18.0, 18.0, 18.0])
+  val bars = inside(tableRows(raw"\tabular{|*{2}{l|}}{a&b}")(0)).map(cell -> barsOf(cell).length)
+  assertEq(bars, [1, 2])
+
+@test("a colour in an entry does not colour the rule after it")
+rulesKeepColor()
+  val bars = barsOf(tableRows(raw"\tabular{|l|}{\color{red}a}")(0))
+  assertEq(bars.length, 2)
+  assertEq(bars(0).content, bars(1).content)
+
+@test("a line in a column of paragraphs that is spread too far is warned of once, unless hbadness allows it")
+looseLinesInColumns()
+  // two words of 24 and 12 in 60, and no room for the third
+  val loose = "aaaa bb cccccccc"
+  for table in [raw"\tabular{p{60pt}}", raw"\tabular width:72 {X}"]
+    val warned = attempt(table + "{" + loose + "}").sound.warnings
+    assertEq(warned.length, 1, s"$table $warned")
+    assert(warned(0).contains("underfull line: the text \"aaaa bb\""), s"$warned")
+    assertEq(run(raw"\set hbadness {10000}" + table + "{" + loose + "}").warnings, [])
+
+@test("text in a cell is in the language of the text around the table or of a phrase in it, and the next cell is not")
+languagesInCells()
+  val french = raw"\usehyphenation{fr}"
+  val fr: string -> Option[Hyphenator] = _ -> Some(Hyphenator.fromPatterns("a1b"))
+  widths(source: string) -> real
+    val doc = start(patterns = fr)
+    doc.read(source + "\n\n")
+    doc.sound.lines(0).width
+  // the space before the mark is there in the French cell alone
+  val plain = widths(raw"\hbox{\tabular{ll}{Non!&No!}}")
+  assertNear(widths(raw"\hbox{\tabular{ll}{\foreign{fr}{Non!}&No!}}"), plain + 3.0)
+  assertNear(widths(french + raw"\hbox{\tabular{ll}{Non!&No!}}"), plain + 6.0)
+
+@test("a line that is too long in a column that is measured first is warned of once too")
+longLinesInColumns()
+  val warned = run(raw"\tabular width:72 {X}{aaaaaaaaaaaaaa}").warnings
+  assertEq(warned.length, 1, s"$warned")
+  assert(warned(0).contains("overfull"), s"$warned")

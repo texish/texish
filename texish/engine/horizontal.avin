@@ -3,13 +3,14 @@ module texish.engine
 import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Discretionary, FactorReset, Finite, Flex, GlyphRun, Glyphs, Reporter}
 import texish.layout.{SentenceSpace, Target, TextSetter, WordSpace, endsSentence, flex, hpack}
-import texish.layout.{Surroundings, inSurroundings, kernedBetween}
+import texish.layout.{Surroundings, frenchSpaced, inSurroundings, kernedBetween}
+import texish.layout.{withItalicCorrections, withOverhang}
 
 private val emDash = '—'
 
 // A horizontal list, in which text is joined into runs and spaces get their width.
 //
-// Text added after text of the same font, colour and link becomes one run with it, so that the letters on
+// Text added after text of the same font, colour, language and link becomes one run with it, so that the letters on
 // either side are kerned; so they are with an unbroken discretionary between them.
 class HorizontalList(params: Parameters, setText: TextSetter)
   private val boxes = Buffer[Box]()
@@ -26,18 +27,26 @@ class HorizontalList(params: Parameters, setText: TextSetter)
   // Whether that space was asked for by a command, and is to stay whatever comes after it.
   private var kept = false
 
+  // How many boxes there were when room was last asked for after a slanted letter: text added right after stays apart.
+  private var parted = -1
+
   // The place of the last space between words, which a dash is tied by.
   private var beforeDash: Option[int] = None
 
   items -> Seq[Box] = boxes
 
-  // The boxes with each text set by the text beside it, as they are to be when no more is added.
-  settled -> Vector[Box] = inSurroundings(boxes.toVector, setText)
+  // The boxes with each text set by the text beside it, as they are to be when no more is added, and the punctuation of
+  // what is in French spaced. Slanted text has room after it where upright text follows.
+  settled -> Vector[Box] =
+    withItalicCorrections(
+      frenchSpaced(inSurroundings(boxes.toVector, setText), setText),
+      params.number(Param.parDir) == 1.0,
+    )
 
   add(box: Box)
     if opensWithDash(box) then tieBeforeDash()
     (boxes.lastOption.map(_.content), box.content) match
-      (Some(Glyphs(left)), Glyphs(right)) if isOneText(left, right) ->
+      (Some(Glyphs(left)), Glyphs(right)) if parted != boxes.length and isOneText(left, right) ->
         boxes(boxes.length - 1) = left.again(left.text + right.text, Surroundings(), setText)
       (Some(Discretionary), Glyphs) if boxes.length >= 2 ->
         val last = boxes.length - 1
@@ -85,6 +94,13 @@ class HorizontalList(params: Parameters, setText: TextSetter)
   // Has a space typed next be one more, though the last thing here is one.
   keepTypedSpace() = typed = None
 
+  // Gives the last letter the room at its right that the ink beyond its width needs, where it is the last thing set. Text
+  // that comes next is not kerned with it.
+  correctItalic() = boxes.lastOption foreach (last ->
+    boxes(boxes.length - 1) = withOverhang(last)
+    parted = boxes.length
+  )
+
   // Sets the space factor back to 1000: a stop that comes next ends a sentence, though it follow a
   // capital. The text on either side is still one run.
   resetSpaceFactor()
@@ -97,6 +113,10 @@ class HorizontalList(params: Parameters, setText: TextSetter)
   // The boxes in the order they are seen in from the left.
   inOrderSeen -> Vector[Box] =
     visualRow(settled, params.number(Param.parDir) == 1.0, setText)
+
+  // The boxes as a line of a paragraph has them, whatever is in them: read from the side the text around is read from.
+  inOrderOfLine -> Vector[Box] =
+    visualLines([settled], params.isOn(Param.parDir), setText)(0)
 
   // Whether anything is set yet but space, the indent of a paragraph included.
   hasContent -> bool = boxes.exists(box -> not box.isSpace and not box.isControl)
@@ -128,6 +148,7 @@ private isText(run: GlyphRun) -> bool = run.text.nonEmpty or run.glyphs.isEmpty
 
 private isOneText(left: GlyphRun, right: GlyphRun) -> bool =
   isText(left) and isText(right) and left.joins(right)
+    and left.language == right.language and left.breaksAnywhere == right.breaksAnywhere
 
 // A mode that builds a horizontal list.
 abstract class HorizontalMode(list: HorizontalList): Mode
@@ -138,6 +159,9 @@ abstract class HorizontalMode(list: HorizontalList): Mode
 
   // The boxes set, in the order they are seen in from the left.
   inOrderSeen -> Vector[Box] = list.inOrderSeen
+
+  // The boxes set, in the order a line of a paragraph would have them in.
+  inOrderOfLine -> Vector[Box] = list.inOrderOfLine
 
   // Whether nothing is set yet but glue that stretches without limit.
   isOpening -> bool = list.isOpening
@@ -166,20 +190,32 @@ abstract class HorizontalMode(list: HorizontalList): Mode
   // Has a space typed next be one more, though the last thing here is one.
   keepTypedSpace() = list.keepTypedSpace()
 
+  // Gives the last letter the room at its right that its ink needs.
+  correctItalic() = list.correctItalic()
+
   // Sets the space factor back to 1000 here.
   resetSpaceFactor() = list.resetSpaceFactor()
 
-// The contents of an `\hbox`, set to `target`. They are in the order they are seen in, or where they are `asRead`, for
-// a line that is put in order later, in that they are read in.
+// The order the contents of an `\hbox` are put in: that given, but for text that runs from the right (`AsGiven`), that of
+// a line of a paragraph (`AsLine`), or that given and no other, for a line that is put in order later (`AsRead`).
+data BoxOrder
+  AsGiven
+  AsLine
+  AsRead
+
+// The contents of an `\hbox`, set to `target`.
 class HBoxMode(
     list: HorizontalList,
     target: Target,
     report: Reporter,
     room: Option[real] = None,
-    asRead: bool = false,
+    order: BoxOrder = AsGiven,
 ): HorizontalMode(list)
   override box() -> Result[Option[Box], TexishError]
-    val content = if asRead then settled else inOrderSeen
+    val content = order match
+      AsGiven -> inOrderSeen
+      AsLine -> inOrderOfLine
+      AsRead -> settled
     val excess = room.map(size -> content.map(_.width).sum - size).getOrElse(0.0)
     if excess > 0.01
       report(f"overfull \\hbox (${excess}%.2fpt too wide)")

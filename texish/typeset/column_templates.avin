@@ -1,0 +1,130 @@
+module texish.typeset
+
+import texish.engine.{Param, VBoxMode}
+import texish.lang.{Outcome, Position, TexishError, Token, failure}
+
+import texish.layout.{
+  Box, Color, Glue, Natural, filGlue, raise, strutExcess, vpack, vrule, vtopPack
+}
+
+// The column of a `\multicolumn`, which `spec` describes.
+private oneColumn(
+    t: Typesetting,
+    spec: Vector[Token],
+    place: Option[Position],
+) -> Result[Column, TexishError] =
+  readColumns(t, spec, "multicolumn", place)? match
+    [only] if only.share > 0.0 -> failure(
+      raw"\multicolumn takes no X, whose width is that of a column: give p{…}",
+      place,
+    )
+    [only] -> Ok(only)
+    _ -> failure(s"\\multicolumn takes one column, not '${sourceText(spec).trim}'", place)
+
+impl Column
+  // The share of the width left over that this takes, if it takes one.
+  private share -> real = entries match
+    InShare(share) -> share
+    _ -> 0.0
+
+  // What this puts around its entries, where a share of the width left over is `oneShare` wide. What stands beside the
+  // entries is set as the text around the table is, whatever font or colour an entry declares.
+  private template(t: Typesetting, oneShare: real = 0.0) -> Template
+    val engine = t.engine
+    set(material: Vector[Beside]) -> Outcome
+      for item in material
+        item match
+          Bar -> engine.add(vrule(ruleThickness, engine.color))?
+          Between(tokens) ->
+            t.handler.enterScope()?
+            t.setTokens(tokens)?
+            t.handler.exitScope()?
+      Ok(())
+    pad(wanted: bool) -> Outcome =
+      if wanted then engine.glue(engine.params.glue(Param.tabColSep)) else Ok(())
+    fill(wanted: bool) -> Outcome = if wanted then engine.glue(filGlue) else Ok(())
+    val opens: TableMode -> Outcome = table ->
+      set(beside)?
+      pad(padBefore)?
+      entries match
+        InLine(where) ->
+          fill(where != 'l')?
+          t.handler.enterScope()
+        AsNumbers ->
+          fill(true)?
+          t.handler.enterScope()?
+          engine.push(NumberCell(t, table, engine.newLine()))
+          Ok(())
+        InParagraphs(where, width) -> beginParagraphs(t, table, where, width)
+        InShare(share) -> beginParagraphs(t, table, 't', share * oneShare)
+    val closes: () -> Outcome = () ->
+      entries match
+        InLine(where) ->
+          t.handler.exitScope()?
+          fill(where != 'r')?
+        AsNumbers ->
+          engine.end()?
+          t.handler.exitScope()?
+          fill(true)?
+        InParagraphs | InShare ->
+          engine.end()?
+          t.handler.exitScope()?
+      pad(padAfter)?
+      set(besideAfter)
+    Template(before, after, opens, closes)
+
+// Begins the paragraphs of a cell of `table`, in a group.
+private beginParagraphs(t: Typesetting, table: TableMode, where: char, width: real) -> Outcome
+  t.handler.enterScope()?
+  t.plainParagraphs(width)
+  t.engine.push(ParagraphCell(t, table, where, width))
+  Ok(())
+
+impl Typesetting
+  // Has the paragraphs of a box begin as justified text in lines `width` wide, with no indent, whatever is around
+  // the box.
+  private plainParagraphs(width: real)
+    val params = engine.params
+    val plain = Glue(0.0)
+    params.set(Param.hsize, width)
+    params.set(Param.leftSkip, plain)
+    params.set(Param.rightSkip, plain)
+    params.set(Param.parFillSkip, filGlue)
+    params.set(Param.parIndent, 0.0)
+    params.set(Param.hangIndent, 0.0)
+    params.set(Param.hangAfter, 1.0)
+
+// The entry of a column of paragraphs, being read: a box whose lines are `width` wide. It has the baseline of its
+// first line where `where` is `t` and of its last where that is `b`. With `m` its middle is as high as that of a row
+// of one line, so that an entry of one line stands on the line of the others.
+//
+// The space at its head and at its foot is dropped, as that of a page is: a list stands as close to the rows around
+// it as a paragraph.
+private class ParagraphCell(
+    t: Typesetting,
+    owner: TableMode,
+    where: char,
+    width: real,
+): VBoxMode(t.engine.params, Natural, where == 't', _ -> ()), TablePart
+  override table -> TableMode = owner
+
+  private val strut = t.engine.strut
+
+  override box() -> Result[Option[Box], TexishError]
+    val own = withoutEdges(items.toVector)
+    val report = t.engine.reporter(t.engine.position)
+    val packed =
+      if where == 't' then vtopPack(own, Natural, report) else vpack(own, Natural, report)
+    val set = packed with {metrics = packed.metrics with {width = width}}
+    if where != 'm' then return Ok(Some(set))
+    val (above, below) = strutExcess(set, strut.ascent, strut.descent)
+    val middle = (set.ascent + above - set.descent - below) / 2.0
+    Ok(Some(raise(set, (strut.ascent - strut.descent) / 2.0 - middle)))
+
+// `items` without the space before the first of its material and after the last.
+private withoutEdges(items: Vector[Box]) -> Vector[Box]
+  val first = items.indexWhere(_.isMaterial)
+  if first < 0 then return items.filterNot(_.isSpace)
+  val end = items.lastIndexWhere(_.isMaterial) + 1
+  items.take(first).filterNot(_.isSpace) ++ items.slice(first, end)
+    ++ items.drop(end).filterNot(_.isSpace)

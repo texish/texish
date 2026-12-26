@@ -1,7 +1,7 @@
 module texish.math
 
 import avin.math
-import texish.layout.{Box, Color, Metrics, Part, hbox, placed, rule}
+import texish.layout.{Box, Color, Metrics, Part, hbox, placed, raise, rule}
 
 // Where the cells of a column stand in its width.
 data ColumnAlign
@@ -41,6 +41,10 @@ impl ArrayPattern
 // less than `least` between one and the next. It is how TeX sets lines, with `\baselineskip` and `\lineskip`.
 data RowPitch(baselineSkip: real, least: real)
 
+// Something that stands in the place of a row, across all the columns and as wide as it is, with more space above it and
+// below it than there is between rows: words between the lines of a display.
+data WideRow(box: Box, above: real, below: real)
+
 // The measures of an array. `columnSeps` holds the gap after each column but the last, and `pad` the room
 // on both sides of every column. `vrules` counts the rules at each edge of a column, from the left of the
 // first to the right of the last, and `hrules` those at each edge of a row, from the top; an edge they do
@@ -49,6 +53,8 @@ data RowPitch(baselineSkip: real, least: real)
 //
 // The rules between columns take no room: each is centred on the edge it is at, and of several there each begins
 // `ruleSep` after the one before. Those between rows take their thickness, and begin as far apart.
+//
+// Where `wide` has something for a row, that takes the row's place and its cells are left out.
 //
 // With a `pitch` the rows are as far apart as that says. Else they are `rowSep` apart, and `lineSkip` further where one is deeper than `minDescent` or the next higher
 // than `minAscent`, as TeX parts lines too tall to stand at their usual distance.
@@ -64,11 +70,18 @@ data ArrayLayout(
     minDescent: real = 0.0,
     lineSkip: real = 0.0,
     pitch: Option[RowPitch] = None,
+    wide: Vector[Option[WideRow]] = [],
     ruleWidth: real = arrayRuleWidth,
     ruleSep: real = doubleRuleSep,
 )
 
 impl ArrayLayout
+  private wideAt(row: int) -> Option[WideRow] = wide.lift(row).flatten
+
+  // How much further apart than others the rows `row` and the one after it are.
+  private spaceAfter(row: int) -> real =
+    wideAt(row).fold(0.0, _.below) + wideAt(row + 1).fold(0.0, _.above)
+
   // The space between a row `descent` deep and one under it `ascent` high.
   private rowGap(descent: real, ascent: real) -> real = pitch match
     Some(rows) -> math.max(rows.least, rows.baselineSkip - descent - ascent)
@@ -122,8 +135,15 @@ private columnAlign(c: char) -> Option[ColumnAlign] = c match
 matrix(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> Box =
   arrayBox(rows, layout, color).box
 
-// An array that has been set, and how far below its reference point the baseline of each row is.
-data ArrayBox(box: Box, baselines: Vector[real])
+// An array that has been set, and how far below its reference point the baseline of each row is. What stands across a
+// row is not in the box: `wide` has it with its baseline.
+data ArrayBox(box: Box, baselines: Vector[real], wide: Vector[(Box, real)] = [])
+
+impl ArrayBox
+  // The array with the baseline of the row `row` for its own.
+  onRow(row: int) -> ArrayBox
+    val down = baselines(row)
+    ArrayBox(raise(box, down), baselines.map(_ - down), wide.map((inner, y) -> (inner, y - down)))
 
 // As [matrix], with the baseline of each row.
 arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayBox
@@ -131,10 +151,11 @@ arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayB
   val widths = (0..<columnCount)
     .map(j -> rows.map(row -> row.lift(j).map(_.width).getOrElse(0.0)).max)
     .toVector
-  val ascents = rows.map(row -> greatest(row.map(_.ascent), layout.minAscent))
-  val descents = rows.map(row ->
-    greatest(row.map(_.descent), layout.minDescent)
-  )
+  boxesOf(row: int) -> Vector[Box] = layout.wideAt(row).fold(rows(row), wide -> [wide.box])
+  val ascents =
+    rows.indices.map(i -> greatest(boxesOf(i).map(_.ascent), layout.minAscent)).toVector
+  val descents =
+    rows.indices.map(i -> greatest(boxesOf(i).map(_.descent), layout.minDescent)).toVector
   val cells = Vector.newBuilder[Part]()
   val rules = Vector.newBuilder[Part]()
 
@@ -154,7 +175,8 @@ arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayB
 
   val ruleHeights = (0..rows.length).map(i ->
     layout.ruleRun(layout.hrules.lift(i).getOrElse(0))).sum
-  val gaps = descents.zip(ascents.drop(1)).map((above, below) -> layout.rowGap(above, below))
+  val gaps = descents.zip(ascents.drop(1)).zipWithIndex.map((pair, i) ->
+    layout.rowGap(pair.0, pair.1) + layout.spaceAfter(i))
   val half = (ascents.sum + descents.sum + gaps.sum + ruleHeights) / 2.0
   val metrics = Metrics(width, half + layout.axisHeight, half - layout.axisHeight)
 
@@ -186,7 +208,9 @@ arrayBox(rows: Vector[Vector[Box]], layout: ArrayLayout, color: Color) -> ArrayB
         val align = layout.columns.lift(j).getOrElse(ColumnAlign.Centered)
         cells.addOne(Part(cell, lefts(j) + indent(align, room), y + ascents(i)))
       y += ascents(i) + descents(i)
-  ArrayBox(placed(rules.result() ++ cells.result(), metrics), baselines.result())
+  val lines = baselines.result()
+  val across = lines.zipWithIndex.flatMap((y, i) -> layout.wideAt(i).map(wide -> (wide.box, y)))
+  ArrayBox(placed(rules.result() ++ cells.result(), metrics), lines, across)
 
 // How far something stands from the left of its column, with `room` left over.
 indent(align: ColumnAlign, room: real) -> real = align match
