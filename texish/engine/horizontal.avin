@@ -3,8 +3,8 @@ module texish.engine
 import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Discretionary, FactorReset, Finite, Flex, GlyphRun, Glyphs, Reporter}
 import texish.layout.{SentenceSpace, Target, TextSetter, WordSpace, endsSentence, flex, hpack}
-import texish.layout.{Surroundings, frenchSpaced, inSurroundings, kernedBetween}
-import texish.layout.{withItalicCorrections, withOverhang}
+import texish.layout.{Surroundings, frenchSpaced, inSurroundings, isWideBeside, kernedBetween}
+import texish.layout.{spacedByScript, withItalicCorrections, withOverhang}
 
 private val emDash = '—'
 
@@ -27,11 +27,17 @@ class HorizontalList(params: Parameters, setText: TextSetter)
   // Whether that space was asked for by a command, and is to stay whatever comes after it.
   private var kept = false
 
+  // Whether that space was the end of a line of the source, or stood at one.
+  private var atLineEnd = false
+
   // How many boxes there were when room was last asked for after a slanted letter: text added right after stays apart.
   private var parted = -1
 
   // The place of the last space between words, which a dash is tied by.
   private var beforeDash: Option[int] = None
+
+  // How ideographic scripts are spaced, by the parameters in force where the last text was added.
+  private var spacing = scriptSpacing(params)
 
   items -> Seq[Box] = boxes
 
@@ -43,8 +49,13 @@ class HorizontalList(params: Parameters, setText: TextSetter)
       params.number(Param.parDir) == 1.0,
     )
 
+  // The settled boxes with the text of ideographic scripts spaced, as in a row that is broken into no lines.
+  spaced -> Vector[Box] = spacedByScript(settled, setText, spacing, lines = false)
+
   add(box: Box)
+    if endsLineBefore(box) then dropTypedSpace()
     if opensWithDash(box) then tieBeforeDash()
+    if box.content is Glyphs then spacing = scriptSpacing(params)
     (boxes.lastOption.map(_.content), box.content) match
       (Some(Glyphs(left)), Glyphs(right)) if parted != boxes.length and joins(left, right) ->
         val set = setText
@@ -67,8 +78,21 @@ class HorizontalList(params: Parameters, setText: TextSetter)
       else params.glue(Param.spaceSkip) from WordSpace
     typed = Some(boxes.length)
     kept = asked
+    atLineEnd = false
     beforeDash = typed
     boxes += flex(if tied then glue.unbreakable else glue)
+
+  // Adds the space that the end of a line of the source is. A typed space before it is part of it.
+  lineEnd(tied: bool)
+    space(tied, false)
+    atLineEnd = not kept
+
+  // Whether the end of a line of the source stands between `box` and an ideograph or the like before it, where it is no
+  // space.
+  private endsLineBefore(box: Box) -> bool = typed match
+    Some(at) if atLineEnd and at > 0 and isLastSet(at) and not box.isControl ->
+      boxes.take(at).findLast(not _.isControl).exists(before -> isWideBeside(before, box))
+    _ -> false
 
   // Has a space typed next be one after a sentence where `ends`, whatever the last thing here is.
   keepSentence(ends: bool) = beside = Some((boxes.length - 1, ends))
@@ -82,6 +106,7 @@ class HorizontalList(params: Parameters, setText: TextSetter)
   controlSpace()
     typed = Some(boxes.length)
     kept = true
+    atLineEnd = false
     boxes += flex(params.glue(Param.spaceSkip) from WordSpace)
 
   // Takes back the typed space that nothing has been set after, unless it was asked for.
@@ -115,11 +140,11 @@ class HorizontalList(params: Parameters, setText: TextSetter)
 
   // The boxes in the order they are seen in from the left.
   inOrderSeen -> Vector[Box] =
-    visualRow(settled, params.number(Param.parDir) == 1.0, setText)
+    visualRow(spaced, params.number(Param.parDir) == 1.0, setText)
 
   // The boxes as a line of a paragraph has them, whatever is in them: read from the side the text around is read from.
   inOrderOfLine -> Vector[Box] =
-    visualLines([settled], params.isOn(Param.parDir), setText)(0)
+    visualLines([spaced], params.isOn(Param.parDir), setText)(0)
 
   // Whether anything is set yet but space, the indent of a paragraph included.
   hasContent -> bool = boxes.exists(box -> not box.isSpace and not box.isControl)
@@ -163,6 +188,9 @@ abstract class HorizontalMode(list: HorizontalList): Mode
   // The boxes set, in the order they are seen in from the left.
   inOrderSeen -> Vector[Box] = list.inOrderSeen
 
+  // The settled items with the text of ideographic scripts spaced.
+  spaced -> Vector[Box] = list.spaced
+
   // The boxes set, in the order a line of a paragraph would have them in.
   inOrderOfLine -> Vector[Box] = list.inOrderOfLine
 
@@ -175,6 +203,10 @@ abstract class HorizontalMode(list: HorizontalList): Mode
 
   override space(tied: bool, asked: bool) -> Outcome
     list.space(tied, asked)
+    Ok(())
+
+  override lineEnd(tied: bool) -> Outcome
+    list.lineEnd(tied)
     Ok(())
 
   // Adds a box beside the text before it, which a space after it takes no notice of.
@@ -221,7 +253,7 @@ class HBoxMode(
     val content = order match
       AsGiven -> inOrderSeen
       AsLine -> inOrderOfLine
-      AsRead -> settled
+      AsRead -> spaced
     val excess = room.map(size -> content.map(_.width).sum - size).getOrElse(0.0)
     if excess > 0.01
       report(f"overfull \\hbox (${excess}%.2fpt too wide)")
