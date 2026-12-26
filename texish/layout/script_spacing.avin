@@ -50,7 +50,8 @@ private val clustersShrink = 1
 // A Korean word has only the penalty of breaking it, so that lines are filled at the spaces. Thai, Lao, Khmer and Burmese
 // are parted between the words that `words` finds, or at the marks the text itself has there. Their spaces stretch first and
 // then the places between words, and in Thai and Lao last those between clusters, a little. Tibetan is parted after the mark
-// that ends each syllable, and stretches there after its spaces. The separator of Ethiopic
+// that ends each syllable, and stretches there after its spaces. After the marks at the end of a sentence in these scripts a
+// line may end too, though no space follows, and none begins with a shad. The separator of Ethiopic
 // words, and other marks like it, stay at the end of a line, and the space on both sides of them stretches.
 //
 // Text in a typewriter face keeps to its columns, and is only cut. An address is spaced from the text around it and is
@@ -77,7 +78,8 @@ private isUnspaced(c: char) -> bool =
   c >= '\u{e00}' and (WrittenScript.of(c).isDefined
     or c == breakMark
     or isEthiopic(c)
-    or c == syllableMark
+    or isPartingMark(c)
+    or isHeadMark(c)
     or Cjk.isCjk(c)
     or Cjk.isHangul(c))
 
@@ -86,8 +88,32 @@ private isEthiopic(c: char) -> bool = '\u{1200}' <= c <= '\u{139f}' or script(c)
 // Whether `c` parts Ethiopic words or ends their sentences, as the wordspace `፡` does.
 private isEthiopicMark(c: char) -> bool = isEthiopic(c) and generalCategory(c).isPunctuation
 
-// The tsheg, which ends a syllable of Tibetan. A line may end after it; there is another, U+0F0C, that no line ends after.
-private val syllableMark = '\u{f0b}'
+// The scripts of the south and the east of Asia with marks of their own that a line may end after with no space there. The
+// marks of Lao and Sinhala are those of other scripts, or letters to a line.
+private val markedScripts: Set[Script] = {
+  Script.Thai,
+  Script.Khmer,
+  Script.Myanmar,
+  Script.Tibetan,
+}
+
+// Whether a line may end after the mark `c` of one of these scripts, though a letter follows it: the tsheg, which ends a
+// syllable of Tibetan, and the marks at the end of a sentence or a verse, the shad of Tibetan among them. There is another
+// tsheg, U+0F0C, that no line ends after.
+private isPartingMark(c: char) -> bool = c >= '\u{e00}' and (lineBreakClass(c) match
+  LineBreakClass.BreakAfter | LineBreakClass.Nonstarter | LineBreakClass.Exclamation ->
+    markedScripts contains script(c)
+  _ -> false)
+
+// Whether `c` stands at the head of a text of Tibetan, so that a line may end before it.
+private isHeadMark(c: char) -> bool =
+  c >= '\u{f00}' and lineBreakClass(c) == LineBreakClass.BreakBefore and script(c) == Script.Tibetan
+
+// Whether `box` begins with a shad, which no line begins with: that after a space neither.
+private beginsWithShad(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.text.headOption.exists(c ->
+    script(c) == Script.Tibetan and lineBreakClass(c) == LineBreakClass.Exclamation)
+  _ -> false
 
 // Whether `c` is one with the character before it.
 private isAttached(c: char) -> bool = lineBreakClass(c) match
@@ -187,7 +213,9 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
             last.filter(letter -> mayEndLine(letter.c)) foreach (letter ->
               out += scriptSpace(wordGlue(letter)))
           endText(Some(box))
-          out += box
+          out += (box.content match
+            Flex(glue) if next exists beginsWithShad -> flex(glue.unbreakable)
+            _ -> box)
           if not box.isSpace then begun = true
           afterWord = isWord and mayStandAfter(box)
     if next.isEmpty then endText(None)
@@ -267,7 +295,7 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
     val mono = run.font.monospace
     val written = WrittenScript.of(c)
     val kind = if mono then MarkKind.Plain else markKind(c)
-    if written.isDefined or c == syllableMark then
+    if written.isDefined or isPartingMark(c) then
       Character(
         c,
         // the letters of Thai and Lao stand by themselves, and the others' are too closely joined to be moved
@@ -322,7 +350,7 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
       else [rigid(b.blank.before, b, false)]
     Some(a) ->
       if b.joint != Joint.Fast then atJoint(a, b.joint)
-      else if a.c == syllableMark then afterSyllable(a, b)
+      else if isPartingMark(a.c) or isHeadMark(b.c) then besideMark(a, b)
       else if isEthiopicMark(a.c) or isEthiopicMark(b.c) then besideSeparator(a, b)
       else besideIdeograph(a, b)
 
@@ -335,9 +363,12 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
       Joint.InWord -> [penalty(inWordPenalty), scriptSpace(clusterGlue(a))]
       Joint.BetweenClusters -> [penalty(lastResortPenalty), scriptSpace(looseGlue(a))]
 
-  // The place of a line's end after `a`, the mark at the end of a syllable of Tibetan, but before a mark that begins no line.
-  private afterSyllable(a: Character, b: Character) -> Vector[Box] =
-    if lines and startsWord(b.c) then [scriptSpace(wordGlue(a))] else []
+  // The place of a line's end after the mark `a`, or before the mark `b` at the head of a text, unless `b` begins no line or
+  // `a` ends none.
+  private besideMark(a: Character, b: Character) -> Vector[Box] =
+    if lines and startsWord(b.c) and not a.c.isWhitespace and not Cjk.noBreakAfter(a.c) then
+      [scriptSpace(wordGlue(a))]
+    else []
 
   // What stretches after `a` between two words: as a space between words does.
   private wordGlue(a: Character) -> Glue =
@@ -439,7 +470,7 @@ private edgeLetter(box: Box, atEnd: bool) -> Option[char] = box.content match
 
 // Whether a line may begin with `c`, of a script written without spaces, after a word of another; and end with it before one.
 private mayBeginLine(c: char) -> bool = WrittenScript.of(c).exists(not _.continues(c))
-private mayEndLine(c: char) -> bool = WrittenScript.of(c).exists(not _.leads(c))
+private mayEndLine(c: char) -> bool = isPartingMark(c) or WrittenScript.of(c).exists(not _.leads(c))
 
 // The first and the last character of `box`, a link or text with a line over or under it, where it begins and ends with text.
 private edges(box: Box) -> Option[(Character, Character)] = decorated(box).flatMap(row ->
@@ -460,7 +491,7 @@ private isScriptSpace(box: Box) -> bool = box.content match
 // How much the space after `c`, a character of `run`, stretches where a word or a syllable ends with it, in the scripts that
 // have a place there: as a space between words does.
 private giveAfter(run: GlyphRun, c: char) -> real =
-  if WrittenScript.of(c).isDefined or c == syllableMark or isEthiopicMark(c) then
+  if WrittenScript.of(c).isDefined or isPartingMark(c) or isEthiopicMark(c) then
     interwordGlue(run.font.space).stretch
   else 0.0
 
