@@ -2,6 +2,7 @@ module texish.layout
 
 import avin.math
 import avin.unicode.{LineBreakClass, Script, generalCategory, lineBreakClass, script}
+import texish.words.{Lao, Thai, WordFinder, WrittenScript, noWords}
 
 // How text in the scripts that are not written as words with spaces between them is spaced.
 data ScriptSpacing(
@@ -13,10 +14,13 @@ data ScriptSpacing(
     hangulPenalty: int = lastResortPenalty,
 )
 
-// The cost of a break inside a Korean word, or between two Thai clusters, where the word's edge the
+// The cost of a break inside a Korean word, or between two clusters of a script written without spaces, where the word's edge the
 // break belongs at cannot be seen. It is far above that of a hyphen, so any break at a space is
 // preferred, and below what forbids a break, so text with no space in it still wraps.
 private val lastResortPenalty = 5000
+
+// The cost that marks a place inside a word whose ends are known. A line ends there only where the word has room on none.
+private val inWordPenalty = inhibitBreak - 1
 
 // The turns in which the space of a line gives way, by JLREQ 3.8.3 and 3.8.4. The spaces between words, which stretch
 // and shrink first, have turn 0. Then a line is stretched beside Latin letters, and last between all characters; and it
@@ -36,7 +40,9 @@ private val latinShrinks = 3
 //
 // In the `lines` of a paragraph the text is cut besides wherever a line may end, and what comes at the start of it has no
 // empty half. The space between two ideographs is none, and stretches by a quarter of one where nothing else is left to.
-// A Korean word has only the penalty of breaking it, so that lines are filled at the spaces. The separator of Ethiopic
+// A Korean word has only the penalty of breaking it, so that lines are filled at the spaces. Thai, Lao, Khmer and Burmese
+// are parted between the words that `words` finds, or at the marks the text itself has there. In Thai and Lao the space
+// between all clusters stretches, and in the others that between words. The separator of Ethiopic
 // words, and other marks like it, stay at the end of a line, and the space on both sides of them stretches.
 //
 // Text in a typewriter face keeps to its columns, and is only cut. An address is spaced from the text around it and is
@@ -46,11 +52,12 @@ spacedByScript(
     setText: TextSetter,
     spacing: ScriptSpacing,
     lines: bool,
+    words: WordFinder = noWords,
 ) -> Vector[Box] =
   if not boxes.exists(hasUnspacedScript) then boxes
   else
-    val spacer = ScriptSpacer(setText, spacing, lines)
-    for (box, i) in boxes.zipWithIndex do spacer.add(box, boxes.lift(i + 1))
+    val spacer = ScriptSpacer(setText, spacing, lines, Joints(boxes, words))
+    for (box, i) in boxes.zipWithIndex do spacer.add(box, boxes.lift(i + 1), i)
     spacer.boxes
 
 private hasUnspacedScript(box: Box) -> bool = box.content match
@@ -59,7 +66,11 @@ private hasUnspacedScript(box: Box) -> bool = box.content match
 
 // Whether `c` is of one of the scripts whose text is cut.
 private isUnspaced(c: char) -> bool =
-  c >= '\u{e00}' and (Thai.isThai(c) or isEthiopic(c) or Cjk.isCjk(c) or Cjk.isHangul(c))
+  c >= '\u{e00}' and (WrittenScript.of(c).isDefined
+    or c == breakMark
+    or isEthiopic(c)
+    or Cjk.isCjk(c)
+    or Cjk.isHangul(c))
 
 private isEthiopic(c: char) -> bool = '\u{1200}' <= c <= '\u{139f}' or script(c) == Script.Ethiopic
 
@@ -81,8 +92,11 @@ private data Character(
     // How wide it is, for one of a script whose lines end between characters.
     width: real = 0.0,
 
-    // How much the space between words in its font stretches, for Ethiopic.
+    // How much the space between words after it stretches, for Ethiopic, Khmer and Burmese.
     give: real = 0.0,
+
+    // What the place before it is, in a script written without spaces.
+    joint: Joint = Joint.Fast,
 
     // Whether it is in a word with Hangul in it.
     korean: bool = false,
@@ -114,7 +128,7 @@ private isForeign(c: char) -> bool =
   (c.isLetter or c.isDigit) and not Cjk.isCjk(c) and not Cjk.isHangul(c)
 
 // Cuts and spaces the text of a row, as [spacedByScript] says, which is given box by box.
-private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: bool)
+private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: bool, joints: Joints)
   private val out = Buffer[Box]()
 
   // The character that stands right before what comes next, and nothing but what only marks a point between.
@@ -128,8 +142,8 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
 
   boxes -> Vector[Box] = out.toVector
 
-  // Adds `box`, which `next` comes after.
-  add(box: Box, next: Option[Box])
+  // Adds `box`, the one at `index`, which `next` comes after.
+  add(box: Box, next: Option[Box], index: int)
     box.content match
       FormulaEdge(begins) ->
         if begins then out ++= between(last, formulaLetter)
@@ -140,7 +154,7 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
       _ if inFormula -> out += box
       Glyphs(run) if run.division == InAddress and run.text.nonEmpty ->
         addWhole(box, ends(run, run))
-      Glyphs(run) if run.text.nonEmpty -> addRun(box, run, next)
+      Glyphs(run) if run.text.nonEmpty -> addRun(box, run, next, index)
       Penalty ->
         endText(Some(box))
         out += box
@@ -162,7 +176,7 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
     begun = true
 
   // The text `run`, which `box` holds, cut where something comes between two of its characters.
-  private addRun(box: Box, run: GlyphRun, next: Option[Box])
+  private addRun(box: Box, run: GlyphRun, next: Option[Box], index: int)
     if not last.exists(letter -> isUnspaced(letter.c) or letter.isMark)
         and not run.text.exists(isUnspaced) then
       out += box
@@ -188,8 +202,19 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
             else likePart(run, cs, from, until)
           out += withoutBlank(piece, mark)
       for (c, i) in cs.zipWithIndex
-        if not isAttached(c) then
-          val letter = letterAt(run, cs, i, korean, cs.lift(i + 1).orElse(following))
+        if c == breakMark then
+          // it stays at the end of what is before it, where a line may end after it
+          if lines then
+            addPiece(i + 1)
+            from = i + 1
+            mark = noBlank
+            val gap = scriptSpace(last.filter(before ->
+              WrittenScript.of(before.c).isDefined).fold(zeroGlue, wordGlue))
+            endText(Some(gap))
+            out += gap
+        else if not isAttached(c) then
+          val letter =
+            letterAt(run, cs, i, korean, cs.lift(i + 1).orElse(following), joints.before(index, i))
           val space = between(last, letter)
           if space.nonEmpty or letter.isMark or mark.kind != MarkKind.Plain then
             addPiece(i)
@@ -204,23 +229,33 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
   private likePart(run: GlyphRun, cs: Vector[char], from: int, until: int) -> Box =
     run.again(cs.slice(from, until).mkString(""), run.surroundingsIn(cs, from, until), setText)
 
-  // The character at `i` of `cs`, those of `run`, which `next` comes straight after.
+  // The character at `i` of `cs`, those of `run`, which `next` comes straight after and `joint` is before.
   private letterAt(
       run: GlyphRun,
       cs: Vector[char],
       i: int,
       korean: bool,
       next: Option[char],
+      joint: Joint,
   ) -> Character
     val c = cs(i)
     val mono = run.font.monospace
+    val written = WrittenScript.of(c)
     val kind = if mono then MarkKind.Plain else markKind(c)
-    if Cjk.isCjk(c) or Thai.isThai(c) or c > '\u{2000}' and kind != MarkKind.Plain then
+    if written.exists(script -> script != Thai and script != Lao) then
+      Character(
+        c,
+        give = interwordGlue(run.font.space).stretch,
+        joint = joint,
+        monospace = mono,
+      )
+    else if Cjk.isCjk(c) or written.isDefined or c > '\u{2000}' and kind != MarkKind.Plain then
       val box = likePart(run, cs, i, i + 1)
       Character(
         c,
         if mono then noBlank else blankOf(c, box),
         box.width,
+        joint = joint,
         korean = korean,
         monospace = mono,
       )
@@ -258,14 +293,24 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
       if b.blank.before == 0.0 or lines and not begun then []
       else [rigid(b.blank.before, b, false)]
     Some(a) ->
-      if Thai.breakableBetween(a.c, b.c) then betweenClusters(a)
+      if b.joint != Joint.Fast then atJoint(a, b.joint)
       else if isEthiopicMark(a.c) or isEthiopicMark(b.c) then besideSeparator(a, b)
       else besideIdeograph(a, b)
 
-  // The place a line may end between two clusters of Thai.
-  private betweenClusters(a: Character) -> Vector[Box] =
+  // The place a line may end between two clusters of a script written without spaces, after `a`.
+  private atJoint(a: Character, joint: Joint) -> Vector[Box] =
     if not lines then []
-    else [penalty(lastResortPenalty), scriptSpace(Glue(0.0, a.width / 6.0, a.width / 20.0))]
+    else joint match
+      Joint.Fast -> []
+      Joint.BetweenWords -> [scriptSpace(wordGlue(a))]
+      Joint.InWord -> [penalty(inWordPenalty), scriptSpace(clusterGlue(a))]
+      Joint.BetweenClusters -> [penalty(lastResortPenalty), scriptSpace(clusterGlue(a))]
+
+  // What stretches after `a` between two words: as a space between words does, or in Thai and Lao as between any clusters.
+  private wordGlue(a: Character) -> Glue =
+    if a.give > 0.0 then Glue(0.0, a.give) else clusterGlue(a)
+
+  private clusterGlue(a: Character) -> Glue = Glue(0.0, a.width / 6.0, a.width / 20.0)
 
   // The space that stretches on both sides of the mark between two Ethiopic words. A line may end after it.
   private besideSeparator(a: Character, b: Character) -> Vector[Box] =
