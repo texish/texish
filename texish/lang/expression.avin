@@ -138,12 +138,14 @@ impl Processor
     if inner.isEmpty then return Ok(None)
     if not inner.first.isNamed then return expressionIn(inner).map(Some)
     if inner.first is ControlSeq(name, _) and comparisonCommands.contains(name)
-      if not inner.known.isComparison
-        checkComparisonAlone(inner, name)?
-        inner.known.isComparison = true
+      checkComparisonAlone(inner, name)?
+      span.known.isCommands = true
       return Ok(None)
     expressionIn(inner) match
-      Ok(expression) -> Ok(Option.when(not expression.isCommandAlone, expression))
+      Ok(expression) if expression.isCommandAlone ->
+        span.known.isCommands = true
+        Ok(None)
+      Ok(expression) -> Ok(Some(expression))
       Err(_) if readsLoosely(inner) -> Ok(None)
       Err(error) -> Err(error)
 
@@ -175,7 +177,8 @@ impl Processor
     true
 
   // Whether the condition `span` holds, in either way of writing it.
-  conditionHolds(span: Span, place: Option[Position]) -> Result[bool, TexishError] =
+  conditionHolds(span: Span, place: Option[Position]) -> Result[bool, TexishError]
+    if span.known.isCommands then return evalSpan(span.resolved, place).map(_.truthy)
     conditionIn(span).mapErr(_.at(place))? match
       Some(expression) -> Evaluation(self, span, false).holds(expression).mapErr(_.at(place))
       None -> evalSpan(span.resolved, place).map(_.truthy)
@@ -212,6 +215,7 @@ impl Processor
       asWritten: () -> Result[Value, TexishError],
       isPiece: bool = false,
   ) -> Result[Value, TexishError]
+    if span.known.isAmount then return asWritten()
     if span.until == span.from + 1 and span.first is Text(s, _)
       val value = quantityOf(asWritten()?)
       if value is not Text(_) or not (isName(s.trim) or computes(s)) then return Ok(value)
@@ -223,7 +227,8 @@ impl Processor
       return amountNamed(s, inner, asWritten()?, place, isPiece)
     expressionIn(inner) match
       Ok(expression) ->
-        if expression.isWrittenAmount then asWritten() else quantityAt(inner, place, isPiece)
+        span.known.isAmount = expression.isWrittenAmount
+        if span.known.isAmount then asWritten() else quantityAt(inner, place, isPiece)
       Err(error) ->
         // the names in it stand for parts of what is written, `{\\n pt}`
         val value = quantityOf(asWritten()?)
@@ -357,7 +362,7 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
     Item(holder, key) -> itemOf(holder, key)
     Compared(_, _) | Not(_) | All(_) | Either(_) | IsGiven(_) -> holds(expression).map(Bool)
     Applied(name, function, variable, arguments) -> meant(name, variable) match
-      Macro(params, body, _) if isMacro(name, variable) ->
+      Macro(params, body, _) if isMacro(name, function, variable) ->
         callMacro(name, params, body, arguments, expression.place).map(orNothing)
       _ -> function match
         Some(function) -> apply(name, function, arguments, expression.place).map(_.value)
@@ -370,8 +375,8 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
 
   // Whether `name(…)` calls the macro of the name. One called as a function of numbers is comes before that, but in
   // `\calc`, whose functions no macro has ever hidden.
-  private isMacro(name: string, variable: Variable) -> bool =
-    meant(name, variable) is Macro(_, _, _) and not (inWords and functions.contains(name))
+  private isMacro(name: string, function: Option[Function], variable: Variable) -> bool =
+    not (inWords and function.isDefined) and meant(name, variable) is Macro(_, _, _)
 
   // What `expression` is worth as a number or a length.
   quantity(expression: Expression) -> Result[Measured, TexishError] = expression.form match
@@ -396,7 +401,12 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
           s"a factor needs a length after it, but ${nameOf(length)} is a number, not a length",
           length.place,
         ))
-    Applied(name, Some(function), variable, arguments) if not isMacro(name, variable) ->
+    Applied(
+      name,
+      Some(function),
+      variable,
+      arguments,
+    ) if not isMacro(name, Some(function), variable) ->
       apply(name, function, arguments, expression.place)
     _ -> value(expression)? match
       Num(amount) -> Ok(Measured(amount, false))
@@ -441,7 +451,12 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
         for step in steps
           tokens = (tokens :+ sign(step.operator.shown)) ++ settled(step.operand)?
         Ok(tokens :+ sign(")"))
-      Applied(name, Some(_), variable, arguments) if not isMacro(name, variable) ->
+      Applied(
+        name,
+        Some(function),
+        variable,
+        arguments,
+      ) if not isMacro(name, Some(function), variable) ->
         var tokens = [sign(name + "(")]
         for (argument, i) in arguments.inOrder.zipWithIndex
           if i > 0 then tokens = tokens :+ sign(",")
