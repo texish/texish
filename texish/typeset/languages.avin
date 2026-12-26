@@ -2,50 +2,72 @@ module texish.typeset
 
 import avin.collections.mutable
 import avin.io.IoError
+import avin.unicode.generalCategory
 import texish.assets.{Document, Patterns}
-import texish.hyphenation.{Hyphenator, PatternSource, defaultLanguage, noLanguage, read}
-import texish.lang.{Changes, Outcome, Position, TexishError, Value, failure}
+
+import texish.hyphenation.{
+  Hyphenator, PatternSource, defaultLanguage, noLanguage, parseException, read
+}
+
+import texish.lang.{Body, Outcome, Position, Setting, TexishError, Value, failure}
 
 // The language of the text, which decides where its words may be parted.
 private registerLanguages(t: Typesetting)
   val engine = t.engine
   val p = t.processor
 
-  // `\usehyphenation{tag}` has words parted as in the language of the tag, `en-us` or `de-1996`. A pattern file beside the
-  // document goes before an installed one, and `none` ends hyphenation.
-  p.register("usehyphenation", effect = Changes, command = (_, place) ->
+  // `\usehyphenation{tag}`: the text is in the language of the tag, `en-us` or `de-1996`, until the group ends. A pattern
+  // file beside the document goes before an installed one, and `none` is no language, in which no word is parted.
+  p.registerChange("usehyphenation", [Setting], (_, place) ->
     val expected = raw"\usehyphenation expects a language tag, e.g. \usehyphenation{en-us}"
     val tag = languageArgument(t, expected, place)?
-    if tag != noLanguage
-      val source = PatternSource(p.assets, p.currentDir)
-      val found = source.find(s"hyph-$tag.tex").mapErr(e ->
-        unreadable("usehyphenation", tag, e, place))?
-      found match
-        Some(asset) ->
-          t.languages.take(tag, asset.identity, () -> read(source, asset)).mapErr(e ->
-            unreadable("usehyphenation", tag, e, place))?
-        None ->
-          if not t.languages.knows(tag)
-            // the language a document starts in is in every whole installation
-            val whole = source.find(s"hyph-$defaultLanguage.tex").ok.flatten.isDefined
-            if not whole
-              return failure(
-                s"\\usehyphenation: no patterns for '$tag', and no hyphenation folder was found — this installation is missing its hyphenation/ tree; \\loadhyphenation{$tag}{path} reads a pattern file directly",
-                place,
-              )
-            val bundled = bundledLanguages(tag, p.assets.names(Patterns, p.currentDir))
-            return failure(
-              s"\\usehyphenation: texish bundles no patterns for '$tag' ($bundled); use \\loadhyphenation{$tag}{path} for a pattern file of your own",
-              place,
-            )
-    Ok(engine.language = if tag == noLanguage then None else Some(tag)))
+    t.useLanguage("usehyphenation", tag, place))
+
+  // `\hyphenation{boat-swain texish}`: where these words of the language in force are parted, one without a hyphen
+  // nowhere, for all of the document from here on, whatever the patterns say.
+  p.registerNote("hyphenation", (_, place) ->
+    val expected = raw"\hyphenation expects words with their hyphens, e.g. \hyphenation{boat-swain texish}"
+    val words = languageArgument(t, expected, place)?.normalize(Nfc).words
+    if words.isEmpty then return failure(expected, place)
+    engine.language match
+      None -> failure(
+        raw"\hyphenation: the text is in no language, so no word of it is parted",
+        place,
+      )
+      Some(tag) ->
+        for word in words
+          if not isHyphenated(word)
+            return failure(s"\\hyphenation: '$word' is not a word with hyphens in it", place)
+        t.languages.except(tag, words.map(parseException).toMap)
+        Ok(()))
+
+  // `\foreign{tag}{…}`: a phrase in another language than the text around it.
+  val foreignTag: Option[Position] -> Result[string, TexishError] = place ->
+    languageArgument(
+      t,
+      raw"\foreign expects a language tag and a text, e.g. \foreign{fr}{…}",
+      place,
+    )
+  val phrase = Body(
+    boxed = false,
+    look = Some((_, place) -> t.useLanguage("foreign", foreignTag(place)?, place)),
+  )
+  p.registerInLine("foreign", [Setting, phrase], (_, place) ->
+    val tag = foreignTag(place)?
+    val body = p.readContentArgument(place)?
+    // a line break before the phrase is a space of the text around it
+    if t.setsText and not t.handler.inFormula then t.handler.flushSpace()?
+    engine.enterGroup()
+    defer engine.exitGroup()
+    t.useLanguage("foreign", tag, place)?
+    p.processTokenList(body))
 
   // `\language{tag}`: as `\usehyphenation`, for a language whose patterns are loaded.
-  p.register("language", effect = Changes, command = (_, place) ->
+  p.registerChange("language", [Setting], (_, place) ->
     val tag = languageArgument(t, raw"\language expects a language name", place)?
     if tag != noLanguage and tag != defaultLanguage and not t.languages.knows(tag)
       return failure(s"\\language: no hyphenation patterns loaded for '$tag'", place)
-    Ok(engine.language = if tag == noLanguage then None else Some(tag)))
+    Ok(engine.setLanguage(tagged(tag))))
 
   // `\loadhyphenation{name}{file}`: the patterns of a file, for a language that is called `name` from now on, and is
   // that of the text.
@@ -58,7 +80,40 @@ private registerLanguages(t: Typesetting)
     val source = PatternSource(p.assets, asset.directory)
     t.languages.take(tag, asset.identity, () -> read(source, asset)).mapErr(e ->
       unreadable("loadhyphenation", file, e, place))?
-    Ok(engine.language = Some(tag)))
+    Ok(engine.setLanguage(Some(tag))))
+
+// The language `tag` names, `None` for the tag of none.
+private tagged(tag: string) -> Option[string] = if tag == noLanguage then None else Some(tag)
+
+impl Typesetting
+  // Has the text be in the language `tag` until the group ends, its patterns loaded if there are such, for `command`,
+  // which an error names.
+  private useLanguage(command: string, tag: string, place: Option[Position]) -> Outcome
+    if tag != noLanguage
+      val source = PatternSource(processor.assets, processor.currentDir)
+      val found =
+        source.find(s"hyph-$tag.tex").mapErr(e -> unreadable(command, tag, e, place))?
+      found match
+        Some(asset) ->
+          languages.take(tag, asset.identity, () -> read(source, asset)).mapErr(e ->
+            unreadable(command, tag, e, place))?
+        None ->
+          if not languages.knows(tag)
+            // the language a document starts in is in every whole installation
+            val whole = source.find(s"hyph-$defaultLanguage.tex").ok.flatten.isDefined
+            if not whole
+              return failure(
+                s"\\$command: no patterns for '$tag', and no hyphenation folder was found — this installation is missing its hyphenation/ tree; \\loadhyphenation{$tag}{path} reads a pattern file directly",
+                place,
+              )
+            val bundled =
+              bundledLanguages(tag, processor.assets.names(Patterns, processor.currentDir))
+            return failure(
+              s"\\$command: texish bundles no patterns for '$tag' ($bundled); use \\loadhyphenation{$tag}{path} for a pattern file of your own",
+              place,
+            )
+    engine.setLanguage(tagged(tag))
+    Ok(())
 
 // What an error says of the languages `tags`, whose patterns there are, to one who asked for `wanted`: how many, and
 // the tags of those that go by the same first part, or else of some that are asked for often.
@@ -68,6 +123,12 @@ private bundledLanguages(wanted: string, tags: Vector[string]) -> string
   if alike.nonEmpty then return "it bundles " + alike.mkString(", ")
   val some = ["en-us", "es", "fr", "it", "pt"].filter(tags.contains)
   s"it bundles ${tags.length} languages, among them ${some.mkString(", ")}"
+
+// Whether `word` is letters with the marks on them and apostrophes, and hyphens between them.
+private isHyphenated(word: string) -> bool =
+  word.split('-').forall(part ->
+    part.exists(_.isLetter)
+      and part.chars.forall(c -> c.isLetter or "'’ʼ".contains(c) or generalCategory(c).isMark))
 
 private languageArgument(
     t: Typesetting,
@@ -89,16 +150,35 @@ private unreadable(
 class Languages(patterns: string -> Option[Hyphenator])
   private val taken = mutable.Map[string, Hyphenator]()
 
+  // The words that are parted as the document says, by the language they are in, and the hyphenators that do so.
+  private val exceptions = mutable.Map[string, Map[string, Vector[int]]]()
+  private val excepting = mutable.Map[string, Hyphenator]()
+
   // What has been read, by the file it is in.
   private val files = mutable.Map[string, Hyphenator]()
 
-  hyphenator(tag: string) -> Option[Hyphenator] = taken.get(tag) match
+  // How the words of the language `tag` are parted, those the document speaks of as it says.
+  hyphenator(tag: string) -> Option[Hyphenator] = exceptions.get(tag) match
+    None -> given(tag)
+    Some(words) ->
+      Some(excepting.getOrElseUpdate(
+        tag,
+        given(tag).getOrElse(Hyphenator.empty()).withExceptions(words),
+      ))
+
+  // Has each of `words`, in the language `tag`, be parted at the points given with it.
+  except(tag: string, words: Map[string, Vector[int]])
+    exceptions(tag) = exceptions.getOrElse(tag, Map.empty()) ++ words
+    excepting.remove(tag)
+
+  // How the words of a language are parted by its patterns alone.
+  private given(tag: string) -> Option[Hyphenator] = taken.get(tag) match
     Some(own) -> Some(own)
     None ->
       val find = patterns
       find(tag)
 
-  knows(tag: string) -> bool = hyphenator(tag).isDefined
+  knows(tag: string) -> bool = given(tag).isDefined
 
   // Makes the patterns of the file `identity` those of `tag`. They are read with `open` if they have not been.
   take(
@@ -111,4 +191,5 @@ class Languages(patterns: string -> Option[Hyphenator])
       None -> open()?
     files(identity) = patterns
     taken(tag) = patterns
+    excepting.remove(tag)
     Ok(())
