@@ -5,8 +5,8 @@ import texish.layout.{RunPart, Surroundings}
 import texish.opentype.{GlyphBuffer, Placement, Sfnt, Substitution}
 
 import texish.shaping.{
-  IndicScript, IndicShaper, JoiningForm, Syllable, arabicOrder, hasHebrew, hasJoiningLetters,
-  hebrewOrder, joiningForms, syllables
+  JoiningForm, SyllabicScript, Syllable, arabicOrder, hasHebrew, hasJoiningLetters, hasThaiLetters,
+  hebrewOrder, joiningForms, thaiOrder
 }
 
 // The features any text is set with, by what they are for: characters taken apart and put together, letterforms of a
@@ -41,6 +41,8 @@ impl FeatureUse
 // Text to be set, some of which may be in one font and some in another. What a letter is to be depends on the letters
 // around it whichever font those are in.
 //
+// Text to be set as `letters` is of no script that is put in order syllable by syllable: each character has its glyph.
+//
 // `apart` has the places of letters that are not to be made one with the next. The first and the last letter are joined as
 // if the ends of `surroundings` were beside them. The characters before `start` are there for the marks at `start` alone,
 // which go on the last of them. `languages` has the tags a font may know the language of the text by.
@@ -50,31 +52,34 @@ private class Passage(
     surroundings: Surroundings = Surroundings(),
     val start: int = 0,
     languages: Vector[string] = [],
+    letters: bool = false,
 )
   // Whether there may be anything in the text but letters that stand each by itself, one after another.
   private val involved = chars.exists(_ >= firstMark)
 
   private val joins = involved and hasJoiningLetters(chars)
   private val hebrew = involved and hasHebrew(chars)
+  private val thai = involved and hasThaiLetters(chars)
   private lazy val forms = formsAmong(chars, surroundings)
 
-  // The parts of the text that are of one script, if there are letters of the Indic scripts in it, and where each is
+  // The parts of the text that are of one script, if there are letters of the syllabic scripts in it, and where each is
   // from and up to. What is of no script is of that before it, or at the start of that after it. None where there are
   // no such letters.
   private lazy val parts: Vector[TextPart] =
-    if not involved or not chars.exists(c -> IndicScript.of(c).isDefined) then []
+    if letters or not involved or not chars.exists(c -> SyllabicScript.of(c).isDefined) then []
     else
       val known = chars.map(c -> script(c) match
         Script.Common | Script.Inherited | Script.Unknown -> None
-        of -> Some(IndicScript.of(of))
+        of -> Some(SyllabicScript.of(of))
       )
       val first = known.find(_.isDefined).flatten.flatten
       val each = known.scanLeft(first, (before, of) -> of.getOrElse(before)).drop(1)
       val starts = each.indices.filter(i -> i == 0 or each(i) != each(i - 1)).toVector
       starts.zip(starts.drop(1) :+ chars.length).map((from, until) ->
         TextPart(from, until, each(from), each(from) match
-          Some(_) ->
-            syllables(chars.slice(from, until)).map(s -> s with {places = s.places.map(_ + from)})
+          Some(script) ->
+            script.cut(chars.slice(from, until)).map(s ->
+              s with {places = s.places.map(_ + from)})
           None -> []
         ))
 
@@ -99,19 +104,19 @@ private class Passage(
   // Whether the character at `at` begins a letter.
   startsLetter(at: int) -> bool = not joinsPrevious(chars(at)) and whole(at).first == at
 
-  // Whether the character at `at` is of a letter after `start`, and not a mark on what is before it. A sign of an Indic
+  // Whether the character at `at` is of a letter after `start`, and not a mark on what is before it. A sign of a syllabic
   // script that is in no syllable with that stands by itself.
   isPastStart(at: int) -> bool
     val letter = whole(at).first
     val c = chars(letter)
-    letter >= start and (not joinsPrevious(c) or IndicScript.of(c).isDefined)
+    letter >= start and (not joinsPrevious(c) or SyllabicScript.of(c).isDefined)
 
   // Whether the letters are of a script that has no capitals and is shaped by rules of its own.
   isShaped -> bool = joins or isPutInOrder
 
-  // Whether they are of a script of India, whose signs are put in an order to be drawn in: such text is set with the
+  // Whether they are of a syllabic script, whose signs are put in an order to be drawn in: such text is set with the
   // characters it is typed with.
-  isPutInOrder -> bool = involved and textScript.exists(placedByScript.contains)
+  isPutInOrder -> bool = involved and textScript.exists(isPlacedByScript)
 
   val hasMarks: bool = involved and chars.exists(isMark)
 
@@ -123,7 +128,10 @@ private class Passage(
 
   // What the font with the tables `tables` substitutes in text of this script and language; `None` where that is nothing.
   substitutionOf(tables: Sfnt) -> Option[Substitution] =
-    tables.substitutions.map(_.forText(tagsOf(textScript), languages))
+    substitutionIn(tagsOf(textScript), tables)
+
+  private substitutionIn(tags: Vector[string], tables: Sfnt) -> Option[Substitution] =
+    tables.substitutions.map(_.forText(tags, languages))
 
   // The glyphs that set the characters at `places`, one place after another, in the order of the text but for marks,
   // which come in the order they are drawn in. Each knows the places of the characters it stands for.
@@ -153,10 +161,10 @@ private class Passage(
       use: FeatureUse,
   ) -> GlyphBuffer
     if parts.nonEmpty then return glyphsOfParts(places, tables, glyphOf, use)
-    val drawn = inOrder(places)
+    val drawn = inOrder(places, glyphOf(_) != 0)
     plain() -> GlyphBuffer
       val run = GlyphBuffer()
-      for at in drawn do run.add(glyphOf(chars(at)), at, isInvisible(chars(at)))
+      for (c, sources) in drawn do run.add(glyphOf(c), sources, isInvisible(c))
       run
     substitutionOf(tables) match
       None -> plain()
@@ -179,8 +187,8 @@ private class Passage(
         // A font that asks for a glyph it does not have is set as one that asks for nothing.
         if run.glyphs.forall(_ < tables.glyphCount) then run else plain()
 
-  // The same, of text that has letters of the Indic scripts in it: each part of one script by itself. A joiner that is
-  // not among `places` still has its say.
+  // The same, of text that has letters of the syllabic scripts in it: each part of one script by itself. A joiner that is
+  // not among `places`, since the font does not have it, still has its say.
   private glyphsOfParts(
       places: Vector[int],
       tables: Sfnt,
@@ -190,18 +198,20 @@ private class Passage(
     val run = GlyphBuffer()
     val here = places.toSet
     for part in parts
-      val shaped = part.script match
+      val font = part.script.flatMap(script -> substitutionIn(script.tags, tables))
+      val shaping = part.script.filter(_ shapes font)
+      val shaped = shaping match
         Some(script) ->
           val asked = part.syllables
             .map(s ->
               s with {places = s.places.filter(at -> here.contains(at) or isInvisible(chars(at)))})
             .filter(_.places.exists(here.contains))
-          val font = tables.substitutions.map(_.forText(script.tags, languages))
           val before = if part.from == 0 then surroundings.before else ""
-          val shaped = IndicShaper(chars, script, glyphOf, font, before).shape(asked)
-          font foreach (_.apply(shaped, use.more*))
-          if shaped.glyphs.forall(_ < tables.glyphCount) then shaped
-          else IndicShaper(chars, script, glyphOf, None, before).shape(asked)
+          val printing = use.usual(byContext ++ ligating) ++ use.more
+          setWith(font: Option[Substitution]) =
+            script.shape(chars, asked, glyphOf, font, before, printing)
+          val shaped = setWith(font)
+          if shaped.glyphs.forall(_ < tables.glyphCount) then shaped else setWith(None)
         None ->
           val own = places.filter(at -> part.from <= at < part.until)
           Passage(
@@ -213,9 +223,10 @@ private class Passage(
               part.from == 0 and surroundings.borne,
             ),
             languages = languages,
+            letters = true,
           )
             .formed(own.map(_ - part.from), tables, glyphOf, use)
-      val moved = if part.script.isDefined then 0 else part.from
+      val moved = if shaping.isDefined then 0 else part.from
       for at in 0..<shaped.length
         run.add(shaped glyph at, shaped.sources(at).map(_ + moved), shaped isJoiner at)
     run
@@ -242,20 +253,21 @@ private class Passage(
       val own = (0..<run.length).filter(at -> part.from <= run.source(at) < part.until).toVector
       val glyphs = GlyphBuffer()
       for at in own do glyphs.add(run glyph at, run sources at, run isJoiner at)
-      val (fromRight, tags) = part.script match
-        Some(script) -> (false, script.tags)
-        None ->
-          val letters = chars.slice(part.from, part.until)
-          (runsFromRight(letters), tagsOf(scriptOf(letters)))
+      val shaping = part.script.filter(script -> script shapes substitutionIn(script.tags, tables))
+      val tags =
+        shaping.fold(tagsOf(scriptOf(chars.slice(part.from, part.until))), script -> script.tags)
       for (placement, at) in font.placementsIn(
         glyphs,
         kerned,
         marked,
-        fromRight,
+        part.isFromRight(chars),
         tags,
         languages,
       ).zip(own)
-        placed(at) = placement with {to = placement.to.map(own)}
+        placed(at) = placement with {
+          to = placement.to.map(own),
+          still = shaping.exists(not _.marksAdvance) and font.isMark(run glyph at),
+        }
     placed.toVector
 
   // The letters are taken apart, given the forms they join in, one form after another, and only then made ligatures,
@@ -267,10 +279,19 @@ private class Passage(
     font.apply(run, (use usual byContext)*)
     font.apply(run, (use usual ligating ++ use.more)*)
 
-  private inOrder(places: Vector[int]) -> Vector[int] =
-    if joins then arabicOrder(places.map(chars)).map(places)
-    else if hebrew then hebrewOrder(places.map(chars)).map(places)
-    else places
+  // The characters at `places` in the order they are drawn in, each with the places of those it stands for.
+  private inOrder(places: Vector[int], has: char -> bool) -> Vector[(char, Vector[int])]
+    val here = places.map(chars)
+    if thai then thaiOrder(here, has).map((c, sources) -> (c, sources.map(places)))
+    else
+      val order =
+        if joins
+          arabicOrder(here)
+        elif hebrew
+          hebrewOrder(here)
+        else
+          here.indices.toVector
+      order.map(at -> (here(at), [places(at)]))
 
 // The script of the first letter among `chars`; `None` where there is none.
 private scriptOf(chars: Vector[char]) -> Option[Script] =
@@ -283,18 +304,20 @@ private runsFromRight(chars: Vector[char]) -> bool =
     found == BidiClass.LeftToRight or found == BidiClass.RightToLeft
       or found == BidiClass.ArabicLetter).exists(_ != BidiClass.LeftToRight)
 
-// A part of a text that is of one Indic script, or of no such script, from a place in it up to another.
+// A part of a text that is of one syllabic script, or of no such script, from a place in it up to another.
 private data TextPart(
     from: int,
     until: int,
-    script: Option[IndicScript],
+    script: Option[SyllabicScript],
     syllables: Vector[Syllable],
 )
 
 impl TextPart
   // Whether the character at `at`, inside a syllable, is the virama of a letter by itself.
   private endsLetter(chars: Vector[char], at: int) -> bool =
-    script.exists(s -> s.keepsVirama and chars(at) == s.virama and chars(at + 1).isLetter)
+    script.exists(_.endsLetter(chars, at))
+
+  private isFromRight(chars: Vector[char]) -> bool = runsFromRight(chars.slice(from, until))
 
 // The forms of the letters of `chars`, joined to what `surroundings` has on either side. What it has after them is joined to
 // the last letter, though a hyphen stands after that at the end of a line.

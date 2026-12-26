@@ -1,0 +1,193 @@
+module texish.usfm
+
+private data Tok
+  // An opening marker: its full name, the letters of the name, its level, and whether it was written `\+name`, which
+  // puts it inside the one before it.
+  Open(name: string, base: string, level: int, nests: bool)
+  // A closing marker, `\name*`.
+  Close(name: string, base: string)
+  // Literal text, with line breaks and tabs made spaces.
+  Txt(text: string)
+  // A milestone, `\qt-s`, that lacks the `\*` at its end.
+  Unended(name: string)
+
+impl Tok
+  private kind -> Option[Kind] = self match
+    Open(_, base, _, _) -> kinds.get(base)
+    _ -> None
+
+  // Whether this ends the paragraph before it.
+  private endsParagraph -> bool = kind.exists(_.endsParagraph)
+
+  private isBlank -> bool = self match
+    Txt(s) -> s.forall(_ == ' ')
+    _ -> false
+
+private isNamePart(c: char) -> bool = 'a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9'
+
+private isSmall(c: char) -> bool = 'a' <= c <= 'z' or 'A' <= c <= 'Z'
+
+private isWhite(c: char) -> bool = c == ' ' or c == '\n' or c == '\r' or c == '\t'
+
+private isHex(c: char) -> bool = '0' <= c <= '9' or 'A' <= c <= 'F' or 'a' <= c <= 'f'
+
+// The first byte offset from `from` on whose character fails `f`, or the end.
+private skip(s: string, from: int, f: (char) -> bool) -> int
+  val at = s.indexWhere(c -> not f(c), from)
+  if at < 0 then s.byteLength else at
+
+// The end of the name of a marker that begins at `at`: letters and digits, and for a milestone or a marker that a
+// translation has added, more of them after a hyphen, `qt-s` or `zaln-s`. A cell that goes over several columns has
+// those of the first and the last, `tc1-3`.
+private nameEnd(src: string, at: int) -> int
+  var end = skip(src, at, isNamePart)
+  if end == at then return at
+  val isCell = kinds.get(src.slice(at, end).takeWhile(isSmall)) is Some(Kind.Cell)
+  loop
+    val more = if src.startsWith("-", end) then skip(src, end + 1, isNamePart) else end
+    if more <= end + 1 then return end
+    val first = src.charAt(end + 1)
+    if isSmall(first) or isCell and first.isDigit then end = more else return end
+
+// Where the milestone whose name ends at `at` does: behind its attributes, if it has them, and `\*`. It is -1 where the
+// marker is no milestone.
+private milestoneEnd(src: string, at: int) -> int
+  val start = skip(src, at, isWhite)
+  val close = if src.startsWith("|", start) then src.indexOf('\\', start) else start
+  if close >= 0 and src.startsWith("\\*", close) then close + 2 else -1
+
+// The character that `\u0020` or `\U0001F600` at `at`, behind the backslash, stands for, and how many bytes it takes.
+private numberedCharacter(src: string, at: int) -> Option[(string, int)]
+  val digits =
+    if src.startsWith("u", at) then 4 elif src.startsWith("U", at) then 8 else return None
+  if at + 1 + digits > src.byteLength then return None
+  if skip(src, at + 1, isHex) < at + 1 + digits then return None
+  var code: long = 0
+  for c in src.slice(at + 1, at + 1 + digits).chars do code = code * 16 + long(c.asDigit)
+  if 0 <= code < 0xd800 or 0xe000 <= code <= 0x10ffff
+    Some((char(int(code)).toString, digits + 1))
+  else None
+
+// The markers and the texts of a file, in order. A milestone prints nothing and is left out.
+private tokenize(src: string) -> Buffer[Tok]
+  val toks = Buffer[Tok]()
+  val end = src.byteLength
+  addText(text: string) -> unit = toks += Tok.Txt(text.map(c -> if c < ' ' then ' ' else c))
+  var at = 0
+  while at < end
+    val slash = src.indexOf('\\', at)
+    val stop = if slash < 0 then end else slash
+    if stop > at then addText(src.slice(at, stop))
+    if slash < 0 then break
+    at = slash + 1
+    if numberedCharacter(src, at) is Some((character, length))
+      addText(character)
+      at += length
+      continue
+    val nests = src.startsWith("+", at)
+    if nests then at += 1
+    val from = at
+    at = nameEnd(src, from)
+    val name = src.slice(from, at)
+    val base = name.takeWhile(isSmall)
+    val isNumber = base == "c" or base == "v"
+    if src.startsWith("*", at)
+      at += 1
+      if name.nonEmpty then toks += Tok.Close(name, base)
+    elif name.nonEmpty and milestoneEnd(src, at) is past and past >= 0 then at = past
+    elif isNumber and name != base
+      // `\v5` lacks the space before its number
+      at = from + 1
+      toks += Tok.Open(base, base, 1, nests)
+    else
+      // One white space character after an opening marker delimits it and is not text.
+      if name.nonEmpty and at < end and isWhite(src.charAt(at)) then at += 1
+      if name.endsWith("-s") or name.endsWith("-e") then toks += Tok.Unended(name)
+      else
+        val level = name.sliceFrom(base.byteLength).takeWhile(_.isDigit)
+        toks += Tok.Open(name, base, level.toIntOption.getOrElse(1), nests)
+  toks
+
+private isKeyPart(c: char) -> bool = isNamePart(c) or c == '_' or c == '-'
+
+// The attribute `key="value"` at `from`, behind white space, and the offset after it.
+private attributeAt(s: string, from: int) -> Option[(string, string, int)]
+  val start = skip(s, from, isWhite)
+  val keyEnd = skip(s, start, isKeyPart)
+  val equals = skip(s, keyEnd, isWhite)
+  if keyEnd == start or not s.startsWith("=", equals) then return None
+  val quote = skip(s, equals + 1, isWhite)
+  if not s.startsWith("\"", quote) then return None
+  val close = s.indexOf('"', quote + 1)
+  if close < 0 then None
+  else Some((s.slice(start, keyEnd), s.slice(quote + 1, close), close + 1))
+
+// The `key="value"` pairs of an attribute list, read in one pass. Text that is not one is passed over.
+private attributes(s: string) -> Buffer[(string, string)]
+  val found = Buffer[(string, string)]()
+  var at = 0
+  while at < s.byteLength
+    attributeAt(s, at) match
+      Some((key, value, next)) ->
+        found += ((key, value))
+        at = next
+      None ->
+        val start = skip(s, at, not isKeyPart(_))
+        at = skip(s, start, isKeyPart)
+  found
+
+// How far the pairs that `s` begins with go.
+private attributesEnd(s: string) -> int
+  var at = 0
+  while attributeAt(s, at) is Some((_, _, next)) do at = next
+  at
+
+// For each opening marker of a pair, where the marker is that closes it, and -1 where there is none.
+//
+// Nothing goes on over the end of a paragraph, and a note not over a verse either. A closing marker belongs to the
+// nearest of its name that is open, and what has been opened since is then not closed.
+private closers(toks: Buffer[Tok]) -> Array[int]
+  val found = Array.fill(toks.length, -1)
+
+  // The places of those open, and which of them are notes.
+  val open = Buffer[int]()
+  val notes = Buffer[int]()
+
+  // Leaves the first `count` open.
+  keep(count: int) -> unit
+    if count < open.length then open.trimEnd(open.length - count)
+    while notes.nonEmpty and notes.last >= count do notes.trimEnd(1)
+
+  nameAt(at: int) -> (string, string) = toks(at) match
+    Open(name, base, _, _) -> (name, base)
+    _ -> ("", "")
+
+  for i in 0..<toks.length
+    toks(i) match
+      Open(_, _, _, _) ->
+        toks(i).kind match
+          Some(kind) if kind.endsParagraph -> keep(0)
+          Some(Verse) -> if notes.nonEmpty then keep(notes.head)
+          kind ->
+            if kind is Some(Note) then notes += open.length
+            open += i
+      Close(name, base) ->
+        val exact = open.lastIndexWhere(at -> nameAt(at).0 == name)
+        val k = if exact >= 0 then exact else open.lastIndexWhere(at -> nameAt(at).1 == base)
+        // a stray marker in a note that is closed does not close what the note stands in
+        val inNote = notes.nonEmpty and notes.last > k
+        if k >= 0 and not (inNote and isClosedLater(toks, i + 1, nameAt(open(notes.last)).0))
+          found(open(k)) = i
+          keep(k)
+      _ -> ()
+  found
+
+// Whether `\name*` comes from `from` on before the end of the paragraph or the next verse.
+private isClosedLater(toks: Buffer[Tok], from: int, name: string) -> bool
+  var i = from
+  while i < toks.length
+    toks(i) match
+      Close(other, _) if other == name -> return true
+      other -> if other.endsParagraph or other.kind is Some(Verse) then return false
+    i += 1
+  false

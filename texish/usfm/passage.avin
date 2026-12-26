@@ -1,0 +1,129 @@
+module texish.usfm
+
+import avin.math
+
+// A place in a book: a chapter, and a verse of it or the whole.
+data Point(chapter: int, verse: Option[int] = None)
+
+// A part of a book, from the start of one place to the end of another.
+data Passage(from: Point, to: Point)
+
+object Passage
+  // Reads `15`, `15-17`, `15:11`, `15:11-32` or `15:11-16:5`. An `Err` says what is wrong with it.
+  parse(text: string) -> Result[Passage, string]
+    val said = s"'$text' is not a chapter, a chapter and verse, or a range of them, as 15, 15-17, 15:11-32 or 15:11-16:5"
+    val (left, right) = text.replace("–", "-").splitOnce("-").getOrElse((text, text))
+    val from = pointIn(left).okOr(said)?
+    val to = (pointIn(right), from.verse) match
+      (Some(Point(verse, None)), Some(_)) if not right.contains(":") ->
+        Point(from.chapter, Some(verse))
+      (Some(point), _) -> point
+      _ -> return Err(said)
+    if to.chapter < from.chapter
+      or to.chapter == from.chapter
+        and to.verse.exists(last -> from.verse.exists(_ > last))
+      return Err(s"'$text' ends before it begins")
+    Ok(Passage(from, to))
+
+  private pointIn(text: string) -> Option[Point] = text.splitOnce(":") match
+    None -> text.trim.toIntOption.map(chapter -> Point(chapter))
+    Some((chapter, verse)) ->
+      chapter.trim.toIntOption.flatMap(c ->
+        verse.trim.toIntOption.map(v -> Point(c, Some(v))))
+
+// The first and the last verse that the number of one names, `6b` and `3-4` too.
+private versesIn(number: string) -> (int, int)
+  numberOf(text: string) -> int = text.takeWhile(_.isDigit).toIntOption.getOrElse(0)
+  val (first, last) = number.splitOnce("-").getOrElse((number, number))
+  (numberOf(first), numberOf(last))
+
+// The number that is written after the marker at `at`.
+private numberAfter(toks: Buffer[Tok], at: int) -> string = toks.lift(at + 1) match
+  Some(Txt(s)) -> splitWord(s).0
+  _ -> ""
+
+// The markers and texts of a file that `passage` takes: the name of the book and what its chapters are called, and then
+// the chapters. Where it begins or ends inside a chapter that is with the paragraph the first verse is in, and the
+// headings over that, and without what comes after the last verse. An `Err` says what the file does not have.
+private select(toks: Buffer[Tok], passage: Passage) -> Result[Buffer[Tok], string]
+  val chapters = toks.indices.filter(i -> toks(i).kind is Some(Chapter)).toVector
+  val numbers = chapters.map(at -> numberAfter(toks, at))
+  if chapters.isEmpty then return Err("there are no chapters in the file")
+
+  // The start of a chapter and its end.
+  region(chapter: int) -> Result[(int, int), string]
+    val at = numbers.indexWhere(number -> versesIn(number).0 == chapter)
+    if at < 0
+      return Err(
+        s"there is no chapter $chapter in the file, which has ${numbers.head} to ${numbers.last}"
+      )
+    Ok((chapters(at), chapters.lift(at + 1).getOrElse(toks.length)))
+
+  // Where the verse `verse` begins, the one with the first part of it or with the last.
+  verseIn(from: int, until: int, chapter: int, verse: int, last: bool) -> Result[int, string]
+    val has = (i: int) ->
+      toks(i).kind is Some(Verse)
+        and versesIn(numberAfter(toks, i)) is (first, end)
+        and first <= verse <= math.max(first, end)
+    val found = (from..<until).filter(has).toVector
+    (if last then found.lastOption else found.headOption)
+      .okOr(s"there is no verse $chapter:$verse in the file")
+
+  val (firstStart, firstEnd) = region(passage.from.chapter)?
+  val (lastStart, lastEnd) = region(passage.to.chapter)?
+  val blocks =
+    toks.indices.filter(i -> toks(i).endsParagraph and toks(i).kind is not Some(Cell)).toVector
+  val pairs = closers(toks)
+
+  // The pairs that are open at `at`, the outermost first.
+  openAt(at: int) -> Vector[int]
+    val block = blocks.findLast(_ <= at).getOrElse(0)
+    (block..<at).filter(i -> pairs(i) >= at).toVector
+
+  val taken = Buffer[Tok]()
+
+  // What stands before the first chapter and holds for all of them.
+  for (at, k) in blocks.zipWithIndex
+    if at < chapters.head and toks(at) is Open(_, "h" | "cl", _, _)
+      taken ++= toks.slice(at, blocks.lift(k + 1).getOrElse(toks.length))
+
+  var start = firstStart
+  if passage.from.verse is Some(verse)
+    val at = verseIn(firstStart, firstEnd, passage.from.chapter, verse, last = false)?
+    val first = (firstStart..<firstEnd).find(i -> toks(i).kind is Some(Verse))
+    if first is not Some(own) or own != at
+      // the paragraph it is in, and the headings over that, where nothing else is before it there
+      val k = blocks.lastIndexWhere(_ <= at)
+      var head = k
+      if (blocks(k) + 1..<at).forall(i -> toks(i) is not Txt(_) or toks(i).isBlank)
+        while (head > 0
+            and toks(blocks(head - 1)).kind is Some(Title)
+            and blocks(head - 1) > firstStart)
+          head -= 1
+      taken ++= [toks(firstStart), Tok.Txt(numberAfter(toks, firstStart) + " ")]
+      for (b, i) in blocks.zipWithIndex
+        val next = blocks.lift(i + 1).getOrElse(toks.length)
+        // what the chapter is called or is numbered besides
+        if firstStart < b < blocks(head) and toks(b) is Open(_, "cl" | "cp", _, _) then
+          taken ++= toks.slice(b, next)
+      taken ++= toks.slice(blocks(head), blocks(k) + 1)
+      for i in openAt(at) do if i > blocks(k) then taken += toks(i)
+      start = at
+
+  var end = lastEnd
+  if passage.to.verse is Some(verse)
+    val at = verseIn(math.max(lastStart, start), lastEnd, passage.to.chapter, verse, last = true)?
+    val next = (at + 1..<lastEnd).find(i -> toks(i).kind is Some(Verse))
+    if next is Some(other)
+      // its last words, and not the headings and the start of the paragraph of the next
+      var inTitle = false
+      end = at + 1
+      for i in at + 1..<other
+        val tok = toks(i)
+        if tok.endsParagraph then inTitle = tok.kind is Some(Title)
+        if tok is Tok.Close or tok is Tok.Txt and not tok.isBlank and not inTitle then end = i + 1
+  taken ++= toks.slice(start, end)
+  for i in openAt(end).reverse
+    val closing = pairs(i)
+    taken += toks(closing)
+  Ok(taken)
