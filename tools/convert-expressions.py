@@ -23,7 +23,7 @@ CALLED = {
     'keys': 1, 'last': 1, 'maximum': 1, 'minimum': 1, 'numeral': 1, 'ord': 1, 'padd': 2, 'pdist': 2, 'pmid': 2,
     'pnormalize': 1, 'pperp': 1, 'prepend': 2, 'pscale': 2, 'psub': 2, 'put': 3, 'range': 2, 'repeat': 2, 'replace': 3,
     'reverse': 1, 'size': 1, 'slice': 3, 'sort': 1, 'split': 2, 'startswith': 2, 'tail': 1, 'total': 1, 'trim': 1,
-    'upcase': 1, 'value': 1, 'values': 1, 'widthof': 1, 'words': 1, 'xof': 1, 'yof': 1,
+    'upcase': 1, 'value': 1, 'values': 1, 'words': 1, 'xof': 1, 'yof': 1,
 }
 # those of them whose arguments are numbers, by position
 NUMBERS_OF = {'chunk': {1}, 'fixed': {0, 1}, 'range': {0, 1}, 'repeat': {1}, 'slice': {1, 2}, 'put': {1}, 'chr': {0}}
