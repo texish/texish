@@ -455,8 +455,9 @@ by package.
 `\calc` printed `145`. Where the bare number is wanted it is `x / 1pt`.
 
 **Tests to write first**: precedence in pairs, every message above with its column, a tree used from two calls with
-different arguments, a redefined function, `em` in two sizes, a tail call that reads its caller's variable a million
-times over, `\begin` and `\end` in separate macros, `\use` in a group.
+different arguments, a redefined function, `em` in two sizes, a tail call that reads its caller's variable
+twenty thousand times over, `\begin` and `\end` in separate macros. With step 5, `\use` in a group: today what the
+package defines is gone after the group, and a second `\use` does not load it again.
 
 ## 8. Room for private names and records
 
