@@ -92,7 +92,7 @@ sign       = ("-" | "+") sign | power
 power      = postfix [ "^" sign ]                       groups to the right; -3^2 is -9
 postfix    = atom { "." name | "[" expression "]" }
 atom       = number [unit] | number command | text | name | name "(" [arguments] ")"
-           | command { group } | \if … \fi | "(" expression ")"
+           | command { group } | \if … \fi | "(" expression ")" | "{" expression "}"
 arguments  = [option ":"] expression { "," [option ":"] expression }
 text       = "…" | '…'
 ```
@@ -118,7 +118,9 @@ written in, a variable or macro, a function or value command, the constants `pi`
 
 **Rules of the operators.**
 
-- `+ -`: a length and a number give a length, the number counting as points, as everywhere in texish.
+- `+ -`: a length and a number give a length, the number counting as points, as everywhere in texish. `hsize` and the
+  other parameters of the page that are lengths are lengths.
+- `/` and `%` by 0 are an error.
 - `* / %`: a length and a number give a length; a length by a length gives a number for `/`; for `*` it is a plain
   number too, so that `sqrt(w*w + h*h)` works. `min max abs floor ceil round trunc mod` keep a length a length.
 - A glue counts as its natural size. Glue is written as today, `\vskip {2 * gap} plus 1fil`; `plus` and `minus` are
@@ -411,6 +413,14 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 **In step 3 old and new live side by side.** A group with an old command in front, `\> {\n} {2}`, is run as before; any
 other is an expression. So the engine sets unconverted packages at every step, and packages convert one at a time. This
 holds during the work only and goes in step 6.
+
+**Until step 6, `\calc` and coordinates read a plain parameter as a part of the expression**, as they always have: its
+argument is an expression of its own, so `\x * 2` with `1 + 2` is 6, where it was 5. An argument that is none by itself,
+`+` in `\calc{7 \op 2}`, is put in as words, and the whole parsed for that call. Everywhere else the rule of section 2
+holds from the first. `\calc` gives the bare number of a length.
+
+**A name in a coordinate is a text**, since it may be put together, `(n\i.east)`; the angle and distance after it, as in
+`(a.south 20)`, are read from that text each time.
 
 **In parallel.** 1 → 2 → 3 follow one another. 5 needs only 1, and can go beside 2 and 3. Step 4 splits into packages by
 size: music; railroad with circuit; plot, diagram and timing; the codes (qrcode, datamatrix, barcode, isbn) with chess;

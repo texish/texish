@@ -1,0 +1,498 @@
+module texish.lang
+
+// How deep parentheses, calls, signs and powers may stand in one another.
+private val expressionDepth: int = 500
+
+// The words of the language itself, which name nothing.
+private val reservedWords: Set[string] = {"and", "or", "not", "in", "true", "false", "none"}
+
+// Reads an expression from the tokens of `span`, as they are written there: a parameter in it is a name, whatever its
+// argument is. `variables` has the variables that names are.
+//
+//     expression  = conjunction { "or" conjunction }
+//     conjunction = negation { "and" negation }
+//     negation    = "not" negation | comparison
+//     comparison  = sum { ("=" | "!=" | "<" | "<=" | ">" | ">=") sum }
+//     sum         = product { ("+" | "-") product }
+//     product     = sign { ("*" | "/" | "%") sign }
+//     sign        = ("-" | "+") sign | power
+//     power       = postfix [ "^" sign ]
+//     postfix     = atom { "." name }
+//     atom        = number [unit] | number command | text | name | name "(" [arguments] ")"
+//                 | command { group } | \if … \fi | "(" expression ")" | "{" expression "}"
+//
+// White space parts words and means nothing else, and a character that is active is that character.
+private class ExpressionParser(span: Span, variables: Scopes)
+  private val code: Code = span.code
+
+  // The token to be read next, and the byte in its text.
+  private var index = span.from
+  private var at = 0
+
+  private var depth = 0
+
+  // What was read last, as an error names it, and where that is.
+  private var last = ""
+  private var lastPlace: Option[Position] = None
+
+  // The place worked out last, of the byte `placedAt` in the token `placedIndex`. None where it cannot be told.
+  private var placedIndex = -1
+  private var placedAt = 0
+  private var placed: Option[Position] = None
+
+  // All of the span as an expression.
+  whole() -> Result[Expression, TexishError]
+    skipBlanks()
+    if atEnd then return wrong("an expression is missing here", None)
+    val expression = disjunction()?
+    if atEnd then Ok(expression) else unexpected()
+
+  // Whether the span is written as a point: a parenthesis, `++`, or `+` and a parenthesis.
+  beginsPoint() -> bool
+    skipBlanks()
+    if peek() == '(' then return true
+    if peek() != '+' then return false
+    advance()
+    if peek() == '+' then return true
+    skipBlanks()
+    peek() == '('
+
+  // All of the span as a point.
+  point() -> Result[PointForm, TexishError]
+    skipBlanks()
+    val from =
+      if not accept("+") then Absolute
+      elif accept("+") then FromCurrent
+      else BesideCurrent
+    val place = here
+    if not accept("(") then return unexpected()
+    val separator = separatorAhead()?
+    if separator is None then return Ok(PointForm(from, ByName))
+    val first = disjunction()?
+    if not accept(separator.get.toString) then return unexpected()
+    val second = disjunction()?
+    if not accept(")") then return if atEnd then unclosed("(", place) else unexpected()
+    if not atEnd then return unexpected()
+    Ok(PointForm(
+      from,
+      if separator is Some(':') then Around(first, second) else Across(first, second),
+    ))
+
+  // The first `,` or `:` before the parenthesis closes that has just been opened, outside any other. `None` where there is
+  // none. An error where the parenthesis does not close at the end.
+  private separatorAhead() -> Result[Option[char], TexishError]
+    var separator: Option[char] = None
+    var round = 1
+    var braces = 0
+    for i in index..<span.until
+      code.tokens(i) match
+        BeginGroup(_) -> braces += 1
+        EndGroup(_) -> braces -= 1
+        Text(s, _) if braces == 0 ->
+          val from = if i == index then at else 0
+          for c in s.sliceFrom(from).charIterator()
+            if c == '(' then round += 1
+            elif c == ')' then round -= 1
+            elif round == 1 and separator.isEmpty and (c == ',' or c == ':')
+              separator = Some(c)
+        _ -> ()
+    if round > 0 then unclosed("(", lastPlace) else Ok(separator)
+
+  // --- the grammar
+
+  private disjunction() -> Result[Expression, TexishError]
+    if depth >= expressionDepth
+      return wrong(s"an expression is nested more than $expressionDepth deep", here)
+    depth += 1
+    defer depth -= 1
+    joined(() -> joined(() -> negation(), "and", All), "or", Either)
+
+  // One or more of what `part` reads, with `word` between them.
+  private joined(
+      part: () -> Result[Expression, TexishError],
+      word: string,
+      make: (Vector[Expression]) -> Form,
+  ) -> Result[Expression, TexishError]
+    val first = part()?
+    var place = here
+    if not acceptWord(word) then return Ok(first)
+    var parts = [first, part()?]
+    while acceptWord(word) do parts = parts :+ part()?
+    Ok(Expression(make(parts), place))
+
+  private negation() -> Result[Expression, TexishError]
+    var isNegated = false
+    skipBlanks()
+    val place = here
+    var count = 0
+    while acceptWord("not")
+      isNegated = not isNegated
+      count += 1
+    val expression = comparison()?
+    if count == 0 then Ok(expression)
+    elif isNegated then Ok(Expression(Not(expression), place))
+    else Ok(Expression(Not(Expression(Not(expression), place)), place))
+
+  private comparison() -> Result[Expression, TexishError]
+    val first = sum()?
+    var steps: Vector[ComparedTo] = []
+    skipBlanks()
+    val place = here
+    loop
+      acceptComparison()? match
+        Some(comparison) -> steps = steps :+ ComparedTo(comparison, sum()?)
+        None -> break
+    Ok(if steps.isEmpty then first else Expression(Compared(first, steps), place))
+
+  private acceptComparison() -> Result[Option[Comparison], TexishError]
+    skipBlanks()
+    val place = here
+    if accept("!=") then return Ok(Some(Unequal))
+    if accept("<=") then return Ok(Some(AtMost))
+    if accept(">=") then return Ok(Some(AtLeast))
+    if accept("<") then return Ok(Some(Less))
+    if accept(">") then return Ok(Some(Greater))
+    if not accept("=") then return Ok(None)
+    if peek() == '=' then return wrong("equality is written with one =", place)
+    Ok(Some(Equal))
+
+  private sum() -> Result[Expression, TexishError] =
+    chain(() -> product(), [("+", Plus), ("-", Minus)])
+
+  private product() -> Result[Expression, TexishError] =
+    chain(() -> sign(), [("*", Multiply), ("/", Divide), ("%", Remainder)])
+
+  private chain(
+      part: () -> Result[Expression, TexishError],
+      operators: Vector[(string, Operator)],
+  ) -> Result[Expression, TexishError]
+    val first = part()?
+    val steps = Vector.newBuilder[Step]()
+    var count = 0
+    loop
+      skipBlanks()
+      val place = here
+      operators.find((sign, _) -> accept(sign)) match
+        Some((_, operator)) ->
+          steps.addOne(Step(operator, part()?, place))
+          count += 1
+        None -> break
+    Ok(if count == 0 then first else Expression(Chain(first, steps.result()), first.place))
+
+  private sign() -> Result[Expression, TexishError]
+    skipBlanks()
+    val place = here
+    var isNegative = false
+    loop
+      if accept("-") then isNegative = not isNegative
+      elif not accept("+") then break
+    val operand = power()?
+    Ok(if isNegative then Expression(Negated(operand), place) else operand)
+
+  // The exponent may have a sign of its own, `2^-3`.
+  private power() -> Result[Expression, TexishError]
+    val base = postfix()?
+    skipBlanks()
+    val place = here
+    if not accept("^") then return Ok(base)
+    if depth >= expressionDepth
+      return wrong(s"an expression is nested more than $expressionDepth deep", place)
+    depth += 1
+    defer depth -= 1
+    Ok(Expression(Power(base, sign()?), place))
+
+  private postfix() -> Result[Expression, TexishError]
+    var operand = atom()?
+    while peek() == '.' and isNameChar(peekSecond())
+      val place = here
+      advance()
+      operand = Expression(Field(operand, takeWhile(isNameChar)), operand.place.orElse(place))
+    Ok(operand)
+
+  private atom() -> Result[Expression, TexishError]
+    skipBlanks()
+    if atEnd then return missing()
+    val place = here
+    if index < span.until and code.parameterAt(index) >= 0
+      val number = code.parameterAt(index)
+      nextToken()
+      return Ok(read(code.parameters(number), Given(code.parameters(number), number), place))
+    code.tokens(index) match
+      ControlSeq(name, _) -> Ok(command(name, place))
+      Held(variable, _) ->
+        nextToken()
+        Ok(read(variable.name, Named(variable.name, variable, false), place))
+      BeginGroup(_) ->
+        nextToken()
+        noted("{", place)
+        val expression = disjunction()?
+        skipBlanks()
+        if index < span.until and code.tokens(index) is EndGroup(_)
+          nextToken()
+          noted("}", place)
+          Ok(expression)
+        else unexpected()
+      _ -> peek() match
+        '(' ->
+          accept("(")
+          val expression = disjunction()?
+          if accept(")") then Ok(expression)
+          elif atEnd then unclosed("(", place)
+          else unexpected()
+        quote @ ('"' | '\'') -> quoted(quote, place)
+        c if c.isDigit or (c == '.' and peekSecond().isDigit) -> number(place)
+        c if c.isLetter or c == '_' -> word(place)
+        _ -> missing()
+
+  // A command, with the groups that stand directly after it, or a conditional up to its `\fi`.
+  private command(name: string, place: Option[Position]) -> Expression
+    val from = index
+    index = if isConditional(name) then pastConditional(code.tokens, from + 1) else from + 1
+    if index > span.until then index = span.until
+    while index < span.until and code.tokens(index) is BeginGroup(_)
+        and code.endOfGroup(index) is Some(end) and end <= span.until
+      index = end
+    val form = if index > from + 1 then Called(name, from, index) else named(name)
+    read(s"\\$name", form, place)
+
+  private named(name: string) -> Form =
+    Named(name, variables.variableOf(name), lengthParameters.contains(name))
+
+  // A number, with the unit that stands directly after it, or the length of which it is a multiple.
+  private number(place: Option[Position]) -> Result[Expression, TexishError]
+    val digits = takeWhile(c -> c.isDigit or c == '.')
+    if digits.toRealOption is not Some(size) then return wrong(s"'$digits' is no number", place)
+    val (unitIndex, unitAt) = (index, at)
+    val suffix = takeWhile(_.isLetter)
+    if fontUnits.contains(suffix)
+      return Ok(read(digits + suffix, InFont(size, suffix), place))
+    if suffix.nonEmpty and unitPoints(suffix, noFontUnits) is Some(points)
+      return Ok(read(digits + suffix, Constant(Dimen(size * points)), place))
+    index = unitIndex
+    at = unitAt
+    noted(digits, place)
+    if index < span.until and code.tokens(index).isNamed and not isBlankAt(index)
+      return Ok(Expression(Times(size, postfix()?), place))
+    Ok(Expression(Constant(Num(size)), place))
+
+  // A name, a function with its arguments, or a word of the language.
+  private word(place: Option[Position]) -> Result[Expression, TexishError]
+    val (wordIndex, wordAt) = (index, at)
+    val name = takeWhile(isNameChar)
+    name match
+      "true" -> return Ok(read(name, Constant(Bool(true)), place))
+      "false" -> return Ok(read(name, Constant(Bool(false)), place))
+      "none" -> return Ok(read(name, Constant(Nil), place))
+      _ if reservedWords.contains(name) ->
+        index = wordIndex
+        at = wordAt
+        return missing()
+      _ -> ()
+    noted(name, place)
+    if peek() == '('
+      return Ok(Expression(Applied(name, functions.get(name), arguments()?), place))
+    val number = code.parameters.lastIndexOf(name)
+    Ok(Expression(if number >= 0 then Given(name, number) else named(name), place))
+
+  // The arguments of a function, whose opening parenthesis comes next.
+  private arguments() -> Result[Vector[Expression], TexishError]
+    val place = here
+    accept("(")
+    if accept(")") then return Ok([])
+    var given = [disjunction()?]
+    while accept(",") do given = given :+ disjunction()?
+    if accept(")") then Ok(given)
+    elif atEnd then unclosed("(", place)
+    else unexpected()
+
+  // A text that ends with the next `quote`. Commands and formulas in it are run when it is evaluated.
+  private quoted(quote: char, place: Option[Position]) -> Result[Expression, TexishError]
+    advance()
+    val tokens = Vector.newBuilder[Token]()
+    val plain = StringWriter()
+    var isPlain = true
+    while index < span.until
+      val token = code.tokens(index)
+      token match
+        Text(s, _) ->
+          val rest = s.sliceFrom(at)
+          val end = rest.indexOf(quote)
+          val part = if end < 0 then rest else rest.sliceUntil(end)
+          if part.nonEmpty then tokens.addOne(Token.Text(part, here))
+          plain.write(part)
+          if end >= 0
+            at += end + 1
+            if at >= s.byteLength then nextToken()
+            val form =
+              if isPlain then Constant(Value.Text(plain.text))
+              else Quoted(Code(tokens.result(), code.parameters))
+            return Ok(read(s"$quote…$quote", form, place))
+        Active(c, _) if c == quote ->
+          nextToken()
+          val form =
+            if isPlain then Constant(Value.Text(plain.text))
+            else Quoted(Code(tokens.result(), code.parameters))
+          return Ok(read(s"$quote…$quote", form, place))
+        _ ->
+          tokens.addOne(token)
+          token match
+            Space(_, _) | Newline(_) -> plain.write(" ")
+            Active(c, _) if c != '$' and c != '~' -> plain.writeChar(c)
+            _ -> isPlain = false
+      nextToken()
+    wrong(s"the text that begins with $quote is never ended", place)
+
+  // --- the characters
+
+  private atEnd -> bool
+    skipBlanks()
+    index >= span.until
+
+  private isBlankAt(i: int) -> bool = code.tokens(i) match
+    Space(_, _) | Newline(_) -> true
+    ControlSeq(" " | "\n" | "\r" | "\t", _) -> code.parameterAt(i) < 0
+    Text("", _) -> true
+    _ -> false
+
+  // The character that comes next, U+0000 where a command, a brace or white space does, or nothing.
+  private peek() -> char =
+    if index >= span.until then '\u{0}'
+    else code.tokens(index) match
+      Text(s, _) if at < s.byteLength -> s.charAt(at)
+      Active(c, _) -> c
+      _ -> '\u{0}'
+
+  // The character after that one.
+  private peekSecond() -> char
+    val (keptIndex, keptAt) = (index, at)
+    advance()
+    val second = peek()
+    index = keptIndex
+    at = keptAt
+    second
+
+  // Goes past the character that comes next.
+  private advance()
+    if index < span.until and code.tokens(index) is Text(s, _)
+      val c = s.charAt(at)
+      at += if c < '\u{80}' then 1 else c.toString.byteLength
+      if at >= s.byteLength then nextToken()
+    else nextToken()
+
+  private nextToken()
+    index += 1
+    at = 0
+
+  private skipBlanks()
+    while index < span.until and (isBlankAt(index) or peek().isWhitespace)
+      if isBlankAt(index) then nextToken() else advance()
+
+  private takeWhile(wanted: (char) -> bool) -> string
+    val out = StringWriter()
+    while peek() != '\u{0}' and wanted(peek())
+      out.writeChar(peek())
+      advance()
+    out.text
+
+  // Takes `sign`, after white space, if it comes next.
+  private accept(sign: string) -> bool
+    skipBlanks()
+    val (keptIndex, keptAt) = (index, at)
+    val place = here
+    for c in sign.charIterator()
+      if peek() != c
+        index = keptIndex
+        at = keptAt
+        return false
+      advance()
+    noted(sign, place)
+    true
+
+  // Takes the word `word`, after white space, if it comes next.
+  private acceptWord(word: string) -> bool
+    skipBlanks()
+    if peek() != word.head then return false
+    val (keptIndex, keptAt) = (index, at)
+    val place = here
+    if takeWhile(isNameChar) == word
+      noted(word, place)
+      return true
+    index = keptIndex
+    at = keptAt
+    false
+
+  // --- places and mistakes
+
+  // Where what comes next was written.
+  private here -> Option[Position]
+    if index >= span.until then return None
+    val token = code.tokens(index)
+    if at == 0 then return token.position
+    // goes on from the place worked out last, so that a long text is not gone through from its beginning each time
+    if index != placedIndex or at < placedAt
+      placedIndex = index
+      placedAt = 0
+      placed = token.position
+    if placed is Some(from) and token is Text(s, _) then placed = from.along(s.slice(placedAt, at))
+    placedAt = at
+    placed orElse token.position
+
+  private noted(what: string, place: Option[Position])
+    last = what
+    lastPlace = place
+
+  private read(what: string, form: Form, place: Option[Position]) -> Expression
+    noted(what, place)
+    Expression(form, place)
+
+  private wrong[A](message: string, place: Option[Position]) -> Result[A, TexishError] =
+    failure(message, place)
+
+  private unclosed[A](bracket: string, place: Option[Position]) -> Result[A, TexishError] =
+    wrong(s"'$bracket' is never closed", place)
+
+  // An operand should come next, and does not.
+  private missing[A]() -> Result[A, TexishError]
+    if last.nonEmpty then return wrong(s"something is missing after '$last'", lastPlace)
+    if atEnd then wrong("an expression is missing here", None)
+    else wrong(s"something is missing before '$shownNext'", here)
+
+  // What comes next cannot stand there.
+  private unexpected[A]() -> Result[A, TexishError]
+    skipBlanks()
+    val shown = shownNext
+    val c = shown.head
+    if atEnd then missing()
+    elif c == ')' then wrong("there is no '(' for this ')'", here)
+    elif c.isLetterOrDigit or "_.\\({\"'".contains(c.toString)
+      wrong(s"expected an operator before '$shown'", here)
+    else wrong(s"'$shown' has no meaning here", here)
+
+  // What comes next, as an error names it.
+  private shownNext -> string
+    if index >= span.until then return " "
+    val (keptIndex, keptAt) = (index, at)
+    val token = code.tokens(index)
+    val shown = token match
+      Text(_, _) | Active(_, _) ->
+        val word = takeWhile(c -> isNameChar(c) or c == '.')
+        if word.isEmpty then peek().toString else word
+      ControlSeq(name, _) -> s"\\$name"
+      Held(variable, _) -> s"\\${variable.name}"
+      _ -> token.toString
+    index = keptIndex
+    at = keptAt
+    shown
+
+// The units of length that are sizes of the font.
+private val fontUnits: Set[string] = {"em", "ex", "mu"}
+
+impl Position
+  // The place after `text`, which begins here and is written on one line. None where the source has something else, as it
+  // has for a token that is a part of what was read.
+  private along(text: string) -> Option[Position]
+    var end = offset
+    for c in text.charIterator()
+      if end >= source.chars.length or source.chars(end) != c or c == '\n' then return None
+      end += 1
+    Some(Position(source, line, column + (end - offset), end))
