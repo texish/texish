@@ -1,0 +1,254 @@
+module texish.text
+
+import avin.regex.Regex
+
+// What the entries of a database say, brought to one set of names and one way of writing each thing, whichever
+// program wrote the file. BibTeX and biblatex name the same things differently, `journal` and `journaltitle`,
+// `year` and `date`, and people write an edition as `2`, `2nd` or `Second`.
+
+// The lists of names an entry may have, beside those that are only for citing.
+val bibRoles: Vector[string] = [
+  "author", "editor", "translator", "bookauthor", "introduction", "foreword", "afterword",
+  "commentator", "annotator",
+]
+
+// Whether works of this type are a part of another, whose title is in `booktitle`.
+private isPart(entryType: string) -> bool = entryType match
+  "incollection" | "inproceedings" | "conference" | "inbook" | "inreference" -> true
+  "suppbook" | "suppcollection" | "bookinbook" -> true
+  _ -> false
+
+// Gives each entry with a `crossref` or an `xdata` what the entries named there say and it does not. The title of a
+// book is the `booktitle` of what is in it, and its author the `bookauthor`.
+inheritBib(entries: Vector[BibEntry]) -> Vector[BibEntry]
+  if not entries.exists(e -> e.raw.contains("crossref") or e.raw.contains("xdata"))
+    return entries
+  val byKey = entries.map(e -> (e.key, e)).toMap
+  entries.map(e -> inherited(e, byKey, 0))
+
+// How many entries deep one may take from another, so that two that name each other end.
+private val inheritLimit = 8
+
+private inherited(entry: BibEntry, byKey: Map[string, BibEntry], depth: int) -> BibEntry
+  if depth >= inheritLimit then return entry
+  var fields = entry.raw
+  for source in ["xdata", "crossref"]
+    for key in entry.raw.getOrElse(source, "").split(",").map(_.trim)
+      if byKey.get(key) is Some(parent)
+        for (name, value) in inherited(parent, byKey, depth + 1).raw
+          val whole = source == "crossref"
+            and isPart(entry.entryType)
+            and not isPart(parent.entryType)
+          val target = if whole then nameInPart(name) else name
+          if not isOwnField(name) and not fields.contains(target)
+            fields = fields.updated(target, value)
+  entry with {raw = fields}
+
+private nameInPart(name: string) -> string = name match
+  "title" -> "booktitle"
+  "subtitle" -> "booksubtitle"
+  "author" -> "bookauthor"
+  _ -> name
+
+// The fields that speak of the entry itself, and not of the work.
+private isOwnField(name: string) -> bool = name match
+  "crossref" | "xref" | "xdata" | "ids" | "options" | "keywords" | "label" | "key" -> true
+  "shorttitle" | "shortauthor" | "sortname" | "sorttitle" | "sortyear" | "sortkey" -> true
+  "annotation" | "annote" | "abstract" | "note" | "doi" | "url" | "urldate" | "pages" -> true
+  _ -> false
+
+impl BibEntry
+  // Every field that is not a list of names, decoded as [fields] does, by the names BibTeX has where it has one:
+  // - `year`, `month` and `day` from a `date`, the month as a number where it is one; `origyear`; and of an
+  //   `urldate`, `urlyear`, `urlmonth` and `urlday`, or the field itself where it is no date;
+  // - `journal`, `address`, `annotation`, `school`, `eprinttype` and `eprintclass`;
+  // - a title with its subtitle, and as `shorttitle` the title without it;
+  // - an `edition` as a number where it is one, and otherwise in words;
+  // - ranges of pages, volumes, numbers and years with an en dash;
+  // - a `doi` without the address of its register, and no `url` that is the same.
+  described() -> OrderedMap[string, string]
+    val given = fields().filter((_, value) -> value.nonEmpty)
+    var out = given
+    for (name, other) in renamed
+      if given.get(name) is Some(value)
+        out = out.removed(name)
+        if not given.contains(other) then out = out.updated(other, value)
+    if out.get("shorttitle") is None and given.get("title") is Some(title)
+      if given.contains("subtitle") then out = out.updated("shorttitle", title)
+      elif mainTitle(title) is Some(main) then out = out.updated("shorttitle", main)
+    for (title, subtitle) in subtitled
+      if given.get(subtitle) is Some(more)
+        out = out.removed(subtitle)
+        val main = out.getOrElse(title, "")
+        out = out.updated(title, if main.isEmpty then more else withSubtitle(main, more))
+    out = dated(out)
+    for name in ["pages", "volume", "number", "volumes", "year", "origyear", "chapter"]
+      if out.get(name) is Some(value) then out = out.updated(name, enRanges(value))
+    if out.get("edition") is Some(edition) then out = out.updated("edition", editionOf(edition))
+    located(out)
+
+private val renamed = [
+  ("journaltitle", "journal"),
+  ("journalsubtitle", "journalsubtitle"),
+  ("location", "address"),
+  ("annote", "annotation"),
+  ("archiveprefix", "eprinttype"),
+  ("primaryclass", "eprintclass"),
+].filter((from, to) -> from != to)
+
+private val subtitled = [
+  ("title", "subtitle"),
+  ("booktitle", "booksubtitle"),
+  ("maintitle", "mainsubtitle"),
+  ("journal", "journalsubtitle"),
+]
+
+private withSubtitle(title: string, more: string) -> string =
+  if "?!:".indexOf(title.last) >= 0 then s"$title $more" else s"$title: $more"
+
+// A title up to its first colon, where that is in no other face than the beginning.
+private mainTitle(title: string) -> Option[string]
+  val (main, _) = title.splitOnce(": ")?
+  Option.when(
+    main.count(_ == faceStart) == main.count(_ == faceEnd)
+      and main.count(_ == formulaStart) == main.count(_ == formulaEnd),
+    main,
+  )
+
+// ---- Dates
+
+// A date as a work has it. What is not known is empty, and a month is a number.
+private data BibDate(year: string, month: string, day: string)
+
+private val datePart = Regex(raw"^(\d{4})(?:-(\d\d?))?(?:-(\d\d?))?([~?%]?)$$")
+
+// The `date` of biblatex: `1881`, `1881-10`, `1881-10-10`, one of these and `/` and another, or nothing for a time
+// still open; `~` after it is "about", and `?` stays. None for anything else.
+private parseBibDate(text: string) -> Option[BibDate]
+  one(part: string) -> Option[BibDate] =
+    val m = datePart.findFirstMatchIn(part)?
+    val group = (i: int) -> (m.group(i) getOrElse "").stripPrefix("0")
+    val year = m.group(1) getOrElse ""
+    val shown = m.group(4) getOrElse "" match
+      "" -> year
+      "?" -> s"$year?"
+      _ -> s"ca. $year"
+    Some(BibDate(shown, group(2), group(3)))
+  // a tilde has been read as a tie
+  val written = text.replace("\u{a0}", "~").trim
+  written.splitOnce("/") match
+    None -> one(written)
+    Some((from, until)) ->
+      val first = one(from.trim)?
+      if until.trim.isEmpty or until.trim == ".."
+        return Some(BibDate(s"${first.year}–", "", ""))
+      val last = one(until.trim)?
+      if first.year != last.year then Some(BibDate(s"${first.year}–${last.year}", "", ""))
+      elif first.month != last.month or first.month.isEmpty then Some(BibDate(first.year, "", ""))
+      elif first.day == last.day or first.day.isEmpty then Some(first)
+      else Some(first with {day = s"${first.day}–${last.day}"})
+
+private val monthNames = [
+  "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+  "november", "december",
+]
+
+// The number of a month given by its English name, by three letters of it, or as a number; anything else as it is.
+private monthOf(text: string) -> string
+  val name = text.toLower.stripSuffix(".")
+  val at = monthNames.indexWhere(m ->
+    m == name
+      or (name.charCount == 3 and m.startsWith(name))
+      or name == "sept" and m == "september")
+  if at >= 0 then (at + 1).toString else text.stripPrefix("0")
+
+private dated(fields: OrderedMap[string, string]) -> OrderedMap[string, string]
+  var out = fields
+  put(name: string, value: string) = if value.nonEmpty then out = out.updated(name, value)
+  if fields.get("date") is Some(text)
+    out = out.removed("date")
+    parseBibDate(text) match
+      Some(date) ->
+        for name in ["year", "month", "day"] do out = out.removed(name)
+        put("year", date.year)
+        put("month", date.month)
+        put("day", date.day)
+      None -> if not fields.contains("year") then put("year", text)
+  if out.get("month") is Some(month) then put("month", monthOf(month))
+  if fields.get("origdate") is Some(text)
+    out = out.removed("origdate")
+    put("origyear", parseBibDate(text).fold(text, _.year))
+  if fields.get("urldate").flatMap(parseBibDate) is Some(date)
+    out = out.removed("urldate")
+    put("urlyear", date.year)
+    put("urlmonth", date.month)
+    put("urlday", date.day)
+  out
+
+// ---- Numbers
+
+// A range written with a hyphen, `12-15` or `S2 - S9`, with an en dash. In a list each part is looked at by itself, and
+// one with several hyphens, `A-12-A-15`, is left as it is, since which of them is the range is not known.
+private enRanges(text: string) -> string
+  if text.indexOf('-') < 0 or text.indexOf(formulaStart) >= 0 then return text
+  text.split(",").map(part ->
+    if part.count(_ == '-') != 1 or part.indexOf('–') >= 0 then part
+    else
+      val (from, until) = part.splitOnce("-").get
+      if from.trim.isEmpty or until.trim.isEmpty then part
+      elif not (from.trim.last.isLetterOrDigit and until.trim.head.isLetterOrDigit) then part
+      else s"${from.stripTrailing}–${until.trim}").mkString(",")
+
+private val ordinals = [
+  "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+  "eleventh", "twelfth",
+]
+
+private val plainOrdinal = Regex(raw"^(\d+)(?:st|nd|rd|th)?$$")
+private val editionWord = Regex(raw"(?i)\s*\b(?:edition|edn?\.?)$$")
+
+// An edition that has only a number as the number: `3`, `3rd`, `Third`, `3rd ed.` and `third edition` are all `3`. Any
+// other is as it is written, its last word `ed.` where it was that or `edition`: `2nd rev. ed.`; and `revised` alone is
+// `Rev. ed.`.
+private editionOf(text: string) -> string
+  val bare = editionWord.replaceFirstIn(text, "").trim
+  val plain = withoutFaces(bare).toLower
+  if plainOrdinal.findFirstMatchIn(plain) is Some(m) then return m.group(1) getOrElse text
+  val at = ordinals.indexOf(plain)
+  if at >= 0 then return (at + 1).toString
+  if plain == "revised" or plain == "rev." then return "Rev. ed."
+  if bare.isEmpty then text else s"$bare ed."
+
+// The text of a value without the faces it is in.
+private withoutFaces(text: string) -> string
+  val pieces = text.split(faceStart)
+  (pieces.head +: pieces.tail.map(p -> p.splitOnce(faceNamed.toString).fold(p, _.1)))
+    .mkString("")
+    .filter(_ != faceEnd)
+
+// ---- Addresses
+
+private val register = Regex(raw"(?i)^(?:https?://)?(?:dx\.|www\.)?doi(?:\.org/|:|\s)\s*(10\..+)$$")
+
+private located(fields: OrderedMap[string, string]) -> OrderedMap[string, string]
+  var out = fields
+  // the number an address or a field leads to in the register of these numbers
+  number(text: string) -> Option[string] = register.findFirstMatchIn(text.trim).flatMap(_.group(1))
+  if fields.get("doi") is Some(doi) then out = out.updated("doi", number(doi) getOrElse doi)
+  if fields.get("url").flatMap(number) is Some(inUrl)
+    out.get("doi") match
+      Some(doi) -> if doi.equalsIgnoreCase(inUrl) then out = out.removed("url")
+      None -> out = out.removed("url").updated("doi", inUrl)
+  out
+
+// ---- Names
+
+// The first letters of first names, `C. R.` for Charles Robert and `J.-P.` for Jean-Paul.
+bibInitials(first: string) -> string = first.replace(".", ". ").split(" ").filter(_.nonEmpty).map(word ->
+  word
+    .split("-")
+    .filter(_.nonEmpty)
+    .map(part -> if part.head.isLetter then s"${part.head}." else part)
+    .mkString("-")
+
+).mkString(" ")

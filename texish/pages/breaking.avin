@@ -1,7 +1,7 @@
 module texish.pages
 
-import texish.layout.{Box, closeCut, cutPadding, inhibitBreak, openCut}
-import texish.layout.{Cutout, Enlargement, Finite, Flex, Float, Insert, Penalty, VSpace}
+import texish.layout.{Box, carriedOver, closeCut, cutPadding, inhibitBreak, openCut, seamEnds}
+import texish.layout.{Cutout, Enlargement, Finite, Flex, Float, Insert, Penalty, Seam, VSpace}
 
 // The room a run of items takes on a page, and how far it can stretch and shrink. The footnotes and
 // floats among them are counted, though they stand elsewhere on the page than where they are attached, and so are
@@ -29,10 +29,12 @@ impl Extent
   // The extent of the run with `item` after it, and the footnotes in that.
   add(item: Box) -> Extent = item.content match
     Insert -> addNotes(item)
+    // what lies on its side is on a page of its own, which this is not
+    Float if liesSideways(item) -> self
     Enlargement(by) -> self with {enlarged = enlarged + by}
-    Float(box, placement) if goesToTop(placement) ->
+    Float(box, placement, _, _) if goesToTop(placement) ->
       addNotes(item) with {topFloats = topFloats + 1, topHeight = topHeight + box.height}
-    Float(box, _) ->
+    Float(box, _, _, _) ->
       addNotes(item) with {footFloats = footFloats + 1, footHeight = footHeight + box.height}
     Flex(glue) ->
       self with {
@@ -91,10 +93,11 @@ followsMaterial(items: Seq[Box], i: int) -> bool
   while j >= 0 and items(j).isBookkeeping do j -= 1
   j >= 0 and not items(j).isSpace
 
-// Whether a page may end at item `i`: at a penalty that does not forbid it, or at glue that follows
+// Whether a page may end at item `i`: at a seam, at a penalty that does not forbid it, or at glue that follows
 // something other than space.
 isPageBreak(items: Seq[Box], i: int) -> bool = items(i).content match
   Penalty(value) -> value < inhibitBreak
+  Seam -> true
   Flex(glue) -> not glue.noBreak and followsMaterial(items, i)
   _ -> false
 
@@ -106,7 +109,7 @@ isListBreak(items: Seq[Box], i: int) -> bool = items(i).content match
 
 // The item at which a page too full with `items` is best ended, or None where it may end nowhere.
 //
-// The cost of a break is the badness of the page it makes and the penalty there. The least cost is
+// The cost of a break is the badness of the page it makes and the penalty there, or the cost of the seam. The least cost is
 // taken, and among equals the latest, so where the glue is rigid and there are no penalties, a page
 // holds as much as fits. Where every page is too full it is the latest break of all.
 pageBreak(items: Vector[Box], style: PageStyle) -> Option[int]
@@ -117,8 +120,7 @@ pageBreak(items: Vector[Box], style: PageStyle) -> Option[int]
   for i in (1..<items.length).reverse do
     if isPageBreak(items, i)
       if best.isEmpty then best = Some(i)
-      val size = extents(i).size(style) + cutPadding(items, i)
-      extents(i).badness(size, style).foreach(badness ->
+      extents(i).badness(sizeTo(items, extents, i, style), style).foreach(badness ->
         val cost = badness + penaltyOf(items(i))
         if least.forall(l -> cost < l)
           least = Some(cost)
@@ -126,12 +128,16 @@ pageBreak(items: Vector[Box], style: PageStyle) -> Option[int]
       )
   best
 
+// The size on a page of `items` up to item `i`, where it ends. `extents` has the extent of the items before each.
+private sizeTo(items: Vector[Box], extents: Vector[Extent], i: int, style: PageStyle) -> real =
+  extents(i).addAll(seamEnds(items, i).0).size(style) + cutPadding(items, i)
+
 // Whether a page that ends somewhere in `items` can hold what is above that.
 hasFittingBreak(items: Vector[Box], style: PageStyle) -> bool
   val extents = items.scanLeft(Extent(), (extent, item) -> extent add item)
   (1..<items.length).exists(i ->
     isPageBreak(items, i)
-      and extents(i).badness(extents(i).size(style) + cutPadding(items, i), style).isDefined)
+      and extents(i).badness(sizeTo(items, extents, i, style), style).isDefined)
 
 // The latest item of `items` a page may end at so that what is added next begins another page. That is
 // the end of them, unless a penalty after the last thing there forbids it, as below a heading: then it is
@@ -150,16 +156,44 @@ private forbidsBreak(box: Box) -> bool = box.content match
 
 private penaltyOf(box: Box) -> real = box.content match
   Penalty(value) -> real(value)
+  Seam(_, _, _, cost) -> real(cost)
   _ -> 0.0
 
 // The two pieces of `items` broken at item `at`. The item and the space after it are dropped, so the
 // second never begins with space; the cut ends of a listing are padded. A region left clear that nothing
-// is set beside before the cut goes with the text below, which is what flows around it.
+// is set beside before the cut goes with the text below, which is what flows around it. At a seam the pieces have its two
+// ends.
 cutAt(items: Vector[Box], at: int) -> (Vector[Box], Vector[Box])
-  val (above, below) = items.splitAt(at)
+  val (above, rest) = items.splitAt(at)
+  val (closing, opening) = seamEnds(items, at)
   val end = 1 + above.lastIndexWhere(box -> not box.isSpace and not box.isBookkeeping)
   val (regions, trailing) = above.drop(end).partition(isRegion)
-  (closeCut(above.take(end) ++ trailing), regions ++ openCut(below.dropWhile(_.isSpace)))
+  (closeCut(above.take(end) ++ trailing) ++ closing, regions ++ goOnAfter(items, at))
+
+// What of `items` goes on at the head of a page or a column after a cut at item `at`: with what is carried over the cut
+// above the first of what it sets. Where it sets nothing, nothing is carried over to it. At a seam it begins with what
+// that has for the piece below.
+private goOnAfter(items: Vector[Box], at: int) -> Vector[Box]
+  val (above, rest) = items.splitAt(at)
+  val below = rest.drop(if rest.headOption.exists(isSeam) then 1 else 0)
+  val opening = seamEnds(items, at).1
+  val (points, text) = (opening ++ withoutHeadSpace(below)).span(not _.isMaterial)
+  val opened = openCut(text)
+  val carried = opened.find(_.isMaterial).fold([], first ->
+    carriedOver(above ++ points, first.firstLine.ascent))
+  points ++ carried ++ opened
+
+// `items` without the space above the first of what they set. The points marked among it stay.
+private withoutHeadSpace(items: Vector[Box]) -> Vector[Box]
+  val (above, text) = items.span(not _.isMaterial)
+  above.filterNot(_.isSpace) ++ text
+
+private isSeam(box: Box) -> bool = box.content is Seam(_, _, _, _)
+
+// How high what a break at item `at` of `items` adds to the piece above it is: the end of a seam, and the padding of a
+// listing.
+private cutHeight(items: Vector[Box], at: int) -> real =
+  seamEnds(items, at).0.map(_.height).sum + cutPadding(items, at)
 
 // Whether this is a region left clear, with no figure in it.
 private isRegion(box: Box) -> bool = box.content match
@@ -181,7 +215,7 @@ splitList(items: Vector[Box], target: real, minLines: int = 1) -> (Vector[Box], 
   if heights.last <= target then (items, [])
   else
     val breaks = (1..<items.length).reverse.filter(allowed)
-    breaks.find(i -> heights(i) + cutPadding(items, i) <= target).orElse(breaks.headOption) match
+    breaks.find(i -> heights(i) + cutHeight(items, i) <= target).orElse(breaks.headOption) match
       Some(i) -> cutAt(items, i)
       None -> (items, [])
 

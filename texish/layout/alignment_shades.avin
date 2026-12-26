@@ -1,20 +1,35 @@
 module texish.layout
 
+import avin.math
+
+// How far what goes between two areas of one colour is over each, in points: as with the strips of a listing, more than a
+// line of raster output and less than reaches the letters of a row.
+private val shadeOverlap = 0.5
+
 // An area of one colour behind a row: where it begins, how wide it is, and its colour.
 private data Shade(left: real, width: real, color: Color)
 
+// The colours of a row, placed from its baseline, and what goes between it and the next where that touches it and has the
+// same, so that no line shows there.
+private data RowShades(shades: Vector[Part], bridge: Option[Box])
+
 // Puts the colours of the `rows` among `set` behind them. The cells beside one another that have one colour have one
 // area, and with the space between them. Where the table is `joined`, so have the rows below one another that touch.
+//
+// Of a table that is `joined` the colours are under the rules that touch the row from above too, which are thin, and
+// would lose their edge to them. In another a page may end between the two.
+//
+// The answer has for the place of each row with a colour what is behind it.
 private shadeRowsIn(
     set: Buffer[Box],
     rows: Vector[SetRow],
     grid: ColumnGrid,
     joined: bool,
-)
+) -> Map[int, RowShades]
   val shades = rows.zip(shadesUnder(rows)).map((row, colors) ->
     (row.at, shadesOf(row.cells.zip(colors), grid))).toMap
-  for row in rows
-    val areas = shades(row.at).flatMap(shade ->
+  val all = rows.map(row ->
+    (row, shades(row.at).flatMap(shade ->
       goesOn(at: int) -> bool = joined and shades.getOrElse(at, []).contains(shade)
       if goesOn(row.at - 1) then None
       else
@@ -22,8 +37,43 @@ private shadeRowsIn(
         while goesOn(end + 1) do end += 1
         val height = (row.at..end).map(i -> set(i).height).sum
         val ascent = set(row.at).ascent
-        Some(Part(rule(shade.width, ascent, height - ascent, shade.color), dx = shade.left)))
-    if areas.nonEmpty then set(row.at) = set(row.at).withUnder(areas)
+        Some(Part(rule(shade.width, ascent, height - ascent, shade.color), dx = shade.left)))))
+    .filter(_.1.nonEmpty)
+  for (row, areas) in all
+    (if joined then ruleTouching(set, row.at) else None) match
+      Some(i) ->
+        val down = (i..<row.at).map(k -> set(k).height).sum + set(row.at).ascent - set(i).ascent
+        set(i) = placed(areas.map(_ lowered down) :+ Part(set(i)), set(i).metrics)
+      None -> set(row.at) = set(row.at).withUnder(areas)
+  all.map((row, areas) ->
+    val on = shades(row.at).filter(shade -> shades.getOrElse(row.at + 1, []).contains(shade))
+    val patches = on.map(shade ->
+      Part(rule(shade.width, shadeOverlap, shadeOverlap, shade.color), dx = shade.left))
+    val bridge = if on.isEmpty then None else Some(placed(patches, Metrics(0.0, 0.0, 0.0)))
+    (row.at, RowShades(areas, bridge))).toMap
+
+// The place of the highest of the rules that stand on the row at `at` with nothing between them but fixed space.
+private ruleTouching(set: Buffer[Box], at: int) -> Option[int] =
+  (0..<at).reverse
+    .takeWhile(i -> isRule(set(i)) or set(i).content is VSpace(_))
+    .findLast(i -> isRule(set(i)))
+
+private isRule(box: Box) -> bool = box.content match
+  Rule -> true
+  Aligned(inner, _) -> isRule(inner)
+  _ -> false
+
+impl Part
+  private lowered(by: real) -> Part = self with {dy = dy + by}
+
+// What goes above `lines` and the `row` under them to have the `shades` of the row behind both: a box that takes no
+// height, and from which the glue above and the head of a page are measured as from the first of the lines. Nothing
+// where there are no shades.
+shadesBehind(lines: Vector[Box], row: Box, shades: Vector[Part]) -> Vector[Box]
+  if shades.isEmpty then return []
+  val high = (lines :+ row).find(_.isMaterial).fold(0.0, _.firstLine.ascent)
+  val down = lines.map(_.height).sum + row.ascent - high
+  [kept([placed(shades.map(_ lowered down), Metrics(0.0, high, 0.0)), vspace(-high)])]
 
 // The colour of each cell of `rows`. One that stands over several rows has its colour in all of them.
 private shadesUnder(rows: Vector[SetRow]) -> Vector[Vector[Option[Color]]] =
@@ -37,17 +87,19 @@ private shadesOf(cells: Vector[(Cell, Option[Color])], grid: ColumnGrid) -> Vect
   val shades = Buffer[Shade]()
   for ((cell, color), i) in cells.zipWithIndex
     if color is Some(own)
-      val left = grid.leftOf(cell.first)
+      val left = grid.leftOf(cell.first, cell.last)
       val width = grid.widthOf(cell.first, cell.last)
       if i > 0 and cells(i - 1).1 == color then
         val before = shades.last
-        shades(shades.length - 1) = before with {width = left + width - before.left}
+        val from = math.min(before.left, left)
+        val to = math.max(before.left + before.width, left + width)
+        shades(shades.length - 1) = Shade(from, to - from, own)
       else shades += Shade(left, width, own)
   shades.toVector
 
 impl Box
   // This row with `areas` behind it, which take no room.
-  private withUnder(areas: Vector[Part]) -> Box = content match
+  withUnder(areas: Vector[Part]) -> Box = content match
     HBox(boxes) ->
       hbox(placed(areas, Metrics(0.0, 0.0, 0.0)) +: boxes, ascent, descent) widenedTo width
     _ -> self

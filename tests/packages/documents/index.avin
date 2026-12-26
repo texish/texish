@@ -1,6 +1,7 @@
 module tests.packages.documents
 
 // The index of `document`: `\index` and `\printindex`.
+import tests.engine.assertNear
 
 @test("the terms are in the order of the alphabet, each with its page")
 printed()
@@ -9,12 +10,16 @@ printed()
   )
   assertOrder(pages.texts(1), "Index", "kerning, 1", "leading, 1")
 
-@test("a term marked on several pages is one line, a run of pages a range")
+@test("a term marked on several pages is one line, its pages a range where it is marked as one")
 merged()
-  val pages =
-    settledDocument("\\index{kerning}First.\\eject\\index{kerning}Second.\\eject\\printindex")
-  assertHas(pages.texts(2), "kerning, 1–2")
+  val body = "\\index{kerning}First.\\eject\\index{kerning}Second.\\eject\\printindex"
+  val pages = settledDocument(body)
+  assertHas(pages.texts(2), "kerning, 1, 2")
   assertEq(pages.texts(2).count("kerning"), 1)
+  assertHas(settledDocument("\\set indexranges {all}" + body).texts(2), "kerning, 1–2")
+  val marked =
+    "\\index{kerning|(}First.\\eject Second.\\eject\\index{kerning|)}Third.\\eject\\printindex"
+  assertHas(settledDocument(marked).texts(3), "kerning, 1–3")
 
 @test("a page is given once, and terms are in order whatever their capitals")
 gathered()
@@ -112,3 +117,231 @@ wrappedEntry()
   val lines = columns(marked((1..30).map(i -> f"b$i%02d").toVector :+ s"c $entry")).flatten
   assert(lines.count(line -> ["narrow", "possibly", "long"].exists(line.contains)) > 1)
   assertHas(lines.mkString(" "), s"c $entry, 1")
+
+private val animals = "\\index{zoo}" + (1..30).map(i -> f"\\index{worms!w$i%02d}").mkString("")
+
+private indexOf(marks: string, settings: string = "", height: int = 160) -> Pages =
+  settledDocument(s"\\set vsize {$height}$settings${marks}Body.\\eject\\printindex")
+
+@test("an entry that goes on in another column is repeated there")
+continuedEntry()
+  val found = columns(indexOf(animals))
+  assert(found.length > 2)
+  for column in found.drop(1).filter(_.exists(_.startsWith("w")))
+    assertEq(column.head, "worms (continued)")
+  val all = found.flatten
+  assertEq(all.count(_ startsWith "w0"), 9)
+  assertEq(all.count(_ == "worms"), 1)
+  assert(all contains "zoo, 1")
+
+@test("the repeated entry can be left out, or have other words")
+continuedSetting()
+  val without = columns(indexOf(animals, "\\set indexcontinued {0}")).flatten
+  assert(not without.exists(_ contains "continued"))
+  val other = columns(indexOf(animals, "\\def indexcontinuedname {suite}")).flatten
+  assert(other contains "worms (suite)")
+
+@test("each entry above the subentries is repeated, and one that has ended is not")
+continuedLevels()
+  val deep = (1..30).map(i -> f"\\index{a!b!c$i%02d}").mkString("")
+  val found = columns(indexOf(deep))
+  for column in found.drop(1).filter(_.exists(_.startsWith("c")))
+    assertEq(column.take(2), ["a (continued)", "b (continued)"])
+  // plain entries after one with subentries
+  val after = "\\index{a!b}" + (1..40).map(i -> f"\\index{c$i%02d}").mkString("")
+  assert(not columns(indexOf(after)).flatten.exists(_ contains "continued"))
+
+@test("no column ends between an entry and its first subentry, wherever the entry falls")
+entryKept()
+  for before in 1..14
+    val marks = (1..before).map(i -> f"\\index{a$i%02d}").mkString("")
+      + "\\index{m!s1}\\index{m!s2}\\index{m!s3}"
+    for column in columns(indexOf(marks)) do assert(column.last != "m", s"$before: $column")
+
+@test("an index in three columns, and in one over pages, repeats entries too")
+continuedColumns()
+  val three = indexOf(animals, "\\set indexcolumns {3}").texts.drop(1).mkString(" ")
+  assert(three.count("(continued)") > 0)
+  val one = indexOf(animals, "\\set indexcolumns {1}")
+  for sheet in one.texts.drop(2).filter(_ contains "w3") do assertHas(sheet, "worms (continued)")
+
+@test("a range that is open at one end is warned of where it is written")
+openRanges()
+  val pages = settledDocument("Text\n\n\\index{alpha|(}A.\n\n\\index{beta|)}B.\\eject\\printindex")
+  val warnings = pages.run.warnings
+  assert(
+    warnings.exists(w -> w.contains("the range of 'alpha' begins here") and w.contains("line 4")),
+    s"$warnings",
+  )
+  assert(
+    warnings.exists(w -> w.contains("the range of 'beta' ends here") and w.contains("line 6")),
+    s"$warnings",
+  )
+
+@test("a see to an entry that is not there is warned of")
+missingSee()
+  warned(marks: string) -> bool =
+    settledDocument(s"${marks}A.\\eject\\printindex").run.warnings
+      .exists(_ contains "is not in the index")
+  assert(warned("\\index{jump|see{branch}}"))
+  assert(not warned("\\index{jump|see{branch}}\\index{Branch}"))
+  assert(not warned("\\index{jump|see{branch, long}}\\index{branch!long}"))
+  assert(not warned("\\index{jump|seealso{branch; call}}\\index{branch}\\index{call}"))
+  assert(warned("\\index{jump|seealso{branch; call}}\\index{branch}"))
+  assert(not warned("\\index{jump|seealso{\\italic{the names of commands}}}"))
+
+@test("a command in a term stays what it was where the entry is, also where the term is repeated")
+settledTerms()
+  val subs = (1..60).map(i -> f"\\index{a@\\italic{a}!w$i%02d}").mkString("")
+  val index = settledDocument(s"${subs}A.\\eject\\def italic x {changed}\\printindex")
+  assert(not index.texts.exists(_ contains "changedw"), index.texts.toString)
+  assert(index.texts.mkString("") contains "a (", index.texts.toString)
+
+@test("a mistake in an entry is reported where the entry is")
+mistakes()
+  for mark in ["\\index{alpha|nosuch}", "\\index{alpha@\\nosuch}"]
+    val error = failedDocument(s"Text.\n\n$mark A.\\eject\\printindex")
+    assertEq(error.message, "Unknown command: \\nosuch")
+    assertEq(error.position.map(_.line), Some(4))
+
+@test("the index is in the order of the language, or of the one that is asked for")
+sortedByLanguage()
+  val marks = "\\index{zon}\\index{ärlig}\\index{arm}"
+  assertOrder(indexOf(marks).text, "ärlig, 1", "arm, 1", "zon, 1")
+  assertOrder(indexOf(marks, "\\set sortlanguage {sv}").text, "arm, 1", "zon, 1", "ärlig, 1")
+
+@test("a language that is no tag is warned of once, and the order is the common one")
+badLanguage()
+  val pages = indexOf("\\index{zon}\\index{ärlig}", "\\set sortlanguage {sv--FI}", 400)
+  assertOrder(pages.text, "ärlig, 1", "zon, 1")
+  val twice =
+    settledDocument("\\set sortlanguage {sv--FI}\\index{a}A.\\eject\\printindex\\printindex")
+  for run in [pages.run, twice.run]
+    assertEq(run.warnings.count(_ contains "is not a language tag"), 1)
+
+// The lines of the index of `terms`, its headings among them.
+private headed(settings: string, terms: string*) -> Vector[string] =
+  columns(indexOf(terms.map(term -> s"\\index{$term}").mkString(""), settings, 400)).flatten
+
+@test("a letter with an accent is under the plain one, in one group, where the language has it so")
+headingsOfEnglish() =
+  assertEq(
+    headed("", "eel", "élan", "ember", "abbey", "ångström", "axe"),
+    ["A", "abbey, 1", "ångström, 1", "axe, 1", "E", "eel, 1", "élan, 1", "ember, 1"],
+  )
+
+@test("the headings are those of the language of the text, or of the one that is asked for")
+headingsOfLanguages()
+  val swedish = ["A", "arm, 1", "Z", "zon, 1", "Å", "ål, 1", "Ö", "öl, 1"]
+  assertEq(headed("\\set sortlanguage {sv}", "öl", "ål", "zon", "arm"), swedish)
+  assertEq(headed("\\language{sv}", "öl", "ål", "zon", "arm"), swedish)
+  assertEq(
+    headed("\\set sortlanguage {hu}", "csak", "cukor", "zab", "cél"),
+    ["C", "cél, 1", "cukor, 1", "CS", "csak, 1", "Z", "zab, 1"],
+  )
+  assertEq(
+    headed("\\set sortlanguage {de-u-co-phonebk}", "Affe", "Ärger", "Adler"),
+    ["A", "Adler, 1", "Ärger, 1", "Affe, 1"],
+  )
+
+@test("the headings of other alphabets, and Latin words after them")
+headingsOfAlphabets()
+  assertEq(
+    headed("\\set sortlanguage {ru}", "Zebra", "ёлка", "Анна", "ель"),
+    ["А", "Анна, 1", "Е", "ёлка, 1", "ель, 1", "Other scripts", "Zebra, 1"],
+  )
+  assertEq(
+    headed("\\set sortlanguage {el}", "ὠδή", "άλφα", "βίος"),
+    ["Α", "άλφα, 1", "Β", "βίος, 1", "Ω", "ὠδή, 1"],
+  )
+
+@test("Chinese is under its readings or its strokes, and Japanese under the rows of the kana")
+headingsOfReadings()
+  assertEq(
+    headed("\\set sortlanguage {zh}", "Zoe", "中国", "Adam", "北京", "阿"),
+    ["A", "阿, 1", "Adam, 1", "B", "北京, 1", "Z", "中国, 1", "Zoe, 1"],
+  )
+  assertEq(
+    headed("\\set sortlanguage {zh-Hant}", "國", "丁", "一"),
+    ["1 劃", "一, 1", "2 劃", "丁, 1", "11 劃", "國, 1"],
+  )
+  assertEq(
+    headed("\\set sortlanguage {ja}", "ガス", "あめ", "にほん@日本"),
+    ["あ", "あめ, 1", "か", "ガス, 1", "な", "日本, 1"],
+  )
+
+@test("what begins with no letter of the language is under words that a document can change")
+headingsOfOthers()
+  val terms = ["#tag", "10 bits", "9 bits", "axe", "жук"]
+  assertEq(
+    headed("", terms*),
+    [
+      "Symbols", "#tag, 1", "Numbers", "9 bits, 1", "10 bits, 1", "A", "axe, 1", "Other scripts",
+      "жук, 1",
+    ],
+  )
+  val french =
+    "\\def indexsymbolsname {Signes}\\def indexnumbersname {Chiffres}\\def indexothername {Autres}"
+  assertEq(
+    headed(french, terms*) filter (line -> not (line contains ", 1")),
+    ["Signes", "Chiffres", "A", "Autres"],
+  )
+
+@test(
+  "an entry stands where its sort key does, and a mark at its head counts unless it is passed over"
+)
+headingsOfKeys()
+  assertEq(
+    headed("", "Tempest@The Tempest", "beta@Alpha", "The end"),
+    ["B", "Alpha, 1", "T", "The Tempest, 1", "The end, 1"],
+  )
+  val quoted = ["“abacus”", "axe", "(abbey)"]
+  assertEq(headed("", quoted*), ["Symbols", "“abacus”, 1", "(abbey), 1", "A", "axe, 1"])
+  assertEq(
+    headed("\\set sortlanguage {en-u-ka-shifted}", quoted*),
+    ["A", "“abacus”, 1", "(abbey), 1", "axe, 1"],
+  )
+
+@test("a range within a page is that page, with a plain mark beside it too")
+rangeOnOnePage() =
+  assertEq(
+    headed("", "worms|(", "worms", "worms|)", "ants", "ants|(", "ants|)"),
+    ["A", "ants, 1", "W", "worms, 1"],
+  )
+
+@test("a see may name a subentry as it is marked, and prints it with a separator of the document's")
+seeSubentry()
+  val marks = "\\index{soil|see{worms!hearing of}}\\index{worms!hearing of}"
+  val pages = indexOf(marks)
+  assertHas(pages.text, "soil, see worms, hearing of")
+  assertEq(pages.run.warnings.map(_.toString), [])
+  assertHas(indexOf(marks, "\\def indexlevelsep {: }").text, "soil, see worms: hearing of")
+  val missing = indexOf("\\index{soil|see{worms!sight of}}\\index{worms!hearing of}")
+  assert(missing.run.warnings.exists(_ contains "leads to 'worms!sight of'"))
+
+@test(
+  "an index may have a note between its heading and its columns, with a style, a layout and a space"
+)
+indexNote()
+  noted(
+      settings: string,
+      height: int = 400,
+  ) -> Pages = settledDocument(s"\\set vsize {$height}$settings\\index{ant}\\index{bee}A.\\eject\\printindex note:{Bold pages have a \\emph{figure}.}")
+  val pages = noted("")
+  assertOrder(pages.texts(1), "Index", "Bold pages have a figure.", "ant, 1", "bee, 1")
+  assert(pages.holding("figure").styled("italic"))
+  assertNear(pages.at("Bold").x, pages.margin, 0.001)
+  assert(noted("\\def headnotestyle {\\itshape}").at("Bold").styled("italic"))
+  assertHas(noted("\\def headnotelayout text {\\noindent<\\text>}").texts(1), "<Bold")
+  // of a note in brackets and one by name the later is meant
+  val twice = settledDocument(raw"\index{ant}A.\eject\printindex[One.] note:{Two.}")
+  assertHas(twice.texts(1), "Two.")
+  assertLacks(twice.texts(1), "One.")
+  assertLacks(twice.texts(1), "note:")
+  val lower = noted("\\set headnotebelow {40}")
+  val higher = noted("\\set headnotebelow {10}")
+  assertNear(lower.holding("ant").y - higher.holding("ant").y, 30.0, 0.001)
+  // none leaves no space
+  val none = indexOf("\\index{ant}", "", 400)
+  val other = indexOf("\\index{ant}", "\\set headnotebelow {90}", 400)
+  assertNear(none.holding("ant").y, other.holding("ant").y, 0.001)

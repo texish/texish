@@ -227,7 +227,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\lofformat`, `\lotformat` | `\loflayout`, `\lotlayout`, `num title page`, each with `…style`, `…above`, `…indent` and `…numbersep`. `\lofformat` and `\lotformat` stay as what the engine calls |
 | `\tableofcontentstitle`, `\listoffigurestitle`, `\listoftablestitle` | `\contentsname`, `\listoffiguresname`, `\listoftablesname` |
 | `\indextitle`, `\glossarytitle`, `\bibname` | `\indexname`, `\glossaryname`, `\bibliographyname` |
-| the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, new `\appendixname` and `\itemname`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
+| the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, new `\appendixname`, `\itemname` and `\footnotename`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
 | `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle`, `dropcaplines`, `dropcapsep` |
 | `listtopsep`, `sublisttopsep` | `listabove`, `listbelow`, `sublistabove`, `sublistbelow` |
 | `listitemsep`, `sublistitemsep` | `itemsep`, `subitemsep` |
@@ -239,7 +239,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
 | `marginparwidth`, `marginparsep`, `\marginparstyle` | the same; new `marginparabove`, the least space between two notes |
 | `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages`; new `\indexentrystyle` |
-| `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove` |
+| `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove`, and the words `\indexsymbolsname`, `\indexnumbersname`, `\indexothername`, and `\indexlevelsep`; for the note over any list `\headnotestyle`, `\headnotelayout text`, `headnotebelow` |
 
 **`book`, the rest.**
 
@@ -250,10 +250,34 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\dedicationfont t`, `dedicationdrop` | `\dedicationstyle`, `dedicationabove`, which is a length and no fraction |
 | `\epigraphfont t`, `\epigraphsourcefont s` | `\epigraphstyle`, `\epigraphsourcestyle` |
 | `epigraphskip`, `epigraphwidth` | `epigraphbelow`, `epigraphwidth`; new `epigraphtextsep`, `\epigraphlayout text source` |
+| the head of a page written into `\headline` | `\runninghead`, the layout of the head on every page but the one a chapter or a part opens on, which has none; `\headline` chooses |
+| rectos for every chapter and part | `chapterside`, `partside`: `right` or `any`, the next page |
+| the space of a part above the back matter in the contents | `tocendmatterabove`, above the first appendix or chapter of the back matter in a book with parts |
+| `\frontcover[background][bleed]{…}` | `\frontcover[background]{…}`; the bleed is `\geometry bleed:`, and the drawing reads `coverbleed`, `coverwidth`, `coverheight` |
+| | new `\coversheet`, `\spine[background]{…}`, which reads `spinelength` and `spinewidth`; `\barcodearea content` with `barcodewidth`, `barcodeheight`, `barcodesep`, `barcodefill` |
+
+`\sectionsnumbered`, of `document`, is 1 where sections have numbers and 0 where they have none but are in the contents all the
+same. `book` makes it 0 in a chapter without a number. `\def sectionsnumbered {0}` has a whole document so.
 
 **Listings.** New: `\codenumberstyle`, `codenumbers` (`none`, `inside`, `outside`), `codenumberfirst`, `codenumberstep`,
 `codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
 `listingcaptionabove`, `listingcaptionbelow`; for the list, `\lolstyle`, `lolabove` and so on, which follow those of `lof`.
+
+**Tables over pages.** New: `longtableabove`, `longtablebelow`; its caption has the space of any table's, `tablecaptionabove` and `tablecaptionbelow`; the line over
+the head on each page after the first, `\continuedlayout name num`, `\continuedstyle`, `continuedbelow` and the word
+`\continuedname`; the line at the foot of each page before the last, `\tobecontinuedlayout`, `\tobecontinuedstyle`,
+`tobecontinuedabove` and `\tobecontinuedname`. A word that is empty leaves its line out.
+
+**Pages for a printer, and pages on their side.** Commands of the engine, for every document:
+
+| Command | What it does |
+|---|---|
+| `\geometry bleed:3mm` | keeps what is drawn up to that far beyond the edges of the page, on a sheet that much larger. Nothing on the page moves. It has to come before the first page, as `innerbleed:` and `marks:` have to |
+| `\geometry innerbleed:3mm` | the same at the spine of a document printed on both sides, which else has none |
+| `\geometry marks:on` | marks on the sheet where it is to be cut, and where a cover is to be folded |
+| `\geometry turnpages:on` | a PDF shows the pages of `\landscape` turned, for reading on a screen; not with a bleed or marks |
+| `\picture width:… height:… cut:0pt {…}` | does not draw what is outside the picture, or further outside it than the length given, and does not warn of it |
+| `\landscape{…}` | content on pages of its own that lie on their side, for what is wider than it is high. The text around it goes on filling the page, and the turned pages come next; their head and foot stay upright |
 
 **Packages of text.**
 
@@ -269,7 +293,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | | `\theoremstyle{remark}` | an option, `\newtheorem style:remark …`, freeing `\theoremstyle` for the text; a kind has `\lemmastyle` |
 | | the heading written into it | `\theoremheadstyle`, `\theoremopen name num note`, `\theoremclose`; `\proofstyle`, `\proofheadstyle`, `\proofopen note`, `\proofclose`, `\qedsymbol` |
 | `glossary` | `\glsformat w`, `\glsfirstformat w` | `\glsstyle`, `\glsfirststyle` |
-| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep` |
+| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep`, and for headings `glossarygroups`, `glossarygroupabove`, `\glossarygroupstyle`, `\glossarygrouplayout letter` |
 | | the words `First used on page`, `Page`, `Pages`; `\glossarypagenote key pages` | `\glossaryfirstusename`, `\glossarypagename`, `\glossarypagesname`; `\glossarypagenote pages` |
 | `solutions` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
 | | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout name num label`, `\solutionmarkerlayout label`; new `solutionabove`, `solutionlabelsep`, `\solutionstyle`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
@@ -279,7 +303,8 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | | `\bibliographystyle` | `\citationscheme`: it chooses how works are cited, and is no style |
 | | the brackets written into the citations | `\citationopen`, `\citationclose`; new `\citationstyle` |
 | | `\bibformatauthors`, `…title`, `…year`, `…backref pages`, `…annotation a` | `\bibauthorslayout names`, `\bibtitlelayout title`, `\bibyearlayout year`, `\bibbackreflayout pages`, `\bibannotationlayout text`; new `\bibentrylayout num`, `\bibentrynumberlayout num` |
-| | `\bibformatarticle`, `…book`, `…incollection`, `…thesis`, `…publisher`, `…links` | `\bibarticlelayout`, `\bibbooklayout` and so on, which read the entry from `bibE` |
+| | `\bibformatarticle`, `…book`, `…incollection`, `…thesis`, `…publisher`, `…links` | `\bibarticlelayout`, `\bibbooklayout` and so on, which read the entry from `bibE`; new `\bibinbooklayout`, `\bibreportlayout`, `\bibweblayout`, `\bibmisclayout`, `\bibpeoplelayout`, `\bibvolumelayout`, and for notes `\bibnotelayout`, `\bibshortnotelayout` |
+| | the stops, the quotation marks and the words written into them | `\bibadd{sep}{text}`, `\bibunit{text}`, `\bibquoted{sep}{text}`, which set what is before a piece; `\bibquoteopen`, `\bibquoteclose`; `\bibeditedbyname`, `\bibinname` and so on; `\citationsep`, `\citationyearsep`, `\citationnotesep` |
 | | the faces written into them | `\bibauthorsstyle`, `\bibtitlestyle`, `\bibparttitlestyle`, `\biblinkstyle` |
 | `usfm` | fonts written into `\usfms`, `\usfmmt` and the others; `\usfmversestyle` | `\usfmsstyle`, `\usfmmtstyle` and so on, by the marker, those of words and notes too; `\usfmversestyle` the same |
 | | the spaces written into them | `usfmsabove`, `usfmsbelow` and so on; `usfmsubmt…` for the subtitles, `\mt2` and the rest |

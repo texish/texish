@@ -1,14 +1,15 @@
 module tests.typeset
 
 // Links out of the document.
+import tests.engine.inside
 import tests.layout.{Recorder, Text}
-import texish.layout.{Address, Box, Color, Content, GlyphRun, LinkTarget}
+import texish.layout.{Address, Box, Color, Content, GlyphRun, LinkTarget, gathered}
 
 private val blue = Color(0.0, 0.0, 1.0)
 
 private linksOf(box: Box) -> Vector[(string, Box)] = box.content match
   Content.Link(inner, Address(uri)) -> [(uri, inner)]
-  Content.HBox(boxes) -> boxes flatMap linksOf
+  Content.HBox(boxes) -> gathered(boxes) flatMap linksOf
   Content.VBox(boxes) -> boxes flatMap linksOf
   _ -> []
 
@@ -69,7 +70,7 @@ addressColor()
 linkInLine()
   val lines = run("word\n\\href{https://example.org}{link} end").lines
   val row = lines(0).content match
-    Content.HBox(boxes) -> boxes
+    Content.HBox(boxes) -> gathered(boxes)
     _ -> []
   val at = row.indexWhere(_.content is Content.Link)
   assert(at > 0 and row(at - 1).isSpace)
@@ -90,3 +91,82 @@ linkDrawn()
 linkValue()
   assertEq(run(raw"\set x {\href{u}{site}}").value("x").toString, "site")
   assertEq(run(raw"\set x {\url{u}}").value("x").toString, "u")
+
+private textOfLine(line: Box) -> string = line.content match
+  Content.Glyphs(run) -> run.text
+  Content.Link(inner, _) -> textOfLine(inner)
+  _ -> inside(line).map(textOfLine).mkString("")
+
+private val longAddress =
+  "https://example.org/a/long-path/to_some/page.html?name=value&other=thing#part"
+
+// Whether each line of `lines` but the last ends after a slash, or the next one begins with another sign.
+private endAtSigns(lines: Vector[string]) -> bool =
+  lines.zip(lines.drop(1)).forall((line, next) ->
+    line.endsWith("/") or ".-?&=_#" contains next.take(1))
+
+@test("a line may end in an address at a sign, without a hyphen, and the address is one link on each line")
+partedAddress()
+  for width in [90, 120, 160]
+    val done = run(s"\\set hsize {$width}\\noindent\\url{$longAddress}")
+    val lines = done.lines map textOfLine
+    assert(lines.length > 1, lines.toString)
+    assertEq(lines.mkString(""), longAddress)
+    assert(endAtSigns(lines), lines.toString)
+    assert(lines.head != "https:", lines.toString)
+    for line in done.lines
+      assertEq(linksOf(line).map(_.0), [longAddress])
+
+@test("an address that fits its line stays whole")
+wholeAddress()
+  val done = run(raw"\set hsize {400}\noindent see \url{https://example.org/a} there")
+  assertEq(done.lines.length, 1)
+  assertEq(linksOf(done.lines(0)).length, 1)
+
+@test("in \\breakanywhere a line ends at any character of an address")
+addressAnywhere()
+  val done = run(s"\\set hsize {90}\\noindent\\breakanywhere{\\url{$longAddress}}")
+  val lines = done.lines map textOfLine
+  assertEq(lines.mkString(""), longAddress)
+  assert(not endAtSigns(lines), lines.toString)
+  for line in done.lines do assertEq(linksOf(line).length, 1)
+
+@test("\\breakaddress is an address as text, in the face around it")
+textAddress()
+  val done = run(s"\\set hsize {120}\\noindent\\breakaddress{$longAddress}")
+  val lines = done.lines map textOfLine
+  assert(lines.length > 1)
+  assertEq(lines.mkString(""), longAddress)
+  assert(endAtSigns(lines), lines.toString)
+  assertEq(done.lines flatMap linksOf, [])
+
+@test("an address in a box of one line is whole")
+addressInBox()
+  val done = run(s"\\hbox{\\url{$longAddress}}")
+  assertEq(done.items.flatMap(linksOf).map(_.0), [longAddress])
+
+private linksWithin(box: Box) -> Vector[string] = box.content match
+  Content.Link(_, Address(uri)) -> [uri]
+  Content.HBox(boxes) -> gathered(boxes) flatMap linksWithin
+  _ -> inside(box) flatMap linksWithin
+
+@test("an address is parted in a cell and in a narrow box as in a paragraph")
+addressInCell()
+  for source in [
+    s"\\noindent\\tabular{p{120pt}}{\\url{$longAddress}}",
+    s"\\noindent\\parbox{120pt}{\\url{$longAddress}}",
+  ]
+    val links = run(source).lines flatMap linksWithin
+    assert(links.length > 1, source)
+    assertEq(links.distinct, [longAddress])
+
+@test("an address is parted in a footnote as in a paragraph")
+addressInFootnote()
+  val done = run(s"\\set hsize {150}\\noindent word\\footnote{\\url{$longAddress}}")
+  val notes = done.items.flatMap(box -> box.content match
+    Content.Insert(note, _) -> Some(note)
+    _ -> None
+  )
+  val links = notes flatMap linksWithin
+  assert(links.length > 1, links.toString)
+  assertEq(links.distinct, [longAddress])

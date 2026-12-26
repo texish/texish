@@ -15,11 +15,12 @@ import avin.regex.Regex
 //     // end::loop[]
 //
 // A marker is a line whose first non-blank characters open a comment, followed by `tag::NAME[]` or
-// `end::NAME[]` and nothing else but what closes the comment. The openers are those of comments that end
-// with their line, `//`, `#`, `--`, `;` and `%`, and of `/* … */`, `<!-- … -->` and `(* … *)`, so a marker is an
-// ordinary comment in nearly every language. A name is letters, digits, `_`, `-` and `.`.
+// `end::NAME[]` and nothing else but what closes the comment. A comment is what is one in any of the languages with
+// a grammar here, so a marker is an ordinary comment in nearly every language. A name is letters, digits, `_`, `-`
+// and `.`.
 // Regions may nest or overlap; a name may be tagged more than once, and its pieces are then joined in
-// file order. Every marker line, of the region selected and of any other, is left out.
+// file order. Every marker line, of the region selected and of any other, is left out, unless the marks are asked for
+// as text.
 //
 // The caller reads the file; an `Err` is the message for the document's author.
 
@@ -29,11 +30,33 @@ data Marker
   RegionEnd(name: string)
 
 private val markerPattern =
-  Regex(raw"\s*" + commentOpener + raw"\s*(tag|end)::([A-Za-z0-9_.\-]+)\[\]" + commentCloser)
+  Regex("(?:"
+    + raw"\s*(?:"
+    + commentOpener
+    + "|"
+    + quoteOpener
+    + "|"
+    + wordOpener
+    + ")|"
+    + columnOpener
+    + raw")\s*(tag|end)::([A-Za-z0-9_.\-]+)\[\]"
+    + commentCloser)
 
-// What opens a comment, and what may close it at the end of a line.
-private val commentOpener = raw"(?:/{2,}|#+|--+|;+|%+|/\*+|<!--|\(\*+)"
-private val commentCloser = raw"\s*(?:\*+/|-->|\*+\))?\s*"
+// What opens a comment: one that ends with its line, `//`, and `//!` of Rust, `#`, `--`, `;`, `%`, and `!` of Fortran
+// and Simula; or `/*`, `/*!`, `<!--`, `(*`, `{-` of Haskell and `#|` of the Lisps.
+private val commentOpener = raw"(?:/{2,}!?|#+\|?|--+|;+|%+|!+|/\*+!?|<!--|\(\*+|\{-+)"
+
+// The quote that is a comment in Smalltalk, and in other languages a string.
+private val quoteOpener = "\""
+
+// The word that opens a comment in Algol 60, which may be in quotes, and in Simula. In other languages it is a word.
+private val wordOpener = raw"(?i:'comment'|\bcomment\b)"
+
+// What makes a whole line a comment where it stands at the head of one, in Fortran as it was punched on cards.
+private val columnOpener = raw"(?:[Cc](?=\s)|\*)"
+
+// What may close a comment at the end of a line.
+private val commentCloser = raw"\s*(?:\*+/|-->|\*+\)|-+\}|\|#|\"|;)?\s*"
 
 // The marker a line is, or None for an ordinary line.
 marker(line: string) -> Option[Marker] = line match
@@ -153,23 +176,26 @@ select(
 // Selects from a file's text. `range` (a `parseRange` spec) and `region` (a tag name) are both
 // optional and may not be given together; with neither the whole file is taken. Line numbers count
 // every line of the file, markers included, so they match what an editor shows. Marker lines are
-// removed and leading and trailing blank lines trimmed; every other character is kept, leading spaces
-// included. Only with `dedent` is the common leading white space of the non-blank lines stripped, and only
-// with `noted` are the notes at the ends of lines read and taken off.
+// removed, unless they are to be `shown`, and leading and trailing blank lines trimmed; every other character is
+// kept, leading spaces included. Only with `dedent` is the common leading white space of the non-blank lines
+// stripped, and only with `noted` are the notes at the ends of lines read, as those of a file in `language`, and taken
+// off.
 excerpt(
     text: string,
     range: Option[string] = None,
     region: Option[string] = None,
     dedent: bool = false,
     noted: bool = false,
+    language: string = "",
+    shown: bool = false,
 ) -> Result[Excerpt, string]
   val all = fileLines(text)
-  val shown = (0..<all.length).toVector.filter(i -> marker(all(i)).isEmpty)
+  val present = (0..<all.length).toVector.filter(i -> shown or marker(all(i)).isEmpty)
   val picked = (range, region) match
     (Some(_), Some(_)) -> return Err("give lines: or region:, not both")
-    (Some(spec), None) -> rangeLines(spec, shown, all.length)?
-    (None, Some(name)) -> regionLines(all, name)?
-    (None, None) -> shown
+    (Some(spec), None) -> rangeLines(spec, present, all.length)?
+    (None, Some(name)) -> regionLines(all, name, shown)?
+    (None, None) -> present
 
   blank(i: int) -> bool = isBlankLine(all(i))
   val trimmed = picked.dropWhile(blank).reverse.dropWhile(blank).reverse
@@ -181,23 +207,24 @@ excerpt(
       _ -> "the file is empty"
     return Err(why)
 
-  // a line's place in the file once its marker lines are gone
-  val at = shown.zipWithIndex.toMap
-  val notes = shown.map(i -> if noted then lineNote(all(i)) else LineNote(all(i)))
-  Ok(Excerpt(notes.map(_.text), trimmed.map(i -> at(i)), dedent, notes, shown.map(_ + 1)))
+  // a line's place in the file once the lines left out are gone
+  val at = present.zipWithIndex.toMap
+  val notes = present.map(i -> if noted then lineNote(all(i), language) else LineNote(all(i)))
+  Ok(Excerpt(notes.map(_.text), trimmed.map(i -> at(i)), dedent, notes, present.map(_ + 1)))
 
-// The indices of the lines in `shown` that a range covers, in a file of `count` lines.
-private rangeLines(spec: string, shown: Vector[int], count: int) -> Result[Vector[int], string]
+// The indices of the lines in `present` that a range covers, in a file of `count` lines.
+private rangeLines(spec: string, present: Vector[int], count: int) -> Result[Vector[int], string]
   val (first, last) = parseRange(spec)?
   if last.exists(_ < first) then return Err(s"empty line range '$spec': it ends before it starts")
   if first > count
     val plural = if count == 1 then "" else "s"
     return Err(s"empty line range '$spec': the file has only $count line$plural")
   val end = last.getOrElse(count) min count
-  Ok(shown.filter(i -> i >= first - 1 and i < end))
+  Ok(present.filter(i -> i >= first - 1 and i < end))
 
-// The indices of the non-marker lines inside every `tag::name[]` … `end::name[]` pair, in file order.
-private regionLines(all: Vector[string], name: string) -> Result[Vector[int], string]
+// The indices of the lines inside every `tag::name[]` … `end::name[]` pair, in file order. The markers of other
+// regions are among them only where they are to be `shown`.
+private regionLines(all: Vector[string], name: string, shown: bool) -> Result[Vector[int], string]
   val inside = Buffer[int]()
   var openAt = 0 // the 1-based line of the open tag, 0 when outside the region
   var found = false
@@ -213,7 +240,8 @@ private regionLines(all: Vector[string], name: string) -> Result[Vector[int], st
         if openAt == 0
           return Err(s"region '$name' is closed at line ${i + 1} but was never opened")
         openAt = 0
-      Some(_) -> () // another region's marker: never shown
+      // another region's marker
+      Some(_) -> if shown and openAt > 0 then inside += i
       None -> if openAt > 0 then inside += i
 
   if not found

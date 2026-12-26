@@ -12,6 +12,7 @@ private registerTables(t: Typesetting)
   p.register("tabular", (_, place) ->
     val head = tabularHead(t, place)?
     setTabular(t, head, p.readBareArgument(place)?, place))
+  registerLongTables(t)
   t.handler.registerEnvironment("tabular", (_, place) ->
     val head = tabularHead(t, place)?
     setTabular(t, head, p.collectEnvBody("tabular", place)?, place)?
@@ -154,24 +155,36 @@ private tabularHead(
     t: Typesetting,
     place: Option[Position],
 ) -> Result[TabularHead, TexishError]
-  val (options, width) = tabularOptions(t, place)?
-  val given = options.get("pos").map(_.toString.trim)
-  val where = given.orElse(t.optionalWord()).getOrElse("c")
-  if not (["t", "c", "b"] contains where)
-    return failure(s"\\tabular pos: is t, c or b, not '$where'", place)
-  val spec = t.processor.readBareArgument(place)?
-  val columns = readColumns(t, spec, "tabular", place)?
-  if width.isEmpty and columns.exists(_.share > 0.0)
+  val head = tableHead(t, "tabular", ["t", "c", "b"], place)?
+  if head.width.isEmpty and head.columns.exists(_.share > 0.0)
     return failure(
       raw"\tabular: a column X needs the width of the table, as width:\linewidth",
       place,
     )
-  Ok(TabularHead(where, columns, asWritten(spec), width))
+  Ok(head)
+
+// Reads what stands before the rows of the table `command`, which `pos:` puts in one of three places. It is `c` where
+// nothing is said.
+private tableHead(
+    t: Typesetting,
+    command: string,
+    places: Vector[string],
+    place: Option[Position],
+) -> Result[TabularHead, TexishError]
+  val (options, width) = tableOptions(t, command, place)?
+  val given = options.get("pos").map(_.toString.trim)
+  val where = given.orElse(t.optionalWord()).getOrElse("c")
+  if not (places contains where)
+    val choice = s"${places.init.mkString(", ")} or ${places.last}"
+    return failure(s"\\$command pos: is $choice, not '$where'", place)
+  val spec = t.processor.readBareArgument(place)?
+  Ok(TabularHead(where, readColumns(t, spec, command, place)?, asWritten(spec), width))
 
 // Reads the options of a table, and how wide one of them says it is to be. That may be a part of the line, as
 // `width:0.5\linewidth`, or any other length.
-private tabularOptions(
+private tableOptions(
     t: Typesetting,
+    command: string,
     place: Option[Position],
 ) -> Result[(GivenOptions, Option[real]), TexishError]
   val p = t.processor
@@ -183,14 +196,14 @@ private tabularOptions(
       p.peekToken() match
         ControlSeq("linewidth" | "textwidth", _) ->
           val part = Token.Text(s.stripPrefix("width:"), at)
-          Some(t.lengthIn([part, p.nextToken()], raw"\tabular width:", place)?)
+          Some(t.lengthIn([part, p.nextToken()], s"\\$command width:", place)?)
         _ ->
           p.pushBack([Token.Text(s, at)])
           None
     _ -> None
   val after = p.readOptionalParams(place)?
-  val options = t.onlyKnown("tabular", before followedBy after, ["pos", "width"], place)?
-  val given = t.amountOption("tabular", options, "width", place)?
+  val options = t.onlyKnown(command, before followedBy after, ["pos", "width"], place)?
+  val given = t.amountOption(command, options, "width", place)?
   Ok((options, ofLine orElse given))
 
 // `\tabular{columns}{rows}`: a table in a line, whose rows end with `\\`. Every row has the height and depth of a
@@ -206,31 +219,35 @@ private setTabular(
   t.handler.flushSpace()?
   // a quarter of the em, as high as the axis of a formula is in most faces
   val axis = engine.font.size * 0.25
-  val oneShare = shareUnit(t, head, body, place)?
+  val oneShare = shareUnit(t, head, body, "tabular", place)?
   setAll() -> Outcome =
     setTable(t, tabularMode(t, head, oneShare)?, body)
   val box = if head.where == "t" then engine.vtop(body = setAll)? else engine.vbox(body = setAll)?
   engine.add(if head.where == "c" then raise(box, axis - (box.ascent - box.descent) / 2.0) else box)
 
-// The table of `head`, where a share of the width that is left is `oneShare` wide.
+// The table of `head`, where a share of the width that is left is `oneShare` wide. Its rows go to the pages one by one
+// where it is set `overPages`.
 private tabularMode(
     t: Typesetting,
     head: TabularHead,
     oneShare: real,
+    overPages: Option[LongTable] = None,
 ) -> Result[TableMode, TexishError]
   val strut = t.engine.strut
   val templates = head.columns.map(_.template(t, oneShare))
   val builder = AlignmentBuilder.of(templates.length, strut.ascent, strut.descent)?
   val target = head.width.fold(Natural, To)
-  Ok(TableMode(t, Preamble(templates), builder, target, tabular = true))
+  Ok(TableMode(t, Preamble(templates), builder, target, tabular = true, overPages = overPages))
 
 // How wide a share is of what the other columns leave of the table's width. The rows are set once to see how wide
-// these are, and nothing of that is kept.
+// these are, and nothing of that is kept. The table is that of `command`.
 private shareUnit(
     t: Typesetting,
     head: TabularHead,
     body: Vector[Token],
+    command: string,
     place: Option[Position],
+    overPages: () -> Option[LongTable] = () -> None,
 ) -> Result[real, TexishError]
   val shares = head.columns.map(_.share).sum
   if shares == 0.0 then return Ok(0.0)
@@ -239,13 +256,13 @@ private shareUnit(
   val trial = width / shares
   val taken = t.processor.rehearse(() ->
     // at its own width: that it is wider than it is to be is no mistake of the document
-    val table = tabularMode(t, head with {width = None}, trial)?
+    val table = tabularMode(t, head with {width = None}, trial, overPages())?
     t.engine.vbox(body = () -> setTable(t, table, body))?
     Ok(table.naturalWidth))?
   val oneShare = (width - (taken - width)) / shares
   if oneShare > 0.0 then Ok(oneShare)
   else
     failure(
-      s"\\tabular: the other columns of {${head.spec}} leave nothing of its width for a column X",
+      s"\\$command: the other columns of {${head.spec}} leave nothing of its width for a column X",
       place,
     )

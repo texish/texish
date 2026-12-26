@@ -1,7 +1,10 @@
 module texish.typeset
 
 import avin.collections.mutable
-import texish.engine.{Engine, HorizontalMode, Mode, ParagraphMode, VerticalMode, isParameter}
+
+import texish.engine.{
+  BlockWatch, Engine, HorizontalMode, Mode, ParagraphMode, VerticalMode, isParameter
+}
 
 import texish.lang.{
   Content, EnvironmentStanding, FontUnit, FormulaForm, Handler, HostObject, Outcome, Position,
@@ -15,7 +18,7 @@ import texish.layout.{Box, Glue, Reporter}
 
 // Sets the body of an environment that is read verbatim. It is given the body, and the directory where a
 // file the body needs is looked for first.
-type RawEnvironment = (string, string) -> Outcome
+type RawEnvironment = (string, Vector[string]) -> Outcome
 
 // Sets an environment that is read and built by the program: it is given the processor and where the
 // environment begins, and reads the body up to its `\end`. False, with nothing read, where the environment is
@@ -35,12 +38,6 @@ private data Pause
 
   // The end of a paragraph, which has been ended.
   Ended(mode: Mode)
-
-// The watch for a blank line after a block, a list or a listing, that is part of the paragraph around it.
-//
-// `begun` is how many paragraphs there were when the block ended. Once its own line has ended too, a blank one
-// makes what follows a new paragraph.
-private data BlockWatch(begun: int, lineEnded: bool = false)
 
 // The variables that hold the marks of a page, each a title as source.
 private val markVariables = Set(
@@ -65,7 +62,6 @@ private data OpenGroup(mode: Option[Mode], depth: int)
 // `tell` is given what a document says with `\message`, and `warn` its warnings.
 class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
   private var pause: Pause = Over
-  private var watch: Option[BlockWatch] = None
 
   // Whether anything but white space has been read since the last line break. A line of only commands that
   // set nothing is no blank line, and does not end a paragraph.
@@ -195,15 +191,14 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
     engine.mode match
       _: CellMode -> spaceInCell(true)
       reading: ReadingMode -> reading.newline(blank)
-      _: VerticalMode ->
-        watchBlock(blank)
+      galley: VerticalMode ->
+        watchBlock(galley, blank)
         Ok(())
       line: HorizontalMode -> pause match
         Due(seen) if seen == line -> endLine(line, blank)
         Taken(seen) if seen == line -> endLine(line, blank)
         Ended(seen) if seen == line -> Ok(())
         _ ->
-          watch = None
           pause = Due(line)
           Ok(())
       _ -> Ok(())
@@ -228,14 +223,16 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
     _ -> newline()
 
   // Looks, at the end of a line in a vertical list, for the blank line that makes what follows a block a new
-  // paragraph. One begun since the block ends the watch, though it has ended too.
-  private watchBlock(blank: bool)
-    if watch is Some(block)
-      if engine.paragraphsBegun != block.begun then watch = None
-      elif not block.lineEnded then watch = Some(block with {lineEnded = true})
-      elif blank
-        engine.indentNext = true
-        watch = None
+  // paragraph.
+  private watchBlock(galley: VerticalMode, blank: bool)
+    if galley.blockWatch is Some(block)
+      if not block.lineEnded then galley.blockWatch = Some(BlockWatch(lineEnded = true))
+      elif blank then endWatch(galley)
+
+  // Has what comes next in `galley` be a new paragraph, where a block has ended and none has begun since.
+  private endWatch(galley: VerticalMode)
+    if galley.blockWatch.isDefined then engine.indentNext = true
+    galley.blockWatch = None
 
   // Sets the space a line break stands for, if it is due in what is being built now. A line break straight
   // after the brace that opens a box is only layout, and so is one that follows only the endless glue that
@@ -284,18 +281,16 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
   // Runs `body`, which sets something apart from the text, as a running head is: nothing of the state of the
   // text reaches it, and it leaves that as it was.
   isolated[A](body: () -> A) -> A
-    val outer = (pause, watch, lineHasContent, tying, isIsolated)
+    val outer = (pause, lineHasContent, tying, isIsolated)
     pause = Over
-    watch = None
     lineHasContent = false
     tying = false
     isIsolated = true
     defer
       pause = outer.0
-      watch = outer.1
-      lineHasContent = outer.2
-      tying = outer.3
-      isIsolated = outer.4
+      lineHasContent = outer.1
+      tying = outer.2
+      isIsolated = outer.3
     suppressing(false, () -> uncaptured(body))
 
   // Whether what is run now is apart from the text, so that where the text is says nothing about it.
@@ -308,14 +303,13 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
   var isReprint: bool = false
 
   override rehearsing(body: () -> Outcome) -> Outcome
-    val outer = (pause, watch, lineHasContent, tying, isRehearsal)
+    val outer = (pause, lineHasContent, tying, isRehearsal)
     isRehearsal = true
     defer
       pause = outer.0
-      watch = outer.1
-      lineHasContent = outer.2
-      tying = outer.3
-      isRehearsal = outer.4
+      lineHasContent = outer.1
+      tying = outer.2
+      isRehearsal = outer.3
     engine.rehearse(body)
 
   // Runs `body`, which sets again what has its own place elsewhere.
@@ -337,12 +331,11 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
   // What `body` adds goes to a [ValueMode]. A line break or a blank line in it says nothing about the text around it,
   // which goes on as if `body` had not been read.
   override forValue[A](body: () -> A) -> A
-    val outer = (pause, watch, lineHasContent, engine.indentNext)
+    val outer = (pause, lineHasContent, engine.indentNext)
     defer
       pause = outer.0
-      watch = outer.1
-      lineHasContent = outer.2
-      engine.indentNext = outer.3
+      lineHasContent = outer.1
+      engine.indentNext = outer.2
     engine.within(ValueMode(builtIn(engine), if outputSuppressed then None else sink), body)
 
   // Sets a box that a value holds, one built for it or that of a register, as it would have been set where it was
@@ -381,13 +374,16 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
   endBlock() -> Outcome
     engine.endParagraph()?
     pause = Over
-    engine.indentNext = false
-    watch = Some(BlockWatch(engine.paragraphsBegun))
+    engine.mode match
+      galley: VerticalMode ->
+        engine.indentNext = false
+        galley.blockWatch = Some(BlockWatch())
+      _ -> ()
     Ok(())
 
-  override closeBlockWatch()
-    if watch.exists(_.begun == engine.paragraphsBegun) then engine.indentNext = true
-    watch = None
+  override closeBlockWatch() = engine.mode match
+    galley: VerticalMode -> endWatch(galley)
+    _ -> ()
 
   override lineContent() = lineHasContent = true
 
@@ -499,7 +495,7 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
       EnvironmentStanding.Fixed
     else EnvironmentStanding.Free
 
-  override rawEnvironmentBody(name: string, body: string, from: string) -> Outcome =
+  override rawEnvironmentBody(name: string, body: string, from: Vector[string]) -> Outcome =
     rawEnvironments.get(name) match
       Some(setBody) if not outputSuppressed -> setBody(body, from)
       _ -> Ok(())
@@ -540,6 +536,11 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
     if not isRehearsal then say(text)
 
   override warnHere(message: string, place: Option[Position]) = engine.warnHere(message)
+
+  // The variable `sortlanguage`, as `\\set sortlanguage {de-u-co-phonebk}`, or else the language of the text.
+  override sortingLanguage -> Option[string] = get("sortlanguage") match
+    Value.Text(tag) if tag.trim.nonEmpty -> Some(tag.trim)
+    _ -> engine.language
 
   override warning(message: string, place: Option[Position])
     val report = warn

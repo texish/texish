@@ -129,7 +129,9 @@ impl Processor
   // form commands take, in any order: `\entry term:{a word} plural:x {key}`. The value is the rest of the
   // token after the colon, or the next argument where the colon ends it. Only a declared name directly
   // before a colon is taken, so a text that has a colon in it is left alone. An optional parameter not
-  // given so takes a `[…]` that follows, or its default; one left out takes nothing from the input.
+  // given so takes a `[…]` that follows, or its default; one left out takes nothing from the input. Names may
+  // come after those brackets and between them too, `\entry[a word] plural:x {key}`, and of two values given for
+  // one parameter the later is meant.
   //
   // A braced argument comes without its braces, which say where it ends and make no group of it: a setting
   // made in an argument holds in the body of the macro after it. A macro that wants a group writes one.
@@ -142,22 +144,29 @@ impl Processor
   ) -> Result[Vector[Span], TexishError]
     if params.isEmpty then return Ok([])
     val arguments = Vector.newBuilder[Span]()
-    var named: Option[Vector[(string, Span)]] = None
-    for param in params
+    var given: Option[Vector[(string, Span)]] = None
+
+    // Whether the optional parameters come that the brackets among the names were for.
+    var isFirstRun = false
+    for (param, i) in params.zipWithIndex
       val written = param.kind match
         Mandatory if param.takesValue -> writtenOr(place, readWord)?
         Mandatory -> bareOr(place, readWord)?
         Optional(default) ->
-          if named.isEmpty then named = Some(readNamedArguments(params, place)?)
-          // of two given for one name the later is meant
-          named.getOrElse([]).findLast((name, _) -> name == param.name) match
-            Some((_, given)) -> given
+          if given.isEmpty
+            val run = params.drop(i).takeWhile(_.kind is Optional(_))
+            given = Some(readOptions(params, run, place)?)
+            isFirstRun = true
+          given.getOrElse([]).findLast((name, _) -> name == param.name) match
+            Some((_, value)) -> value
+            None if isFirstRun -> default.whole()
             None ->
               val bracketed = readOptionalArg()
               if param.takesValue then checkNoneNamed(params, bracketed.getOrElse([]), place)?
               bracketed.fold(default, Code(_)).whole()
         Star -> Code(readStarFlag(place)).whole()
         Raw -> Code([Token.Text(readRawArgument(place)?, place)]).whole()
+      if param.kind is not Optional(_) then isFirstRun = false
       arguments.addOne(if param.takesValue then valueGiven(param.name, written, place)?
         else written)
     Ok(arguments.result())
@@ -194,6 +203,37 @@ impl Processor
     val at = (if written.isEmpty then None else written.first.position).orElse(place)
     val variable = Variable(name, value)
     Ok(Code([Token.Held(variable, at)]).whole())
+
+  // What is given for the optional parameters `run`, which come one after another, in brackets, and for any of `params`
+  // by name, before those brackets, between them and after them, in the order written.
+  private readOptions(
+      params: Vector[MacroParam],
+      run: Vector[MacroParam],
+      place: Option[Position],
+  ) -> Result[Vector[(string, Span)], TexishError]
+    var given = readNamedArguments(params, place)?
+    var afterBrackets = false
+    for param in run
+      if not given.exists((name, _) -> name == param.name)
+        if (not afterBrackets or comesNext(startsWith("["))) and readOptionalArg() is Some(tokens)
+          if param.takesValue then checkNoneNamed(params, tokens, place)?
+          afterBrackets = true
+          given = given :+ (param.name, Code(tokens).whole())
+          if comesNext(token -> namedOption(params, token).isDefined)
+            given = given ++ readNamedArguments(params, place)?
+    Ok(given)
+
+  // Whether a token that `opens` something comes next, or after spaces and no more than one line end, which all stay
+  // where they are: after the brackets of a macro they are of the text.
+  private comesNext(opens: Token -> bool) -> bool
+    val passed = Vector.newBuilder[Token]()
+    var lines = 0
+    while peekToken() is Space(_, _) or lines == 0 and peekToken() is Newline(_)
+      if peekToken() is Newline(_) then lines += 1
+      passed.addOne(nextToken())
+    val found = opens(peekToken())
+    pushBack(passed.result())
+    found
 
   private readNamedArguments(
       params: Vector[MacroParam],
@@ -540,6 +580,16 @@ impl Processor
         place,
       )
     Ok(name)
+
+  // Takes the characters that come next, with nothing before them, for as long as `wanted` holds, and answers them.
+  takeLeading(wanted: (char) -> bool) -> string
+    val out = StringWriter()
+    while hasMoreTokens() and peekToken() is Text(s, at) and wanted(s.head)
+      nextToken()
+      val taken = s.takeWhile(wanted)
+      out.write(taken)
+      pushBack(textTokens(s.stripPrefix(taken), at))
+    out.text
 
   // Skips the spaces that come next.
   skipSpaces()

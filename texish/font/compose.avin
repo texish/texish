@@ -34,11 +34,12 @@ impl DocumentFonts
       text: string,
       color: Color,
       surroundings: Surroundings,
+      language: Option[string],
   ) -> Box
     if setBefore.size >= mostKept then setBefore.clear()
     val box = setBefore.getOrElseUpdate(
-      (font, text, surroundings),
-      arranged(font, setting, text, surroundings),
+      (font, text, surroundings, language),
+      arranged(font, setting, text, surroundings, language),
     )
     box.content match
       Glyphs(run) if run.color != color ->
@@ -52,32 +53,44 @@ impl DocumentFonts
   //
   // Where the text begins with a mark on a letter of another run, that letter is set too, for the mark to be put on it,
   // and is then left out: the mark is drawn left of the origin, over the end of that run.
-  private arranged(font: Font, setting: Setting, text: string, surroundings: Surroundings) -> Box
+  private arranged(
+      font: Font,
+      setting: Setting,
+      text: string,
+      surroundings: Surroundings,
+      language: Option[string],
+  ) -> Box
+    val languages = systemsOf(language)
     val bearer = if surroundings.borne then surroundings.before.chars else []
     val typed = bearer ++ text.chars
-    val asTyped = Passage(typed)
+    val asTyped = Passage(typed, languages = languages)
     val lowered = lowersCapitals(asTyped, setting)
-    val cased = if lowered then typed.map(_.toLower) else typed
+    val cased = if lowered then typed.map(smallLetter(_, language)) else typed
     val small =
       if setting.syntheticSmallCaps and not asTyped.isShaped then
         asTyped substitutionOf setting.tables
       else None
     // what is typed, by its places, in each character that is set
-    val letters = spelled(cased, font, setting, small, bearer.length)
+    val letters = spelled(cased, font, setting, small, bearer.length, language)
     val cs = letters.map(_.map(_.c)).getOrElse(cased)
     val start =
       letters.map(_.count(_.from.first < bearer.length)).getOrElse(bearer.length)
     val passage = Passage(
       cs,
-      if font.monospace then Set.empty() else Ligatures.keptApart(cs, setting.ligatures),
+      if font.monospace then Set.empty()
+      else Ligatures.keptApart(cs, ligaturesIn(font, setting, language)),
       surroundings,
       start,
+      languages,
     )
     val cellular = font.monospace and font.space > 0.0
-    val pieces = stretches(cs, font, setting).flatMap(stretch ->
+    val pieces = stretches(cs, font, setting, language).flatMap(stretch ->
       if cellular and (stretch.font != font or stretch.places.exists(at -> isWide(cs(at)))) then
-        clusters(passage, stretch.places).map(cluster ->
-          inCells(passage, cluster, stretch.font, font, real(cells(cluster.map(cs))) * font.space))
+        val letters = clusters(passage, stretch.places)
+        // a mark on a letter of another run is set with that letter alone
+        val pieces = if start > 0 then letters else inWords(letters, cs)
+        pieces.map(piece ->
+          inCells(passage, piece, stretch.font, font, real(cells(piece.map(cs))) * font.space))
       else [laid(passage, stretch.places, stretch.font, kerned = true)]
     )
     val glyphs = Vector.newBuilder[PlacedGlyph]()
@@ -87,7 +100,7 @@ impl DocumentFonts
       if start > 0 and piece.spans.exists(_.first < start) then
         // a font that makes one glyph of the letter and its mark cannot draw them apart
         if piece.spans.exists(span -> span.first < start <= span.last) then
-          return arranged(font, setting, text, surroundings with {borne = false})
+          return arranged(font, setting, text, surroundings with {borne = false}, language)
         // what comes before the start is left of the origin
         pen = -piece.begins
       for (g, span) in piece.glyphs.zip(piece.spans)
@@ -126,16 +139,22 @@ impl DocumentFonts
       true
     else false
 
-  // `cs` in stretches of one font: `primary` over what it has, and the first of the fallback families that
-  // has the character over the rest. What no font has is left to `primary`, and warned of.
+  // `cs`, in `language`, in stretches of one font: `primary` over what it has, and over the rest the first family that
+  // has the character, of those for its script. What no font has is left to `primary`, and warned of.
   //
   // What belongs to the character before it stays in its font where that has it, so that a mark is not
   // parted from its letter. A selector or a joiner that neither has is left out, since it draws nothing.
   // The family of emoji is asked first for a picture, so that all of them are of one design.
-  private stretches(cs: Vector[char], primary: Font, setting: Setting) -> Vector[Stretch] =
+  private stretches(
+      cs: Vector[char],
+      primary: Font,
+      setting: Setting,
+      language: Option[string],
+  ) -> Vector[Stretch] =
     if cs.forall(primary.hasGlyph) then [Stretch(cs.indices.toVector, primary)]
     else
       val found = Buffer[Stretch]()
+      val scripts = scriptsAmong(cs)
       val places = Buffer[int]()
       var current = primary
       for (c, i) in cs.zipWithIndex
@@ -143,7 +162,8 @@ impl DocumentFonts
           if joinsPrevious(c) and current.hasGlyph(c) then Some(current)
           else if primary hasGlyph c then Some(primary)
           else if isSelector(c) then None
-          else Some(fallback(c, cs.lift(i + 1), primary, setting))
+          else
+            Some(fallback(c, cs.lift(i + 1), primary, setting, familiesFor(scripts(i), language)))
         chosen foreach (next ->
           if next != current and places.nonEmpty then
             found += Stretch(places.toVector, current)
@@ -154,10 +174,17 @@ impl DocumentFonts
       if places.nonEmpty then found += Stretch(places.toVector, current)
       found.toVector
 
-  private fallback(c: char, next: Option[char], primary: Font, setting: Setting) -> Font
+  // The font for `c`, which `next` follows, of the first of `families` that has it.
+  private fallback(
+      c: char,
+      next: Option[char],
+      primary: Font,
+      setting: Setting,
+      families: Vector[string],
+  ) -> Font
     val names =
-      if isPicture(c, next) and fallbacks.contains(emojiFamily) then emojiFamily +: fallbacks
-      else fallbacks
+      if isPicture(c, next) and families.contains(emojiFamily) then emojiFamily +: families
+      else families
     names.iterator().flatMap(name -> fallbackFont(name, setting)).find(_ hasGlyph c) match
       Some(font) -> font
       None ->
@@ -177,7 +204,7 @@ impl DocumentFonts
         warnOnce(e.message, e.message)
         None
 
-  // `cluster` in the middle of a room `width` wide, for text in the typewriter face `primary`.
+  // `cluster`, a letter or a word, in the middle of a room `width` wide, for text in the typewriter face `primary`.
   //
   // What comes from another font and is wider than the room is set smaller, so as not to print over its
   // neighbours; and ink that leans out of the room, as that of some fonts does far beyond the advance, is
@@ -189,12 +216,12 @@ impl DocumentFonts
       primary: Font,
       width: real,
   ) -> Piece
-    val piece = laid(passage, cluster, font)
+    val piece = laid(passage, cluster, font, kerned = true)
     val rigid = font == primary or joinsNeighbours(passage.chars(cluster.head))
     val span = piece.span
     val fitted =
       if rigid or width <= 0.0 or span <= width then piece
-      else laid(passage, cluster, smaller(font, width / span))
+      else laid(passage, cluster, smaller(font, width / span), kerned = true)
     val centred = (width - fitted.width) / 2.0
     val shift = fitted.ink match
       Some((left, right)) if not rigid and not fitted.marked and right - left <= width + 0.001 ->

@@ -2,11 +2,14 @@ module texish.font
 
 import avin.collections.mutable
 import avin.collections.mutable.{Map as MutableMap}
-import texish.assets.Asset
+import avin.io.IoError
+import avin.unicode.Script
+import texish.assets.{Asset, whyUnread}
 import texish.engine.FontChoice
 import texish.lang.{Outcome, TexishError}
-import texish.layout.{Box, Color, Font, Reporter, Surroundings, textRun}
-import texish.opentype.{MathTable, ScriptShape, Sfnt, Substitution}
+import texish.layout.{Box, Color, Font, Glyphs, Reporter, Surroundings, textRun}
+import texish.opentype.{MathTable, ScriptShape, Sfnt, Substitution, languageSystems}
+import texish.text.didYouMean
 
 // What a font was chosen as, and what it is to do with text.
 data Setting(
@@ -107,8 +110,15 @@ class DocumentFonts(
 
   private var tell = warn
 
-  // Text as it has been set, black: most words of a document are set many times.
-  private val setBefore = MutableMap[(Font, string, Surroundings), Box]()
+  // Text as it has been set in its language, black: most words of a document are set many times.
+  private val setBefore = MutableMap[(Font, string, Surroundings, Option[string]), Box]()
+
+  // The tags fonts know each language by, and the letters each font cuts as one in it.
+  private val systems = MutableMap[string, Vector[string]]()
+  private val joining = MutableMap[(Font, Option[string]), Set[char]]()
+
+  // The families that characters of a script are looked for in, in text of a language.
+  private val standIns = MutableMap[(Option[Script], Option[string]), Vector[string]]()
 
   // What has been warned of.
   private val warned = mutable.Set[string]()
@@ -138,7 +148,7 @@ class DocumentFonts(
       else choice.style
     shelf.nearest(wanted) match
       Some(cut) -> make(choice, wanted, shelf, cut)
-      None -> elsewhere(choice)
+      None -> elsewhere(choice, shelf)
 
   private make(
       choice: FontChoice,
@@ -166,37 +176,42 @@ class DocumentFonts(
     Ok(font)
 
   // The font for a member of its family that `choice` asks for and the family is without.
-  private elsewhere(choice: FontChoice) -> Result[Font, TexishError] =
+  private elsewhere(choice: FontChoice, shelf: Shelf) -> Result[Font, TexishError] =
     choice.style.find(tag -> axisOf(tag) == Role) match
       Some(role) ->
         val stand = if role == "mono" then typewriterFamily else sansFamily
-        if stand == choice.typeface or not hasTypeface(stand) then Err(notLoaded(choice))
+        if stand == choice.typeface or not hasTypeface(stand) then Err(noSuchStyle(choice, shelf))
         else font(inMember(choice, stand, role))
-      None -> Err(notLoaded(choice))
+      None -> Err(noSuchStyle(choice, shelf))
 
   private shelfOf(typeface: string) -> Result[Shelf, TexishError] = shelves.get(typeface) match
     Some(shelf) if not shelf.isEmpty -> Ok(shelf)
     Some(shelf) -> Err(notInstalled(typeface, shelf))
-    None -> Err(TexishError(s"font for typeface '$typeface' not found"))
+    None -> Err(TexishError(s"font for typeface '$typeface' not found${likeTypeface(typeface)}"))
+
+  override likeTypeface(name: string) -> string = didYouMean(name, shelves.keys.filter(hasTypeface))
+
+  private unfound(file: string, error: IoError) -> TexishError =
+    TexishError(s"font file '$file' not found${whyUnread(error)}")
 
   override register(
       typeface: string,
       file: string,
-      from: string,
+      from: Vector[string],
       style: Set[string],
       ligatures: Set[char],
   ) -> Outcome
-    val found = files.find(file, from).mapErr(_ -> TexishError(s"font file '$file' not found"))?
+    val found = files.find(file, from).mapErr(unfound(file, _))?
     add(typeface, FoundCut(found, style.map(_.toLower).excl("regular"), ligatures))
 
   // The file is opened, for the style it has. A face added to a family forms what that forms.
   override load(
       typeface: string,
       file: string,
-      from: string,
+      from: Vector[string],
       style: Option[Set[string]],
   ) -> Outcome
-    val found = files.find(file, from).mapErr(_ -> TexishError(s"font file '$file' not found"))?
+    val found = files.find(file, from).mapErr(unfound(file, _))?
     val own = style match
       Some(said) -> said.map(_.toLower).excl("regular")
       None -> styleIn(files.tables(files.face(found)?))
@@ -210,7 +225,7 @@ class DocumentFonts(
   registerFamily(
       typeface: string,
       base: string,
-      from: string = ".",
+      from: Vector[string] = ["."],
       ligatures: Set[char] = Set.empty(),
   ) -> Outcome
     val named = ["ttf", "otf"].flatMap(kind -> cuts(base, nineWeights, ligatures, extension = kind))
@@ -266,19 +281,25 @@ class DocumentFonts(
     settingOf(font).flatMap(setting ->
       if raised then setting.tables.superscript else setting.tables.subscript)
 
-  // `text` as it is typed, set in `font`, with the ligatures of its family formed.
+  // `text` as it is typed, set in `font`, with the ligatures of its family formed. It is warned of here what of it the
+  // font has not; source code, which is not typed to be set in a font, comes by way of [resetText].
   override setText(
       font: Font,
       text: string,
       color: Color,
       joints: string -> Vector[int],
+      language: Option[string],
   ) -> Box = settingOf(font) match
     Some(setting) ->
       setting.substitute foreach (message -> warnOnce(message, message))
-      if setting.choice.features.nonEmpty then warnOfFeatures(font, setting, text)
-      val formed = Ligatures.form(text, setting.ligatures, joints)
-      compose(font, setting, formed, color, Surroundings())
-    None -> textRun(font, text, color)
+      if setting.choice.features.nonEmpty then warnOfFeatures(font, setting, text, language)
+      val formed = Ligatures.form(text, ligaturesIn(font, setting, language), joints)
+      val box = compose(font, setting, formed, color, Surroundings(), language)
+      box.content match
+        Glyphs(run) -> warnOfStandIns(run, setting, language)
+        _ -> ()
+      box
+    None -> textRun(font, text, color, language = language)
 
   // Text that has been set in `font`, or a part of it, set again by the text beside it: nothing more is formed in it.
   override resetText(
@@ -286,13 +307,34 @@ class DocumentFonts(
       text: string,
       color: Color,
       surroundings: Surroundings,
+      language: Option[string],
   ) -> Box = settingOf(font) match
-    Some(setting) -> compose(font, setting, text, color, surroundings)
-    None -> textRun(font, text, color, surroundings)
+    Some(setting) -> compose(font, setting, text, color, surroundings, language)
+    None -> textRun(font, text, color, surroundings, language)
+
+  // The tags a font may know `language` by.
+  private systemsOf(language: Option[string]) -> Vector[string] =
+    language.fold([], tag -> systems.getOrElseUpdate(tag, languageSystems(tag)))
+
+  // The ligatures of `setting`, that of `font`, that are formed in `language`: those of its letters are left out that the
+  // font makes one in the usual language of the script and not in this, as `fi` in Turkish, where the i keeps its dot.
+  private ligaturesIn(font: Font, setting: Setting, language: Option[string]) -> Set[char] =
+    joining.getOrElseUpdate((font, language), setting.tables.substitutions match
+      Some(table) if setting.ligatures.exists(Ligatures.joined.contains) ->
+        val usual = table.forText(["latn"], [])
+        val own = table.forText(["latn"], systemsOf(language))
+        if own.language.isEmpty then setting.ligatures
+        else setting.ligatures.filter(formed ->
+          val glyphs = Ligatures.lettersOf(formed).chars.map(font.glyphIndex)
+          joins(font: Substitution) -> bool = font.joinsBy(needed ++ byContext ++ ligating, glyphs)
+          glyphs.isEmpty or joins(own) or not joins(usual))
+      _ -> setting.ligatures
+    )
 
   // Tells which of the features asked for `font` has not, of those that `text` would have, once for each and typeface.
-  private warnOfFeatures(font: Font, setting: Setting, text: string)
-    for name in featuresLacking(setting.choice.features, text.chars, font, setting.tables)
+  private warnOfFeatures(font: Font, setting: Setting, text: string, language: Option[string])
+    val passage = Passage(text.chars, languages = systemsOf(language))
+    for name in featuresLacking(setting.choice.features, passage, font, setting.tables)
       warnOnce(
         s"No feature '$name' in typeface '${setting.choice.typeface}'",
         s"feature $name ${setting.choice.typeface}",
@@ -325,9 +367,16 @@ private substitution(
   val face = if given.isEmpty then "the regular" else s"the $given"
   Some(s"No $asked in typeface '$typeface': $face is set$drawn")
 
-private notLoaded(choice: FontChoice) -> TexishError = TexishError(
-  s"font for typeface '${choice.typeface}' with style '${listed(choice.style)}' has not been loaded"
-)
+// What is said of a style that nothing stands in for: what in it is unknown, and the styles that the typeface has.
+private noSuchStyle(choice: FontChoice, shelf: Shelf) -> TexishError
+  val unknown = choice.style.filter(tag -> axisOf(tag) == Free and not shelf.has(tag))
+  val what = if unknown.isEmpty then choice.style else unknown
+  val known = styleTags ++ shelf.cuts.flatMap(_.style)
+  val meant = if what.size == 1 then didYouMean(what.head, known) else ""
+  val there = shelf.cuts.map(cut -> described(cut.style)).distinct.mkString(", ")
+  TexishError(
+    s"typeface '${choice.typeface}' has no style '${described(what)}'$meant; its styles are $there"
+  )
 
 private notInstalled(
     typeface: string,

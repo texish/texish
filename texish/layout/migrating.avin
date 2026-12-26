@@ -1,11 +1,16 @@
 module texish.layout
 
+import avin.math
+
 // Where a float may be put.
 data Placement
   // At the point it is attached to.
   Here
   PageTop
   PageFoot
+
+  // On a page with nothing else, which it fills, lying on its side.
+  Sideways
 
 private val nowhere = Metrics(0.0, 0.0, 0.0)
 
@@ -14,15 +19,46 @@ private val nowhere = Metrics(0.0, 0.0, 0.0)
 insert(box: Box, leading: real) -> Box = Box(nowhere, Insert(box, leading))
 
 // A float: `box` goes where the first of `placement` that can be had says. The top of a page always
-// can, and is where a float with no preference goes.
-float(box: Box, placement: Vector[Placement] = [PageTop]) -> Box =
-  Box(nowhere, Float(box, placement))
+// can, and is where a float with no preference goes. Those of one `kind` keep their order on a page.
+float(
+    box: Box,
+    placement: Vector[Placement] = [PageTop],
+    kind: string = "",
+    wanted: Vector[Placement] = [],
+) -> Box =
+  Box(nowhere, Float(box, placement, kind, if wanted.isEmpty then placement else wanted))
+
+// Marks the place of a float of the kind `kind` that is set in the text.
+floatMark(kind: string) -> Box = Box(nowhere, FloatMark(kind))
 
 // A mark that sets `text` as the first stream's, or the second's when `sub`.
 mark(text: string, sub: bool = false) -> Box = Box(nowhere, Mark(text, sub))
 
 // A point with a name.
 landmark(name: string) -> Box = Box(nowhere, Landmark(name))
+
+// A point after which a list that is cut begins with `heading`, as [Carryover] says.
+carryover(level: int, heading: Option[Box], leading: real) -> Box =
+  Box(nowhere, Carryover(level, heading, leading))
+
+// What the part of a list below a cut begins with, `above` being what is above it: the headings carried over it, those
+// of lesser levels first, set for a line `ascent` high to come next. No cut comes between them and that line.
+carriedOver(above: Seq[Box], ascent: real) -> Vector[Box]
+  val open = Buffer[(int, Box, real, Box)]()
+  for box in above
+    if box.content is Carryover(level, heading, leading)
+      while open.nonEmpty and open.last.0 >= level do open.trimEnd(1)
+      heading foreach (inner -> open += (level, inner, leading, box))
+  val items = Buffer[Box]()
+  for ((_, heading, leading, point), i) in open.zipWithIndex
+    val next = if i + 1 < open.length then open(i + 1).1.ascent else ascent
+    items ++= [
+      heading,
+      point,
+      penalty(inhibitBreak),
+      vspace(math.max(0.0, leading - heading.descent - next)),
+    ]
+  items.toVector
 
 // Makes the page it lands on higher by `by`, for a line more on it, or lower where that is negative.
 enlargement(by: real) -> Box = Box(nowhere, Enlargement(by))
@@ -71,13 +107,13 @@ impl Box
   // Whether this, put in a line, belongs to the vertical list the line is in: it is moved there, just
   // after the line. It takes no room and is passed over in spacing lines.
   migrates -> bool = content match
-    Insert | Float | Mark | Landmark | Enlargement | Marginal | Below -> true
+    Insert | Float | FloatMark | Mark | Landmark | Enlargement | Marginal | Below -> true
     _ -> false
 
   // Whether this is found only on the page's own list, so that a box holding it must give it up. A footnote is found
   // wherever it is.
   isPageItem -> bool = content match
-    Float | Mark | Enlargement -> true
+    Float | FloatMark | Mark | Enlargement -> true
     _ -> false
 
   // What the page this is on is made higher by for it.
@@ -106,11 +142,11 @@ impl Box
     eachNote((_, _) -> found = true)
     found
 
-  // Calls `action` with each box that this is made of, in the order they are read. What a line break would put in place
-  // of a discretionary is none of them.
+  // Calls `action` with each box that this is made of, in the order they are read. What a break would put in place
+  // of a discretionary or at a seam is none of them.
   eachInner(action: Box -> unit) -> unit = content match
     Insert(inner, _) -> action(inner)
-    Float(inner, _) -> action(inner)
+    Float(inner, _, _, _) -> action(inner)
     Marginal(inner, _, _, _) -> action(inner)
     Aligned(inner, _) -> action(inner)
     Frame(inner, _, _, _, _) -> action(inner)
@@ -122,24 +158,25 @@ impl Box
     HBox(boxes) -> boxes.foreach(action)
     VBox(boxes) -> boxes.foreach(action)
     Kept(boxes) -> boxes.foreach(action)
+    Seam(_, _, unbroken, _) -> unbroken.foreach(action)
     Discretionary(_, _, noBreak) -> noBreak.foreach(action)
     Placed(parts) -> for part in parts do action(part.box)
     Cutout(_, _, _, _, _, figure) -> figure.foreach(part -> action(part.box))
     Drawing(picture, _, _) ->
       for op in picture.ops do if op is Place(box, _, _, _) then action(box)
-    Glyphs | Filled | Rule | VRule | HSpace | VSpace | Flex | Penalty | Mark | Landmark | Raster |
-      Enlargement | FormulaEdge | Below ->
+    Glyphs | Filled | Rule | VRule | HSpace | VSpace | Flex | Penalty | Mark | Landmark | Carryover | Raster |
+      FloatMark | Enlargement | FormulaEdge | Below ->
       ()
 
   // Whether this only marks a point, so that a break is possible after it just where it is before it.
   isBookkeeping -> bool = content match
-    Mark | Landmark | Enlargement | Cutout(_, _, _, _, _, None) -> true
+    FloatMark | Mark | Landmark | Carryover | Enlargement | Cutout(_, _, _, _, _, None) -> true
     _ -> false
 
   // Whether this sets nothing where it stands: a penalty, the edge of a formula, an item that migrates, or a region left clear
   // with no figure in it. The spaces between words take no notice of it.
   isControl -> bool = content match
-    Penalty | FormulaEdge | Cutout(_, _, _, _, _, None) -> true
+    Penalty | FormulaEdge | Carryover | Cutout(_, _, _, _, _, None) -> true
     _ -> migrates
 
   // Whether this is something set on the page: neither space nor what only marks a point.
@@ -147,5 +184,5 @@ impl Box
 
   // What is in this, where it is a float, for a place no float can leave; and otherwise this.
   floatSetHere -> Box = content match
-    Float(inner, _) -> inner
+    Float(inner, _, _, _) -> inner
     _ -> self

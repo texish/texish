@@ -8,8 +8,26 @@ import texish.lang.TexishError
 //
 // The lines are given apart so that they can go into the list around the alignment, which spaces them
 // as it does any others, but for those whose places are in `unleaded`: no space goes above these. The
-// place after the last line stands for what follows the alignment.
-data Alignment(width: real, lines: Vector[Box], unleaded: Vector[int] = [])
+// place after the last line stands for what follows the alignment. The same lines are in `parts` by what they are.
+data Alignment(
+    width: real,
+    lines: Vector[Box],
+    unleaded: Vector[int] = [],
+    parts: Vector[AlignmentPart] = [],
+)
+
+// A row of an alignment, with the space there may be after it, or what is between two rows: the material that was put
+// there together, or one rule under some columns. A row `goesOn` where an entry stands in it and in the next. It is
+// without its colours, the `shades`, which are placed from its baseline, for they go under the rules above it as well.
+// `bridge`, which takes no room, belongs between it and the next where the two are on one colour, so that no line shows
+// there.
+data AlignmentPart(
+    lines: Vector[Box],
+    isRow: bool,
+    goesOn: bool = false,
+    shades: Vector[Part] = [],
+    bridge: Option[Box] = None,
+)
 
 impl Alignment
   // The lines one below another and touching, on the baseline of the last.
@@ -98,6 +116,9 @@ class AlignmentBuilder private (
   private var first = 0
   private var last = 0
 
+  // How many parts the table has so far, as `AlignmentPart` has them.
+  length -> int = lines.length
+
   // How many columns there are so far.
   columns -> int = columnCount
 
@@ -122,11 +143,6 @@ class AlignmentBuilder private (
 
   // The column of the cell that is open where the body ends, if one is.
   openColumn -> Option[int] = if place == InCell then Some(column) else None
-
-  // The mistake of a template's placeholder met here, where it never belongs.
-  misplacedPlaceholder -> TexishError = place match
-    InNoalign -> TexishError("no # in 'noalign'")
-    BetweenRows | InRow | InCell -> TexishError("no # in content cell")
 
   // Begin a row, on the colour `shade`.
   startRow(shade: Option[Color] = None)
@@ -240,6 +256,9 @@ class AlignmentBuilder private (
   // A table that is `joined` stays in one piece: a colour that goes on from row to row is one area there, so that no
   // line shows between two rows. The rows of another may be parted by a page break, and each has its own.
   //
+  // A table read `fromRight` has its first column at the right and the others to the left of it. What is in a cell
+  // stands as it was given, from the left.
+  //
   // This ends the building: the builder is not used again.
   finish(
       tabskip: Glue,
@@ -248,17 +267,20 @@ class AlignmentBuilder private (
       context: string = "",
       edgeskip: Glue = tabskip,
       joined: bool = false,
+      fromRight: bool = false,
   ) -> Result[Alignment, TexishError]
     if place == InNoalign then fail("material between rows is still open")
     if place == InCell then endCell()
     if place == InRow then closeRow("too few columns in the last row (missing \\cr?)")?
     lineUpNumbers(lines)
-    val grid = columnGrid(tabskip, edgeskip, target, report, context)
+    val grid = columnGrid(tabskip, edgeskip, target, report, context) with {fromRight = fromRight}
     val width = math.max(0.0, grid.width)
     val set = Buffer[Box]()
     val unleaded = Buffer[int]()
     val rows = Buffer[SetRow]()
+    val starts = Buffer[int]()
     for line in lines
+      starts += set.length
       line match
         RowOf(cells, below, _) ->
           rows += SetRow(set.length, cells)
@@ -268,12 +290,23 @@ class AlignmentBuilder private (
         Interposed(boxes) -> set ++= boxes.map(box -> spanning(box, width))
         RuleUnder(first, last, thickness, color, (left, right)) ->
           val across = math.max(0.0, grid.widthOf(first, last) - left - right)
-          set += aligned(rule(across, thickness, 0.0, color), grid.leftOf(first) + left)
+          set += aligned(rule(across, thickness, 0.0, color), grid.leftOf(first, last) + left)
           set += vspace(-thickness)
         Unleaded -> unleaded += set.length
     coverRowsIn(set, rows.toVector, grid, (strutAscent, strutDescent), report)?
-    shadeRowsIn(set, rows.toVector, grid, joined)
-    Ok(Alignment(width, set.toVector, unleaded.toVector))
+    val bare = set.toVector
+    val shaded = shadeRowsIn(set, rows.toVector, grid, joined)
+    val ongoing = rowsGoingOn(rows.toVector)
+    val parts = starts.toVector.zip(starts.toVector.drop(1) :+ bare.length).map((from, until) ->
+      val row = rows.find(row -> row.at == from and from < until)
+      AlignmentPart(
+        bare.slice(from, until),
+        isRow = row.isDefined,
+        goesOn = row.exists(ongoing contains _.at),
+        shades = shaded.get(from).fold([], _.shades),
+        bridge = shaded.get(from).flatMap(_.bridge),
+      ))
+    Ok(Alignment(width, set.toVector, unleaded.toVector, parts))
 
   private closeRow(shortRow: string, below: real = 0.0) -> Result[unit, TexishError]
     if place != InRow then fail("a row ends after its last cell has")
@@ -348,11 +381,13 @@ class AlignmentBuilder private (
     val packed = set.zip(widths).map((cell, width) ->
       cell.packagedTo(ascent, descent) widenedTo width)
     val spaced = cells.zip(packed).flatMap((cell, box) -> box +: grid.after(cell.last))
-    hbox(grid.before ++ spaced) widenedTo grid.width
+    val row = grid.before ++ spaced
+    hbox(if grid.fromRight then row.reverse else row) widenedTo grid.width
 
 // The columns of a table that has been set to its width: a space for each and, where the table is `gapped`, the
-// space before the first and after each. What fills the table out to its width may follow.
-private data ColumnGrid(boxes: Vector[Box], columns: int, gapped: bool)
+// space before the first and after each. What fills the table out to its width may follow. The boxes are in the order
+// the columns are read in, which is from the right where the table is read `fromRight`.
+private data ColumnGrid(boxes: Vector[Box], columns: int, gapped: bool, fromRight: bool = false)
 
 impl ColumnGrid
   private width -> real = boxes.map(_.width).sum
@@ -365,8 +400,11 @@ impl ColumnGrid
   private after(column: int) -> Vector[Box] =
     boxes.slice(at(column) + 1, if column + 1 == columns then boxes.length else at(column + 1))
 
-  // How far in `column` begins, and how wide the columns from `first` to `last` are with what is between them.
-  private leftOf(column: int) -> real = boxes.take(at(column)).map(_.width).sum
+  // How far from the left edge of the table the columns from `first` to `last` begin, and how wide they are with what is
+  // between them.
+  private leftOf(first: int, last: int) -> real
+    val before = boxes.take(at(first)).map(_.width).sum
+    if fromRight then width - before - widthOf(first, last) else before
   private widthOf(first: int, last: int) -> real =
     boxes.slice(at(first), at(last) + 1).map(_.width).sum
 

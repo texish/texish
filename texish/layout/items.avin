@@ -1,5 +1,7 @@
 module texish.layout
 
+import avin.math
+
 // A paragraph's content as line breaking sees it.
 private data Item
   // A box, where no line ends.
@@ -9,8 +11,15 @@ private data Item
   Gap(box: Box, glue: Glue)
 
   // A place a line may end at a cost, which draws nothing. A line ended at a `hyphen` one gains a
-  // hyphen in the run before it, which makes it `width` wider.
-  Cost(penalty: real, hyphen: bool = false, width: real = 0.0)
+  // hyphen in the run before it, which makes it `width` wider. One that is `inText` is between two characters of a
+  // text that is parted without a hyphen. A line ended at it may be `short` of its room by about so much.
+  Cost(
+      penalty: real,
+      hyphen: bool = false,
+      width: real = 0.0,
+      inText: bool = false,
+      short: real = 0.0,
+  )
 
   // A discretionary.
   Choice(pre: Vector[Box], post: Vector[Box], noBreak: Vector[Box], penalty: real)
@@ -28,23 +37,53 @@ impl Item
 
 private widthOf(boxes: Vector[Box]) -> real = boxes.map(_.width).sum
 
+// What it costs to end a line at `box`, which comes after `before`; `None` where no line may. A kern is space, but no
+// place to break, and neither is glue after a penalty, which is there to say what a break costs.
+private breakCost(before: Option[Box], box: Box) -> Option[int] = box.content match
+  Flex(glue) if not glue.noBreak and not before.exists(_.content is Penalty(_)) -> Some(0)
+  Penalty(value) if value < inhibitBreak -> Some(value)
+  _ -> None
+
 impl LineBreaker
-  // The items of a paragraph whose text is spaced by its script, without the discardable ones at its end, which what migrates out of the last line does
-  // not hide.
-  private itemsOf(boxes: Vector[Box]) -> Vector[Item]
+  // The items of a paragraph whose text is spaced by its script, without the discardable ones at its end, which what
+  // migrates out of the last line does not hide. Words are cut where they may take a hyphen if they are to be
+  // `hyphenated`, and else no line ends inside one of Korean or Thai either, where that has a price.
+  private itemsOf(boxes: Vector[Box], hyphenated: bool) -> Vector[Item]
     val items = Buffer[Item]()
     for (box, i) in boxes.zipWithIndex
       box.content match
         FormulaEdge(begins) -> addEdge(items, begins, box.width, boxes.lift(i + 1))
         Flex(glue) -> items += Gap(box, glue)
-        Penalty(value) -> items += Cost(real(value))
+        Penalty(value) ->
+          val parts = value > 0 and isInWord(boxes, i)
+          val cost = if parts and not hyphenated then max(value, inhibitBreak) else value
+          items += Cost(real(cost), inText = value > forceBreak and isInText(boxes, i))
         Discretionary(pre, post, noBreak) ->
           val penalty = if pre.isEmpty then style.exHyphenPenalty else style.hyphenPenalty
           items += Choice(pre, post, noBreak, penalty)
-        Glyphs(run) -> addWord(items, box, run)
-        _ -> items += Solid(box)
+        Glyphs(run) if run.division == InAddress -> addAddress(items, box, run, hyphenated)
+        Glyphs(run) if hyphenated -> addWord(items, box, run)
+        _ ->
+          // of two boxes that no line has room for, each has a line of its own
+          if i > 0 and isApart(box) and isApart(boxes(i - 1))
+            if boxes(i - 1).width + box.width > hsize + slack then items += Cost(0.0)
+          items += Solid(box)
     val end = items.lastIndexWhere(item -> not item.isDiscardable and not item.migrates) + 1
     items.take(end).toVector ++ items.drop(end).filter(_.migrates)
+
+  // Whether the box at `i` is between two pieces of a text, as a place to break in a Korean word is, which has the glue of its script after it.
+  private isInText(boxes: Vector[Box], i: int) -> bool =
+    0 < i < boxes.length - 1
+      and isTextual(boxes(i - 1))
+      and (isTextual(boxes(i + 1)) or isScriptSpace(boxes(i + 1)))
+
+  // Whether the penalty at `i` is between two characters of a script that a line may end inside a word of: Thai, which has
+  // the glue of its script after it, or Korean, which has that only where the characters stand apart.
+  private isInWord(boxes: Vector[Box], i: int) -> bool =
+    boxes.lift(i + 1).exists(isScriptSpace)
+      or i > 0
+      and runOf(boxes(i - 1)).exists(run -> isOfWord(run.text.last))
+      and boxes.lift(i + 1).flatMap(runOf).exists(run -> isOfWord(run.text.head))
 
   // The edge of a formula, with the `room` it is given there. A line that begins or ends at the edge does without the
   // room; one may end after a formula where `next` is a space that it may end at.
@@ -74,6 +113,64 @@ impl LineBreaker
           val mark = hyphenAfter(part.text)
           val wider = like(part, part.text + mark).width - piece.width
           items += Cost(style.hyphenPenalty, mark.nonEmpty, wider)
+
+  // The address `run`, which `box` holds, cut where a line may end in it, with no hyphen: at the places
+  // [addressBreaks] gives, and in a piece wider than a line between any two characters, as a last resort.
+  //
+  // An address has no space that could stretch, and its places are far apart. So a line may end short at one, where no
+  // line within the tolerance is full: it costs the tolerance more, and may be short by as much as the next piece is
+  // wide, which there was no room for. Both, the cut anywhere and the short line, are left for when words are
+  // `hyphenated` too.
+  private addAddress(items: Buffer[Item], box: Box, run: GlyphRun, hyphenated: bool)
+    // what a break after each piece costs
+    val pieces = Buffer[(Box, real)]()
+    val places = addressBreaks(run.text)
+    val whole = cutAt(box, run, places.map(_.0))
+    for (piece, i) in whole.zipWithIndex
+      val cost = if i < places.length then places(i).1 else 0.0
+      piece.content match
+        Glyphs(part) if hyphenated and piece.width > narrowest ->
+          val parts = cutAt(piece, part, charactersIn(part))
+          for (character, k) in parts.zipWithIndex
+            pieces += (character, if k < parts.length - 1 then real(lastResortPenalty) else cost)
+        _ -> pieces += (piece, cost)
+    for i in pieces.indices
+      val (piece, cost) = pieces(i)
+      items += Solid(piece)
+      if i < pieces.length - 1
+        items += Cost(cost, inText = true)
+        if hyphenated
+          val dearer = math.min(cost + style.tolerance, real(inhibitBreak - 1))
+          items += Cost(dearer, inText = true, short = pieces(i + 1).0.width)
+
+  // The room of the narrowest line that goes on from another, on either side of where the hanging indent changes.
+  private narrowest -> real
+    val change = if style.hangAfter >= 0 then style.hangAfter else -style.hangAfter
+    math.min(measure(0, follows = true), measure(change, follows = true))
+
+  // `box`, which holds `run`, cut at `points`, places in its text that are among its cuts.
+  private cutAt(box: Box, run: GlyphRun, points: Vector[int]) -> Vector[Box]
+    val cuts = run.cuts.getOrElse([])
+    val inner = cuts.filter(cut -> points contains cut.chars)
+    if inner.isEmpty then [box]
+    else piecesOf(box, run, (cuts.head +: inner) :+ cuts.last).map(_.1)
+
+// The places between two characters of an address, but none within a `%` code.
+private charactersIn(run: GlyphRun) -> Vector[int]
+  val cs = run.text.chars
+  (1..<cs.length).filter(at ->
+    cs(at - 1) != '%' and (at < 2 or cs(at - 2) != '%') and not isMark(cs(at))).toVector
+
+// Whether `box` is one built by itself, as a picture and a table are.
+private isApart(box: Box) -> bool = box.content match
+  HBox | VBox | Rule | Drawing | Placed | Aligned -> true
+  _ -> false
+
+private runOf(box: Box) -> Option[GlyphRun] = box.content match
+  Glyphs(run) if run.text.nonEmpty -> Some(run)
+  _ -> None
+
+private isTextual(box: Box) -> bool = box.content is Glyphs(_) or box.content is Link(_, _)
 
 // What is between the places `ends` of the run `run`, which `box` holds, each with its box, as wide as from its start to
 // that of the next.

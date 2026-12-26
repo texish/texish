@@ -5,7 +5,7 @@ import texish.hyphenation.Hyphenator
 
 // How a text is set in a font and colour, by the text beside it: the box of its shaped run, which carries the text.
 // Text cut or joined where a line ends is set again through one of these.
-type TextSetter = (Font, string, Color, Surroundings) -> Box
+type TextSetter = (Font, string, Color, Surroundings, Option[string]) -> Box
 
 // Answers how the words of a run are hyphenated: as in the language it is in. `None` where they are not.
 type WordHyphenator = GlyphRun -> Option[Hyphenator]
@@ -14,6 +14,10 @@ type WordHyphenator = GlyphRun -> Option[Hyphenator]
 data ParagraphStyle(
     // The badness a line may have; a line that just takes up all of its stretch has 100.
     tolerance: real = 200.0,
+
+    // The badness a line may have in a paragraph with no word hyphenated, which is what it is if it can be. Where this
+    // is negative hyphens are weighed with the other breaks from the start.
+    preTolerance: real = 100.0,
 
     // What ending a line at a hyphenation point costs, or at a discretionary that adds a hyphen or the like there.
     hyphenPenalty: real = 50.0,
@@ -27,12 +31,22 @@ data ParagraphStyle(
     // What a tight line beside a loose one costs.
     adjDemerits: real = 10000.0,
 
+    // What two lines after one another that end with a hyphen cost, and a hyphen at the end of the line before the last.
+    doubleHyphenDemerits: real = 10000.0,
+    finalHyphenDemerits: real = 5000.0,
+
     // Stretch lent to every line of a paragraph that cannot be broken without it.
     emergencyStretch: real = 0.0,
 
     // The margins at the start and the end of reading.
     leftSkip: Glue = zeroGlue,
     rightSkip: Glue = zeroGlue,
+
+    // How far a line falls short, at each margin that stretches without limit, before it counts as a loose one: with
+    // it lines that are ragged or centred are as full as they can be without the spaces between words changing, and a
+    // word is hyphenated only where the line would else be far too short. Where it is 0 no line is loose, and of the
+    // ways to break the most even is taken, as is wanted of a title.
+    raggedStretch: real = 0.0,
 
     // How far lines are indented, where reading begins if positive and where it ends if negative: the
     // lines after the first `hangAfter`, or the first `-hangAfter` of them where that is negative.
@@ -59,15 +73,9 @@ data ParagraphStyle(
     scripts: ScriptSpacing = ScriptSpacing(),
 )
 
-// The boxes of one broken line, their glue not yet set. `reported` is whether the line is known to be
-// overfull and has been warned of, and `ended` whether a forced break ended it. Where the boxes are in the order they
-// are seen in, `asRead` has them in that they are read in, for what is said of the line.
-data TextLine(
-    boxes: Vector[Box],
-    reported: bool = false,
-    ended: bool = false,
-    asRead: Option[Vector[Box]] = None,
-)
+// The boxes of one broken line, their glue not yet set. `ended` is whether a forced break ended it. Where the boxes are
+// in the order they are seen in, `asRead` has them in that they are read in, for what is said of the line.
+data TextLine(boxes: Vector[Box], ended: bool = false, asRead: Option[Vector[Box]] = None)
 
 // Breaks paragraphs into lines `hsize` wide, margins included, and sets the lines.
 //
@@ -85,40 +93,86 @@ class LineBreaker(
   // stays in the order it was given; text that runs both ways is put in the order it is seen in between
   // [LineBreaker.lines] and [LineBreaker.set].
   paragraph(boxes: Vector[Box], report: Reporter) -> Vector[Box]
-    val broken = lines(boxes, report)
-    broken.zipWithIndex.map((line, n) ->
-      val follows = n > 0 and not broken(n - 1).ended
-      set(line, n, n == broken.length - 1, report, follows))
+    val found = lines(boxes)
+    found.zipWithIndex.map((line, n) ->
+      val follows = n > 0 and not found(n - 1).ended
+      set(line, n, n == found.length - 1, report, follows))
 
   // `boxes` broken into lines, after the hyphens and dashes in them too: the best breaking there is within the
-  // tolerance, or where there is none, each line filled in turn. Setting the lines reports the ones that do not fit,
-  // except those reported already.
-  lines(boxes: Vector[Box], report: Reporter) -> Vector[TextLine]
-    val content = breakable(boxes)
-    solved(content) match
-      Some(broken) if broken.nonEmpty -> broken
-      _ -> filled(content, report)
+  // tolerance, or where there is none, the one with the fewest lines outside it. Setting the lines reports those.
+  lines(boxes: Vector[Box]) -> Vector[TextLine] = broken(breakable(boxes)).0
 
   // `boxes` with every place where a line may end between two characters shown by glue or a penalty, so that all ways
   // of breaking a paragraph see the same places.
   private spaced(boxes: Vector[Box]) -> Vector[Box] =
     spacedByScript(boxes, setText, style.scripts, lines = true)
 
-  // This, if it breaks `boxes` into lines within the tolerance, or else one that sets them ragged at the end of
-  // reading: where the measure is too narrow for the words, they stay as far apart as they are to be.
-  orRagged(boxes: Vector[Box]) -> LineBreaker =
-    if solved(breakable(boxes)).isDefined then self
-    else
-      val ragged = style.rightSkip with {stretch = 1.0, stretchOrder = Fil}
-      LineBreaker(hsize, style with {rightSkip = ragged}, hyphenator, setText, insets)
+  // This, if it breaks `boxes` into lines that are good, or else one that sets them ragged at the end of
+  // reading: where the measure is too narrow for the words, they stay as far apart as they are to be. A line is good
+  // that is within the tolerance and not worse than what is warned of, by its own glue: with a high tolerance or an
+  // emergency stretch, as in a narrow box, words may be pulled far apart.
+  orRagged(boxes: Vector[Box]) -> LineBreaker
+    val strict =
+      style with {tolerance = math.min(style.tolerance, style.hbadness), emergencyStretch = 0.0}
+    val (_, isGood) =
+      LineBreaker(hsize, strict, hyphenator, setText, insets).broken(breakable(boxes))
+    if isGood then return self
+    val ragged = style.rightSkip with {stretch = 1.0, stretchOrder = Fil}
+    LineBreaker(hsize, style with {rightSkip = ragged}, hyphenator, setText, insets)
 
-  // `boxes` with the places inside their text where a line may end without a hyphen being added.
+  // `boxes` with the places inside their text where a line may end without a hyphen being added, and without an indent
+  // that leaves what comes first no room.
   private breakable(boxes: Vector[Box]) -> Vector[Box]
     val cut = spaced(withBreaksAnywhere(boxes))
-    if style.exHyphenPenalty >= real(inhibitBreak) then cut else withDashBreaks(cut, setText)
+    val all =
+      if style.exHyphenPenalty >= real(inhibitBreak) then cut else withDashBreaks(cut, setText)
+    if hasRoomForIndent(all) then all else all.tail
 
-  // Line `n` of a paragraph, its glue set to bring it to the full width between its margins. `follows` is whether the
-  // text ran on to it from the line before.
+  // Whether `boxes` begin with no indent, or with one that has room in its line for what comes after it, up to the first
+  // place where the line may end. Else that would be on a line below the indent, or past the margin by it.
+  private hasRoomForIndent(boxes: Vector[Box]) -> bool = boxes.headOption.map(_.content) match
+    Some(HSpace(true, _)) ->
+      val room = measure(0)
+      beginsWithin(boxes, room) or widthOfFirst(boxes) <= room + slack
+    _ -> true
+
+  // How wide `boxes` are up to the first place after something set where a line may end, with a hyphen too.
+  private widthOfFirst(boxes: Vector[Box]) -> real
+    var size = 0.0
+    var isSet = false
+    for item in itemsOf(boxes, hyphenated = true)
+      item match
+        Solid(box) ->
+          size += box.width
+          isSet = isSet or box.isMaterial
+        Gap(_, glue) ->
+          if isSet and not glue.noBreak then return size
+          size += glue.natural
+        Cost(penalty, _, wider, _, _) ->
+          if isSet and penalty < real(inhibitBreak) then return size + wider
+        Choice(pre, _, noBreak, penalty) ->
+          if isSet and penalty < real(inhibitBreak) then return size + widthOf(pre)
+          size += widthOf(noBreak)
+          isSet = isSet or noBreak.exists(_.isMaterial)
+    size
+
+  // Whether `boxes` come to something set, and then to a place where a line may end, within `room`. This answers for
+  // nearly every paragraph from its first word.
+  private beginsWithin(boxes: Vector[Box], room: real) -> bool
+    var size = 0.0
+    var before: Option[Box] = None
+    var isSet = false
+    for box in boxes
+      if isSet and (box.content is Discretionary or breakCost(before, box).isDefined)
+        return true
+      size += box.width
+      if size > room + slack then return false
+      isSet = isSet or box.isMaterial
+      before = Some(box)
+    true
+
+  // Line `n` of a paragraph, its glue set to bring it to the full width between its margins. One that is too long is as
+  // wide as the others, and what is over sticks out. `follows` is whether the text ran on to it from the line before.
   set(
       line: TextLine,
       n: int,
@@ -126,26 +180,36 @@ class LineBreaker(
       report: Reporter,
       follows: bool = false,
   ) -> Box
+    val box = packed(line, n, last, follows)
+    reportFit(box, line, measure(n, follows), report)
+    if box.width > hsize then box with {metrics = box.metrics with {width = hsize}} else box
+
+  private packed(line: TextLine, n: int, last: bool, follows: bool) -> Box
     val (left, right) = margins(n, follows)
     val fill = if last then [flex(style.parFillSkip from ParFillSkip)] else []
     val content = if style.rightToLeft then fill ++ line.boxes else line.boxes ++ fill
-    val box = hpack(flex(left) +: content :+ flex(right), To(hsize), _ -> ())
-    if not line.reported then reportFit(box, line, report)
-    box
+    hpack(flex(left) +: content :+ flex(right), To(hsize), _ -> ())
 
-  // Reports a line that is set in `box` where it is too long, or where it is stretched and worse than `hbadness`. Glue
-  // that stretches without limit, as that of a last line or of ragged and centred text, makes no line bad; what
-  // `emergencystretch` lends a line while breaks are looked for does not make it any better.
-  private reportFit(box: Box, line: TextLine, report: Reporter) =
-    box.setting foreach (setting ->
-      if setting.misfit > 0.0
-        report(f"overfull \\hbox (${setting.misfit}%.2fpt too wide) in paragraph")
-      else if setting.ratio > 0.0 or setting.misfit < 0.0
-        val badness = setting.badness
-        if badness > style.hbadness
-          val text = shortened(textOf(hbox(line.asRead.getOrElse(line.boxes))), 60)
-          report(f"underfull line: the text \"$text\" is spread to a badness of ${badness}%.0f in paragraph")
-    )
+  // Whether line `n` of `lines` is no wider than the room it has.
+  fits(lines: Vector[TextLine], n: int) -> bool
+    val follows = n > 0 and not lines(n - 1).ended
+    packed(lines(n), n, n == lines.length - 1, follows).setting.forall(_.misfit <= slack)
+
+  // Where something in line `n` of `lines`, into which `boxes` were broken, is wider than the room of that line: the part
+  // of `boxes` before the last place above it where a line may end, that thing, and what comes after the place. `None`
+  // where the line begins with it.
+  partedBeforeWide(
+      boxes: Vector[Box],
+      lines: Vector[TextLine],
+      n: int,
+  ) -> Option[(Vector[Box], Box, Vector[Box])]
+    val room = measure(n, n > 0 and not lines(n - 1).ended)
+    lines(n).boxes.find(_.width > room + slack).flatMap(wide ->
+      val before = (i: int) -> if i == 0 then None else Some(boxes(i - 1))
+      (0..<boxes.indexWhere(_ == wide))
+        .findLast(i -> breakCost(before(i), boxes(i)).exists(_ < lastResortPenalty))
+        .filter(i -> boxes.take(i).exists(_.isMaterial))
+        .map(i -> (boxes.take(i), wide, boxes.drop(i + 1))))
 
   // The glue at the left and the right of line `n`. The style's margins and its hanging indent change sides with
   // the direction of reading; the insets do not.
@@ -172,8 +236,7 @@ class LineBreaker(
     hsize - left.natural - right.natural
 
   // `text` set as `run` is, whose text it is, or that with something added to its end.
-  private like(run: GlyphRun, text: string) -> Box =
-    setLike(run, text, run.surroundings, setText)
+  private like(run: GlyphRun, text: string) -> Box = run.again(text, run.surroundings, setText)
 
   // The characters from `from` to `until` of `cs`, those of `run`, with `added` after them, set as they are in it.
   private likePart(
@@ -182,15 +245,15 @@ class LineBreaker(
       from: int,
       until: int,
       added: string = "",
-  ) -> Box
+  ) -> Box =
     val text = cs.slice(from, until).mkString("") + added
-    setLike(run, text, run.surroundingsIn(cs, from, until), setText)
+    run.again(text, run.surroundingsIn(cs, from, until), setText)
 
   // The places in the text of `run` where a hyphen may be put, as counts of the characters before
   // them. A hyphen goes only between two letters, the first with the marks on it: never beside a digit, a
   // space or punctuation, nor beside a hyphen the word has, where it would be doubled; and never inside a
   // ligature or a syllable that is drawn as one. A monospaced word takes none, nor does any where the
-  // price of a hyphen forbids it. A word typed with its accents
+  // price of a hyphen forbids it, nor an address, in which a hyphen would be read as part of it. A word typed with its accents
   // apart from its letters is hyphenated as one typed with both together, and one with a ligature that is a
   // character of its own, `ﬁ`, as one typed with the letters of it.
   private hyphenPoints(run: GlyphRun) -> Vector[int]

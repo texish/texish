@@ -1,0 +1,108 @@
+module texish.layout
+
+import avin.math
+
+// A piece of a box cut across, and what is to go above it where it begins a page: as much of what runs through the box as
+// makes room for what reaches above the cut.
+data Slice(box: Box, room: Option[Box] = None)
+
+// Something in a row that is cut nowhere, or a rule or an area that is cut anywhere: `x` right of the row's left edge,
+// and its baseline `y` below that of the row.
+private data Leaf(box: Box, x: real, y: real, runs: bool)
+
+impl Leaf
+  private top -> real = y - box.ascent
+  private bottom -> real = y + box.descent
+
+// How far below a cut something may reach and still be above it, for what arithmetic leaves.
+private val cutTolerance = 0.001
+
+// `row`, a row of a table, cut across between the lines of its longest entry, but for the first two and the last two,
+// which stay together. The slices stand on one another as the row stood. Each line is in one of them whole: where the lines
+// of the entries are not level, one that a cut would go through is below it. A line is `ascent` high at least, and
+// `descent` deep. A row with less than four lines is one slice.
+slicesOf(row: Box, ascent: real, descent: real) -> Vector[Slice]
+  val leaves = Buffer[Leaf]()
+  val columns = Buffer[Vector[Leaf]]()
+  leavesIn(row, 0.0, 0.0, leaves, columns)
+  if columns.isEmpty then return [Slice(row)]
+  val longest = columns.maxBy(_.length)
+  val cuts = (2..(longest.length - 2)).map(i ->
+    val above = longest(i - 1)
+    math.max(above.bottom, above.y + descent)).toVector
+  if cuts.isEmpty then return [Slice(row)]
+  val edges = (-row.ascent +: cuts) :+ row.descent
+  for (from, until) in edges.zip(edges.drop(1)) yield
+    val isLast = until == row.descent
+    val base = if from == -row.ascent then 0.0 else from + ascent
+    val own = leaves.toVector.flatMap(leaf ->
+      if leaf.runs then leaf.between(from, until).map(part -> part with {dy = part.dy - base})
+      else if (isLast
+          or leaf.bottom <= until + cutTolerance) and leaf.isBelow(from, row.ascent) then
+        Some(Part(leaf.box, leaf.x, leaf.y - base))
+      else None)
+    val box = placed(own, Metrics(row.width, base - from, until - base))
+    val over = leaves.toVector
+      .filter(leaf -> not leaf.runs and leaf.isBelow(from, row.ascent) and leaf.top < from)
+      .map(leaf -> from - leaf.top)
+      .maxOption
+      .filter(_ -> from > -row.ascent)
+    Slice(box, over.filter(_ > cutTolerance).map(high -> roomOf(leaves.toVector, row.width, high)))
+
+impl Leaf
+  // Whether this is below a cut at `from`, or that is the top of the row.
+  private isBelow(from: real, rowAscent: real) -> bool =
+    from <= -rowAscent or bottom > from + cutTolerance
+
+  // The part of this, a rule or an area, from `from` down to `until`, if there is any.
+  private between(from: real, until: real) -> Option[Part]
+    val (high, low) = (math.max(top, from), math.min(bottom, until))
+    if high >= low then None else Some(Part(box.runningTo(low - high), x, low))
+
+// What of `leaves` runs through a row, `high` high, in a box `width` wide.
+private roomOf(leaves: Vector[Leaf], width: real, high: real) -> Box =
+  placed(
+    leaves.filter(_.runs).map(leaf -> Part(leaf.box.runningTo(high), leaf.x, high)),
+    Metrics(width, 0.0, high),
+  )
+
+impl Box
+  // This rule, `height` high and with no depth.
+  private runningTo(height: real) -> Box = content match
+    Rule(color, _) -> rule(width, height, 0.0, color)
+    VRule(color, _, _) -> vrule(width, color, Some(height), Some(0.0))
+    _ -> self
+
+// Finds what is in `box`, whose reference point is at `(x, y)`, for `leaves`, and for `columns` the lines of each entry
+// that is a box of lines. The lines of such a box are not looked into, but for a box of lines among them.
+private leavesIn(
+    box: Box,
+    x: real,
+    y: real,
+    leaves: Buffer[Leaf],
+    columns: Buffer[Vector[Leaf]],
+) -> unit = box.content match
+  HBox(boxes) ->
+    var left = x
+    for item in boxes
+      leavesIn(item, left, y, leaves, columns)
+      left += item.width
+  Placed(parts) ->
+    for part in parts do leavesIn(part.box, x + part.dx, y + part.dy, leaves, columns)
+  Aligned(inner, shift) -> leavesIn(inner, x + shift, y, leaves, columns)
+  VBox(boxes) ->
+    val lines = Buffer[Leaf]()
+    linesIn(boxes, x, y - box.ascent, lines)
+    leaves ++= lines
+    columns += lines.toVector.filter(_.box.height > 0.0)
+  Rule | VRule -> leaves += Leaf(box, x, y, runs = true)
+  _ -> if not box.isSpace then leaves += Leaf(box, x, y, runs = false)
+
+private linesIn(boxes: Vector[Box], x: real, top: real, lines: Buffer[Leaf]) -> unit
+  var edge = top
+  for item in boxes
+    item.content match
+      VBox(inner) -> linesIn(inner, x, edge, lines)
+      Kept(inner) -> linesIn(inner, x, edge, lines)
+      _ -> if not item.isSpace then lines += Leaf(item, x, edge + item.ascent, runs = false)
+    edge += item.height
