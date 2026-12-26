@@ -4,7 +4,8 @@ import avin.math
 import texish.lang.{Outcome, TexishError}
 
 import texish.layout.{
-  Aligned, Box, CutoutShape, Finite, Flex, Float, Glue, Here, Order, ParSkip, Reporter, Rule, Side
+  Aligned, BelowDisplaySkip, BlockSkip, Box, CutoutShape, Finite, Flex, Float, Glue, HeadingSkip,
+  Here, Order, ParSkip, Reporter, Rule, Side
 }
 
 import texish.layout.{Natural, Target, VSpace}
@@ -55,7 +56,7 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
   // Sets a float in the list, `inTextSep` from what is above and below it.
   private setHere(float: Box) -> Outcome
     goPast()?
-    val gap = params.glue(Param.inTextSep)
+    val gap = params.glue(Param.inTextSep) from BlockSkip
     addBetween(gap)?
     list.add(float)?
     addBetween(gap)
@@ -99,44 +100,39 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
   insertAboveSpace(box: Box)
     val at = aboveSpace(items)
     list.insert(at, box)
-    for i in partings.indices do if partings(i) >= at then partings(i) += 1
 
   // Makes the space at the end of the list at least `skip`, which is a space between blocks: where one block ends as
   // the next begins, the larger of their spaces is what parts them, and not the sum. Marks among the space are passed
-  // over. What stretch and shrink `skip` has beyond that of the space already there is added with it.
-  //
-  // The first block of a list has none above it to be parted from.
+  // over. What stretch and shrink `skip` has beyond that of the space already there is added with it. The first block of a
+  // list has none above it to be parted from, and so no space, and under a heading there is the heading's own and no more.
   addBetween(skip: Glue) -> Outcome
     if beginsBlocks then return Ok(())
     val glues = items.drop(aboveSpace(items)).flatMap(glueIn)
+    if glues.exists(_.source == HeadingSkip) then return Ok(())
     val natural = glues.map(_.natural).sum
-    if natural <= 0.0 then return part(skip)
+    if natural <= 0.0 then return list.add(flex(skip))
     if skip.natural <= natural then return Ok(())
     more(order: Order, own: real, there: Glue -> (Order, real)) -> real
       val has = glues.map(there).filter(_.0 == order).map(_.1).sum
       math.max(0.0, own - has)
-    part(skip with {
+    list.add(flex(skip with {
       natural = skip.natural - natural,
       stretch = more(skip.stretchOrder, skip.stretch, g -> (g.stretchOrder, g.stretch)),
       shrink = more(skip.shrinkOrder, skip.shrink, g -> (g.shrinkOrder, g.shrink)),
-    })
-
-  // The places on the list of the spaces that [addBetween] has added. They are kept for a box, which is built whole.
-  private val partings = Buffer[int]()
-
-  private part(space: Glue) -> Outcome
-    partings += items.length
-    list.add(flex(space))
+    }))
 
   // Whether a block that comes next is the first, with nothing set above it.
-  beginsBlocks -> bool = not items.exists(_.isMaterial)
+  beginsBlocks -> bool = atHead or not items.exists(_.isMaterial)
 
-  // The items without the space that was to part the last block from another, as there is none.
-  closed -> Vector[Box]
-    val last = items.lastIndexWhere(_.isMaterial)
-    val open = partings.filter(_ > last)
-    if open.isEmpty then items.toVector
-    else items.toVector.zipWithIndex.filter((_, i) -> not (open contains i)).map(_.0)
+  // Adds `skip`, the space above a display. It is added to a space that the document wrote, and where a block or another
+  // display ends just before it the larger of their spaces parts the two.
+  addAboveDisplay(skip: Glue) -> Outcome
+    val afterBlock = items.drop(aboveSpace(items)).flatMap(glueIn).exists(_.partsBlocks)
+    if beginsBlocks then Ok(()) elif afterBlock then addBetween(skip) else add(flex(skip))
+
+  // Whether the space at the end of the list is that below a display.
+  endsInDisplay -> bool =
+    items.drop(aboveSpace(items)).flatMap(glueIn).lastOption.exists(_.source == BelowDisplaySkip)
 
   // Leaves room for the text to flow around at the current place: `extent` across from the margin at
   // `side` and `height` down, with the outline `shape`.
@@ -168,12 +164,14 @@ abstract class VerticalMode(val list: ItemList, params: Parameters): Mode
     val foot = bandsOf(items).map(_.bottom).maxOption.getOrElse(0.0)
     foot - naturalHeight(items)
 
-  // Puts the space above a paragraph whose lines come next. There is none at the head of a box, nor of a
+  // Puts `space` above a paragraph whose lines come next. There is none at the head of a box, nor of a
   // page, where it would be dropped with the space a page breaks at.
-  private spaceParagraph() -> Outcome =
-    if atHead then Ok(()) else add(flex(params.glue(Param.parSkip) from ParSkip))
+  private spaceParagraph(space: Glue) -> Outcome =
+    if atHead then Ok(()) else add(flex(space from ParSkip))
 
-// The contents of a `\vbox` or, with `top`, a `\vtop`, set to `target`. A float in it is set where it stands.
+// The contents of a `\vbox` or, with `top`, a `\vtop`, set to `target`. A float in it is set where it stands. A display or a
+// block that ends it has no space below it, as one that begins it has none above: it is as far from the edge as a line of
+// text would be, and what is put around the box is as far from its content on every side.
 open class VBoxMode(
     params: Parameters,
     target: Target,
@@ -183,8 +181,14 @@ open class VBoxMode(
   override setsFloats -> bool = true
 
   override box() -> Result[Option[Box], TexishError]
-    val boxes = closed
+    val boxes = withoutLastSpace(items.toVector)
     Ok(Some(if top then vtopPack(boxes, target, report) else vpack(boxes, target, report)))
+
+// `items` without the space below the block or the display that comes last, which has no other to be parted from. Marks
+// after it stay, and so does space that the document wrote.
+private withoutLastSpace(items: Vector[Box]) -> Vector[Box]
+  val (kept, after) = items.splitAt(items.lastIndexWhere(_.isMaterial) + 1)
+  kept ++ after.filterNot(item -> glueIn(item).exists(_.partsBlocks))
 
 // The contents of columns, whose floats go to an edge of the column they come to.
 class ColumnMode(params: Parameters, report: Reporter): VBoxMode(params, Natural, false, report)

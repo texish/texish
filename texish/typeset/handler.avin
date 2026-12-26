@@ -5,13 +5,13 @@ import texish.engine.{Engine, HorizontalMode, Mode, ParagraphMode, VerticalMode,
 
 import texish.lang.{
   Content, EnvironmentStanding, FontUnit, FormulaForm, Handler, HostObject, Outcome, Position,
-  Processor, Scopes, Source, TexishError, Token, Value
+  Processor, Scopes, TexishError, Token, Value, Warner, Warning
 }
 
 import texish.lang.asQuantity
 import texish.document.{Formula, MarkedUp, Words, titlePieces}
 import texish.lang.tieText
-import texish.layout.{Box, Reporter}
+import texish.layout.{Box, Glue, Reporter}
 
 // Sets the body of an environment that is read verbatim. It is given the body, and the directory where a
 // file the body needs is looked for first.
@@ -63,7 +63,7 @@ private data OpenGroup(mode: Option[Mode], depth: int)
 // Sets on `engine` what a processor reads. The document's variables are the engine's own.
 //
 // `tell` is given what a document says with `\message`, and `warn` its warnings.
-class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handler
+class TypesettingHandler(engine: Engine, tell: Reporter, warn: Warner): Handler
   private var pause: Pause = Over
   private var watch: Option[BlockWatch] = None
 
@@ -76,9 +76,6 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
 
   // For each group open, the mode it is built in where it has one of its own.
   private val groups = Buffer[OpenGroup]()
-
-  // The source last read from, which the places of warnings name.
-  private var source = Source("")
 
   private val rawEnvironments = mutable.Map[string, RawEnvironment]()
   private val builtEnvironments = mutable.Map[string, BuiltEnvironment]()
@@ -287,17 +284,22 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
   // Runs `body`, which sets something apart from the text, as a running head is: nothing of the state of the
   // text reaches it, and it leaves that as it was.
   isolated[A](body: () -> A) -> A
-    val outer = (pause, watch, lineHasContent, tying)
+    val outer = (pause, watch, lineHasContent, tying, isIsolated)
     pause = Over
     watch = None
     lineHasContent = false
     tying = false
+    isIsolated = true
     defer
       pause = outer.0
       watch = outer.1
       lineHasContent = outer.2
       tying = outer.3
+      isIsolated = outer.4
     suppressing(false, () -> uncaptured(body))
+
+  // Whether what is run now is apart from the text, so that where the text is says nothing about it.
+  var isIsolated: bool = false
 
   // Whether what is run now is run for its value or its size alone, and is no part of the document.
   var isRehearsal: bool = false
@@ -351,6 +353,26 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
         if held.inLine then engine.leaveVertical()
         addBox(held.box)?
       box: Box -> addBox(box)?
+      end: LineEnd -> _ = endLine(end.space)?
+      _ -> return Ok(false)
+    Ok(true)
+
+  // Ends the line of the paragraph here, with `space` under it, and in the text of a value has a space. False where no
+  // line is being set.
+  endLine(space: Option[Glue]) -> Result[bool, TexishError]
+    if outputSuppressed then return Ok(true)
+    if capturing
+      for collector in sink.toList
+        val text = collector.text
+        val isParted = text.isEmpty or text.endsWith(" ")
+        collector.hold(LineEnd(space, if isParted then "" else " "))
+      return Ok(true)
+    engine.mode match
+      _: ValueMode -> ()
+      line: HorizontalMode ->
+        // a line break before the command is no space
+        pause = Over
+        line.endLine(space)?
       _ -> return Ok(false)
     Ok(true)
 
@@ -501,21 +523,17 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
       _: ValueMode if readsFormula and outputSuppressed -> Some(Value.Nil)
       _: ValueMode -> symbol(name, place)
       _ -> None
-    known.okOrElse(() -> TexishError(s"Unknown command: \\$name", place))
+    known.okOrElse(() -> TexishError(
+      if isFormulaCommand(name) then onlyInFormula(s"\\$name") else s"Unknown command: \\$name",
+      place,
+    ))
 
   override fontUnit(u: FontUnit) -> Option[real] = u match
     FontUnit.Em -> Some(engine.font.size)
     FontUnit.Ex -> Some(engine.font.xHeight)
 
-  override sourceAt(file: Option[string], line: int)
-    engine.moveTo(placeOf(file, line))
-
-  override sourceBack(file: Option[string], line: int)
-    engine.returnTo(placeOf(file, line))
-
-  private placeOf(file: Option[string], line: int) -> Position
-    if source.name != file then source = Source("", file)
-    Position(source, line, 1, 0)
+  override sourceAt(place: Position) = engine.moveTo(place)
+  override sourceBack(place: Position) = engine.returnTo(place)
 
   override message(text: string)
     val say = tell
@@ -525,4 +543,4 @@ class TypesettingHandler(engine: Engine, tell: Reporter, warn: Reporter): Handle
 
   override warning(message: string, place: Option[Position])
     val report = warn
-    report(place.fold(message, p -> p.describe(message)))
+    report(Warning(message, place))
