@@ -1,0 +1,165 @@
+// texish for a program that uses it as a library: a document's text is given to `setDocument`, which sets it and answers
+// what it says, what is to be warned of, and its pages, to be looked at, drawn or written to a file.
+//
+// ```
+// setDocument(readDocument("paper.texish")?, Some("paper.texish"), installation(), report ->
+//   for warning in report.warnings do eprintln(warning)
+//   report.document.flatMap(document -> document.writePdf("paper.pdf")))
+// ```
+module texish
+
+import avin.collections.mutable
+import avin.fs
+import texish.assets.{AssetSource, DiskStore, NotingStore, StoredAssets}
+import texish.font.{DocumentFonts, FontFiles}
+import texish.hyphenation.{Hyphenator, PatternLibrary, PatternSource}
+import texish.lang.Position
+import texish.layout.Color
+
+import texish.render.{
+  CairoImages,
+  DocumentInfo,
+  FontLibrary,
+  PdfNavigation,
+  drawImage,
+  linksOf,
+  pointsPerInch,
+  writeImages as writePngs,
+  writePdf as writePdfFile,
+}
+
+import texish.typeset.{DocumentOptions, TypesetDocument, typesetDocument}
+
+export texish.render.{LinkArea, PageImage, Photographs}
+
+// What came of setting a document. `messages` are what it said with `\message`, and `warnings` what may not be as its
+// author wants it, each with its place in the document. `document` is the document, or what is wrong with it.
+class Report(
+    val messages: Vector[string],
+    val warnings: Vector[string],
+    val document: Result[Document, string],
+)
+
+// A document that has been set. It is used within the call of `setDocument` that gives it, whose fonts it draws with, and
+// by the thread that made that call.
+class Document(set: TypesetDocument)
+  // The width and height of each page, in points.
+  pages -> Vector[(real, real)] = set.pages.map(page -> (page.width, page.height))
+
+  // The links on each page that lead to a place in the document.
+  links -> Vector[Vector[LinkArea]] = linksOf(set.pages, set.destinations)
+
+  // The page `page`, counted from 0, as an image with `scale` pixels to a point, on paper that nothing shows through.
+  draw(page: int, scale: real) -> Result[PageImage, string] =
+    drawImage(set.pages(page), scale * pointsPerInch, onWhite(set.background)).mapErr(_.message)
+
+  // Writes the document as a PDF to `file`, in place of any file there.
+  writePdf(file: string) -> Result[unit, string] = writePdfFile(
+    file,
+    set.sheets,
+    DocumentInfo.of(set.information),
+    set.background,
+    PdfNavigation(set.outline, set.destinations, set.sheetLabels),
+  ).mapErr(_.message)
+
+  // Writes each page as a PNG of `dpi` pixels to the inch, to the file in its place in `files`. None is written where one
+  // of the pages cannot be drawn.
+  writeImages(files: Vector[string], dpi: real) -> Result[unit, string] =
+    writePngs(files.zip(set.pages), dpi, set.background).mapErr(_.message)
+
+  // The document's labels as `\newlabel` lines, for another document that refers to them.
+  labels -> string = set.labels
+
+// Why a document that sets nothing is not shown or written.
+val noPages = "the document has no pages"
+
+// Sets the document `source`, which `file` holds, and gives what came of it to `use`. Without a `file` it is one from
+// elsewhere, whose own files are looked for in the working directory.
+//
+// `installed` are the trees that fonts, packages, patterns and grammars are found in, as `installation()` answers them.
+// `paper` is the width and height of the paper in points, where the document does not say. `photographs` keeps decoded
+// images from one call to the next. `reading` is told the path of each file that is looked for or read, before it is, and
+// of those that are not there; `file` itself is not among them.
+//
+// It works in the thread that calls it. To stop it, cancel the scope of that thread.
+setDocument[A](
+    source: string,
+    file: Option[string],
+    installed: Vector[string],
+    use: Report -> A,
+    paper: (real, real) = letter,
+    photographs: Photographs = Photographs(0),
+    reading: string -> unit = _ -> (),
+) -> A = FontLibrary.make() match
+  Err(e) -> use(Report([], [], Err(e.message)))
+  Ok(library) ->
+    defer library.close()
+    val directory = file.flatMap(name -> fs.absolute(name).ok).flatMap(fs.parent).getOrElse(".")
+    val assets = StoredAssets(NotingStore(DiskStore(), reading), installed = installed)
+    val fonts = FontFiles(assets, library)
+    defer fonts.close()
+    val warnings = Buffer[string]()
+    val set = typesetDocument(
+      source,
+      () -> DocumentFonts(fonts),
+      DocumentOptions(
+        assets,
+        file,
+        directory,
+        paper = Some(paper),
+        patterns = patternsOf(assets, directory, text -> warnings += text),
+        images = CairoImages(photographs),
+      ),
+    )
+    val (messages, warned) = set match
+      Ok(done) -> (done.messages, done.warnings)
+      Err(failure) -> (failure.messages, failure.warnings)
+    for warning in warned do warnings += described(warning, warning.position, file)
+    use(Report(
+      messages,
+      warnings.toVector,
+      set.map(done -> Document(done)).mapErr(failure -> described(
+        failure.error,
+        failure.error.position,
+        file,
+      )),
+    ))
+
+// The text of the document at `file`, or why it cannot be read.
+readDocument(file: string) -> Result[string, string] =
+  if not fs.exists(file) then Err(s"file '$file' not found")
+  else if not fs.isFile(file) then Err(s"'$file' is not a regular file")
+  else if not fs.isReadable(file) then Err(s"file '$file' is not readable")
+  else fs.readText(file).mapErr(e -> s"cannot read '$file': ${e.kind.description}")
+
+// Paper of the colour `color`, white where that lets something through.
+private onWhite(color: Color) -> Color
+  mixed(channel: real) -> real = channel * color.alpha + 1.0 - color.alpha
+  Color(mixed(color.red), mixed(color.green), mixed(color.blue))
+
+// A mistake in a document, or a warning, as its author is told it: the file it is in, what it is, and the line, with a
+// caret under the place.
+private described[A: Display](
+    what: A,
+    place: Option[Position],
+    input: Option[string],
+) -> string
+  val file = place.flatMap(_.source.name).orElse(input).getOrElse("<stdin>")
+  s"$file: $what"
+
+// The patterns of each language, a document's own first. A file of them that cannot be read is warned of, and the
+// words of its language are then not broken.
+private patternsOf(
+    assets: AssetSource,
+    directory: string,
+    warn: string -> unit,
+) -> string -> Option[Hyphenator]
+  val library = PatternLibrary(PatternSource(assets, [directory]))
+  val unreadable = mutable.Set[string]()
+  tag -> library.language(tag) match
+    Ok(found) -> found
+    Err(e) ->
+      if not unreadable.contains(tag)
+        unreadable += tag
+        warn(s"cannot read the hyphenation patterns of '$tag': ${e.message}")
+      None

@@ -1,0 +1,109 @@
+module tests.cli
+
+import avin.fs
+import avin.process
+import avin.time.{millis, monotonic, seconds}
+import texish.cli.{Start, startProgram, viewerOf}
+
+private val macOS: process.Os = process.MacOS
+private val linux: process.Os = process.Linux
+
+@test("--view writes the PDF as it would be written without it, and then opens it")
+viewPdf()
+  inDirectory(dir ->
+    val source = file(dir, "doc.texish", "x")
+    val ran = Ran(0, s"wrote $dir/doc.pdf\n", "")
+    assertEq(texishOn(macOS, ["--view", source]), Shown(ran, [Start("open", [s"$dir/doc.pdf"])]))
+    assertEq(fs.listDir(dir).ok.get.sorted, ["doc.pdf", "doc.texish"])
+    assertEq(
+      texishOn(linux, ["--view", source]),
+      Shown(ran, [Start("xdg-open", [s"$dir/doc.pdf"])]),
+    )
+    assertEq(texishOn(macOS, [source]), Shown(ran, []), "nothing is opened that is not asked for"))
+
+@test("--view opens the file that -o names, and what is set from standard input")
+viewNamed()
+  inDirectory(dir ->
+    val shown = texishOn(macOS, ["--view", "-o", s"$dir/x"], Some("hello"))
+    assertEq(shown.ran, Ran(0, s"wrote $dir/x.pdf\n", ""))
+    assertEq(shown.started, [Start("open", [s"$dir/x.pdf"])]))
+
+@test("--view opens the PNG where one is asked for: all the pages on a Mac, and the first on Linux")
+viewPng()
+  inDirectory(dir ->
+    val one = file(dir, "one.texish", "x")
+    val two = file(dir, "two.texish", raw"first\newpage second")
+    started(os: process.Os, source: string) -> Vector[Start] =
+      texishOn(os, ["--view", "-t", "png", "-r", "72", source]).started
+    val pages = [s"$dir/two_1.png", s"$dir/two_2.png"]
+    assertEq(started(macOS, one), [Start("open", [s"$dir/one.png"])])
+    assertEq(started(linux, one), [Start("xdg-open", [s"$dir/one.png"])])
+    assertEq(started(macOS, two), [Start("open", pages)])
+    assertEq(started(linux, two), [Start("xdg-open", [pages(0)])]))
+
+@test(
+  "a document that fails, or has no pages, opens nothing, though there is a PDF from an earlier run"
+)
+viewFailed()
+  inDirectory(dir ->
+    for text in [raw"\nosuchcommand", ""]
+      val source = file(dir, "doc.texish", text)
+      file(dir, "doc.pdf", "an earlier one")
+      val shown = texishOn(macOS, ["--view", source])
+      assertEq((shown.ran.status, shown.ran.out, shown.started), (1, "", []), text)
+    assertEq(texishOn(macOS, ["--view", s"$dir/none.texish"]).started, [])
+    val unwritten = texishOn(macOS, ["--view", "-o", s"$dir/none/x"], Some("x"))
+    assertEq((unwritten.ran.status, unwritten.started), (1, [])))
+
+@test(
+  "without a screen, a viewer or success the reason is told, and the file is written all the same"
+)
+viewNotShown()
+  inDirectory(dir ->
+    val source = file(dir, "doc.texish", "x")
+    val began = s"texish: $dir/doc.pdf is written, but could not be opened: "
+    val dark = texishOn(linux, ["--view", source], environment = Map.empty())
+    assertEq(dark.started, [])
+    assertEq(
+      dark.ran,
+      Ran(
+        1,
+        s"wrote $dir/doc.pdf\n",
+        began + "there is no screen here: neither DISPLAY nor WAYLAND_DISPLAY is set\n",
+      ),
+    )
+    assert(fs.isFile(s"$dir/doc.pdf"))
+    val failing = texishOn(macOS, ["--view", source], outcome = Err("it would not"))
+    assertEq(failing.ran, Ran(1, s"wrote $dir/doc.pdf\n", began + "it would not\n"))
+    assert(fs.isFile(s"$dir/doc.pdf")))
+
+@test("either kind of screen will do on Linux, and an empty name is none")
+screens()
+  opens(environment: Map[string, string]) -> bool =
+    viewerOf(["/a.pdf"], linux, environment.get).isOk
+  assert(opens({"DISPLAY": ":0"}))
+  assert(opens({"WAYLAND_DISPLAY": "wayland-0"}))
+  assert(not opens({"DISPLAY": "", "WAYLAND_DISPLAY": ""}))
+  assert(not opens(Map.empty()))
+  assert(viewerOf(["/a.pdf"], macOS, _ -> None).isOk, "a Mac has no such name")
+
+@test(
+  "a file is opened by its whole path, so that its name is never taken for an option or an address"
+)
+wholePath()
+  val here = process.currentDir().ok.get
+  for name in ["-a.pdf", "notes: draft.pdf"]
+    assertEq(viewerOf([name], macOS, _ -> None), Ok(Start("open", [s"$here/$name"])))
+    assertEq(viewerOf([name], linux, screen.get), Ok(Start("xdg-open", [s"$here/$name"])))
+
+@test("a program that opens files is told of when it is not there or fails, and not waited for when it stays")
+starting()
+  assertEq(startProgram(Start("true", [])), Ok(()))
+  assertEq(startProgram(Start("sh", ["-c", "exit 4"])), Err("'sh' failed, with the exit status 4"))
+  assertEq(
+    startProgram(Start("texish-no-such-program", ["a"])),
+    Err("the program 'texish-no-such-program' was not found"),
+  )
+  val began = monotonic()
+  assertEq(startProgram(Start("sleep", ["5"]), millis(100)), Ok(()))
+  assert(monotonic() - began < seconds(4))

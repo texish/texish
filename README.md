@@ -7,18 +7,37 @@ The design is in [docs/design.md](docs/design.md).
 ## Building
 
 Besides Avin, the build needs the `sysl` command, a C compiler, `pkg-config`, and the Cairo, FreeType and
-Oniguruma libraries, and SDL 3 for the preview window. Oniguruma is `brew install oniguruma` on macOS and
-`libonig-dev` on Debian; SDL 3 is `brew install sdl3` and `libsdl3-dev`.
+Oniguruma libraries. Oniguruma is `brew install oniguruma` on macOS and `libonig-dev` on Debian.
 
     avin check
     avin test
+    avin build
 
-## Seeing a document as it is written
+## Seeing a document
 
-    texish --view book.texish
+    texish --view paper.texish
 
-opens a window on the document and writes nothing. It is typeset again whenever it, or any file it reads, is
-saved. A mistake in it is told below the page and on standard error, and the pages stay as they last were until it
-is mended. The page is drawn at the density of the screen and follows the window's size. The wheel or a trackpad goes
-over a page larger than the window and turns it at its end, and a tap on a link within the document goes to its place.
-`texish --help` lists the keys.
+writes `paper.pdf` and opens it in the program that the system shows PDFs in. With `-t png` it is the images that are
+written and opened. On Linux that needs `xdg-open`, which is in the package `xdg-utils`.
+
+To see the pages while the document is being written, use [Scriptura](https://github.com/texish/scriptura), a window
+that follows the file as it is saved.
+
+## Using it as a library
+
+An Avin program that depends on this package sets documents with the module `texish`:
+
+```avin
+import texish.{installation, readDocument, setDocument}
+
+toPdf(file: string) -> Result[unit, string]
+  val source = readDocument(file)?
+  setDocument(source, Some(file), installation(), report ->
+    for warning in report.warnings do eprintln(warning)
+    report.document.flatMap(document -> document.writePdf(s"$file.pdf")))
+```
+
+The document has the size of its pages, the links on them, and each page as an image, besides what writes it to a file.
+What it reads can be told as it is read, and the work stops when the scope of its thread is cancelled. The fonts,
+packages and patterns come from an installed texish: from the directory that `TEXISHHOME` names, then from beside the
+program, then from beside the `texish` on the `PATH`. The modules below `texish` are the engine's own, and change with it.
