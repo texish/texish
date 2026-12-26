@@ -255,6 +255,11 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 `codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
 `listingcaptionabove`, `listingcaptionbelow`; for the list, `\lolstyle`, `lolabove` and so on, which follow those of `lof`.
 
+**Tables over pages.** New: `longtableabove`, `longtablebelow`; its caption has the space of any table's, `tablecaptionabove` and `tablecaptionbelow`; the line over
+the head on each page after the first, `\continuedlayout name num`, `\continuedstyle`, `continuedbelow` and the word
+`\continuedname`; the line at the foot of each page before the last, `\tobecontinuedlayout`, `\tobecontinuedstyle`,
+`tobecontinuedabove` and `\tobecontinuedname`. A word that is empty leaves its line out.
+
 **Packages of text.**
 
 | Package | Now | Becomes |
