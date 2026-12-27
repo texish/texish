@@ -66,7 +66,7 @@ These arrows are as long as the words over them, and under them in brackets, `\x
 
 | Command | What it gives |
 |---|---|
-| `\mathbb{R}` `\mathcal{L}` `\mathfrak{g}` | double, script and Fraktur letters |
+| `\mathbb{R}` `\mathcal{L}` `\mathfrak{g}` | double, script and Fraktur letters, capital and small |
 | `\mathbf{x}` `\boldsymbol{\alpha}` | bold upright, and bold as the letter is |
 | `\mathrm{d}` `\mathit{ab}` `\mathsf{A}` `\mathtt{A}` | upright, italic as a word, sans-serif, monospaced |
 

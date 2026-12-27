@@ -134,7 +134,7 @@ These take a path as an argument, which is the commands that draw it, or `\patho
 | `\at halo:white {point}{…}` | with a line of that color around the letters, `halosize:` wide |
 | `\connector{a}{b}` | a line between two names, from border to border, or between points |
 | `\beside{…}` | words beside the connector before it; `at:` a part of its length, `side:` `above`, `below`, `left`, `right` or `on`, `gap:` 3, `of:` another line by its name. It takes `border:` and what goes with it, as `\at` does |
-| `\glyph{point}{9742}` | one character by its number; `\fontglyph{point}{noto}{12}{9742}` from a font of its own. Its `baseline` is on the point, or what `anchor:` says |
+| `\glyph{point}{9742}` | one character by its number; `\fontglyph{point}{noto}{12}{9742}` from a font of its own. Its `baseline` is on the point, or what `anchor:` says. One that the font lacks is drawn from [the font that text has it from](fonts.md#typeface-and-size) |
 | `\textpath{point}{…}` | the outline of words as a shape; `\textoutline{point}{…}` gives it as a list. Its middle is on the point, or what `anchor:` says |
 
 A connector takes `arrow:` `end`, `start` or `both`; `route:` `straight`, `curve`, or with corners `hv`, `vh`, `hvh`, `vhv` (across, up); `turn:`, where the

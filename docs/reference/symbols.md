@@ -1,7 +1,8 @@
 # Signs in formulas
 
 The signs that have a name, for use between `$` and `$`. How a formula is built is on [the page of formulas](formulas.md). A
-sign may also be typed as itself, `$α ≤ β$`. Any relation is denied with `\not` before it.
+sign may also be typed as itself, `$α ≤ β$`. Any relation is denied with `\not` before it. Every sign here is printed; a typed one that
+[no math font has](fonts.md#typeface-and-size) is warned of.
 
 ## Greek letters
 
