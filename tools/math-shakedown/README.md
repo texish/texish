@@ -1,6 +1,6 @@
 # math-shakedown
 
-Compares how texish sets 1179 formulas with how TeX does, glyph by glyph.
+Compares how texish sets 1268 formulas with how TeX does, glyph by glyph.
 
     python3 tools/math-shakedown/compare.py --engine PATH --home DIR
     python3 tools/math-shakedown/compare.py --only '^sqrt' --show
@@ -52,7 +52,7 @@ otherwise. A `##` line begins a subject.
 | 12: accents | 06-accents |
 | 13, 13a: large operators and limits | 04-operators |
 | 14, 17: letters, kerns, italic correction | 09-letters, 02-scripts |
-| 15a to 15e: fractions | 03-fractions |
+| 15a to 15e: fractions | 03-fractions; 13-over has `\over` beside `\frac` in the four styles, and all that a numerator may hold |
 | 18a to 18f: scripts | 02-scripts |
 | 19: `\left`, `\right` | 05-delimiters |
 
@@ -95,6 +95,8 @@ TeX's rules are the measure, and LuaTeX stands for them. It departs from TeX82 i
   both, which draws the same.
 - **`\varinjlim` and `\varprojlim`** are underlined with an arrow of the font made for that. amsmath makes one of a minus
   and an arrow.
+- **`\xrightarrow` in a script.** amsmath measures what is over the arrow in the size of a script always, so that in a script,
+  as in a fraction in a line, the arrow is longer than what is set over it needs.
 - **`aligned` of one line** is 10pt wider at the right.
 
 Unicode-math chooses other characters than texish for `\bullet` and `\perp`, which look the same, and for `:`. That one is
