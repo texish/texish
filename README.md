@@ -4,6 +4,17 @@ A TeX-class typesetting engine with its own macro language, written in Avin.
 
 The design is in [docs/design.md](docs/design.md).
 
+## Installing
+
+    brew install edadma/tap/texish
+
+It comes with Latin Modern and its math, New Computer Modern, JetBrains Mono, Noto Serif and Noto Sans, the signs and emoji of
+Noto, and Bravura for music. The other typefaces are in a formula of their own:
+
+    brew install edadma/tap/texish-fonts
+
+What each has, and how it is made, is in [packaging/README.md](packaging/README.md).
+
 ## Building
 
 Besides Avin, the build needs the `sysl` command, a C compiler, `pkg-config`, and the Cairo, FreeType and
@@ -40,4 +51,4 @@ toPdf(file: string) -> Result[unit, string]
 The document has the size of its pages, the links on them, and each page as an image, besides what writes it to a file.
 What it reads can be told as it is read, and the work stops when the scope of its thread is cancelled. The fonts,
 packages and patterns come from an installed texish: from the directory that `TEXISHHOME` names, then from beside the
-program, then from beside the `texish` on the `PATH`. The modules below `texish` are the engine's own, and change with it.
+program, then from beside the `texish` on the `PATH`; and then the typefaces of `texish-fonts`, from beside the same. The modules below `texish` are the engine's own, and change with it.

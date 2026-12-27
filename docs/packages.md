@@ -111,6 +111,26 @@ A family is one repository because its members are built on one another and are 
 was released. So `brew install` gives everything and works with no network, and a release of `music` does not wait for
 one of the engine.
 
+## Typefaces
+
+An installation of texish has few typefaces: Latin Modern with its math, New Computer Modern, JetBrains Mono, Noto Serif and
+Noto Sans, the signs and emoji of Noto, and Bravura. These are what a document starts in, what formulas and code are set in,
+what stands in for another, and what the packages name. **A package names no other typeface outright**, so that it works in
+every installation; one that has a choice, as `music` has with `musicfont`, starts with one of these.
+
+All the others are in `texish-fonts`, installed beside it. Without that, a document that asks for one is told:
+
+```text
+there is no typeface 'gentium' here: brew install edadma/tap/texish-fonts
+```
+
+The same is said with the first character of a script that no font here has, where texish knows a typeface for the script.
+Which typefaces there are, and for which scripts, is known from the engine's catalogue, `texish/font/catalogue.avin`, and
+not from the fonts. A typeface is whole in one place or the other, so none has only some of its faces.
+
+A typeface is looked for beside the document, then in the installation of texish, then in `texish-fonts`. Both are found from
+where the program is, through any links to it.
+
 ## Sorted lists in a package
 
 A package that prints a sorted list takes the order and the headings from the engine, so that they are those of the

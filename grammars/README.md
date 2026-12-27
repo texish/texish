@@ -1,8 +1,7 @@
 # Bundled TextMate grammars
 
-Every `<language>.tmLanguage.json` here is compiled into texish by the `EmbeddedGrammars`
-sourceGenerator in `build.sbt` and is what `\code[<language>]` finds when no grammar file of that
-name is on disk. Adding a language is adding its file; there is no other list to update.
+Every `<language>.tmLanguage.json` here is installed with texish, and is what `\code[<language>]` finds when the
+document brings no grammar file of that name. Adding a language is adding its file; there is no other list to update.
 
 ## Third-party grammars
 
