@@ -86,6 +86,7 @@ Run-in headings begin the paragraph that the text goes on in, so `\section` cann
 ## Adding to a style
 
 ```texish
+\use{document}
 \addto sectionstyle {\color{navy}}
 \addto sectionlayout {\vskip 3pt\hrule}
 ```
@@ -104,6 +105,8 @@ Definitions end with their group, and an element's style is run in the group of 
 elements look inside its own:
 
 ```texish
+\use{document}
+\use{box}
 \addto boxstyle {\addto quotestyle {\itshape}}
 ```
 
