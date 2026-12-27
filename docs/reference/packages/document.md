@@ -627,13 +627,20 @@ We found a glass float.\marginpar{Now in the harbor museum.} It was green.
 ## A minipage
 
 ```text
-\begin{minipage}[position]{width}
+\begin{minipage}[position][height][inner]{width}
 …
 \end{minipage}
 ```
 
-A box with paragraphs of the given width, which stands in a line. The **position** says which part of it is at the baseline: `t` the first line, `c`
-the middle, `b` the last line. The default is `c`.
+A box with paragraphs of the given width, which stands in a line. What stands in brackets may be left out, or given by name:
+
+| Option | What it does | Default |
+|---|---|---|
+| `pos:` | which part of it is at the baseline: `t` the first line, `c` the middle, `b` the last line | `c` |
+| `height:` | how high it is | as high as its text |
+| `inner:` | where the text stands in that height: `t`, `c` or `b`, or `s` for text spread over it by its own stretching space | as `pos:` |
+
+Where `inner:` leaves space at the side that `pos:` names, the edge of the box is at the baseline there, and not a line.
 
 ```texish
 \noindent
@@ -964,6 +971,19 @@ See \ref{thanks}.
 
 ```text
 Warning: \ref: the label 'thanks' has no number (line 2, column 5):
+```
+
+**`text comes before the first \item`**. The text is printed, but belongs to no item. Settings may stand there.
+
+```texish error
+\begin{itemize}
+Shells
+\item Glass
+\end{itemize}
+```
+
+```text
+Warning: \begin{itemize}: text comes before the first \item; perhaps an \item is missing (line 2, column 1):
 ```
 
 **`there is no label 'lamport'`**. The name in a `\ref` or a `\cite` is misspelled, or its `\label` or `\bibitem` is missing.

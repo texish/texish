@@ -367,6 +367,7 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\the{stations.sould}` | `stations has no column 'sould'; there are name, line, sold` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}; …` |
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
+| `\set w {0.5\hsize}` | `0.5\hsize is not computed in a text; \set w = {0.5 * hsize} computes it` |
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
 | `\the{\calc{n + 1}}` | ``Unknown command: \calc; \the{…} sets what an expression gives, and \set x = {…} keeps it`` |
 | `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |

@@ -10,7 +10,7 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 |---|---|
 | `\mbox{…}` | words on one line, as a part of the text around |
 | `\makebox[60pt][r]{…}` | the same in a width; the content is in the middle, at the left with `l`, at the right with `r`, or spread with `s` |
-| `\parbox{120pt}{…}` | paragraphs in a width, in the line. `\parbox[t][80pt][b]{…}{…}`: its first line on the line of the text (`t`), its last (`b`) or its middle (`c`, without this); its height; and where the content stands in that |
+| `\parbox{120pt}{…}` | paragraphs in a width, in the line. `\parbox[t][80pt][b]{…}{…}`: its first line on the line of the text (`t`), its last (`b`) or its middle (`c`, without this); its height; and where the content stands in that. Or by name, `\parbox pos:t height:80pt inner:b {…}{…}` |
 | `\beginminipage[t]{120pt}` … `\endminipage` | the same for an environment, as `minipage` of [`document`](packages/document.md) is |
 | `\shortstack[l]{a \\ b}` | short lines one under another, in the middle, or at the side named |
 | `\hbox{…}` | content side by side. Between paragraphs it is a line of its own |
