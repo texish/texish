@@ -56,8 +56,8 @@ package {
 
 A package that uses others names them in `packages`, as a document does.
 
-- **Each `.texish` file at the root is a name for `\use`.** `barcode` holds `barcode.texish`, `qrcode.texish`,
-  `datamatrix.texish` and `isbn.texish`, so a document that names `barcode` may `\use` all four. Files in directories are
+- **Each `.texish` file at the root is a name for `\use`.** A package `weaving` that holds `weaving.texish` and
+  `knitting.texish` lets a document `\use` both. Files in directories are
   the package's own.
 - **`fonts/`, `grammars/`, `hyphenation/` and `words/`** in it are looked in as those of the installation are, so a package can
   bring a typeface or the colours of a language.
