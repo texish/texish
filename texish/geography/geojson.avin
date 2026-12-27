@@ -1,6 +1,9 @@
 module texish.geography
 
-import dev.avinlang.json.{EndArray, EndObject, JsonError, JsonReader, NullValue, StartArray}
+import dev.avinlang.json.{
+  EndArray, EndObject, JsonError, JsonReader, LongValue, NullValue, RealValue, StartArray,
+  StartObject, StringValue,
+}
 
 // A place on the earth: its longitude in degrees east of Greenwich, and its latitude in degrees north of the equator.
 type Place = (real, real)
@@ -16,21 +19,30 @@ data Geography(
 )
 
 // What is wrong with a file, and where: the line and the column, both counted from 1.
+// They are 0 where it is wrong as a whole, having no feature that is asked for.
 data GeographyFault(message: string, line: long, column: long)
 
 // Reads GeoJSON as RFC 7946 has it, from its UTF-8 bytes: a geometry, a feature or a collection of either. The parts of a
-// collection are given one after another, whatever features they were in. What a file says besides, as the properties of a
-// feature, is passed over. A geometry that is `null` or has no positions adds nothing.
+// collection are given one after another, whatever features they were in. With a `choice` there are only those of the
+// features that it names. What a file says besides is passed over. A geometry that is `null` or has no positions adds
+// nothing.
 //
 // A line from one position to the next is a straight one in degrees, so one from longitude 179 to -179 goes round the
 // earth: what crosses the antimeridian is in two parts in such a file, cut along it.
-readGeoJson(bytes: Array[byte]) -> Result[Geography, GeographyFault]
+readGeoJson(
+    bytes: Array[byte],
+    choice: Option[Choice] = None,
+) -> Result[Geography, GeographyFault]
   val reader = JsonReader.fromBytes(withoutMark(bytes))
+  val features = Buffer[Feature]()
   read() -> Result[Geography, JsonError]
-    val found = GeoJsonReader(reader).readObject(AnyObject)?
+    val found = GeoJsonReader(reader, choice.map(_ -> features)).readObject(AnyObject)?
     reader.finish()?
     Ok(found)
-  read().mapErr(e -> GeographyFault(e.message, e.line, e.column))
+  val whole = read().mapErr(e -> GeographyFault(e.message, e.line, e.column))?
+  choice match
+    None -> Ok(whole)
+    Some(chosen) -> chosenFrom(features.toVector, chosen).mapErr(GeographyFault(_, 0, 0))
 
 // The bytes after the byte order mark that some programs put before a text.
 private withoutMark(bytes: Array[byte]) -> Array[byte] =
@@ -69,7 +81,8 @@ private data Coordinates
 private wrong[A](at: JsonError, message: string) -> Result[A, JsonError] =
   Err(at with {message = message})
 
-private class GeoJsonReader(json: JsonReader)
+// Reads what `json` has, and keeps every feature in `features` where they are asked for.
+private class GeoJsonReader(json: JsonReader, features: Option[Buffer[Feature]])
   // Reads an object, whose members may come in any order.
   readObject(wanted: Wanted) -> Result[Geography, JsonError]
     json.peek()?
@@ -79,10 +92,14 @@ private class GeoJsonReader(json: JsonReader)
     var coordinates: Option[Coordinates] = None
     // what its geometry, its geometries or its features come to, by the name of the member
     var inside = Map[string, Geography]()
+    var id = Vector[(string, string)]()
+    var properties = Vector[(string, string)]()
     loop
       if json.nextKey()? is not Some(key) then break
+      if features.isDefined and key == "id" then id = readScalar(key)?.toVector
+      elif features.isDefined and key == "properties" then properties = readProperties()?
       // where the type is known already, a member that has no meaning in it may hold anything
-      if kind.exists(k -> memberOf(k) != key) and key != "type" then json.skipValue()?
+      elif kind.exists(k -> memberOf(k) != key) and key != "type" then json.skipValue()?
       else
         key match
           "type" ->
@@ -101,23 +118,48 @@ private class GeoJsonReader(json: JsonReader)
       return wrong(begins, "an object of GeoJSON has a \"type\", and this has none")
     val member = memberOf(name)
     val lacks = s"a $name has \"$member\", and this has none"
-    if member != "coordinates" then return inside.get(member).okOr(begins with {message = lacks})
+    if member != "coordinates"
+      val found = inside.get(member).okOr(begins with {message = lacks})?
+      if name == "Feature" then features.foreach(kept -> kept += Feature(properties ++ id, found))
+      return Ok(found)
     coordinates match
       Some(written) -> geometry(name, written)
       None -> wrong(begins, lacks)
 
   // Reads a list of objects, and answers all that they have together.
   private readObjects(wanted: Wanted) -> Result[Geography, JsonError]
-    val areas = Vector.newBuilder[Vector[Ring]]()
-    val lines = Vector.newBuilder[Vector[Place]]()
-    val points = Vector.newBuilder[Place]()
+    val parts = Vector.newBuilder[Geography]()
     json.beginArray()?
-    while json.nextElement()?
-      val found = readObject(wanted)?
-      areas.addAll(found.areas)
-      lines.addAll(found.lines)
-      points.addAll(found.points)
-    Ok(Geography(areas.result(), lines.result(), points.result()))
+    while json.nextElement()? do parts.addOne(readObject(wanted)?)
+    Ok(together(parts.result()))
+
+  // Reads those members of an object that are a text or a number. Anything else than an object has none.
+  private readProperties() -> Result[Vector[(string, string)], JsonError]
+    if json.peek()? is not StartObject
+      json.skipValue()?
+      return Ok([])
+    val found = Vector.newBuilder[(string, string)]()
+    json.beginObject()?
+    loop
+      if json.nextKey()? is not Some(key) then break
+      found.addAll(readScalar(key)?.toVector)
+    Ok(found.result())
+
+  // Reads the value of the member `key`, and answers both if it is a text or a number.
+  private readScalar(key: string) -> Result[Option[(string, string)], JsonError]
+    json.peek()? match
+      StringValue(text) ->
+        json.next()?
+        Ok(Some((key, text)))
+      LongValue(number) ->
+        json.next()?
+        Ok(Some((key, number.toString)))
+      RealValue(number) ->
+        json.next()?
+        Ok(Some((key, number.toString)))
+      _ ->
+        json.skipValue()?
+        Ok(None)
 
   // Reads a position, or lists of them however deep.
   private readCoordinates() -> Result[Coordinates, JsonError]

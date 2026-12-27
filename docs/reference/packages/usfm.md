@@ -79,6 +79,11 @@ Each of these is 1, and with 0 leaves something out.
 
 `\set usfmragged {1}` has prose ragged at the right, as suits a narrow page. `\set usfmnotesby {page}` numbers the footnotes anew on each page, `chapter` in each chapter; the default is `book`.
 
+## Readings over characters
+
+`\rb 哀|あい\rb*` sets the gloss as a [reading](../text.md) over the characters, and `\rb 哀歌|gloss="あい:か"\rb*` a part of it over
+each. A `\rb` that has no gloss is warned of.
+
 ## A running head
 
 `\usfmbook` is the name of the book, and `\usfmrange` the verses that are on the page, as 1:16–39.

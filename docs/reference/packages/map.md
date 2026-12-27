@@ -61,12 +61,25 @@ shows: what is outside the window is cut off, and what is finer than a printer c
 
 | Command | What it draws | Options |
 |---|---|---|
-| `\land` | areas in the color of land, and the coast that they end at | `fill:` `color:` `rule:` |
-| `\lakes` | areas in the color of water, and their shores | `fill:` `color:` `rule:` |
-| `\rivers` | lines | `color:` `rule:` `line:` |
-| `\borders` | lines, and where areas end, `dashed` | `color:` `rule:` `line:` |
+| `\land` | areas in the color of land, and the coast that they end at | `fill:` `color:` `rule:` `only:` `by:` |
+| `\lakes` | areas in the color of water, and their shores | `fill:` `color:` `rule:` `only:` `by:` |
+| `\rivers` | lines | `color:` `rule:` `line:` `only:` `by:` |
+| `\borders` | lines, and where areas end, `dashed` | `color:` `rule:` `line:` `only:` `by:` |
 
 `fill:` is the color of an area, `color:` and `rule:` are those of a line, and `line:` is `solid`, `dashed` or `dotted`.
+
+A file often has many features, such as every country of the earth. `only:` draws one by its name, or several as a list, and
+leaves out the rest:
+
+```text
+\land only:{France} {countries.geojson}
+\land fill:khaki only:{\seq{Belgium {United Kingdom}}} {countries.geojson}
+\rivers only:{Rhein} by:{name_de} {rivers.geojson}
+```
+
+The name is the property `name` of a feature. `by:` says another one, for a name in another language, a code, or anything else
+that the file says of its features and that is a text or a number; `id` is there too. Capital and small letters make no difference,
+in the property or in what it is.
 
 ## Places, lines and areas
 
@@ -131,7 +144,7 @@ are at the middle of the map. Both choose a round number where none is given. `\
 ```
 
 `\readgeojson west: south: east: north: width: {file}` gives what is in a file as numbers, a map with the keys `areas`,
-`edges`, `lines` and `points`, for a drawing of your own.
+`edges`, `lines` and `points`, for a drawing of your own. It takes `only:` and `by:` too.
 
 ## The projection
 
@@ -205,6 +218,18 @@ A file has nothing in the window:
 ```text
 \land: cape.geojson has nothing in the map (line 1, column 53):
 ```
+
+No feature has the name that is asked for:
+
+```texish error
+\drawmap west:0 south:0 east:3 north:3 width:200 {\land only:{Westlnd} {islands.geojson}}
+```
+
+```text
+\readgeojson: islands.geojson: it has no feature whose name is 'Westlnd'; did you mean 'Westland'? (line 1, column 51):
+```
+
+If the name is another property of a feature, the message says which, for `by:`.
 
 ## What it does not do
 

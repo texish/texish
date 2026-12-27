@@ -101,7 +101,7 @@ Set a number or a word with `\set`, a length in `em` or a style with `\def`.
 | `musicnote` | from a quarter note to the next note | 2.75 times `musicgap` |
 | `musicspacing` | how much more room a note of twice the length has; `1` for no more | `1.4` |
 | `musicleft` | from the left end to the first note, where only the clef is before it | 5 times `musicgap` |
-| `musicpad` | the least room above and below the staff | 3.75 times `musicgap` |
+| `musicpad` | the least room above and below the staff; the clef, the signs, the notes and the words take more where they need it | 3.75 times `musicgap` |
 | `musiccolor` | the ink of the whole score, its words too | `drawingcolor` |
 | `musicfont` | the music font: `bravura`, or `petaluma`, which looks written by hand | `bravura` |
 | `musiclyricgap` | the least space between two syllables | `0.55em` |

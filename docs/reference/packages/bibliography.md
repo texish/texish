@@ -108,7 +108,12 @@ Both have been read \cite{darwin1881 hensen1877}. Others heard it differently
 | `numeric` | [1, 27] | numbered, sorted by author; with `order:citation`, in the order in which the works are first cited |
 | `notes` | a note at the foot of the page, in full the first time and short after it | sorted by author |
 
-Write it before the first citation. The commands stay the same, so a document changes its scheme with this one line.
+A work that names nobody is sorted by its title, and a title without the article that it begins with: *The Tempest* stands under
+T for "Tempest" and *A Zoo* under Z. So does the name of a body, such as "The Boat Trust". The articles are those of the
+language in the field `langid` of the work, or else of the document, so *Der Prozess* with `langid = {german}` stands under P. The
+fields `sorttitle` and `sortname` give another place to one work.
+
+Write the scheme before the first citation. The commands stay the same, so a document changes its scheme with this one line.
 
 ```texish
 \citationscheme order:citation {numeric}
@@ -156,6 +161,7 @@ Several lists may stand in one document:
 | `citationnames` | how many authors a citation names; of more it has the first and "et al." | 2 |
 | `bibliographymaxnames`, `bibliographyminnames` | how many an entry names at most, and how many of a longer list | 10, 7 |
 | `bibliographysortparticles` | `on`: van Rhee stands under V; `off`: under R | `on` |
+| `bibliographyarticles` | the articles of languages, by their tags, that a title is sorted without, as `en {a an the}` | after the list of the Library of Congress |
 | `bibliographybackreferences`, `bibliographyannotations` | `on`: every list has them | `off` |
 | `bibliographyjustified` | `on`: the list is justified | `off` |
 | `bibliographyibid` | `on`: "Ibid." for a note on the work of the note before | `off` |
