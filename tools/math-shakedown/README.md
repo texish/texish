@@ -69,6 +69,8 @@ TeX's rules are the measure, and LuaTeX stands for them. It departs from TeX82 i
 - **Accent over an accent.** LuaTeX hands the attachment point of the letter on to the outer accent; TeX82 centres it.
 - **Width of an operator with `\limits`.** LuaTeX adds the italic correction to an advance that in this font has it
   already.
+- **A style before `\middle`** ends at it. LuaTeX sets what follows in the style of the fences too, but with the spaces of the
+  style before it, and has a thin space between the fence and an operator. pdfTeX has neither.
 - **Built delimiters.** LuaTeX stretches the overlaps to the height wanted, as OpenType's `MATH` chapter has it; TeX82
   has fixed pieces.
 - **Italic corrections inside words.** LuaTeX has the correction after every letter of `\log` and `\mathrm{diff}`. TeX82 has
