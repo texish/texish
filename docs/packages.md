@@ -127,6 +127,8 @@ document's language, or of the one that `\set sortlanguage` names.
 `levelsep:macro` names what stands between an entry and its subentry in a cross-reference, `continued:macro` is run after an
 entry that has subentries, and `ranges:marked` leaves pages one after another apart.
 
+A list with nothing in it sets nothing, not even its heading, and is warned of, as an empty glossary is.
+
 A command that prints a list takes `note:`, text to stand between the heading and the list, and gives it to `\headnote{\note}`
 of `document` after the heading, so that the notes of all lists look alike: `\printindex note:{…}`, `\printglossary note:{…}`,
 `\printacronyms note:{…}` and `\printbibliography note:{…}` do.
