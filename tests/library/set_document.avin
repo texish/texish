@@ -2,16 +2,17 @@ module tests.library
 
 import avin.fs
 import avin.threads.{Atomic, Channel, withTimeout}
-import avin.time.seconds
-import tests.cli.{file, inDirectory, tree}
-import texish.{Document, Report, readDocument, setDocument}
+import avin.time.{Zoned, date, dateTime, seconds, zone}
+import tests.cli.{aDay, file, inDirectory, tree}
+import tests.render.bodyOf
+import texish.{Document, Report, readDocument, setDocument, startOf}
 import texish.document.Sheet
 import texish.layout.{Color, rule}
 import texish.typeset.TypesetDocument
 
 // What came of setting `source`, for `use` to look at while its fonts are open.
-private setting[A](source: string, use: Report -> A) -> A =
-  setDocument(source, None, [tree], use, paper = (300.0, 400.0))
+private setting[A](source: string, use: Report -> A, time: Zoned = aDay) -> A =
+  setDocument(source, None, [tree], use, paper = (300.0, 400.0), time = time)
 
 // The document that `source` makes, which must be sound.
 private documentOf[A](source: string, use: Document -> A) -> A = setting(source, report ->
@@ -39,7 +40,7 @@ mistakes()
     assertEq(
       report.document.err,
       Some("a/b.texish: Unknown command: \\nosuch (line 2, column 1):\n\\nosuch\n^\n"),
-    ))
+    ), time = aDay)
 
 @test("a page is drawn at the scale that is asked for, on paper that nothing shows through")
 drawing()
@@ -49,18 +50,21 @@ drawing()
     assertEq(image.pixel(0, 0), Color(1.0, 0.0, 0.0))
     image.close()
     assert(document.draw(0, 0.0).isErr))
-  val sheer = Document(TypesetDocument(
-    [Sheet(rule(10.0, 20.0, 0.0, Color.black))],
-    Color(1.0, 0.0, 0.0, 0.0),
-    [],
-    [],
-    Map.empty(),
-    [],
-    Map.empty(),
-    "",
-    1,
-    true,
-  ))
+  val sheer = Document(
+    TypesetDocument(
+      [Sheet(rule(10.0, 20.0, 0.0, Color.black))],
+      Color(1.0, 0.0, 0.0, 0.0),
+      [],
+      [],
+      Map.empty(),
+      [],
+      Map.empty(),
+      "",
+      1,
+      true,
+    ),
+    aDay,
+  )
   assertEq(sheer.pages, [(10.0, 20.0)])
   val image = sheer.draw(0, 1.0).ok.get
   assertEq(image.pixel(5, 5), Color.black)
@@ -75,6 +79,37 @@ writing()
       assertEq(fs.listDir(dir).ok.get.sorted, ["1.png", "2.png", "a.pdf"])
       assert(document.writePdf(s"$dir/none/a.pdf").err.get.startsWith(s"cannot write $dir/none/a.pdf"))))
 
+// The bytes of the PDF that `source` makes.
+private pdfOf(source: string, time: Zoned) -> Vector[byte]
+  val dir = fs.createTempDir("texish-library").ok.get
+  defer
+    _ = fs.removeAll(dir)
+  setting(source, report -> assertEq(report.document.ok.get.writePdf(s"$dir/a.pdf"), Ok(())), time)
+  fs.readBytes(s"$dir/a.pdf").ok.get.toVector
+
+private created(pdf: Vector[byte]) -> string
+  val body = bodyOf(pdf.toArray())
+  body.sliceFrom(body.indexOf("/CreationDate")).takeWhile(_ != '\n')
+
+@test("the PDF says that it was made at the time the document was set, in the zone of that time")
+timeOfPdf()
+  val evening =
+    dateTime(2026, 12, 31, 23, 30, 5).atZoneEarlier(zone("America/Toronto").ok.get)
+  assert(
+    created(pdfOf("x", evening)) contains "(D:20261231233005-05'00",
+    created(pdfOf("x", evening)),
+  )
+  val fixed = created(pdfOf("x", startOf(date(2027, 5, 4))))
+  assert(fixed contains "(D:20270504000000", fixed)
+
+@test("one source set twice at one time is one file, and at another time it is another")
+sameFile()
+  val source =
+    raw"\pdfinfo{title}{A day}\label{here}\today, page \pageref{here}\pagecolor{ivory}\newpage\hyperlink{here}{back}"
+  val first = pdfOf(source, startOf(date(2027, 5, 4)))
+  assert(first == pdfOf(source, startOf(date(2027, 5, 4))))
+  assert(first != pdfOf(source, startOf(date(2027, 5, 5))))
+
 @test("each file that a document reads or looks for is told, those that are not there too, and not its own")
 reading()
   inDirectory(dir ->
@@ -87,6 +122,7 @@ reading()
       [tree],
       report -> assert(report.document.isErr),
       reading = path -> seen += path,
+      time = aDay,
     )
     assert(seen contains part, seen.mkString("\n"))
     assert(seen contains s"$dir/missing.texish", seen.mkString("\n"))

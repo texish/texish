@@ -23,6 +23,20 @@ written and opened. On Linux that needs `xdg-open`, which is in the package `xdg
 To see the pages while the document is being written, use [Scriptura](https://github.com/texish/scriptura), a window
 that follows the file as it is saved.
 
+`texish --help` lists the options.
+
+## The day a document is set
+
+`\today` in a document gives the day it is set, "December 26, 2026" in American English. A finished book is to come out the
+same every time, so its day can be fixed:
+
+    texish --date 2027-05-04 book.texish
+
+`\today` is then May 4, 2027, and the PDF says that it was made on that day, so the same source gives the same file, byte for
+byte. `SOURCE_DATE_EPOCH` in the environment, a number of seconds since the beginning of 1970, fixes the day too, as builds
+that are to be repeated expect: it is the day in UTC at that time. `--date` goes before it. Without either it is the day that
+the clock and the time zone of the machine give, one day for the whole document, also when it is set over midnight.
+
 ## Using it as a library
 
 An Avin program that depends on this package sets documents with the module `texish`:
@@ -38,6 +52,7 @@ toPdf(file: string) -> Result[unit, string]
 ```
 
 The document has the size of its pages, the links on them, and each page as an image, besides what writes it to a file.
-What it reads can be told as it is read, and the work stops when the scope of its thread is cancelled. The fonts,
-packages and patterns come from an installed texish: from the directory that `TEXISHHOME` names, then from beside the
-program, then from beside the `texish` on the `PATH`. The modules below `texish` are the engine's own, and change with it.
+`setDocument(…, time = startOf(date(2027, 5, 4)))` fixes the day it is set; otherwise that is the clock's. What it reads can
+be told as it is read, and the work stops when the scope of its thread is cancelled. The fonts, packages and patterns come
+from an installed texish: from the directory that `TEXISHHOME` names, then from beside the program, then from beside the
+`texish` on the `PATH`. The modules below `texish` are the engine's own, and change with it.
