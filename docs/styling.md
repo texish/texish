@@ -382,5 +382,7 @@ the drawing itself (`plotareaw`, `diagramwidth`, `chordcw`) are no part of this 
 | `railroad` | `rrface`, `rrfont`; `rrtitlefont`; `rrbase` | `\rrlabelstyle`; `\rrtitlestyle`; `rrfill`. New `\rrterminalstyle`, the label's in bold, and `\rrclassstyle` that follows it |
 | `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
 | | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
+| `chemistry` | `bondgap`, `doublesep` | `chemistrylettersep`, `chemistrybondsep`; new `\chemistrystyle` for the letters of formulas, `chemistrycolor` and `chemistryrule` for bonds, which follow `drawing`, `chemistrybondwidth`, `chemistrywedgewidth`, `chemistryarrowwidth` |
+| `units` | | `\unitsstyle`; `unitssep`, `unitsgroupsep`, `unitstimessep`; `unitsdecimal` for another decimal mark than that of the language, `unitsgroupfrom`, `unitstimes` |
 
-`chemistry`, `barcode`, `float` and `typefaces` have no names to change.
+`barcode`, `float` and `typefaces` have no names to change.

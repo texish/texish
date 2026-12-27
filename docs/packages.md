@@ -104,7 +104,7 @@ The rest go to repositories of their own:
 | Repository | `\use` names |
 |---|---|
 | `barcode` | `barcode`, `qrcode`, `datamatrix`, `isbn` |
-| one each | `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `circuit`, `diagram`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `usfm` |
+| one each | `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `circuit`, `diagram`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `units`, `usfm` |
 
 A family is one repository because its members are built on one another and are released together.
 
