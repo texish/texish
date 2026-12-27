@@ -1,0 +1,162 @@
+module tests.geography
+
+// Reading GeoJSON: each kind of geometry and collection, and what is wrong with a file and where.
+import texish.geography.{Geography, GeographyFault, readGeoJson}
+
+private bytesOf(text: string) -> Array[byte] = text.utf8
+
+private reads(text: string) -> Geography = readGeoJson(bytesOf(text)) match
+  Ok(found) -> found
+  Err(fault) -> fail(s"$fault")
+
+private faultIn(text: string) -> GeographyFault = readGeoJson(bytesOf(text)) match
+  Ok(found) -> fail(s"$found")
+  Err(fault) -> fault
+
+private geometry(kind: string, coordinates: string) -> string =
+  s"{\"type\": \"$kind\", \"coordinates\": $coordinates}"
+
+private val square = "[[0,0],[4,0],[4,4],[0,4],[0,0]]"
+private val hole = "[[1,1],[1,2],[2,2],[2,1],[1,1]]"
+private val squarePlaces = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0), (0.0, 0.0)]
+private val holePlaces = [(1.0, 1.0), (1.0, 2.0), (2.0, 2.0), (2.0, 1.0), (1.0, 1.0)]
+
+@test("each kind of geometry is read as areas, lines or points")
+geometries()
+  assertEq(reads(geometry("Point", "[18.5, -34]")), Geography(points = [(18.5, -34.0)]))
+  assertEq(
+    reads(geometry("MultiPoint", "[[1,2],[3,4]]")),
+    Geography(points = [(1.0, 2.0), (3.0, 4.0)]),
+  )
+  assertEq(
+    reads(geometry("LineString", "[[1,2],[3,4]]")),
+    Geography(lines = [[(1.0, 2.0), (3.0, 4.0)]]),
+  )
+  assertEq(
+    reads(geometry("MultiLineString", "[[[1,2],[3,4]],[[5,6],[7,8]]]")),
+    Geography(lines = [[(1.0, 2.0), (3.0, 4.0)], [(5.0, 6.0), (7.0, 8.0)]]),
+  )
+  assertEq(
+    reads(geometry("Polygon", s"[$square,$hole]")),
+    Geography(areas = [[squarePlaces, holePlaces]]),
+  )
+  assertEq(
+    reads(geometry("MultiPolygon", s"[[$square,$hole],[$hole]]")),
+    Geography(areas = [[squarePlaces, holePlaces], [holePlaces]]),
+  )
+
+@test("collections are read whole, one in another too")
+collections()
+  val line = geometry("LineString", "[[1,2],[3,4]]")
+  val point = geometry("Point", "[5,6]")
+  val inner = s"{\"type\": \"GeometryCollection\", \"geometries\": [$point]}"
+  val both = s"{\"type\": \"GeometryCollection\", \"geometries\": [$line, $inner]}"
+  val expected = Geography(lines = [[(1.0, 2.0), (3.0, 4.0)]], points = [(5.0, 6.0)])
+  assertEq(reads(both), expected)
+  feature(geometry: string) -> string =
+    s"{\"type\": \"Feature\", \"properties\": {\"type\": \"road\", \"coordinates\": 3}, \"geometry\": $geometry}"
+  assertEq(reads(feature(both)), expected)
+  assertEq(
+    reads(s"{\"type\": \"FeatureCollection\", \"features\": [${feature(line)}, ${feature("null")}, ${feature(point)}]}"),
+    expected,
+  )
+
+@test("the members of an object may come in any order, and others are passed over")
+memberOrder()
+  assertEq(
+    reads("{\"bbox\": [1,2,3,4], \"coordinates\": [[1,2],[3,4]], \"x\": {\"y\": []}, \"type\": \"LineString\"}"),
+    Geography(lines = [[(1.0, 2.0), (3.0, 4.0)]]),
+  )
+  assertEq(
+    reads("{\"features\": [{\"geometry\": {\"coordinates\": [1,2], \"type\": \"Point\"}, \"type\": \"Feature\"}], \"type\": \"FeatureCollection\"}"),
+    Geography(points = [(1.0, 2.0)]),
+  )
+  // a member that means nothing in an object of its type may hold anything
+  assertEq(
+    reads("{\"type\": \"Point\", \"coordinates\": [1,2], \"geometry\": 7, \"features\": \"none\"}"),
+    Geography(points = [(1.0, 2.0)]),
+  )
+
+@test(
+  "a height is passed over, a file may begin with a byte order mark, and empty lists add nothing"
+)
+leniency()
+  assertEq(reads(geometry("Point", "[1, 2, 300.5, 7]")), Geography(points = [(1.0, 2.0)]))
+  assertEq(reads("\u{FEFF}" + geometry("Point", "[1,2]")), Geography(points = [(1.0, 2.0)]))
+  for kind in ["Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"]
+    assertEq(reads(geometry(kind, "[]")), Geography(), kind)
+  assertEq(reads(geometry("Polygon", "[[]]")), Geography())
+  assertEq(reads(geometry("MultiPolygon", "[[], [[]]]")), Geography())
+  assertEq(reads("{\"type\": \"FeatureCollection\", \"features\": []}"), Geography())
+
+@test("a fault is told with its line and its column")
+places()
+  val text = "{\"type\": \"LineString\",\n  \"coordinates\": [[1,2],\n    [3,95]]}"
+  assertEq(
+    faultIn(text),
+    GeographyFault(
+      "95 is no latitude, which is from -90 to 90; a position is [longitude, latitude]",
+      3,
+      8,
+    ),
+  )
+  val fault = faultIn("{\"type\": \"Point\",\n \"coordinates\": [1,2}")
+  assertEq((fault.line, fault.column), (2, 21))
+
+@test("what is not GeoJSON is said in words of its own")
+faults()
+  for (text, message) in [
+    ("[1]", "expected an object, found an array"),
+    ("{}", "an object of GeoJSON has a \"type\", and this has none"),
+    ("{\"type\": \"Topology\"}", "'Topology' is no type of GeoJSON; there are Point, MultiPoint"),
+    ("{\"type\": \"Point\"}", "a Point has \"coordinates\", and this has none"),
+    ("{\"type\": \"Feature\"}", "a Feature has \"geometry\", and this has none"),
+    (
+      "{\"type\": \"FeatureCollection\"}",
+      "a FeatureCollection has \"features\", and this has none",
+    ),
+    (
+      "{\"type\": \"FeatureCollection\", \"features\": [{\"type\": \"Point\", \"coordinates\": [1,2]}]}",
+      "each of the \"features\" is a Feature, and this is a Point",
+    ),
+    (
+      "{\"type\": \"Feature\", \"geometry\": {\"type\": \"Feature\"}}",
+      "a geometry is one of Point, MultiPoint, LineString",
+    ),
+    (geometry("Point", "[1]"), "a position is [longitude, latitude], and this is one number"),
+    (geometry("Point", "[1, null]"), "expected a number, found null"),
+    (geometry("Point", "[262000, 6243000]"), "262000 is no longitude in degrees"),
+    (
+      geometry("Point", "[[1,2],[3,4]]"),
+      "the coordinates of a Point are one position, [longitude, latitude]",
+    ),
+    (geometry("LineString", "[1,2]"), "the coordinates of a LineString are a list of positions"),
+    (geometry("LineString", "[[1,2]]"), "a line has 2 positions or more, and this has 1"),
+    (
+      geometry("MultiLineString", "[[1,2],[3,4]]"),
+      "the coordinates of a MultiLineString are a list of lines, each a list of positions",
+    ),
+    (
+      geometry("Polygon", square),
+      "the coordinates of a Polygon are a list of rings, each a list of positions",
+    ),
+    (
+      geometry("Polygon", "[[[0,0],[1,1],[0,0]]]"),
+      "a ring has 4 positions or more, the last the same as the first, and this has 3",
+    ),
+    (
+      geometry("Polygon", "[[[0,0],[1,0],[1,1],[0,1]]]"),
+      "the last position of a ring is its first again, and here it is not",
+    ),
+    (
+      geometry("MultiPolygon", s"[$square]"),
+      "the coordinates of a MultiPolygon are a list of polygons, each a list of rings",
+    ),
+    (
+      geometry("LineString", "[[1,2],[[3,4]]]"),
+      "a list has positions in it or lists of them, and this has both",
+    ),
+    (geometry("Point", "[1,2]") + " x", "unexpected 'x' after the value"),
+  ]
+    val said = faultIn(text).message
+    assert(said contains message, s"$text: $said")

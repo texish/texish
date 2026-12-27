@@ -3,8 +3,11 @@ module tests.packages.diagrams
 // The `map` package: its window and its size, and where what is on it stands. A map here is of 10 degrees of longitude
 // and 200 wide, unless it says otherwise.
 import avin.math
+import avin.io.IoError
 import tests.engine.assertNear
-import texish.layout.PictureOp
+import tests.typeset.Run
+import texish.assets.{Asset, AssetKind, AssetSource, DataFile, DirectoryAssets, MemoryAssets}
+import texish.layout.{Color, PictureOp}
 
 private val window = "west:0 south:40 east:10 north:46"
 
@@ -143,6 +146,12 @@ badPlaces()
   refusesOn(raw"\route{5 43}", raw"\route: it needs 2 places or more, and has 1")
   refusesOn(raw"\region{5 43 6 44}", raw"\region: it needs 3 places or more, and has 2")
 
+@test("a line without thickness is an error")
+noThickness()
+  refusesOn(raw"\route rule:0 {2 41 5 43}", raw"\route: rule: is more than 0, not 0")
+  refusesOn(raw"\route rule:0pt {2 41 5 43}", raw"\route: rule: is more than 0, not 0")
+  refusesOn(raw"\route rule:-1pt {2 41 5 43}", raw"\route: rule: is more than 0, not -1")
+
 @test("a place outside the window is warned of by its name")
 outside()
   for (commands, said) in [
@@ -229,3 +238,99 @@ frameInside()
 @test("the words of a map are commands in its body alone")
 onlyInside()
   refuses(raw"\use{map}\graticule", "graticule")
+
+// Files of GeoJSON for the maps here: an area of the whole of the window but its left tenth, with a hole; two lines; and
+// what is no such file. The packages are those of the installation.
+private val outline = "[[1,0],[90,0],[90,80],[1,80],[1,0]]"
+private val lake = "[[4,42],[6,42],[6,44],[4,44],[4,42]]"
+
+private val geographies = {
+  "coast.geojson": s"{\"type\": \"Polygon\", \"coordinates\": [$outline, $lake]}",
+  "lake.geojson": s"{\"type\": \"Polygon\", \"coordinates\": [$lake]}",
+  "lines.geojson": "{\"type\": \"MultiLineString\", \"coordinates\": [[[2,41],[5,43]], [[3,41],[3,42]]]}",
+  "far.geojson": "{\"type\": \"LineString\", \"coordinates\": [[50,41],[52,43]]}",
+  "bad.geojson": "{\"type\": \"Polygon\",\n\"coordinates\": [[2,41],[5,43]]}",
+}
+
+private object Geographies: AssetSource
+  override find(kind: AssetKind, name: string, from: Vector[string]) -> Result[Asset, IoError] =
+    if kind is DataFile then MemoryAssets(geographies).find(kind, name, from)
+    else DirectoryAssets(installed = ["."]).find(kind, name, from)
+
+private fromFiles(commands: string, options: string = "width:200") -> Run =
+  attempted(s"\\use{map}\\drawmap $window $options {$commands}", assets = Geographies)
+
+private placedFrom(commands: string) -> Diagram = only(diagramsOf(fromFiles(commands)))
+
+@test("the land of a file is filled as one path with its holes, and has a coast only where it ends")
+landOfAFile()
+  val made = placedFrom(raw"\land{coast.geojson}")
+  assertEq(made.fills, [tone("#d3e4f0"), tone("#f5f1e6")])
+  assertEq(made.strokes, [tone("#59564d"), tone("#59564d")])
+  // the coast is the one upright line at longitude 1, for the rest of the outline is outside the window
+  val coast = made.shapes.find(_.stroke.isDefined).get.points
+  for point in coast do assertNear(point.0, degree, 0.001)
+  assert(made.reaches(4.0 * degree, heightOf(42.0)))
+
+@test("lakes are water with a shore, rivers and borders are lines, each in its own color")
+colorsOfFiles()
+  val lakes = placedFrom(raw"\lakes{lake.geojson}")
+  assertEq(lakes.fills, [tone("#d3e4f0"), tone("#d3e4f0")])
+  assertEq(lakes.strokes, [tone("#6f97bd")])
+  val rivers = placedFrom(raw"\rivers{lines.geojson}")
+  assertEq(rivers.strokes, [tone("#6f97bd"), tone("#6f97bd")])
+  assertEq(rivers.segments, placed(raw"\route{2 41 5 43}\route{3 41 3 42}").segments)
+  assert(not rivers.dashes)
+  val borders = placedFrom(raw"\borders{lake.geojson}")
+  assertEq(borders.strokes, [tone("#b7a99a")])
+  assertEq(borders.fills, [tone("#d3e4f0")])
+  assert(borders.dashes)
+
+@test("what is drawn from a file takes a color, a thickness, a fill and a kind of line")
+optionsOfFiles()
+  val made = placedFrom(raw"\land fill:khaki color:navy rule:2pt {lake.geojson}")
+  assertEq(made.fills.last, tone("khaki"))
+  assertEq(made.strokes, [tone("navy")])
+  assert(made.ops contains PictureOp.SetLineWidth(2.0))
+  assert(placedFrom(raw"\rivers line:dotted {lines.geojson}").dashes)
+  assert(not placedFrom(raw"\borders line:solid {lines.geojson}").dashes)
+
+@test("a file with nothing to show is warned of, and one with a fault is an error with its place")
+faultsOfFiles()
+  warned(commands: string) -> Vector[string] = fromFiles(commands).sound.warnings
+  assertEq(warned(raw"\land{coast.geojson}\rivers{lines.geojson}"), [])
+  for (commands, said) in [
+    (
+      raw"\land{lines.geojson}",
+      raw"\land: lines.geojson has no areas in the map to fill, only lines",
+    ),
+    (raw"\rivers{far.geojson}", raw"\rivers: far.geojson has nothing in the map"),
+  ]
+    val found = warned(commands)
+    assertEq(found.length, 1, commands)
+    assert(found(0) contains said, found(0))
+  for (commands, said) in [
+    (
+      raw"\land{bad.geojson}",
+      "bad.geojson, line 2, column 16: the coordinates of a Polygon are a list of rings, each a list of positions",
+    ),
+    (raw"\land{none.geojson}", "cannot read file 'none.geojson'"),
+    (raw"\land rule:0 {coast.geojson}", raw"\land: rule: is more than 0, not 0"),
+    (raw"\borders line:wavy {coast.geojson}", raw"\borders: there is no line 'wavy'"),
+  ]
+    val message = fromFiles(commands).failure.0
+    assert(message contains said, message)
+
+// The colors that are drawn along the letters of a word, before the word itself.
+private halos(command: string) -> Vector[Color] = placed(command).shapes
+  .filter(shape -> shape.points.length > 4 and shape.stroke.isDefined)
+  .flatMap(_.stroke)
+
+@test("a name has a halo in the color of the land, that of a water in the color of water, and halo: says another or none")
+halosOfNames()
+  assertEq(halos(raw"\place{5 43}{Ur}").distinct, [tone("#f5f1e6")])
+  assertEq(halos(raw"\maplabel{5 43}{Ur}").distinct, [tone("#f5f1e6")])
+  assertEq(halos(raw"\mapwater{5 43}{Ur}").distinct, [tone("#d3e4f0")])
+  assertEq(halos(raw"\place halo:navy {5 43}{Ur}").distinct, [tone("navy")])
+  for command in [raw"\place", raw"\maplabel", raw"\mapwater"]
+    assertEq(halos(s"$command halo:off {5 43}{Ur}"), [], command)
