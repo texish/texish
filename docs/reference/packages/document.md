@@ -983,7 +983,7 @@ Shells
 ```
 
 ```text
-Warning: \begin{itemize}: text comes before the first \item; perhaps an \item is missing (line 2, column 1):
+Warning: \begin{itemize}: text comes before the first \item; perhaps an \item is missing (line 2, column 1, to line 4):
 ```
 
 **`there is no label 'lamport'`**. The name in a `\ref` or a `\cite` is misspelled, or its `\label` or `\bibitem` is missing.
