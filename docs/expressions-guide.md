@@ -150,30 +150,5 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}; …` |
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
+| `\the{\calc{n + 1}}` | ``Unknown command: \calc; \the{…} sets what an expression gives, and \set x = {…} keeps it`` |
 | `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
-
-## Now and becomes
-
-The forms on the left still work, and are going away. Write those on the right.
-
-| Now | Becomes |
-|---|---|
-| `\set x {\calc{n + 1}}` | `\set x = {n + 1}` |
-| `\calc{n + 1}` in a line of text | `\the{n + 1}` |
-| `\vskip \calc{2 * gap}`, `width:{\calc{a + b}}` | `\vskip {2 * gap}`, `width:{a + b}` |
-| `\line{\calc{x - h} \y \calc{x + h} \y}` | `\line{(x - h, y) (x + h, y)}` |
-| `\+ {\a} {\b}`, `\-`, `\*`, `\/` | `a + b`, `a - b`, `a * b`, `a / b` |
-| `\round{\x}{2}` in a line of text | `\the{round(x, 2)}` |
-| `\if {\> {\n} {2}}`, `\<`, `\>=`, `\<=` | `\if {n > 2}`, `<`, `>=`, `<=` |
-| `\if {\= {\c} {auto}}`, `\!=` | `\if {c = "auto"}`, `!=` |
-| `\if {\> {\n} {0}}\if {\< {\n} {9}}…\fi\fi` | `\if {0 < n < 9}…\fi` |
-| `\if {\label}`, `\if {\> {\size{\label}} {0}}` | `\if {given(label)}` |
-| `\mapget days {\m}` | `days[m]`; in a line of text `\the{days[m]}` |
-| `\mapget row {name}` | `row.name` |
-| `\maphas days {\m}` | `m in days` |
-| `\contains{\xs}{\x}` | `x in xs` |
-| `\nth{\xs}{2}` | `xs[2]` |
-| `\filter\x{\xs}{\> {\x} {1}}` | `\filter\x{\xs}{x > 1}` |
-| `\transform\x{\xs}{\calc{x * 2}}` | `\transform\x{\xs}{x * 2}` |
-| `\def f x {\calc{(\x) * 2}}` | `\def f x= {\the{x * 2}}` |
-| `\calc{\f{\x} + 1}` | `f(x) + 1` |

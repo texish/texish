@@ -1,9 +1,8 @@
 # Expressions and scopes
 
-The design of texish's macro language: what may be computed and where, and how long a variable lasts. It replaces
-`\calc`, the prefix comparisons and the scope rules of today. Steps 1 to 3 of section 7 are built: expressions work
-everywhere they are expected, the older commands work beside them, and the scopes are those of before. How to write them
-is in [expressions-guide.md](expressions-guide.md).
+The design of texish's macro language: what may be computed and where, and how long a variable lasts. All of it is built,
+but for section 8. Sections 1 to 6 give the reasons, and so compare with `\calc`, the prefix comparisons and the scopes that
+were there before. How to write expressions is in [expressions-guide.md](expressions-guide.md).
 
 ## The language by example
 
@@ -412,27 +411,19 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 |---|---|---|---|
 | 1 | `Code` and spans in place of copied token lists; `Held` tokens in place of `give` | new `code.avin`; `token_source`, `arguments`, `expansion`, `primitives_control`, `primitives_environment` | no page changes; tests change only where they call what was replaced (`give`, a macro made by hand) |
 | 2 | The tree: parser with places, evaluator, functions on values. `\calc` and coordinates use it; the string parser goes | new `expression.avin`, `expression_parser.avin`, `functions.avin`; `math_expr` and `Expression` go; `coordinates`, `connectors`, `named_places` | `math_expr` tests move to the tree |
-| 3 | `\if`, `\while`, `\filter`, `\sortby`, `\transform` and all numbers take expressions; `\set x = {…}`, `\the{…}`, `x=`; calls, `[…]`, `in`, `given` | `primitives_*`, `quantities`, `typeset/arguments` | new tests; old forms still work |
+| 3 | `\if`, `\while`, `\filter`, `\sortby`, `\transform` and all numbers take expressions; `\set x = {…}`, `\the{…}`, `x=`; calls, `[…]`, `in`, `given` | `primitives_*`, `quantities`, `typeset/arguments` | new tests |
 | 4 | Convert packages/, tests, scripts/ and docs | no engine file | the same pages |
-| 5 | Scopes: package loading at the outermost level; `\keep`, at first with nothing to do; loops without a scope; `\keep` into the macros that need it; then macro scopes | `scopes`, `processor`, `handler`, `typeset/handler`, `engine/parameters` | tests of leaking `\set` change, each named in the report |
+| 5 | Scopes: package loading at the outermost level; `\keep`; loops without a scope; `\keep` into the macros that need it; macro scopes | `scopes`, `processor`, `handler`, `typeset/handler`, `engine/parameters` | tests of leaking `\set` change, each named in the report |
 | 6 | Remove `\calc`, the prefix commands and the old reading of conditions; make the condition strict | `primitives_arithmetic`, `tokenizer` | `given` where the strict rule asks for it |
 
-**In step 3 old and new live side by side.** The engine sets unconverted packages at every step, and packages convert
-one at a time. This holds during the work only and goes in step 6. Until then these are read as before:
+**An amount may be written TeX's way** where a number or a length is wanted: `12pt plus 2pt`, `0.5\hsize`, `{\n pt}`,
+`-\gap`. Glue has no other form.
 
-- a condition or a body with an old command in front, `\> {\n} {2}`; with `and` or `or` after it, it is an error;
-- a condition that is one command with its arguments, `\if {\isbold}`, `\if {\c}` with a plain parameter `c`: any value
-  but an empty one, 0 and `false` holds. `\if {c}` without the backslash is an expression, and strict;
-- an empty condition, which does not hold;
-- the body of `\filter`, `\sortby` or `\transform` with a command in it that is no expression;
-- an amount written TeX's way: `12pt plus 2pt`, `0.5\hsize`, `{\n pt}`, `-\gap`.
+**A plain parameter is a text everywhere**, in a coordinate too: `\x * 2` with the argument `1 + 2` is an error that names
+`x=`. A coordinate that is a plain parameter alone may still be given a whole point, `(3, 4)`.
 
-`x=`, `\set x = {…}` and `\the{…}` are new, and nothing but expressions.
-
-**Until step 6, `\calc` and coordinates read a plain parameter as a part of the expression**, as they always have: its
-argument is an expression of its own, so `\x * 2` with `1 + 2` is 6, where it was 5. An argument that is none by itself,
-`+` in `\calc{7 \op 2}`, is put in as words, and the whole parsed for that call. Everywhere else the rule of section 2
-holds from the first. `\calc` gives the bare number of a length.
+**What went is answered once.** `\calc`, `\round`, `\mapget`, `\maphas` and `\ifgiven` are unknown commands, and the message
+says what to write.
 
 **As built**, where the sections above leave it open:
 
@@ -443,7 +434,7 @@ holds from the first. `\calc` gives the bare number of a length.
 - A word that names nothing, and nearly names nothing, is left as a text where a number is wanted, so that the command
   says what it expects: `\vskip gap` gives `\vskip expects a dimension or glue`.
 - A macro called as a function has a scope of its own already. Its mandatory parameters take the arguments in order,
-  its options go only by name. In a clash of names a macro comes before a function of numbers, but not in `\calc`.
+  its options go only by name. In a clash of names a macro comes before a function of numbers.
 - An option in brackets is a value without a name; `\f[pad=3pt]` is an error that shows `pad:`.
 - `linewidth` and `textwidth` are no names; the message points to `hsize`.
 - A word that names a parameter keeps its value where a command takes the text of the body along, `\hbox{\the{gap + 1}}`,
@@ -471,10 +462,6 @@ holds from the first. `\calc` gives the bare number of a length.
 
 **A name in a coordinate is a text**, since it may be put together, `(n\i.east)`; the angle and distance after it, as in
 `(a.south 20)`, are read from that text each time.
-
-**In parallel.** 1 → 2 → 3 follow one another. 5 needs only 1, and can go beside 2 and 3. Step 4 splits into packages by
-size: music; railroad with circuit; plot, diagram and timing; the codes (qrcode, datamatrix, barcode, isbn) with chess;
-bibliography, document, book and the rest; and one part for tests and scripts.
 
 **A tool converts.** A trial of 100 lines of Python, on the 1,628 `\calc`, 1,087 `\if` and 8 `\while` of packages/
 outside comments, put all but 8 into the new form by itself, in 14% fewer characters. What it wrote has been read in

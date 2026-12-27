@@ -40,17 +40,17 @@ sets hold here too: a macro run without it ends with what it has set, but for fo
 
 ```texish
 \def sectionlayout num title {
-  \leftline{\sectionstyle\ifgiven{\num}{{\sectionnumberstyle\num}\hskip\sectionnumbersep}{}\title}
+  \leftline{\sectionstyle\if {given(num)}{\sectionnumberstyle\num}\hskip\sectionnumbersep\fi\title}
 }
 ```
 
 **Every heading's layout is given the same two pieces, the number and the title**, in every package and at every level,
 so one design serves them all. The number is as it is to be printed, without a word or a stop. It is empty where the
-heading has none (`\section*`, a preface), and `\ifgiven{\num}{…}{…}` asks. It is empty and not left out, since a macro
+heading has none (`\section*`, a preface), and `\if {given(num)}…\else…\fi` asks. It is empty and not left out, since a macro
 that may be given one piece or two would have to be written twice. The run-in `\paragraph` has the same two, though it has
 no numbers.
 
-`\ifgiven` sets the piece to see whether anything comes of it. For a piece that may hold a footnote, a subtitle or the source
+`given` looks at the value of the piece. For a piece that may hold a footnote, a subtitle or the source
 of an epigraph, `\ifwritten` asks the same of what is written there, and the footnote is set once.
 
 **The pieces come without their style**, and the layout names it, in the box or group it puts them in. A style that the
@@ -65,7 +65,7 @@ A design for several levels is one macro that each calls:
 
 ```texish
 \def ruled style num title {
-  \leftline{\style\ifgiven{\num}{\num\quad}{}\title}
+  \leftline{\style\if {given(num)}\num\quad\fi\title}
   \vskip 3pt
   \hrule
 }

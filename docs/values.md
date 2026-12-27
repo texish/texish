@@ -96,7 +96,7 @@ superscript 12.
 
 ## What passes a material on, and what reads its text
 
-Passed on whole: `\set`, `\let`, `\the`, `\seq`, `\map`, `\mapset`, `\mapget` and `\m.key`, `\nth`, `\head`, `\last`,
+Passed on whole: `\set`, `\let`, `\the`, `\seq`, `\map`, `\mapset`, `m[key]` and `\m.key`, `\nth`, `\head`, `\last`,
 `\slice`, `\append`, `\prepend`, `\put`, `\concat`, `\reverse`, `\sort`, `\filter`, `\transform`, `\for` over a sequence, a
 `name=` parameter, a macro's argument. An argument that is content, as that of `\section`, `\caption` or a picture's `\at`,
 sets it like anything else written there.
