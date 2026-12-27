@@ -18,7 +18,7 @@ data Content
   // A text that is source, as an index files its terms: a title has it as it is.
   AsSource(text: string)
   // What is after a change of the font, the colour or the like, up to the end of the group that the change is in. The
-  // change is the first part.
+  // change is the first part. In a text that is a list, an item that was written in braces.
   Group(parts: Vector[Content])
 
 // How a formula was written.
@@ -40,6 +40,12 @@ impl Content
     Held(host) -> host.toString
     Recorded(_, shown, _) -> textOf(shown)
     Group(parts) -> textOf(parts)
+
+  // Whether it is characters alone, some of which may be an item in braces.
+  isPlain -> bool = self match
+    Words(_) -> true
+    Group(parts) -> parts.forall(_.isPlain)
+    _ -> false
 
   // Whether the part is only room that stretches.
   isRoom -> bool = self match
@@ -81,6 +87,9 @@ class Collector
 
   // For each group that is open, whether it has a span.
   private var groups: Vector[bool] = []
+
+  // Where each of them begins in the text of the span that it was opened in.
+  private var starts: Vector[int] = []
 
   // Whether the whole has one, outside every group.
   private var hasChanged = false
@@ -139,12 +148,14 @@ class Collector
   // Says that a group opens in what is collected, and that the innermost closes.
   openGroup()
     groups = groups :+ false
+    starts = starts :+ span.length
 
   closeGroup()
     if groups.nonEmpty
       val hasSpan = groups.last
       groups = groups.init
-      if hasSpan then endStretch()
+      if hasSpan then endStretch() else span.brace(starts.last)
+      starts = starts.init
 
   // Whether no group is open in what is collected.
   isWhole -> bool = groups.isEmpty
@@ -193,7 +204,11 @@ class Collector
     Ok(())
 
   // What was collected, as a text or a material.
-  textOrMaterial -> Value = if holdsMore then value else Text(text)
+  textOrMaterial -> Value = if holdsMore then value else list.getOrElse(Text(text))
+
+  // What was collected, where it is characters alone and a list with an item in braces, `{a b} {c d}`: a material that
+  // has those items, so that it is the same list wherever it is used.
+  list -> Option[Value] = if holdsMore then None else span.list
 
   // What was collected, as a value: `Nil` where nothing was written.
   value -> Value =
@@ -211,7 +226,11 @@ private class Stretch
 
   private var changes = 0
 
+  // Where in the text each group that has closed begins and ends.
+  private var braces: Vector[(int, int)] = []
+
   text -> string = out.text
+  length -> int = out.length
   holdsMore -> bool = parts.nonEmpty
   hasMoreThanChanges -> bool = parts.length > changes or not out.isEmpty
   isFill -> bool = parts.length == 1 and parts(0).2.isRoom
@@ -220,8 +239,23 @@ private class Stretch
 
   take(part: Content)
     val start = out.length
-    out.write(part.text)
-    if part is not Words(_) then parts = parts :+ (start, out.length, part)
+    part match
+      Group(items) if part.isPlain ->
+        for item in items do take(item)
+        brace(start)
+      _ ->
+        out.write(part.text)
+        if part is not Words(_) then parts = parts :+ (start, out.length, part)
+
+  // Says that what was written since the text was as long as `start` was in braces.
+  brace(start: int) = braces = braces :+ (start, out.length)
+
+  // The text as a list, where some item of it is in braces and has white space in it or nothing at all.
+  list -> Option[Value]
+    if braces.isEmpty then return None
+    val whole = text
+    val items = Items(whole, braces).within(0, whole.byteLength)
+    Option.when(items.exists(_ is Group(_)), Material(whole, items))
 
   takeChange(part: Content)
     changes += 1
@@ -237,6 +271,49 @@ private class Stretch
       done = end
     if done < whole.byteLength then content.addOne(Words(whole.sliceFrom(done)))
     content.result()
+
+// Finds the items in braces in `text`, where each of `braces` begins and ends.
+private class Items(text: string, braces: Vector[(int, int)])
+  // By where they begin, one before those in it.
+  private val groups = braces.sortBy((start, end) -> (start, -end))
+  private var next = 0
+
+  // The text from `from` up to `until`, with each group a part that is an item by itself and not one word. Of one group
+  // that is all there is, the braces mean nothing.
+  within(from: int, until: int) -> Vector[Content]
+    val parts = Vector.newBuilder[Content]()
+    var done = from
+    var isFirst = true
+    while next < groups.length and groups(next).1 <= until
+      val (start, end) = groups(next)
+      next += 1
+      if isFirst and isBlank(from, start) and isBlank(end, until) and not hasAnother(end, until)
+        return within(start, end)
+      isFirst = false
+      val isItem = ((start == from or isBlankAt(start - 1))
+        and (end == until or isBlankAt(end))
+        and (start == end or (start..<end).exists(isBlankAt)))
+      if isItem
+        if start > done then parts.addOne(Words(text.slice(done, start)))
+        parts.addOne(Group(within(start, end)))
+        done = end
+      passTo(end)
+    if done < until then parts.addOne(Words(text.slice(done, until)))
+    parts.result()
+
+  // Goes past the groups that begin before `end`.
+  private passTo(end: int) = while next < groups.length and groups(next).0 < end do next += 1
+
+  // Whether another group begins at `end` or after it.
+  private hasAnother(end: int, until: int) -> bool =
+    groups.drop(next).exists((start, last) -> start >= end and last <= until)
+
+  private isBlank(from: int, until: int) -> bool = (from..<until).forall(isBlankAt)
+
+  private isBlankAt(i: int) -> bool = isBlankByte(text.byteAt(i))
+
+// Whether a byte of a text is ASCII white space.
+private isBlankByte(b: byte) -> bool = b == 32 or 9 <= b <= 13
 
 // Takes the parts of a formula as they are settled, as the tokens to set it from and as source. Where it `measures`,
 // the parts are those of an argument that may be a length.

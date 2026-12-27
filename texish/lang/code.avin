@@ -1,5 +1,7 @@
 module texish.lang
 
+import avin.collections.mutable
+
 // Tokens that are kept to be read, once or many times: the body of a macro, the code of an environment, an argument
 // read from a document. What is worked out about a part of them is kept with them, so that it is worked out once
 // however often the code is run.
@@ -45,6 +47,19 @@ class Code(val tokens: Vector[Token], val parameters: Vector[string] = [])
         Text(s, Some(place with {call = Some(Call(parameters, arguments, outer))}))
       _ -> token
 
+  // The parameters that something from `from` up to `until` gives a new value by their names, `\set n …`.
+  private setBetween(from: int, until: int) -> Vector[int]
+    if parameters.isEmpty then return []
+    (from..<until).toVector.flatMap(i -> tokens(i) match
+      Text(name, _) if isWorded(i) and assignedAt(i, from) -> Some(parameters.lastIndexOf(name))
+      _ -> None).filter(_ >= 0)
+
+  // Whether the token at `i` is what an assignment that begins at or after `from` gives a value.
+  private assignedAt(i: int, from: int) -> bool
+    var before = i - 1
+    while before >= from and tokens(before) is Space(_, _) do before -= 1
+    before >= from and tokens(before) is ControlSeq(name, _) and assignments.contains(name)
+
   // The index past the group that begins at `start`, `None` where it does not end here.
   endOfGroup(start: int) -> Option[int]
     if ends.length == 0 then ends = Array.fill(length, 0)
@@ -67,7 +82,7 @@ class Code(val tokens: Vector[Token], val parameters: Vector[string] = [])
   // one parameter, that is its argument, so that one passed on from macro to macro stays the same.
   span(from: int, until: int, arguments: Vector[Span]) -> Span
     val part = knownOf(from, until)
-    if part.parameter >= 0 and arguments.nonEmpty then arguments(part.parameter)
+    if part.parameter >= 0 and arguments.nonEmpty then arguments(part.parameter).now
     else Span(self, from, until, if part.mayNameParameter then arguments else [], part)
 
   // As `span`, but one parameter alone is a part of this code that names it, and not its argument. An expression has to
@@ -85,6 +100,10 @@ class Code(val tokens: Vector[Token], val parameters: Vector[string] = [])
         val part = knownFrom(self, from, until)
         known(from) = Some(part)
         part
+
+// The commands that give the name after them a value or a meaning.
+private val assignments: Set[string] =
+  {"set", "def", "gdef", "let", "addto", "mapset", "mapdel"}
 
 private numbersOf(tokens: Vector[Token], parameters: Vector[string]) -> Array[int] =
   Array.tabulate(tokens.length, i -> tokens(i) match
@@ -113,7 +132,7 @@ class Call(
 )
 
 impl Call
-  // The argument that `name` stands for.
+  // The argument that `name` stands for, as it was given. What the parameter is now is its [Span.now].
   argument(name: string) -> Option[Span] = parameters.lastIndexOf(name) match
     -1 -> outer.flatMap(_.argument(name))
     number -> Some(arguments(number))
@@ -153,6 +172,9 @@ private class Known(
   // What they are as an expression, or why they are none, and as a point in a list, once they have been read so.
   var expression: Option[Result[Expression, TexishError]] = None
   var point: Option[PointForm] = None
+
+  // The parameters that are given a new value in it, once they have been asked for.
+  var setHere: Option[Vector[int]] = None
 
   // Whether it is an amount written out or a command that gives one, and nothing to compute.
   var isAmount: bool = false
@@ -201,8 +223,36 @@ class Span private (
     known.isOneItem and not (known.namesParameter
       and arguments.exists(argument -> not argument.isOneItem))
 
+  // Whether it is the argument of a parameter already. One that a macro passes on is that of two.
+  private var isTaken: bool = false
+
+  // Where it is the argument of a parameter: the variable that this is, for one that takes a value, or once it has been
+  // set, and what stands for the variable then.
+  private var variable: Option[Variable] = None
+  private var held: Option[Span] = None
+
 impl Span
   isEmpty -> bool = from >= until
+
+  // It as the argument of one parameter, which has a value of its own from when it is set.
+  forParameter -> Span
+    val argument = if isTaken then Span(code, from, until, arguments, known) else self
+    argument.isTaken = true
+    argument
+
+  // What the parameter stands for whose argument it is: the argument, or what it has been set to since.
+  now -> Span = held.getOrElse(self)
+
+  // The variable that the parameter `name` is whose argument it is. Until it is set, and after a group in which it was, its
+  // value is the argument, as a macro without parameters that has that for its body.
+  variableFor(name: string) -> Variable = variable.getOrElse
+    val made = Variable(name, Macro([], Code(tokens), None))
+    variable = Some(made)
+    held = Some(Code([Token.Held(made, None)]).whole())
+    made
+
+  // Whether the parameter is a variable by now.
+  private hasVariable -> bool = variable.isDefined
 
   // Whether it names a parameter of the macro it is written in.
   namesParameter -> bool = known.namesParameter
@@ -217,10 +267,19 @@ impl Span
       val own = code.tokens.slice(from, until)
       known.tokens = Some(own)
       return own
+    // what sets a parameter among them is run when they have been taken already, so that one stays a variable
+    for number in setHere do _ = arguments(number).variableFor(code.parameters(number))
     val out = Vector.newBuilder[Token]()
     val source = SpanSource(self)
     while not source.atEnd() do out.addOne(source.next())
     out.result()
+
+  private setHere -> Vector[int] =
+    if arguments.isEmpty then []
+    else known.setHere.getOrElse
+      val numbers = code.setBetween(from, until)
+      known.setHere = Some(numbers)
+      numbers
 
   // The first token as it is written here.
   first -> Token = code.tokens(from)
@@ -264,6 +323,34 @@ impl Span
 
   // The same tokens, the first of which is written here and is no parameter.
   settled -> Span = if beginsWithParameter then Code(tokens).whole() else self
+
+// The argument of a parameter that takes a value, which `variable` holds.
+argumentHolding(variable: Variable, place: Option[Position]) -> Span
+  val argument = Code([Token.Held(variable, place)]).whole()
+  argument.isTaken = true
+  argument.variable = Some(variable)
+  argument
+
+// `tokens`, which are kept to be read when the macro may have ended that they are taken from, with what its parameters
+// are now. What sets one of them there sets it there alone.
+kept(tokens: Vector[Token]) -> Vector[Token]
+  if not tokens.exists(token -> token is Held(_, _) or token.position.exists(_.call.isDefined))
+    return tokens
+  val variables = mutable.Map[Variable, Variable]()
+  val arguments = mutable.Map[Span, Span]()
+  variableOf(variable: Variable) -> Variable =
+    variables.getOrElseUpdate(variable, Variable(variable.name, variable.value))
+  argumentOf(argument: Span) -> Span = arguments.getOrElseUpdate(argument, argument.variable match
+    Some(variable) -> argumentHolding(variableOf(variable), None)
+    None -> Code(keptOf(argument.tokens)).whole().forParameter)
+  callOf(call: Call) -> Call =
+    Call(call.parameters, call.arguments.map(argumentOf), call.outer.map(callOf))
+  keptOf(tokens: Vector[Token]) -> Vector[Token] = tokens.map(match
+    Held(variable, place) -> Token.Held(variableOf(variable), place)
+    Text(s, Some(place)) if place.call is Some(call) ->
+      Token.Text(s, Some(place with {call = Some(callOf(call))}))
+    token -> token)
+  keptOf(tokens)
 
 // The index past the group that begins at `start`, `None` where it does not end in `tokens`.
 private groupEnd(tokens: Vector[Token], start: int) -> Option[int]

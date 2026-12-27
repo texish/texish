@@ -78,6 +78,13 @@ gives a value is a function too: `nth(xs, 2)`, `head(xs)`, `wd("box")`.
 \for\i{\range{1}{n - 1}}{\the{i * i} }
 ```
 
+A list may stand in a variable as it is written. Its items in braces stay items, wherever the variable is used as a list:
+
+```texish
+\set pairs {{1 2} {3 4}}
+\for\p{\pairs}{…}                                     // twice: 1 2, and 3 4
+```
+
 ## Macros that compute
 
 ```texish
@@ -127,6 +134,31 @@ give the option to itself, and the macro's definition warns of that.
 
 A parameter that is computed with is written with `=`. A text for it stands in quotes, `\f{"red"}`. A macro called as a
 function gives the value it ends with, or else the text it writes. What it sets is gone when it returns, also what it sets with `\keep`.
+
+A parameter is a variable of the call, which begins with the argument. The macro may set it by its name, and from then on
+`n` and `\n` are the new value; the caller's own variables stay as they are:
+
+```texish
+\def countdown n= {\while {n > 0} {\n\set n = {n - 1}}}
+\countdown{3}                                         // 321
+```
+
+It is the same for a parameter without `=` and for an option. The setting ends as any other does, with the macro or with a
+group in it. For a parameter without `=`, `\set\name {…}` sets the variable whose name was given: `\put{total}` with
+`\def put name {\keep\set\name {5}}` sets `total`.
+
+## Calculations without a result
+
+A division by zero is an error, as is `%` or `mod` by 0. Where the numbers are not known beforehand, `attempt(…)` gives
+what is in its parentheses, and nothing, which is `none`, where a calculation in it has no result: a division by zero, or
+a value that is no finite number, as `ln(0)` and `sqrt(-1)`. This may be deep in a macro that it calls.
+
+```texish
+\set y = {attempt(1 / x)}
+\if {given(y)} \lineto{(x, y)} \else … \fi
+```
+
+Any other mistake, a name that is not set or a text where a number is needed, is reported in an attempt as anywhere.
 
 ## How long a setting holds
 

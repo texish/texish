@@ -154,7 +154,7 @@ it.
 | `\if {title}` | `title is a text, not true or false; given(title) asks whether there is one` |
 | `sq(1, 2)` | `\sq takes 1 argument, and 2 are given` |
 | `sqr(2)` | `there is no function or macro 'sqr'; did you mean sqrt?` |
-| `1 / n` with `n` 0 | `division by zero` |
+| `1 / n` with `n` 0 | `division by zero`; `attempt(1 / n)` gives nothing in its place |
 
 **Rejected.** Bare words as text where no variable has the name (`style = bold`): a misspelt variable would silently be
 a text, which is the fault we set out to remove. Lua's answer, that an unknown name is nil, hides the same mistakes;
@@ -312,7 +312,7 @@ the value, and those that a reading of every macro that sets a variable added.
 | bibliography | `bibauthorsof bibnameone bibputface` |
 | chess | `ckboardsize ckcastlemen ckcastleblack ckflipxy ckhintfile ckhintrank ckapplypromo` |
 | music | `musicReadTime musicReadFraction musicReadKey musicDynLaneNext musicFlag` |
-| circuit, diagram, map, qrcode | `ckresistorbody ckdiodebody`; `dgresolve dgplace`; `mapPickColor`; `qzrawadj` |
+| circuit, diagram, map, qrcode | `ckresistorbody ckdiodebody`; `diagramSet diagramFind diagramTake` and the words of each drawing; `mapPickColor`; `qzrawadj` |
 | usfm | `usfmc usfmcl usfmclown usfmchapmaybe usfmchapfirst` |
 
 A missing `\keep` can be silent: an `\xrange` without it leaves the plot with the range the package starts with. In the
@@ -373,6 +373,12 @@ one a call. With `=` in common use that would grow without end. A token that car
 `Held(variable, place)`, replaces it: the variable has no name, and goes when the token does. It is a variable and not a
 bare value because a body may set it, as `\set\n{…}` does where `n=` is a parameter. A command that wants a name, such
 as `\setbox`, is given one for it then. A variable in a stored formula is such a token too.
+
+**Setting a parameter by its name.** `\set n …`, where the macro has a parameter `n`, sets the parameter, however it is
+declared, and also the variable `n`, which the macros called afterwards read. A word taken out of a body knows its call
+(`Position.call`), which is how `\set` finds the parameter. A plain argument has no variable until then
+(`Span.variableFor`), and after the group in which it was set it is the argument again. What is stored for later, the body of a `\def`, a hook or
+a drawing, has the parameters as they are when it is stored (`kept`).
 
 **Rejected.** Trees kept on the brace token itself: a body made by `\def` inside a macro shares those tokens while its
 contents differ. A cache by the text of the expression: it must build the text and hash it each time, which is work a
