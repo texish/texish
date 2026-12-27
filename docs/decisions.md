@@ -1068,3 +1068,29 @@ ewtheorem*` has the same | new |
 | 2026-12-27 | In place of the letter `\dropcap` takes a frame, a drawing or an image, scaled as a whole to its lines | ornamental initials are as old as printing | letters only |
 | 2026-12-27 | In the value of any option `\linewidth` and `\textwidth` are the width of the lines, as in `width:0.5\linewidth` | only tables read them so, and elsewhere it was the command of drawings, which is an error in the text | in brackets only |
 | 2026-12-27 | Words in the accent color of slides are `\alert{…}` | `\accent` is the command that puts a mark on a letter | new |
+| 2026-12-27 | A `\set` of a name that nothing reads is warned of at the end, when it is an option of `\geometry`, a command, a setting of earlier times or of a package that is not loaded | `\set margin {1in}` did nothing, and said nothing; a variable that is used is the document's own | new |
+| 2026-12-27 | A sign that `\set` hides is warned of where a formula reads it; in the text the variable is what is meant. A value set before the `\use` that sets it too is warned of as lost | both were silent | new |
+| 2026-12-27 | `\set n += {1}` and `\set n + 1` are errors that show `\set n = {n + 1}` | the variable became the text `+=` | message |
+| 2026-12-27 | A second argument of `\fontsize` is an error that shows `\set baselineskip` | it may be text, as in `\fontsize{8}{2027}`, and the distance of lines is a setting of its own | it was printed |
+| 2026-12-27 | Commas, `1..4` and `f(x)` in a list are warned of, and part nothing | `0,0 1,1` and decimal commas are items | new |
+| 2026-12-27 | A bare word names a list or a map in every function of them, as in `\for` | `\nth{xs}{2}` gave a letter of the word | it was a text |
+| 2026-12-27 | Punctuation after the name of a kept box is text | as in TeX | it was an error |
+| 2026-12-27 | The height of a score counts its clef, signatures, chord names and words, with the half space that notes have; a barline moves for the letters of a dynamic | a small `musicpad` let the clef out of the picture | a score with little room around it |
+| 2026-12-27 | `only:` and `by:` choose the features of a GeoJSON file by a property; a name that is not there is an error with the near one | a map of one country needed a file of its own | new |
+| 2026-12-27 | Titles and names of bodies are sorted without the article of the work's language, by the list of the Library of Congress; entries of an index are not | as libraries and the usual styles do; an index has terms, "a priori" and "Los Angeles" | the order of a list of works |
+| 2026-12-27 | On an image a sign built of pieces is filled as one shape; in a PDF it stays glyphs | soft edges painted twice showed as seams; a PDF is to be read and copied | images |
+| 2026-12-27 | A `\rb` without its reading is a warning | it was dropped in silence | new |
+| 2026-12-27 | `\textwidth`, `\linewidth`, `\columnwidth` and `\textheight` are lengths wherever one is read, in expressions too, and `\setlength` of them sets the text. This replaces the error for `textwidth` of 2026-12-26 and widens the row on options above | one rule in place of a case for each command | error before |
+| 2026-12-27 | A list takes `noitemsep`, `nosep`, `label=` and `start=` in brackets, for itself only; others are warned of | it is how LaTeX's lists are written, and the bracket was printed | new |
+| 2026-12-27 | An unknown outline or side of `\wrapshape`, an unknown place in a box, and a `\cutout` that is no length are errors with the near name | a wrong word was taken for a rectangle or for nothing | silent before |
+| 2026-12-27 | Rules and dots that fill a line are kept at the end of a paragraph, where TeX drops them | `Name: \hrulefill` is written for its rule | the rule was lost |
+| 2026-12-27 | `\scale` takes one number for both ways, `array` a place as `tabular` does, and `\date` dates the letters after it | what one of a family takes, its neighbors take | errors, or silence |
+| 2026-12-27 | A thing too wide for the room beside a figure ends the paragraph before it, whose last line is short | the lines before it were stretched past the figure | those lines |
+| 2026-12-27 | A framed box is cut with room for the notes in it | the page ran over by the height of the notes | such pages |
+| 2026-12-27 | In `\keeptogether` the room of a page is that of a new one below what the box is tied to; a group too long for a page is broken, and space after a forced break in it is dropped | a frame longer than a page ran over it | such pages |
+| 2026-12-27 | At the end of a proof the sign goes under the number of a last numbered formula by itself | amsthm needs `\qedhere` for it; the sign took a line of its own | such proofs |
+| 2026-12-27 | The label of an item waits with a `\pause` or `\appear` that begins its text | a bullet alone gives away what comes | slides |
+| 2026-12-27 | A single hyphen in a field of a bibliography is a range only between two pages, two years, or two numbers that ascend; the number of a report is a name | "SE-5" and "TR2003-1901" had a dash | those fields |
+| 2026-12-27 | A command in a field of a bibliography is the document's; one it does not have is left out with one warning, and its argument kept | `\typeface{cjkjp}` printed its argument as a word | such fields |
+| 2026-12-27 | `\\` in a `\mono` of one word is warned of; `\textasciitilde` prints a tilde | it is a break of the line, and nearly always meant as a backslash | new |
+| 2026-12-27 | `\hasnumber` stands beside `\haslabel` | a section with a star has a label and no number, and to ask gave a warning | new |
