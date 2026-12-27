@@ -431,7 +431,7 @@ Ask the printer for the thickness of a page, or for the width of the spine.
 ```
 
 ```text
-\coversheet needs the width of the spine, spine:, or both pages: and pagethickness:
+\coversheet needs the width of the spine, spine:, or both pages: and pagethickness: (line 1, column 1):
 ```
 
 **`\spine belongs in \coversheet, with the front and the back cover`**. A book file has no spine; put the covers into a `\coversheet`.
@@ -441,7 +441,7 @@ Ask the printer for the thickness of a page, or for the width of the spine.
 ```
 
 ```text
-\spine belongs in \coversheet, with the front and the back cover
+\spine belongs in \coversheet, with the front and the back cover (line 1, column 1):
 ```
 
 **`chapterside and partside are right or any`**. The setting has some other word.
@@ -452,7 +452,7 @@ Ask the printer for the thickness of a page, or for the width of the spine.
 ```
 
 ```text
-chapterside and partside are right or any, not 'left'
+chapterside and partside are right or any, not 'left' (line 2, column 1):
 ```
 
 **`\barcodearea: what is in it is … inches, and the room that is kept clear is …`**. Make the bar code smaller, or set `barcodewidth` and `barcodeheight`.

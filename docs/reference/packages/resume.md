@@ -110,7 +110,7 @@ Rebuilt the bells of nine stations.
 | `\resumeheadlayout name page` | its arrangement | the name at the left, the page at the right |
 | `\resumepagename` | its word | Page |
 
-The text is in `docfont` 10 regular, with lines 13pt apart, ragged right and without hyphens.
+The text is in `docfont` 10 regular, with lines 13pt apart, ragged right and without hyphens. `\def docfont {ebgaramond}` before `\use{resume}` has all of it in that typeface.
 
 ## Messages
 

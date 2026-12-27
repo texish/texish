@@ -35,7 +35,7 @@ The title and the heading are in Cinzel; the author and the page number are in E
 
 Both are made with `\def` and hold the name of a typeface, as `\font` takes it.
 
-**The text itself is not changed by either.** Its typeface is what `\font` says. So a document in another typeface has three lines, as above, or two where the headings are to be as the
+**The text itself is not changed by either.** Its typeface is what `\font` says. The packages `letter`, `resume`, `slides` and `usfm` choose the typeface of the text themselves when they are loaded, and take `\docfont` for it if it is set before their `\use`. So a document in another typeface has three lines, as above, or two where the headings are to be as the
 rest.
 
 They may be set before the packages are loaded or after, and again anywhere. A setting holds from there to the end of its group. A running head and a page number are set when the page is
@@ -55,7 +55,7 @@ them, so the message points at a heading or the end of a page, and not at the li
 ```
 
 ```text
-font for typeface 'cinzell' not found
+font for typeface 'cinzell' not found (did you mean 'cinzel'?) (line 3, column 1):
 ```
 
 ## What it does not do

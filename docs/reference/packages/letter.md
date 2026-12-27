@@ -119,7 +119,7 @@ Das Tor am Liegeplatz 12 schließt nicht.
 | `\letterpagename`, `\letterofname` | the words in that head | Page, of |
 | `\letterenclosuresname`, `\lettercopiesname` | the words under the letter | Enclosures, Copies |
 
-The text is in `docfont` 11 regular, with lines 14pt apart and 7pt between paragraphs.
+The text is in `docfont` 11 regular, with lines 14pt apart and 7pt between paragraphs. `\def docfont {ebgaramond}` before `\use{letter}` has all of the letter in that typeface.
 
 ## Messages
 
@@ -132,7 +132,7 @@ Text.
 ```
 
 ```text
-Warning: \begin{letter}: there is no \sender before it; \sender{} says that the paper has one printed
+Warning: \begin{letter}: there is no \sender before it; \sender{} says that the paper has one printed (line 1, column 1):
 ```
 
 **`there is no to:, so the window of the envelope shows no address`**. The option is missing.

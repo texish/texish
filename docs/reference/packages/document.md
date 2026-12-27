@@ -934,7 +934,7 @@ caption makes the number.
 ```
 
 ```text
-Warning: \label{f} comes before the caption it is to refer to, so \ref{f} prints nothing; put it after the caption
+Warning: \label{f} comes before the caption it is to refer to, so \ref{f} prints nothing; put it after the caption (line 2, column 1):
 ```
 
 **`the label 'a' has no number`**. The `\label` stands after a `\section*` or in plain text. Use `\nameref` or `\pageref`, or number the heading.
@@ -945,7 +945,7 @@ See \ref{thanks}.
 ```
 
 ```text
-Warning: \ref: the label 'thanks' has no number
+Warning: \ref: the label 'thanks' has no number (line 2, column 5):
 ```
 
 **`there is no label 'lamport'`**. The name in a `\ref` or a `\cite` is misspelled, or its `\label` or `\bibitem` is missing.
@@ -955,7 +955,7 @@ See \autoref{wlak}.
 ```
 
 ```text
-Warning: \autoref: there is no label 'wlak'
+Warning: \autoref: there is no label 'wlak' (line 1, column 5):
 ```
 
 **`\cutout must be used between paragraphs`**. `\dropcap` stands in the middle of a paragraph. Leave a blank line before it.
@@ -965,7 +965,7 @@ Text \dropcap{T}{he} moon
 ```
 
 ```text
-\cutout must be used between paragraphs
+\cutout must be used between paragraphs (line 1, column 6):
 ```
 
 **`width: is missing`**. A `wrapfigure` has to be told its width.
@@ -977,7 +977,7 @@ x
 ```
 
 ```text
-\begin{wrapfigure}: width: is missing, the width of the figure and its caption, as in width:1.8in
+\begin{wrapfigure}: width: is missing, the width of the figure and its caption, as in width:1.8in (line 1, column 1):
 ```
 
 **`there is no macro '…' to add to`**. The name after `\addto` is misspelled, or the package that has it is not loaded yet.
@@ -987,7 +987,7 @@ x
 ```
 
 ```text
-\addto: there is no macro 'sectonstyle' to add to
+\addto: there is no macro 'sectonstyle' to add to (line 1, column 1):
 ```
 
 **`'see' leads to '…', which is not in the index`** and **`the range of '…' begins here with |( and ends nowhere`** name an `\index` that has no

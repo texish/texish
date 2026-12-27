@@ -235,7 +235,7 @@ Text \pause and more.
 ```
 
 ```text
-\pause: it is a step of a slide, and there is no slide here
+\pause: it is a step of a slide, and there is no slide here (line 1, column 6):
 ```
 
 **`it is a slide of its own, and stands between two slides`**. A `\section` is in a slide.
@@ -247,7 +247,7 @@ Text \pause and more.
 ```
 
 ```text
-\section: it is a slide of its own, and stands between two slides; a heading in a slide is \section*
+\section: it is a slide of its own, and stands between two slides; a heading in a slide is \section* (line 2, column 1):
 ```
 
 **`a slide cannot be in another`**. An `\end{slide}` is missing before it.
@@ -261,7 +261,7 @@ Text \pause and more.
 ```
 
 ```text
-\nextcolumn: there are only 2 columns here; widths:{1 1 1} makes three
+\nextcolumn: there are only 2 columns here; widths:{1 1 1} makes three (line 2, column 33):
 ```
 
 ## What it does not do
