@@ -361,8 +361,9 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | | the shapes `box`, `round`, `subroutine` | `rectangle`, `rounded`; `\subroutine` of `flowchart` alone |
 | | `dgslant`, `dgdiamondsx`, `dgdiamondsy`, `dghexcut`, `dgbend`; `dgsubbar` | gone, as the engine has the borders; `flowbarsep` |
 | `automaton` | `\curvedtrans[30]{a}{b}{x}`, `\loopabove{a}{x}` | `\trans bend:30 [x]{a}{b}`, `\trans[x]{a}{a}`; new `autoentry`, `\initial from:above` |
-| `isbn`, `qrcode`, `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcolor`, `dmcolor`; `isbnfill`, `qrfill`, `dmfill` |
-| | `\isbndigitstyle`, `\isbnlinestyle` | the same |
+| `barcode`, with what was `isbn`, `qrcode` and `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcodecolor`, `datamatrixcolor`; `isbnfill`, `qrcodefill`, `datamatrixfill`. They are black and white, and not the ink and the tint of drawings, since a scanner has to read them |
+| | `qrecc`, `qrcell`, `qrquiet`, `dmcell`, `dmquiet` | `qrcodecorrection` (`low`, `medium`, `quartile`, `high`), `qrcodecell`, `qrcodequiet`, `datamatrixcell`, `datamatrixquiet` |
+| | `\isbndigitstyle`, `\isbnlinestyle` | the same: a plain sans, `\typeface{noto}\sffamily`, in a size that goes with the bars |
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
 | | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
 | | `mapink` | `mapfurniturecolor`: it is the ink of the scale bar, the north arrow and the neatline, and of nothing else |
@@ -375,4 +376,4 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
 | | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
 
-`chemistry`, `barcode`, `float` and `typefaces` have no names to change.
+`chemistry`, `float` and `typefaces` have no names to change.
