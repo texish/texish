@@ -1057,3 +1057,5 @@ ewtheorem*` has the same | new |
 | 2026-12-27 | `\includegraphics width:3in {tower.jpg}` works as `[width=3in]` does, with `height:` and `scale:` | every other command has its options so, and the head of `document` wrote it | new |
 | 2026-12-27 | The ring of a circuit's terminal is filled with `\circuitterminalfill`, the page's color by itself | a drawing on a painted ground had white dots | new |
 | 2026-12-27 | A calculation that comes to no number, `sqrt(-1)` or `ln(0)`, is an error; `attempt` gives none for it | "NaN" was printed on the page | prints NaN |
+| 2026-12-27 | A blank line after a line that ends with a comment ends the paragraph | it looks like one, and is one in TeX; the two paragraphs ran together without a word | they ran together |
+| 2026-12-27 | `\def\foo#1{…}`, `\geometry{margin=1in}` and `\framebox[60pt]{…}` are errors that show how texish writes it | they put `1x#a`, `margin=1in` and `[60pt]` on the page without a word | printed them |
