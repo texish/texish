@@ -1,6 +1,6 @@
 # math-shakedown
 
-Compares how texish sets 1179 formulas with how TeX does, glyph by glyph.
+Compares how texish sets 1268 formulas with how TeX does, glyph by glyph.
 
     python3 tools/math-shakedown/compare.py --engine PATH --home DIR
     python3 tools/math-shakedown/compare.py --only '^sqrt' --show
@@ -52,7 +52,7 @@ otherwise. A `##` line begins a subject.
 | 12: accents | 06-accents |
 | 13, 13a: large operators and limits | 04-operators |
 | 14, 17: letters, kerns, italic correction | 09-letters, 02-scripts |
-| 15a to 15e: fractions | 03-fractions |
+| 15a to 15e: fractions | 03-fractions; 13-over has `\over` beside `\frac` in the four styles, and all that a numerator may hold |
 | 18a to 18f: scripts | 02-scripts |
 | 19: `\left`, `\right` | 05-delimiters |
 

@@ -20,6 +20,10 @@ data ListOpener
 // The number of a displayed equation, and whether it goes at the left margin or the right.
 data EquationNumber(box: Box, onLeft: bool)
 
+// An item of a list with what makes it anew in the style of another list, in the colour `ink` it was made in. One with no
+// `again` is made again where it is a symbol by itself, and is else the same in every style.
+private data Entry(node: MathNode, ink: Color, again: Option[MathBuilder -> MathNode] = None)
+
 // Builds a formula, or a part of one, as a document writes it: atoms are added in order, scripts go on the
 // atom before them, and [MathBuilder.result] sets the whole.
 //
@@ -27,25 +31,32 @@ data EquationNumber(box: Box, onLeft: bool)
 // [MathBuilder.group], in the style its place calls for, and the box it gives is handed to the builder the
 // part is in. The functions that make a construct answer its box, which is then added as an atom of the
 // class the construct has. Glyphs and rules are made in `ink`, whatever it is when they are.
+//
+// What comes before an `\over` is a numerator, which nobody knows until the `\over` is read, so a list keeps with each atom
+// what makes it in another style: [MathBuilder.construct] is given that, and [MathBuilder.inStyle] is the whole list in
+// another. The tokens of a formula are read once, whatever they do, and it is what they made that is set again.
 class MathBuilder(
     val family: MathFamily,
     opening: MathStyle = MathStyle.Text,
     var ink: Color = Color.black,
     val opener: ListOpener = Shift,
 )
-  private val nodes = Buffer[MathNode]()
+  private val entries = Buffer[Entry]()
+
+  // The style that `entries` begin in, and the one in force.
+  private var base = opening
   private var current = opening
 
-  // Where the list is one fraction, whether it has a rule, and the numerator; `nodes` is then the
+  // Where the list is one fraction, whether it has a rule, and the numerator; `entries` is then the
   // denominator.
-  private var split: Option[(bool, Vector[MathNode])] = None
+  private var split: Option[(bool, Vector[Entry])] = None
   private var number: Option[EquationNumber] = None
 
   // The style in force.
   style -> MathStyle = current
 
   // Whether nothing has been added, though a style may have been declared.
-  isEmpty -> bool = nodes.forall(_ is Style) and split.isEmpty
+  isEmpty -> bool = entries.forall(_.node is Style) and split.isEmpty
 
   // The font of the style in force.
   font -> MathFont = family.at(current)
@@ -74,12 +85,23 @@ class MathBuilder(
         + "a script, a fraction part or a {…} group in a formula); to set words with math in a formula, "
         + "use \\text{…}")
 
-  // Add an item as it is.
+  // Add an item as it is. A symbol with no script is another size in another style, and anything else is the same.
   add(node: MathNode)
-    nodes += node
+    entries += Entry(node, ink)
 
   // Add a box as an atom of the class `cls`.
   add(box: Box, cls: MathClass = Ordinary) = add(Atom(MathAtom(cls, box)))
+
+  // Add the atom that `make` makes in the list it is given, which is this one, and another where an `\over` changes the style.
+  construct(make: MathBuilder -> MathAtom) = addMade(make(self), make)
+
+  // Add the box that `make` makes as an atom of the class `cls`, as [MathBuilder.construct] does.
+  construct(cls: MathClass, make: MathBuilder -> Box) =
+    construct(list -> MathAtom(cls, make(list)))
+
+  // Add `atom`, which `make` makes in another style.
+  addMade(atom: MathAtom, make: MathBuilder -> MathAtom)
+    entries += Entry(Atom(atom), ink, Some(list -> Atom(make(list))))
 
   // Add a character, set and classed as [mathChar] has it. White space is nothing in a formula, `'` and `′` are a
   // prime on what is before them, and `½` is a fraction.
@@ -87,7 +109,13 @@ class MathBuilder(
     val primes = typedPrimes(c)
     if primes > 0 then for _ in 0..<primes do addPrime()
     elif typedFractions.get(c) is Some((over, under)) then
-      add(fraction(typedPart(over, current.num), typedPart(under, current.denom)))
+      construct(
+        Ordinary,
+        list -> list.fraction(
+          list.typedPart(over, list.current.num),
+          list.typedPart(under, list.current.denom),
+        ),
+      )
     elif not c.isWhitespace then addSymbol(mathChar(c))
 
   // The box of the characters `text` in `style`.
@@ -101,10 +129,10 @@ class MathBuilder(
     negated(symbol.code) match
       Some(c) -> addSymbol(MathSymbol(c, symbol.cls))
       None ->
-        val nucleus = font.glyphBox(symbol.code, ink)
-        val stroke =
-          markOn(nucleus, font.topAccentAttachment(symbol.code), '\u{338}', false, 0.0)
-        add(accented(nucleus, stroke), symbol.cls)
+        construct(symbol.cls, list ->
+          val nucleus = list.font.glyphBox(symbol.code, list.ink)
+          val attachment = list.font.topAccentAttachment(symbol.code)
+          accented(nucleus, list.markOn(nucleus, attachment, '\u{338}', false, 0.0)))
 
   // Put a prime on the last atom, or on an empty one where the list is empty or ends in space. Primes are the
   // superscript, or stand before what else is in it. After a superscript with something else in it a prime goes on
@@ -112,8 +140,14 @@ class MathBuilder(
   addPrime()
     val atom = scriptBase
     if atom.sup.isDefined and atom.primes == 0 then
-      add(Atom(primed(MathAtom(Ordinary, hbox([])), 1, current, ink)))
-    else replaceBase(primed(atom, atom.primes + 1, current, ink))
+      add(hbox([]))
+      prime(1)
+    else prime(atom.primes + 1)
+
+  // Give the last atom `count` primes in the colour in force.
+  private prime(count: int)
+    val color = ink
+    revise((atom, list) -> list.primed(atom, count, list.current, color))
 
   // `atom`, in `style`, with a superscript of so many primes.
   private primed(atom: MathAtom, count: int, style: MathStyle, color: Color) -> MathAtom
@@ -154,17 +188,17 @@ class MathBuilder(
       Some(OperatorName(text, cls, limits)) -> addName(text, cls, limits)
       Some(BinaryName(text, around)) ->
         // its class brings a medium space, but not in the scripts
-        val space = if current.isScript then around else around - mediumSpace
-        addSpace(space)
+        val beside = (style: MathStyle) -> if style.isScript then around else around - mediumSpace
+        addSpace(beside)
         addName(text, Bin, None)
-        addSpace(space)
+        addSpace(beside)
       Some(MathUnits(units)) -> addSpace(units)
       None -> return Err(s"Unknown math symbol: \\$name")
     Ok(())
 
   // Add a word set upright as one atom, as `\sin` is. `limits` is as in [MathAtom].
   addName(text: string, cls: MathClass = Op, limits: Option[bool] = Some(false)) =
-    add(Atom(MathAtom(cls, font.wordBox(text, ink), limits = limits)))
+    construct(list -> MathAtom(cls, list.font.wordBox(text, list.ink), limits = limits))
 
   // Add an integral over any number of variables: two signs with dots between them.
   addDottedIntegral()
@@ -173,21 +207,27 @@ class MathBuilder(
 
   // Add the word `text`, upright with the arrow or the bar `mark` over or under it, as an operator whose limits go above
   // and below it in a display.
-  addMarkedName(text: string, mark: Option[char], side: VerticalSide)
-    val word = font.wordBox(text, ink)
-    // a bar under it is as far off as from a word that is a little deep, as amsmath has it
-    val deep = math.max(word.descent, markedNameDescent * font.size)
-    val barrable =
-      if side == Over then word else Box(word.metrics with {descent = deep}, word.content)
-    add(mark.fold(bar(barrable, side), c -> spanned(word, c, side)), Op)
+  addMarkedName(text: string, mark: Option[char], side: VerticalSide) =
+    construct(Op, list ->
+      val word = list.font.wordBox(text, list.ink)
+      // a bar under it is as far off as from a word that is a little deep, as amsmath has it
+      val deep = math.max(word.descent, markedNameDescent * list.font.size)
+      val barrable =
+        if side == Over then word else Box(word.metrics with {descent = deep}, word.content)
+      mark.fold(list.bar(barrable, side), c -> list.spanned(word, c, side)))
 
   // The atom that is all of the list, where it is one, whatever style is declared before it.
-  onlyAtom -> Option[MathAtom] = nodes.toVector.filterNot(_ is Style) match
+  onlyAtom -> Option[MathAtom] = nodes.filterNot(_ is Style) match
     [Atom(atom)] if split.isEmpty -> Some(atom)
     _ -> None
 
   // Add a space of so many math units of the font in force.
-  addSpace(units: real) = add(Space(Glue(mu(units, font.size))))
+  addSpace(units: real) = addSpace(_ -> units)
+
+  // Add a space of as many math units as `units` has for the style in force.
+  private addSpace(units: MathStyle -> real)
+    val made = (list: MathBuilder) -> Space(Glue(mu(units(list.current), list.font.size)))
+    entries += Entry(made(self), ink, Some(made))
 
   // A builder for a superscript of the last atom, in the `sup` of the style in force. Where that atom has primes, the
   // superscript begins with them.
@@ -198,33 +238,51 @@ class MathBuilder(
 
   // Put a superscript, which [MathBuilder.superscript] is the builder of, on the last atom, or on an empty one
   // where the list is empty or ends in space.
-  addSuperscript(box: Box) -> Result[unit, string]
-    val atom = scriptBase
-    if atom.sup.isDefined and atom.primes == 0 then return Err("double superscript")
-    replaceBase(atom with {primes = 0, sup = Some(box)})
+  addSuperscript(script: MathBuilder) -> Result[unit, string] =
+    raise(style -> script.inStyle(style).result)
+
+  // As [MathBuilder.addSuperscript], for a box that is the same in every style.
+  addSuperscript(box: Box) -> Result[unit, string] = raise(_ -> box)
+
+  private raise(script: MathStyle -> Box) -> Result[unit, string]
+    val base = scriptBase
+    if base.sup.isDefined and base.primes == 0 then return Err("double superscript")
+    revise((atom, list) -> atom with {primes = 0, sup = Some(script(list.current.sup))})
     Ok(())
 
   // Put a subscript, set in the `sub` of the style in force, on the atom a superscript would go on.
-  addSubscript(box: Box) -> Result[unit, string]
-    val atom = scriptBase
-    if atom.sub.isDefined then return Err("double subscript")
-    replaceBase(atom with {sub = Some(box)})
+  addSubscript(script: MathBuilder) -> Result[unit, string] =
+    lower(style -> script.inStyle(style).result)
+
+  // As [MathBuilder.addSubscript], for a box that is the same in every style.
+  addSubscript(box: Box) -> Result[unit, string] = lower(_ -> box)
+
+  private lower(script: MathStyle -> Box) -> Result[unit, string]
+    if scriptBase.sub.isDefined then return Err("double subscript")
+    revise((atom, list) -> atom with {sub = Some(script(list.current.sub))})
     Ok(())
 
-  private scriptBase -> MathAtom = nodes.lastOption match
+  private scriptBase -> MathAtom = entries.lastOption.map(_.node) match
     Some(Atom(atom)) -> atom
     _ -> MathAtom(Ordinary, hbox([]))
 
-  // Put `atom` in the place of the atom [scriptBase] answered.
-  private replaceBase(atom: MathAtom)
-    nodes.lastOption match
-      Some(Atom) -> nodes(nodes.length - 1) = Atom(atom)
-      _ -> nodes += Atom(atom)
+  // Put in the place of the atom [scriptBase] answers what `change` makes of it, here and in each list it is made again in.
+  private revise(change: (MathAtom, MathBuilder) -> MathAtom)
+    if not entries.lastOption.exists(_.node is Atom) then add(hbox([]))
+    val last = entries.last
+    val changed = (node: MathNode, list: MathBuilder) -> node match
+      Atom(atom) -> Atom(change(atom, list))
+      Space | Inert | Style -> node
+    entries(entries.length - 1) = Entry(
+      changed(last.node, self),
+      last.ink,
+      Some(list -> changed(remade(last, list), list)),
+    )
 
   // Say where the scripts of the operator just added go: above and below it, or to the side.
-  setLimits(stacked: bool) -> Result[unit, string] = nodes.lastOption match
+  setLimits(stacked: bool) -> Result[unit, string] = entries.lastOption.map(_.node) match
     Some(Atom(atom)) if atom.cls == Op ->
-      nodes(nodes.length - 1) = Atom(atom with {limits = Some(stacked)})
+      revise((operator, _) -> operator with {limits = Some(stacked)})
       Ok(())
     _ -> Err("limit controls must follow a math operator")
 
@@ -234,10 +292,46 @@ class MathBuilder(
   startFraction(bar: bool) -> Result[unit, string]
     if split.isDefined then
       return Err("ambiguous fraction: more than one \\over or \\atop in the same group")
-    split = Some((bar, nodes.toVector))
-    nodes.clear()
-    current = opening
+    split = Some((bar, restyled(entries.toVector, opening.num)))
+    entries.clear()
+    base = opening.denom
+    current = base
     Ok(())
+
+  // This list, which is whole, as it is where it begins in `style`: every atom before a style that it declares is made in
+  // that one.
+  inStyle(style: MathStyle) -> MathBuilder
+    if style == opening then return self
+    val list = MathBuilder(family, style, ink, opener)
+    if split is Some((bar, numerator))
+      list.split = Some((bar, restyled(numerator, style.num)))
+      list.base = style.denom
+      list.current = list.base
+    list.entries ++= restyled(entries.toVector, list.base)
+    list
+
+  // `items` made in `style`, up to where they declare a style of their own.
+  private restyled(items: Vector[Entry], style: MathStyle) -> Vector[Entry]
+    val list = nested(style)
+    var isDeclared = false
+    items.map(entry ->
+      if entry.node is Style then isDeclared = entry.again.isEmpty
+      if isDeclared then entry else entry with {node = remade(entry, list)})
+
+  // The item `entry` as it is in `list`.
+  private remade(entry: Entry, list: MathBuilder) -> MathNode
+    list.ink = entry.ink
+    entry.again match
+      Some(make) -> make(list)
+      None -> entry.node match
+        Atom(atom) if atom.nucleusChar is Some(c) ->
+          val font = list.font
+          Atom(atom with {
+            nucleus = font.glyphBox(c, inkOf(atom)),
+            italicCorrection = font.italicCorrection(c),
+            attachment = font.topAccentAttachment(c),
+          })
+        _ -> entry.node
 
   // Number the display.
   setEquationNumber(box: Box, onLeft: bool) -> Result[unit, string]
@@ -509,6 +603,8 @@ class MathBuilder(
   // The list `inner` between fences, as [MathBuilder.delimited] sets them, and each fence that [MathBuilder.addMiddle]
   // put in it as high as those two.
   delimited(left: Option[char], inner: MathBuilder, right: Option[char]) -> Box
+    // those that have been set say nothing about how high they are to be
+    inner.setMiddles(_ -> hbox([]))
     val height = reachingFence(inner.result)
     inner.setMiddles(c -> font.fence(c, height, ink))
     fenced(left, inner.result, right, c -> font.fence(c, height, ink))
@@ -517,16 +613,19 @@ class MathBuilder(
   // comes before it is spaced as before an opening fence, and what comes after as after one. A style declared before it ends
   // at it, as at the other two.
   addMiddle(c: Option[char])
-    if current != opening then setStyle(opening)
+    if current != base
+      current = base
+      entries += Entry(Style(base), ink, Some(list -> Style(list.current)))
     c match
-      Some(_) -> add(Atom(MathAtom(Open, hbox([]), middle = c)))
+      Some(_) -> construct(_ -> MathAtom(Open, hbox([]), middle = c))
       None -> add(hspace(nullFenceSpace), Open)
 
   private setMiddles(make: char -> Box)
-    set(node: MathNode) -> MathNode = node match
-      Atom(atom) if atom.middle.isDefined -> Atom(atom with {nucleus = make(atom.middle.get)})
-      _ -> node
-    for i in 0..<nodes.length do nodes(i) = set(nodes(i))
+    set(entry: Entry) -> Entry = entry.node match
+      Atom(atom) if atom.middle is Some(c) ->
+        entry with {node = Atom(atom with {nucleus = make(c)})}
+      _ -> entry
+    for i in 0..<entries.length do entries(i) = set(entries(i))
     split = split.map((bar, over) -> (bar, over.map(set)))
 
   // A fence at a size the document chooses: as the font has it with `step` 0, and at each step up the next
@@ -559,7 +658,7 @@ class MathBuilder(
     scriptShifts(nucleus, Some(script), None, text.scripts, cramped = false).0 - text.axisHeight
 
   // The class of the list as one symbol, as [classAmong] has it.
-  classOfAll -> MathClass = if split.isDefined then Ordinary else classAmong(nodes.toVector)
+  classOfAll -> MathClass = if split.isDefined then Ordinary else classAmong(nodes)
 
   // The list as one atom of the class `cls`, as `{…}` around it makes one. A list of one ordinary symbol with no
   // script is that symbol, and one of a symbol with an accent is that where the atom is ordinary too. Any other is a
@@ -573,23 +672,26 @@ class MathBuilder(
   private lone -> Option[MathAtom]
     bare(atom: MathAtom) -> bool =
       atom.cls == Ordinary and atom.sup.isEmpty and atom.sub.isEmpty
-    if nodes.length != 1 or split.isDefined then None
-    else nodes.head match
+    if entries.length != 1 or split.isDefined then None
+    else entries.head.node match
       Atom(only) if bare(only) -> Some(only)
       _ -> None
 
   // The list set in one box: a row of its atoms with their scripts and the space between them, or, where the
   // list is a fraction, that.
   result -> Box = split match
-    None -> hbox(setList(nodes.toVector, opening))
+    None -> hbox(setList(nodes, opening))
     Some((bar, numerator)) ->
-      val num = hbox(setList(resized(numerator, opening.num), opening.num))
-      val denom = hbox(setList(resized(nodes.toVector, opening.denom), opening.denom))
+      val num = hbox(setList(numerator.map(_.node), opening.num))
+      val denom = hbox(setList(nodes, base))
       fraction(num, denom, opening, if bar then None else Some(0.0))
+
+  // The items of the list, or of the denominator where it is a fraction.
+  private nodes -> Vector[MathNode] = entries.toVector.map(_.node)
 
   // How much wider the list is for the atom it begins with.
   widthOfFirst -> real =
-    result.width - hbox(setList(nodes.toVector.drop(1), opening)).width
+    result.width - hbox(setList(nodes.drop(1), opening)).width
 
   // The list as the boxes of a line of text, with the glue and the penalties of the formula between them, so that the
   // line stretches its spaces and, with `breaks`, may end in it. No line ends at its glue. A list that is a fraction is
@@ -602,7 +704,7 @@ class MathBuilder(
     gather()
       if solid.nonEmpty then parts.addOne(hbox(solid.toVector))
       solid.clear()
-    for box in setList(nodes.toVector, opening, breaks)
+    for box in setList(nodes, opening, breaks)
       box.content match
         Flex(glue) ->
           gather()
@@ -626,31 +728,6 @@ class MathBuilder(
     (atom, inForce) -> setAtom(atom, family.at(inForce), inForce),
     breaks,
   )
-
-  // `items` in the size of `style`, up to where they declare a style of their own. An atom that is one symbol with no script
-  // but primes, and no accent, is set again; any other keeps the size it was made at.
-  private resized(items: Vector[MathNode], style: MathStyle) -> Vector[MathNode]
-    val font = family.at(style)
-    isBare(atom: MathAtom) -> bool =
-      (atom.sup.isEmpty or atom.primes > 0)
-        and atom.sub.isEmpty
-        and atom.accent.isEmpty
-        and atom.corners.isEmpty
-    again(atom: MathAtom) -> MathAtom = atom.nucleusChar match
-      Some(c) if isBare(atom) ->
-        val color = inkOf(atom)
-        val resized = atom with {
-          nucleus = font.glyphBox(c, color),
-          italicCorrection = font.italicCorrection(c),
-          attachment = font.topAccentAttachment(c),
-        }
-        if atom.primes > 0 then primed(resized, atom.primes, style, color) else resized
-      _ -> atom
-    val (before, after) = items.span(node -> node is not Style)
-    before.map(node -> node match
-      Atom(atom) -> Atom(again(atom))
-      Space | Inert | Style -> node
-    ) ++ after
 
   // The box of an atom with its scripts and its accent.
   private setAtom(atom: MathAtom, font: MathFont, style: MathStyle) -> Box

@@ -72,7 +72,7 @@ compared for everything else. The reference engine uses the fonts beside its own
 
 ## Compare formulas with TeX
 
-`tools/math-shakedown/compare.py` sets 944 formulas with texish and with LuaLaTeX and reports where glyphs and rules
+`tools/math-shakedown/compare.py` sets 1268 formulas with texish and with LuaLaTeX and reports where glyphs and rules
 stand differently, to 0.01pt; see its [README](math-shakedown/README.md).
 
 ## Compare the shaping of scripts with HarfBuzz

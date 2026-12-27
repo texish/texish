@@ -37,7 +37,7 @@ text is `\$`.
 | `\cancel{…}` `\cancelto{0}{…}` | struck out, and with an arrow to what is left |
 | `\not=` | the sign after it, struck through |
 | `\pmod{n}` `\mod{n}` `\pod{n}` | (mod *n*), mod *n*, (*n*) |
-| `a \over b` `a \atop b` | what is before them over what is after, with a line and without |
+| `a \over b` `a \atop b` | all that is before them in the group over all that is after, with a line and without, as large as the parts of a `\frac` |
 
 `\limits` after an operator puts its scripts above and below, and `\nolimits` beside it. `\sideset{_a^b}{_c^d}\prod` sets signs at the
 corners of one. `\varinjlim`, `\varprojlim`, `\varlimsup` and `\varliminf` are limits with an arrow or a line, and `\idotsint` an integral
