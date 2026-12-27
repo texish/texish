@@ -84,3 +84,23 @@ themselves.
 int beats = 4;
 \end{code}
 ```
+
+## A listing and what it gives
+
+`codekeeplines` keeps a short listing on one page. To keep a listing with something else, put both into a group that is [kept together](pages.md#ending-a-page): it goes to the
+next page if it does not fit, and breaks only where it is longer than a page. So an environment can list its text and set it:
+
+```texish
+\use{document}
+\use{box}
+\newrawenvironment example {
+  \par
+  \keeptogether{
+    \scantokens{\chr{92}begin\chr{123}code\chr{125}\rawbody\chr{92}end\chr{123}code\chr{125}}
+    \begin{framed}\scantokens{\rawbody}\end{framed}
+  }
+}
+\begin{example}
+An \italic{idea}.
+\end{example}
+```

@@ -11,9 +11,13 @@ import texish.layout.{
 
 import texish.math.{ArrayBox, EquationNumber, strutAscent, strutDescent}
 
-// A display that has been set: the list it is on and how many items that then had, the room that is free where the reading
-// of its last line ends, the margin there, and how far above its bottom its last baseline is.
-data SetDisplay(on: Mode, items: int, beside: real, margin: real, below: real)
+// The end of the last line of a display, where something may stand at the margin: how wide that may be, and how far above the
+// bottom of the display the baseline is that it goes by. Where the number of the line is there it is that of the number,
+// and what comes is `underNumber`, on a line of its own.
+data DisplayEnd(room: real, below: real, underNumber: bool = false)
+
+// A display that has been set: the list it is on, how many items that then had, its end and the margin there.
+data SetDisplay(on: Mode, items: int, end: DisplayEnd, margin: real)
 
 impl SetDisplay
   private isLastIn(list: VerticalMode, count: int) -> bool = on == list and items == count
@@ -70,10 +74,11 @@ impl Typesetting
     val whole = formula.width + shown.fold(0.0, quad + _.width)
     val place = beginDisplay(galley, whole, formula.height)?
     val room = place.width
-    val below = shown match
+    val fromRight = engine.params.isOn(Param.parDir)
+    val end = shown match
       None ->
         place.add(centred(formula, room)?)?
-        formula.descent
+        DisplayEnd((room - formula.width) / 2.0 - quad, formula.descent)
       Some(box) if formula.width + quad + box.width <= room ->
         val margin = (room - formula.width) / 2.0
         val beside = margin - box.width / 2.0
@@ -86,7 +91,8 @@ impl Typesetting
             beside
         val line = lineOf(DisplayLine(formula, left, Some(box)), room, onLeft)
         place.add(line)?
-        line.descent
+        val free = if fromRight then left else room - left - formula.width
+        DisplayEnd(free - quad, line.descent, underNumber = not first)
       Some(box) ->
         val alone = engine.hbox(To(room), () ->
           if not onLeft then engine.glue(filGlue)?
@@ -97,9 +103,9 @@ impl Typesetting
         place.add(lines(0))?
         engine.penalty(inhibitBreak)?
         place.add(lines(1))?
-        lines(1).descent
-    val beside = if shown.isEmpty then (room - formula.width) / 2.0 - quad else 0.0
-    endDisplay(place, beside, below)
+        val free = if first then (room - formula.width) / 2.0 - quad else room
+        DisplayEnd(free, lines(1).descent, underNumber = not first)
+    endDisplay(place, end)
 
   // Sets in `place` a display of `lines`, each an item of the list, so that a page may end between two of them where its `cost`
   // lets it. In one higher than a page it may between any two.
@@ -119,12 +125,14 @@ impl Typesetting
         else engine.hbox(To(room), () -> engine.add(box))?)?
     lines.lastOption match
       Some(line) ->
-        val free =
-          if line.number.isDefined then 0.0
-          elif onLeft then line.left
-          else room - line.left - line.box.width
-        endDisplay(place, free - engine.font.size, boxes.last.descent)
-      None -> endDisplay(place, 0.0, 0.0)
+        val free = if onLeft then line.left else room - line.left - line.box.width
+        val below = boxes.last.descent
+        endDisplay(
+          place,
+          if line.numberBelow then DisplayEnd(room, below - dropOf(line), underNumber = true)
+          else DisplayEnd(free - engine.font.size, below, line.number.isDefined),
+        )
+      None -> endDisplay(place, DisplayEnd(0.0, 0.0))
 
   // The space above a display, at which no page ends unless `\predisplaypenalty` lets it, with `lead` more, and the room
   // there for one `width` wide and `height` high. It stands between the figures beside it if it fits there whole, and
@@ -145,9 +153,8 @@ impl Typesetting
     val measure = engine.params.number(Param.hsize)
     Ok(DisplayRoom(galley, atLeft, measure - atLeft - atRight, atRight))
 
-  // The space below a display in `place` whose last line has `beside` free where its reading ends and its bottom `below` its
-  // baseline.
-  private endDisplay(place: DisplayRoom, beside: real, below: real) -> Outcome
+  // The space below a display in `place` whose last line ends as `end` says.
+  private endDisplay(place: DisplayRoom, end: DisplayEnd) -> Outcome
     // a page may end at the space as it is
     val cost = engine.params.number(Param.postDisplayPenalty).toInt
     if cost != 0 then engine.penalty(cost)?
@@ -156,9 +163,8 @@ impl Typesetting
     lastDisplay = Some(SetDisplay(
       engine.mode,
       itemsNow,
-      beside,
+      end,
       if engine.params.isOn(Param.parDir) then place.atLeft else place.atLeft + place.width,
-      below,
     ))
     Ok(())
 
@@ -168,27 +174,34 @@ impl Typesetting
 
   // Sets `box` at the margin where a line ends, the right one or in text read from the right the left one, on the line that
   // was set last, which ends a display or a list, and answers whether there was one with room there. The line and the space
-  // below it stay as they were.
+  // below it stay as they were. Where the line has its number at that margin the box stands under the number, a baseline's
+  // distance from it, as amsthm has the sign of a proof there, and the space below the display is below it.
   addBesideLast(box: Box) -> bool
     val onLeft = engine.params.isOn(Param.parDir)
     val list = engine.mode match
       list: VerticalMode -> list
       _ -> return false
-    put(margin: real, below: real) -> bool
+    // the baseline of the box is `down` below the bottom of the line, or above it where that is negative, and what comes
+    // next is spaced from a line that is `deep`
+    put(margin: real, down: real, deep: real) -> bool
       val at = if onLeft then margin else margin - box.width
-      list.insertAboveSpace(placed([Part(box, at, -below)], Metrics(0.0, 0.0, 0.0)))
+      list.insertBelowLast(placed([Part(box, at)], Metrics(0.0, down, deep)))
       lastDisplay = None
       true
+    val leading = engine.params.glue(Param.baselineSkip).natural
     lastDisplay match
       Some(display) if display.isLastIn(list, itemsNow) ->
-        box.width <= display.beside and put(display.margin, display.below)
+        val DisplayEnd(room, below, underNumber) = display.end
+        val down = leading - below
+        if box.width > room then false
+        elif underNumber then put(display.margin, down, math.max(box.descent, -down))
+        else put(display.margin, -below, below)
       _ ->
         // a picture or a table that stands in a line is higher than one, and has no last line of its own
-        val leading = engine.params.glue(Param.baselineSkip).natural
         val room = box.width + engine.font.size
         list.lineAtEnd.filter(line -> line.height <= leading
             and freeAtEnd(line, onLeft) >= room) match
-          Some(line) -> put(if onLeft then 0.0 else line.width, line.descent)
+          Some(line) -> put(if onLeft then 0.0 else line.width, -line.descent, line.descent)
           None -> false
 
   // `box` in the middle of a line `room` wide. One that is wider is reported.
@@ -202,14 +215,30 @@ impl Typesetting
       engine.add(box)?
       engine.glue(filGlue))
 
+  // `number`, that of an equation, with `sign` under it a baseline's distance below, both at the margin where a line ends.
+  signBelow(number: Box, sign: Box) -> Box
+    val leading = engine.params.glue(Param.baselineSkip).natural
+    val width = math.max(number.width, sign.width)
+    val left = (box: Box) -> if engine.params.isOn(Param.parDir) then 0.0 else width - box.width
+    placed(
+      [Part(number, left(number)), Part(sign, left(sign), leading)],
+      Metrics(width, number.ascent, math.max(number.descent, leading + sign.descent)),
+    )
+
+  // How far below the baseline of `line` that of its number is.
+  private dropOf(line: DisplayLine) -> real
+    val leading = engine.params.glue(Param.baselineSkip).natural
+    if line.numberBelow
+      math.max(line.box.descent, strutDescent * leading) + strutAscent * leading
+    else 0.0
+
   // A line as one box, at least `room` wide, its number at the right end of that, or at the left one where `onLeft`.
   private lineOf(line: DisplayLine, room: real, onLeft: bool) -> Box
     val leading = engine.params.glue(Param.baselineSkip).natural
     val beside = line.number.map(box ->
       val x = if onLeft then 0.0 else room - box.width
       val strut = strutDescent * leading
-      val down =
-        if line.numberBelow then math.max(line.box.descent, strut) + strutAscent * leading else 0.0
+      val down = dropOf(line)
       // a line of its own is as deep as one of the text
       val deep = if line.numberBelow then math.max(box.descent, strut) else box.descent
       Part(Box(box.metrics with {descent = deep}, box.content), x, down))

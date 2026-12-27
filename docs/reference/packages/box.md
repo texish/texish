@@ -92,6 +92,8 @@ A kind may have a style of its own, named after it: `\def rulestyle {\itshape}`.
 A box that does not fit on the page is divided. The frame is open where it is cut, and the title is on the first piece only. `\set boxkeep {on}` moves a box that would fit on a page
 to the next page and does not divide it. `\set boxminlines {2}` leaves no single line at either side of a cut.
 
+A footnote stands at the foot of the page that its piece of the box is on, and the piece is so much shorter.
+
 ## Settings and styles
 
 [Styling](../../styling.md) explains the names.
@@ -144,6 +146,5 @@ boxframe is all, left or none, not 'top' (line 1, column 1):
 
 ## What it does not do
 
-- A box makes no room for footnotes. One in a box is printed at the foot of the page, and may run over it where the box is long.
 - A box is as wide as the text it stands in. For a narrower one put it into a [`minipage`](document.md#a-minipage).
 - A box does not float. Put it into a `figure` for that.

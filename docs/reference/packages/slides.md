@@ -94,7 +94,7 @@ For a heading in a slide write `\section*`.
 \appear from:2 to:3 {text}
 ```
 
-- After `\pause`, the rest of the slide appears one step later.
+- After `\pause`, the rest of the slide appears one step later. Right after `\item` it has the bullet or the number wait too: `\item \pause Birch answers.` The term of a `description` does not wait.
 - `\appear{text}` has only this text appear a step later.
 - **from:** and **to:** are the first and the last step at which the text is there. Without `to:` it stays.
 

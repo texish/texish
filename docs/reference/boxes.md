@@ -79,7 +79,8 @@ braces. A stop or a comma straight after it is of the text:
 | `\unhbox name` `\unvbox name` | sets what is in it, in a line or down the page, and empties the name |
 | `\wd name` `\ht name` `\dp name` | its width, its height above the line, and its depth below it; `wd("name")` in an expression |
 | `\isvoid name` | whether there is no box of the name |
-| `\vsplit name to:100pt` | cuts so much from the top of it, as at the end of a page. `minlines:2` is the fewest lines on either side |
+| `\vsplit name to:100pt` | cuts so much from the top of it, as at the end of a page. `minlines:2` is the fewest lines on either side, and `room:200pt` what the piece and its footnotes may take of the page together |
+| `\noteroom name` `\noteheight name` | how high the footnotes in it are at the foot of this page, below those that are there, and of a page that has no others |
 | `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment |
 | `\boxparts name` | what is in it, as a list of maps for a macro to look at. Each has `kind`, `x`, `y`, `width`, `height`, `depth`, and more by its kind |
 

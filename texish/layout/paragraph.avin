@@ -83,6 +83,10 @@ data ParagraphStyle(
 // in the order they are seen in, `asRead` has them in that they are read in, for what is said of the line.
 data TextLine(boxes: Vector[Box], ended: bool = false, asRead: Option[Vector[Box]] = None)
 
+// A part of a paragraph with no place between two words where a line may end: its boxes, and the place where a line may end
+// before it.
+data WidePart(boxes: Vector[Box], from: int)
+
 // Breaks paragraphs into lines `hsize` wide, margins included, and sets the lines.
 //
 // A line has the room `hsize` leaves after the margins, a hanging indent, and what `insets` gives for
@@ -106,24 +110,29 @@ class LineBreaker(
       set(line, n, n == found.length - 1, report, follows))
 
   // `boxes` broken into lines, after the hyphens and dashes in them too: the best breaking there is within the
-  // tolerance, or where there is none, the one with the fewest lines outside it. Setting the lines reports those.
-  lines(boxes: Vector[Box]) -> Vector[TextLine] = broken(breakable(boxes)).0
+  // tolerance, or where there is none, the one with the fewest lines outside it. Setting the lines reports those. `from` is
+  // which line of the paragraph the first of them is.
+  lines(boxes: Vector[Box], from: int = 0) -> Vector[TextLine] = broken(breakable(boxes), from).0
 
   // `boxes` with every place where a line may end between two characters shown by glue or a penalty, so that all ways
   // of breaking a paragraph see the same places.
   private spaced(boxes: Vector[Box]) -> Vector[Box] =
     spacedByScript(boxes, setText, style.scripts, lines = true, words = words)
 
-  // This, if it breaks `boxes` into lines that are good, or else one that sets them ragged at the end of
-  // reading: where the measure is too narrow for the words, they stay as far apart as they are to be. A line is good
-  // that is within the tolerance and not worse than what is warned of, by its own glue: with a high tolerance or an
-  // emergency stretch, as in a narrow box, words may be pulled far apart.
-  orRagged(boxes: Vector[Box]) -> LineBreaker
+  // This, if it breaks `boxes` into lines that are good, or else one that sets them ragged.
+  orRagged(boxes: Vector[Box]) -> LineBreaker = if breaksWell(boxes) then self else ragged
+
+  // Whether `boxes` can be broken into lines that are good, the first of them line `from`. A line is good that is within the
+  // tolerance and not worse than what is warned of, by its own glue: with a high tolerance or an emergency stretch, as in a
+  // narrow box, words may be pulled far apart.
+  breaksWell(boxes: Vector[Box], from: int = 0) -> bool
     val strict =
       style with {tolerance = math.min(style.tolerance, style.hbadness), emergencyStretch = 0.0}
-    val (_, isGood) =
-      LineBreaker(hsize, strict, hyphenator, setText, insets, words).broken(breakable(boxes))
-    if isGood then return self
+    LineBreaker(hsize, strict, hyphenator, setText, insets, words).broken(breakable(boxes), from).1
+
+  // This, with lines that are ragged at the end of reading: where the measure is too narrow for the words, they stay as
+  // far apart as they are to be.
+  ragged -> LineBreaker
     val ragged = style.rightSkip with {stretch = 1.0, stretchOrder = Fil}
     LineBreaker(hsize, style with {rightSkip = ragged}, hyphenator, setText, insets, words)
 
@@ -210,21 +219,32 @@ class LineBreaker(
     val follows = n > 0 and not lines(n - 1).ended
     packed(lines(n), n, n == lines.length - 1, follows).setting.forall(_.misfit <= slack)
 
-  // Where something in line `n` of `lines`, into which `boxes` were broken, is wider than the room of that line: the part
-  // of `boxes` before the last place above it where a line may end, that thing, and what comes after the place. `None`
-  // where the line begins with it.
-  partedBeforeWide(
-      boxes: Vector[Box],
-      lines: Vector[TextLine],
-      n: int,
-  ) -> Option[(Vector[Box], Box, Vector[Box])]
-    val room = measure(n, n > 0 and not lines(n - 1).ended)
-    lines(n).boxes.find(_.width > room + slack).flatMap(wide ->
-      val before = (i: int) -> if i == 0 then None else Some(boxes(i - 1))
-      (0..<boxes.indexWhere(_ == wide))
-        .findLast(i -> breakCost(before(i), boxes(i)).exists(_ < lastResortPenalty))
-        .filter(i -> boxes.take(i).exists(_.isMaterial))
-        .map(i -> (boxes.take(i), wide, boxes.drop(i + 1))))
+  // The parts of `boxes` wider than `room` that have no place between two words where a line may end.
+  partsWiderThan(boxes: Vector[Box], room: real) -> Vector[WidePart]
+    val before = (i: int) -> if i == 0 then None else Some(boxes(i - 1))
+    val ends = boxes.indices
+      .filter(i -> breakCost(before(i), boxes(i)).exists(_ < lastResortPenalty))
+      .toVector :+ boxes.length
+    (0 +: ends)
+      .zip(ends)
+      .map((from, end) -> WidePart(boxes.slice(from, end).dropWhile(isDroppedAtBreak), from))
+      .filter(part -> widthOf(part.boxes) > room + slack)
+
+  // Whether `part` has room on line `n`, one that goes on from the line before. One whose words may be parted, by hyphens or
+  // as an address, has where its pieces have.
+  hasRoomFor(part: WidePart, n: int) -> bool
+    val room = measure(n, n > 0)
+    if widthOf(part.boxes) <= room + slack then return true
+    val own = style with {
+      leftSkip = zeroGlue,
+      rightSkip = zeroGlue,
+      hangIndent = 0.0,
+      runOverIndent = 0.0,
+      staysWithin = true,
+    }
+    val alone = LineBreaker(room, own, hyphenator, setText, words = words)
+    val broken = alone.lines(part.boxes)
+    broken.indices.forall(i -> alone.fits(broken, i))
 
   // The glue at the left and the right of line `n`. The style's margins and its hanging indent change sides with
   // the direction of reading; the insets do not.
