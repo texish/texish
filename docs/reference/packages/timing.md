@@ -42,7 +42,7 @@ counted in periods of the clock, from 0 at the left.
 
 | Option | What it is | Default |
 |---|---|---|
-| `width:` | how wide the whole is, in points; the periods are made to fit | as wide as the periods, each `timingperiod`, need |
+| `width:` | how wide the whole is, a length or a number of points, `{hsize / 2}`; the periods are made to fit | as wide as the periods, each `timingperiod`, need |
 | `scale:` | the size of the whole, type and all | `1` |
 
 ### \signal, \bus, \clock

@@ -27,6 +27,13 @@ CALLED = {
 }
 # those of them whose arguments are numbers, by position
 NUMBERS_OF = {'chunk': {1}, 'fixed': {0, 1}, 'range': {0, 1}, 'repeat': {1}, 'slice': {1, 2}, 'put': {1}, 'chr': {0}}
+# those whose arguments are texts, where digits are a text too
+TEXTS_OF = {
+    'characters': {0}, 'downcase': {0}, 'endswith': {0, 1}, 'join': {1}, 'ord': {0}, 'repeat': {0}, 'replace': {0, 1, 2},
+    'split': {0, 1}, 'startswith': {0, 1}, 'trim': {0}, 'upcase': {0}, 'words': {0},
+}
+# the largest number that an expression takes
+LARGEST = 9007199254740991
 FUNCTIONS = set('''sin cos tan asin acos atan atan2 sinh cosh tanh sind cosd tand asind acosd atand atan2d deg rad sqrt cbrt
     exp ln log log2 logb pow hypot abs floor ceil trunc round sign mod min max bitand bitor bitxor bitnot shl shr'''.split())
 # commands whose next argument is one number
@@ -318,7 +325,7 @@ class Converter:
                 break
         return found, i
 
-    def value(self, items, computed=False):
+    def value(self, items, computed=False, texts=False):
         """An argument that is read as a value, as an expression, or None."""
         # the spaces of a text are a part of it
         if items and '\n' not in shown(items) and all(not isinstance(x, Group) and x[0] in ('txt', 'ws') for x in items):
@@ -350,7 +357,9 @@ class Converter:
                     return (items[0][1] + items[1][1], ATOM)
         if all(not isinstance(x, Group) and x[0] in ('txt', 'ws') for x in items):
             text = shown(items)
-            if NUMBER.match(text) and not re.match(r'0\d', text):
+            digits = re.match(r'[+-]?(\d+)', text)
+            large = digits and int(digits[1]) > LARGEST
+            if NUMBER.match(text) and not re.match(r'0\d', text) and not large and not texts:
                 return (text, ATOM if text[0] not in '+-' else PRODUCT)
             return self.quoted(text)
         if computed:
@@ -406,7 +415,7 @@ class Converter:
             count = CALLED[name]
             if len(groups) < count:
                 return None
-            args = [self.value(g.items, k in NUMBERS_OF.get(name, ())) for k, g in enumerate(groups[:count])]
+            args = [self.value(g.items, k in NUMBERS_OF.get(name, ()), k in TEXTS_OF.get(name, ())) for k, g in enumerate(groups[:count])]
             if name == 'cat' and args[0] and args[1] == ('none', ATOM):
                 # joined with nothing, to have a text: an expression compares a number and a text alike
                 return args[0], self.end_of(items, i + 1, count)
