@@ -81,7 +81,7 @@ The names are settings. The names of the weekdays go from Sunday on, whatever da
 \calendar{2027}{8}
 ```
 
-The options `weekstart:` and `weekend:` take the English names in every language.
+The options `weekstart:` and `weekend:` take the English names in every language, with a capital or without.
 
 ## Settings
 

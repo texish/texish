@@ -138,4 +138,5 @@ The gate does not close.
 | `\warning{…}` | prints a warning with the place |
 | `\error{…}` | stops with a message |
 | `\errorat{\text}{5}{…}` | the same, at the fifth character of what a parameter `<text>` was given |
+| `\warningat{\text}{5}{…}` | a warning at that place |
 | `\codesyntax` | in a package: spaces and line ends in what follows are only layout |

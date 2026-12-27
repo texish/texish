@@ -589,7 +589,8 @@ walked past the last of them to the sand, which was firm, and turned east toward
 mornings that this paper is about.
 ```
 
-The letter is a letter of the typeface and not a picture. It is made as large as its lines, so the size in `\dropcapstyle` does not matter.
+The letter is made as large as its lines, so the size in `\dropcapstyle` does not matter. In place of a letter there may be a framed one, a
+drawing, or an image, as in `\dropcap[4]{\includegraphics{p.png}}{age of type}`. It is scaled as a whole to the height of its lines.
 `\dropcap` begins the paragraph itself and has to stand between paragraphs. For a word of one letter, leave the last argument empty: `\dropcap{A}{}`.
 
 ## Notes in the margin

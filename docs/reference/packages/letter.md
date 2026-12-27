@@ -45,7 +45,7 @@ Every option can be left out. What is written with several lines has them parted
 | Option | What it is |
 |---|---|
 | `to:` | the address. Its first line is also at the head of the later pages |
-| `date:` | the date, as it is to be printed |
+| `date:` | the date, as it is to be printed. Without it the letter has the day it is set, as `\today` writes it; `date:{}` prints none |
 | `subject:` | a line in bold over the greeting |
 | `greeting:` | the first line, with the comma or colon that belongs after it |
 | `closing:` | the last line, with its comma |
@@ -143,6 +143,5 @@ choose `\set letterenvelope {none}`.
 ## What it does not do
 
 - It does not print envelopes or labels.
-- It does not put in the date by itself. Write `date:{\today}` for that of the day.
 - It has no picture of a signature. Put an `\includegraphics` into `signature:`.
 - It has no page number on a letter of one page.
