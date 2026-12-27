@@ -8,25 +8,27 @@ sign may also be typed as itself, `$α ≤ β$`. Any relation is denied with `\n
 | Written | Sign | Written | Sign | Written | Sign | Written | Sign |
 |---|---|---|---|---|---|---|---|
 | `\alpha` | α | `\beta` | β | `\gamma` | γ | `\delta` | δ |
-| `\epsilon` | ε | `\zeta` | ζ | `\eta` | η | `\theta` | θ |
+| `\epsilon` | ϵ | `\zeta` | ζ | `\eta` | η | `\theta` | θ |
 | `\iota` | ι | `\kappa` | κ | `\lambda` | λ | `\mu` | μ |
 | `\nu` | ν | `\xi` | ξ | `\pi` | π | `\rho` | ρ |
-| `\sigma` | σ | `\tau` | τ | `\upsilon` | υ | `\phi` | φ |
+| `\sigma` | σ | `\tau` | τ | `\upsilon` | υ | `\phi` | ϕ |
 | `\chi` | χ | `\psi` | ψ | `\omega` | ω | `\varepsilon` | ε |
-| `\vartheta` | θ | `\varphi` | φ | `\Gamma` | Γ | `\Delta` | Δ |
+| `\vartheta` | ϑ | `\varphi` | φ | `\Gamma` | Γ | `\Delta` | Δ |
 | `\Theta` | Θ | `\Lambda` | Λ | `\Xi` | Ξ | `\Pi` | Π |
 | `\Sigma` | Σ | `\Upsilon` | Υ | `\Phi` | Φ | `\Psi` | Ψ |
-| `\Omega` | Ω | `\partial` | ∂ | `\varpi` | π | `\varrho` | ρ |
-| `\varsigma` | ς | `\varkappa` | κ | `\digamma` | ϝ | `\varGamma` | Γ |
+| `\Omega` | Ω | `\partial` | ∂ | `\varpi` | ϖ | `\varrho` | ϱ |
+| `\varsigma` | ς | `\varkappa` | ϰ | `\digamma` | ϝ | `\varGamma` | Γ |
 | `\varDelta` | Δ | `\varTheta` | Θ | `\varLambda` | Λ | `\varXi` | Ξ |
 | `\varPi` | Π | `\varSigma` | Σ | `\varUpsilon` | Υ | `\varPhi` | Φ |
 | `\varPsi` | Ψ | `\varOmega` | Ω |  |  |  |  |
 
-The capitals that look like Latin ones are typed as those.
+The capitals that look like Latin ones are typed as those. `\varGamma` and the other capitals with `var` are slanted.
 
 ## Operators with words
 
- have their scripts beside them.  have them below in a display.
+`\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, `\sinh`, `\cosh`, `\tanh`, `\coth`, `\log`, `\ln`, `\lg`, `\exp`, `\deg`, `\arg`, `\dim`, `\ker`, `\hom` have their scripts beside them.
+
+`\lim`, `\limsup`, `\liminf`, `\max`, `\min`, `\sup`, `\inf`, `\det`, `\gcd`, `\Pr`, `\injlim`, `\projlim` have them below in a display.
 
 ## Large operators
 
