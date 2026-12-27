@@ -94,7 +94,7 @@ on to `t.handler.active` what it does not take.
 | 3 | OpenType, shaping, bidi | done |
 | 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | done |
 | 5 | math, pictures, references, index, Scripture, code listings, packages | done |
-| 6 | documentation, release | done: 0.0.1 is of 2026-12-27 |
+| 6 | documentation, release | done: 0.0.1 and 0.0.2 are of 2026-12-27 |
 
 ## After the port
 
