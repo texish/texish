@@ -313,7 +313,7 @@ the value, and those that a reading of every macro that sets a variable added.
 | bibliography | `bibauthorsof bibnameone bibputface` |
 | chess | `ckboardsize ckcastlemen ckcastleblack ckflipxy ckhintfile ckhintrank ckapplypromo` |
 | music | `musicReadTime musicReadFraction musicReadKey musicDynLaneNext musicFlag` |
-| circuit, diagram, map, qrcode | `ckresistorbody ckdiodebody`; `dgresolve dgplace`; `mapPickColor`; `qzrawadj` |
+| circuit, diagram, map, qrcode | `ckresistorbody ckdiodebody`; `diagramSet diagramFind diagramTake` and the words of each drawing; `mapPickColor`; `qzrawadj` |
 | usfm | `usfmc usfmcl usfmclown usfmchapmaybe usfmchapfirst` |
 
 A missing `\keep` can be silent: an `\xrange` without it leaves the plot with the range the package starts with. In the

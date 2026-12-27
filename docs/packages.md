@@ -50,14 +50,14 @@ package {
   name = "diagram"
   version = "1.0.0"
   texish = "0.1.0"
-  description = "Boxes, arrows and automata"
+  description = "Block diagrams, flowcharts, automata and entity-relationship diagrams"
 }
 ```
 
 A package that uses others names them in `packages`, as a document does.
 
-- **Each `.texish` file at the root is a name for `\use`.** `diagram` holds `diagram.texish`, `flowchart.texish`,
-  `automaton.texish` and `er.texish`, so a document that names `diagram` may `\use` all four. Files in directories are
+- **Each `.texish` file at the root is a name for `\use`.** `barcode` holds `barcode.texish`, `qrcode.texish`,
+  `datamatrix.texish` and `isbn.texish`, so a document that names `barcode` may `\use` all four. Files in directories are
   the package's own.
 - **`fonts/`, `grammars/`, `hyphenation/` and `words/`** in it are looked in as those of the installation are, so a package can
   bring a typeface or the colours of a language.
@@ -103,10 +103,9 @@ The rest go to repositories of their own:
 
 | Repository | `\use` names |
 |---|---|
-| `diagram` | `diagram`, `flowchart`, `automaton`, `er` |
 | `barcode` | `barcode`, `qrcode`, `datamatrix`, `isbn` |
 | `circuit` | `circuit`, `logic` |
-| one each | `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `usfm` |
+| one each | `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `diagram`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `usfm` |
 
 A family is one repository because its members are built on one another and are released together.
 
