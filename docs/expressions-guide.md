@@ -242,7 +242,7 @@ is the comma. There is a warning of that; an empty argument is written `{}`.
 
 ## Calculations without a result
 
-A division by zero is an error, as is `%` or `mod` by 0. Where the numbers are not known beforehand, `attempt(…)` gives
+A division by zero is an error, as is `%` or `mod` by 0, and so is a calculation that comes to no finite number. Where the numbers are not known beforehand, `attempt(…)` gives
 what is in its parentheses, and nothing, which is `none`, where a calculation in it has no result: a division by zero, or
 a value that is no finite number, as `ln(0)` and `sqrt(-1)`. This may be deep in a macro that it calls.
 
