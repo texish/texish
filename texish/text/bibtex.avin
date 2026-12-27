@@ -14,13 +14,18 @@ module texish.text
 // no-break space, `--` and `---` into the dashes and ``` `` ``` and `''` into curly quotes, and turns
 // the TeX accent commands (`\"o`, `{\'e}`, `\c{c}`, `\v s`, …) and special letters (`\ss`, `\o`,
 // `\ae`, `\l`, …) into the characters they name. `\&` and the other escaped specials become
-// themselves, and any other command is dropped with its argument kept (`\uppercase{x}` reads `x`), except
-// `\TeX` and `\LaTeX`, which read as their names. The argument of `\url`, `\nolinkurl` or `\path` is an
+// themselves, and `\TeX` and `\LaTeX` read as their names. The argument of `\url`, `\nolinkurl` or `\path` is an
 // address and is kept as written; a `~` meant to be seen in prose is `\textasciitilde` or `\~{}`.
 //
 // A formula, `$…$`, `\(…\)` or `\ensuremath{…}`, is kept as it is written, since what it stands for is
 // not text. In the decoded value it is `$…$` between two marks, `formulaStart` and `formulaEnd`, which
 // no other text has: a `$` outside them is the character, from `\$` or from a `$` that opens nothing.
+//
+// Any other command is for the document, where it has one of the name: it is kept as source, between the marks a formula
+// has, and is told from a formula by not beginning with a `$`. With it goes all that it may have an effect on: its
+// arguments in braces, or, for one that has none or that changes how what follows it is set, the rest of its group.
+// What is decoded in there is written as source too. A command that the document does not have is dropped, with its
+// argument kept: `\uppercase{x}` reads `x`.
 //
 // Text in another face, by a command with its text in braces, `\emph{x}` or `\textbf{x}`, or by one that holds
 // to the end of its group, `{\em x}`, keeps its face in the fields of an entry: `faceStart`, the name of the
@@ -42,26 +47,54 @@ data BibEntry(key: string, entryType: string, raw: OrderedMap[string, string], l
 // Why a database could not be read, and on which line.
 data BibError(reason: string, line: int)
 
+// What a decoder is to know of a command that a document has: how many of its first arguments are read as they are
+// written, as an address is, and whether it changes how what follows it in its group is set, always or perhaps.
+data BibCommand(typed: int, scope: BibScope)
+
+data BibScope
+  // What it sets is its own.
+  Itself
+  // It changes what follows it.
+  Following
+  // A macro, of which it is not known.
+  Unsure
+
+// Finds a command by its name; `None` for one that the document does not have, which is then dropped.
+type BibCommands = (string) -> Option[BibCommand]
+
+// No command is the document's.
+private noCommands(name: string) -> Option[BibCommand] = None
+
 impl Display for BibError
   display(out: Writer, spec: FormatSpec) = out.writeField(s"line $line: $reason", spec)
 
 impl BibEntry
-  // Every field decoded to text with its faces, except those that hold addresses, which are kept as written.
-  fields() -> OrderedMap[string, string] =
+  // Every field decoded to text with its faces, except those that hold addresses, which are kept as written. One that
+  // no list prints has no commands.
+  fields(commands: BibCommands = noCommands) -> OrderedMap[string, string] =
     var out = OrderedMap.empty[string, string]()
     for (name, value) in raw
-      out = out.updated(name, if isAddressField(name) then value.trim else decodeBibFaces(value))
+      val known = if isUnprinted(name) then noCommands else commands
+      out = out.updated(
+        name,
+        if isAddressField(name) then value.trim else decodeBibFaces(value, known),
+      )
     out
 
   // A name-list field split into names; none when the entry has no such field.
-  names(field: string) -> Vector[BibName] = raw.get(field) match
-    Some(value) -> splitBibNames(decodeBib(protected(value)))
+  names(field: string, commands: BibCommands = noCommands) -> Vector[BibName] = raw.get(field) match
+    Some(value) -> splitBibNames(decodeBib(protected(value), commands))
     None -> []
 
 // The fields in which a `~` or a `--` is part of the value.
 private isAddressField(name: string) -> bool = name match
   "url" | "doi" | "eprint" | "file" | "isbn" | "issn" -> true
   _ -> false
+
+// The fields that programs keep for themselves, and the lists of names, which [names] decodes.
+private isUnprinted(name: string) -> bool = name match
+  "abstract" | "keywords" | "owner" | "groups" | "timestamp" | "review" | "comment" -> true
+  _ -> bibRoles contains name
 
 // The kind an entry type is filed under, so that a style needs one rule for each kind of work.
 bibKind(entryType: string) -> string = entryType match
@@ -374,6 +407,8 @@ private accented(mark: char, base: char) -> Option[char]
     'H' -> ("ouOU", "őűŐŰ")
     'u' -> ("agAG", "ăğĂĞ")
     'r' -> ("auAU", "åůÅŮ")
+    'k' -> ("aeiouAEIOU", "ąęįǫųĄĘĮǪŲ")
+    'd' -> ("sthdnrlzaeiouySTHDNRLZAEIOUY", "ṣṭḥḍṇṛḷẓạẹịọụỵṢṬḤḌṆṚḶẒẠẸỊỌỤỴ")
     _ -> ("", "")
   from.chars.zip(to.chars).find(_.0 == base).map(_.1)
 
@@ -391,6 +426,9 @@ private combining(mark: char) -> Option[char] = mark match
   'H' -> Some('\u{30b}')
   'u' -> Some('\u{306}')
   'r' -> Some('\u{30a}')
+  'k' -> Some('\u{328}')
+  'd' -> Some('\u{323}')
+  'b' -> Some('\u{331}')
   _ -> None
 
 // An accent applies to a single character; anything else is left as it is, save that `\~{}`, a tilde over nothing, is the tilde itself.
@@ -424,7 +462,7 @@ private letterCommand(name: string) -> Option[string] = name match
   "textdollar" -> Some("$")
   _ -> None
 
-// What a formula in a decoded value is between, its dollar signs included. They are code points that Unicode
+// What a formula in a decoded value is between, its dollar signs included, and what a command of the document is. They are code points that Unicode
 // keeps for use inside a program and that are never characters of a text.
 val formulaStart = '\u{fdd0}'
 val formulaEnd = '\u{fdd1}'
@@ -512,12 +550,18 @@ private faceOfGroup(name: string) -> Option[string] = name match
   _ -> None
 
 // Decodes a value to the text it stands for, without the spaces and controls at its ends and without its faces.
-decodeBib(raw: string) -> string = Decoder(raw.chars.toArray(), false).decode()
+decodeBib(raw: string, commands: BibCommands = noCommands) -> string =
+  Decoder(raw.chars.toArray(), false, commands).decode()
 
 // As [decodeBib], with the faces the text is in.
-decodeBibFaces(raw: string) -> string = Decoder(raw.chars.toArray(), true).decode()
+decodeBibFaces(raw: string, commands: BibCommands = noCommands) -> string =
+  Decoder(raw.chars.toArray(), true, commands).decode()
 
-private class Decoder(cs: Array[char], keepsFaces: bool)
+// Source being written into a decoded value for the document to carry out: how many groups there were where it began,
+// and whether it is in braces of its own.
+private data Passage(depth: int, braced: bool)
+
+private class Decoder(cs: Array[char], keepsFaces: bool, commands: BibCommands)
   private val n: int = cs.length
   private var i = 0
   private val out = Buffer[char]()
@@ -528,56 +572,105 @@ private class Decoder(cs: Array[char], keepsFaces: bool)
   private var begun = 0
   // How many faces there were where each brace still open was opened, with the whole value for the first.
   private val groups = Buffer(0)
+  private var passage: Option[Passage] = None
+  // How long `out` was when the name of a command, or its argument, was last written.
+  private var nameEnd = 0
 
   decode() -> string
-    while i < n
-      val c = cs(i)
-      if closes(i) > 0
-        val signs = if c == '$' and cs(i + 1) != '$' then 1 else 2
-        formula(i, i + signs, closes(i) - signs, closes(i))
-      else if isMark(c)
-        i += 1
-      else if c == '\\' and i + 1 < n
-        command()
-      else if c == '{'
-        groups += faces.length
-        i += 1
-      else if c == '}'
-        if groups.length > 1
-          endFaces(groups.last)
-          groups.trimEnd(1)
-        i += 1
-      else if c == '~'
-        put("\u{a0}", 1)
-      else if faces contains "ttfamily" and "-`'".indexOf(c) >= 0
-        // a typewriter forms no dashes and no quotes
-        put(c.toString, 1)
-      else if run('-', 3)
-        put("—", 3)
-      else if run('-', 2)
-        put("–", 2)
-      else if run('`', 2)
-        put("“", 2)
-      else if run('\'', 2)
-        put("”", 2)
-      else if c.isWhitespace
-        if out.nonEmpty and out.last != ' ' then out += ' '
-        while i < n and cs(i).isWhitespace
-          i += 1
-      else
-        put(c.toString, 1)
+    while i < n do step()
+    while passage is Some(open) and groups.length > open.depth do closeGroup()
+    endPassage()
     endFaces(0)
     out.mkString("").trim
+
+  // Decodes what stands at `i`, and goes past it.
+  private step()
+    val c = cs(i)
+    if closes(i) > 0
+      val signs = if c == '$' and cs(i + 1) != '$' then 1 else 2
+      formula(i, i + signs, closes(i) - signs, closes(i))
+    else if isMark(c)
+      i += 1
+    else if c == '\\' and i + 1 < n
+      command()
+    else if c == '{'
+      groups += faces.length
+      if passage.nonEmpty then out += '{'
+      i += 1
+    else if c == '}'
+      if groups.length > 1
+        if passage is Some(open) and open.depth == groups.length then endPassage()
+        closeGroup()
+      i += 1
+    else if c == '~'
+      put("\u{a0}", 1)
+    else if faces contains "ttfamily" and "-`'".indexOf(c) >= 0
+      // a typewriter forms no dashes and no quotes
+      put(c.toString, 1)
+    else if run('-', 3)
+      put("—", 3)
+    else if run('-', 2)
+      put("–", 2)
+    else if run('`', 2)
+      put("“", 2)
+    else if run('\'', 2)
+      put("”", 2)
+    else if c.isWhitespace
+      if out.nonEmpty and out.last != ' ' then out += ' '
+      while i < n and cs(i).isWhitespace
+        i += 1
+    else
+      put(c.toString, 1)
 
   // Adds text that is seen, in the faces it is in.
   private emit(text: string)
     if text.isEmpty then return ()
-    while begun < faces.length
-      out += faceStart
-      out ++= faces(begun).chars
-      out += faceNamed
-      begun += 1
+    if passage.nonEmpty then return emitSource(text)
+    beginFaces()
     out ++= text.chars
+
+  private beginFaces() = while begun < faces.length
+    out += faceStart
+    out ++= faces(begun).chars
+    out += faceNamed
+    begun += 1
+
+  // Adds text to a passage, as it is written in a source.
+  private emitSource(text: string)
+    for c in text.chars
+      c match
+        '\\' -> out ++= raw"\textbackslash{}".chars
+        '~' -> out ++= raw"\~{}".chars
+        '\u{a0}' -> out += '~'
+        '{' | '}' | '$' ->
+          out += '\\'
+          out += c
+        _ ->
+          // two slashes begin a comment, two hyphens are a dash, and a letter after the name of a command is part of it
+          if (c == '/' or c == '-') and out.last == c or c.isLetter and out.length == nameEnd
+            out ++= "{}".chars
+          out += c
+
+  // Ends the innermost group, and the faces that began in it.
+  private closeGroup()
+    endFaces(groups.last)
+    groups.trimEnd(1)
+    if passage.nonEmpty then out += '}'
+
+  private beginPassage(braced: bool)
+    beginFaces()
+    out += formulaStart
+    if braced then out += '{'
+    passage = Some(Passage(groups.length, braced))
+
+  // Ends the passage, where one is open. A space at the end of it is put after it.
+  private endPassage() = if passage is Some(open)
+    val spaced = out.last == ' '
+    if spaced then out.trimEnd(1)
+    if open.braced then out += '}'
+    out += formulaEnd
+    if spaced then out += ' '
+    passage = None
 
   // Leaves all but the outermost `count` faces. A space at the end of one is put after it.
   private endFaces(count: int)
@@ -604,6 +697,7 @@ private class Decoder(cs: Array[char], keepsFaces: bool)
         body += c
     if body.forall(_ == ' ')
       if cs(start) == '$' then emit(slice(start, after))
+    else if passage.nonEmpty then out ++= s"$$${body.mkString("")}$$".chars
     else emit(s"$formulaStart$$${body.mkString("")}$$$formulaEnd")
     i = after
 
@@ -649,10 +743,52 @@ private class Decoder(cs: Array[char], keepsFaces: bool)
           emit(text)
           // a control word takes the spaces after it, but a logo is a word of its sentence
           if not name.endsWith("TeX") then skipBlanks()
-        None -> skipBlanks()
+        None ->
+          val isOurs = isAddressCommand(name)
+            or faceOfSpan(name).nonEmpty
+            or faceOfGroup(name).nonEmpty
+          (if isOurs then None else commands(name)) match
+            Some(known) -> forDocument(name, known)
+            None -> skipBlanks()
+    else if ",:;!@-/".indexOf(c) >= 0 and commands(c.toString).nonEmpty
+      i += 2
+      val isInside = passage.nonEmpty
+      if not isInside then beginPassage(braced = false)
+      out += '\\'
+      out += c
+      if not isInside then endPassage()
     else
       emit(c.toString)
       i += 2
+
+  // Keeps the command `name` of the document, past whose name `i` is, as source, in a passage of its own where none is
+  // open.
+  private forDocument(name: string, known: BibCommand)
+    if passage.nonEmpty then return write(name, known)
+    val inGroup = groups.length > 1
+    // a name at the top of a list of names is not to take the others with it
+    val takesRest = (inGroup or keepsFaces)
+      and (braced().isEmpty or known.scope == Following or known.scope == Unsure and inGroup)
+    beginPassage(braced = takesRest)
+    write(name, known)
+    if takesRest then return
+    val depth = groups.length
+    var isFirst = true
+    while i < n and (cs(i) == '{' or isFirst and braced().nonEmpty)
+      loop
+        step()
+        if i >= n or groups.length == depth and cs(i - 1) == '}' then break
+      isFirst = false
+    if i < n then endPassage()
+
+  // Writes `\name` and those of its arguments that are read as they are written.
+  private write(name: string, known: BibCommand)
+    out ++= s"\\$name".chars
+    for _ in 0..<known.typed
+      if braced() is Some((from, until))
+        out ++= s"{${slice(from, until)}}".chars
+        i = (until + 1).min(n)
+    nameEnd = out.length
 
   // Begins the face `name` turns to, that of its argument or of the rest of its group; false when it is no such
   // command, or has no argument in braces.
@@ -660,11 +796,13 @@ private class Decoder(cs: Array[char], keepsFaces: bool)
     if faceOfGroup(name) is Some(face)
       skipBlanks()
       faces += face
+      if passage.nonEmpty then out ++= s"\\$face{}".chars
       return true
     (faceOfSpan(name), braced()) match
       (Some(face), Some((from, _))) ->
         groups += faces.length
         faces += face
+        if passage.nonEmpty then out ++= s"{\\$face{}".chars
         i = from
         true
       _ -> false

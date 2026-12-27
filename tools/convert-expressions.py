@@ -19,7 +19,7 @@ COMPARE = {'=': '=', '!=': '!=', '<': '<', '>': '>', '<=': '<=', '>=': '>='}
 # commands that are functions too, and how many arguments they take
 CALLED = {
     'append': 2, 'arabic': 1, 'cat': 2, 'characters': 1, 'chr': 1, 'chunk': 2, 'concat': 2, 'counterexists': 1, 'counterparent': 1,
-    'downcase': 1, 'endswith': 2, 'fixed': 2, 'haslabel': 1, 'head': 1, 'indexof': 2, 'isvoid': 1, 'join': 2,
+    'downcase': 1, 'endswith': 2, 'fixed': 2, 'haslabel': 1, 'hasnumber': 1, 'head': 1, 'indexof': 2, 'isvoid': 1, 'join': 2,
     'keys': 1, 'last': 1, 'maximum': 1, 'minimum': 1, 'numeral': 1, 'ord': 1, 'padd': 2, 'pdist': 2, 'pmid': 2,
     'pnormalize': 1, 'pperp': 1, 'prepend': 2, 'pscale': 2, 'psub': 2, 'put': 3, 'range': 2, 'repeat': 2, 'replace': 3,
     'reverse': 1, 'size': 1, 'slice': 3, 'sort': 1, 'split': 2, 'startswith': 2, 'tail': 1, 'total': 1, 'trim': 1,

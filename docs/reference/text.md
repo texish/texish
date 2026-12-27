@@ -36,11 +36,13 @@ Six characters mean something wherever they stand, and are written with a backsl
 | `\` | `\textbackslash` or `\backslash` | begins a command |
 | `{` `}` | `\{` `\}` | open and close a group |
 | `$` | `\$` | begins and ends a formula |
-| `~` | `\~{}` | a space at which no line ends |
+| `~` | `\~{}` or `\textasciitilde` | a space at which no line ends |
 | `//` | `/{}/` | begins a comment |
 
 The others are themselves in the text, and mean something in one place only: `&` and `#` in a table, `_` and `^` in a formula.
 `\&`, `\#`, `\_` and `\%` print them anywhere. `%` is only ever a percent sign.
+
+`\\` is no backslash: it ends the line. `\~` before a letter is [an accent](#accents) on it.
 
 ```texish
 Fish \& chips, 100% fresh, for \$4 at a_b\_c, at the sign of the \{crab\}.
@@ -132,5 +134,8 @@ For emphasis see [`\emph`](fonts.md#shapes).
 | `\mono{…}` | words in the monospaced font, in which commands still work |
 | `\detokenize{…}` | the source of its argument as text, in the font of the text |
 | `\breakanywhere{…}` | a long number or a checksum, which may go on on the next line after any character, without a hyphen |
+
+In `\mono`, as anywhere, a backslash is `\textbackslash` and a tilde `\textasciitilde`: `\mono{C:\textbackslash{}bin}` prints C:\bin. With
+`\\` the line would end there, of which a warning tells inside a word. `\verb` cannot stand in the argument or the options of another command; `\mono` can.
 
 Whole blocks of code are on [their own page](code.md). `\url` and `\href` are with [the links](references.md#links).

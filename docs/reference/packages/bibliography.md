@@ -66,6 +66,13 @@ Reads a file, which stands beside the document. It may be written more than once
 
 The file may hold more works than are cited; only the cited ones are printed.
 
+A command in a field does what it does in the text: `title = {Hello {\typeface{cjkjp}世界}}`. It may be a macro of the document, which is
+defined before `\bibliographydata`. One that changes what follows it, or whose arguments are not all in braces, is best put in braces with its text.
+Works are sorted by the words that are printed, and not by the commands. LaTeX's `\textbf`, `\textit` and the like work too.
+
+A range is written `354--364`. A single hyphen becomes the dash of a range between two pages, years or whole numbers, `354-364`, and stays a hyphen in a
+name: volume `SE-5`, report `TR2003-1901`.
+
 ## Citations
 
 ```text
@@ -239,6 +246,9 @@ Warning: \cite: the document has no list of the works it cites; \printbibliograp
 **`'…' is in none of the lists of works`**. The options `kind:`, `keyword:` or `without:` leave the work out of every list.
 
 **`no work is cited, so there is no list`**. Use `works:all` to print the whole file.
+
+**`there is no command \…, so it is left out of the entry '…' and its argument is kept`**. The file has a command that texish does not know. Define
+a macro of that name before `\bibliographydata`, or change the file. It is said once for each command.
 
 **`nothing prints the field '…' of '…'`**. The work has a field that its kind of entry does not have. It may be misspelled in the file; if not, there is nothing to do.
 
