@@ -51,7 +51,7 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 
 | Setting | What it is | Default |
 |---|---|---|
-| `raggedbottom` | 1: pages end where their text does. 0: their text is stretched to one height | 0 |
+| `raggedbottom` | 1: pages end where their text does. 0: the text of each is stretched to its full height, one ended by `\newpage` too, unless a `\vfill` stands before that | 0; the package `document` sets 1 |
 | `clubpenalty` `widowpenalty` | against the first line of a paragraph alone at the foot, and its last alone at the head | 10000 |
 | `interlinepenalty` | against ending a page between any two lines | 0 |
 | `predisplaypenalty` `postdisplaypenalty` | against ending it just before a displayed formula, and just after | 10000, 0 |

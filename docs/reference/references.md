@@ -89,8 +89,7 @@ A counter belongs to the whole document, whatever group it is changed in. `\arab
 \def ruleline level num title page {\hbox to:\hsize{\num\quad\title\dotfill\page}}
 \contentslist{rules}{ruleline}
 
-\addcontentsline{rules}{1}{1}{Nobody speaks}The first rule.
-\newpage
+\addcontentsline{rules}{1}{1}{Nobody speaks}The first rule.\vfill\newpage
 \addcontentsline{rules}{1}{2}{Nobody sleeps}The second.
 ```
 
