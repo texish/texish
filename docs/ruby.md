@@ -23,6 +23,7 @@ The rules are those of W3C's *Requirements for Japanese Text Layout* 3.3 and *Si
 letters those of *Requirements for Chinese Text Layout*.
 
 - The square of the reading stands on that of the character, as the fonts give them, so all readings of a line are level.
+  Words of letters stand a little higher, clear of the characters by the tail of a `g`.
 - A shorter reading is spread over several characters, with half as much space at its ends as between its letters, and at
   the ends no more than one letter of it. Over one character it is in the middle. Letters of Latin are not spread.
 - Characters are spread in the same way under a longer reading.
@@ -31,7 +32,7 @@ letters those of *Requirements for Chinese Text Layout*.
 - A reading longer than its characters hangs over the kana beside it by one letter of it at most, and over the empty half of a
   mark; never over an ideograph, nor over the end of a line. Two of them over one kana keep a letter apart.
 - Readings in letters stay at least a space between words apart.
-- The reading is a part of its line's height. Where the distance between lines has room for it (from about 1.7 times the
+- The reading is a part of its line's height. Where the distance between lines has room for it (from about 1.5 times the
   size of the type), it changes nothing. Else the lines are parted as they are for anything tall. The first line of a page or a
   box is as high as its reading.
 - The text of a ruby is its characters. They are what is found in and copied from a PDF, what a value or a title holds, and
