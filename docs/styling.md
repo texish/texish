@@ -86,6 +86,7 @@ Run-in headings begin the paragraph that the text goes on in, so `\section` cann
 ## Adding to a style
 
 ```texish
+\use{document}
 \addto sectionstyle {\color{navy}}
 \addto sectionlayout {\vskip 3pt\hrule}
 ```
@@ -104,6 +105,8 @@ Definitions end with their group, and an element's style is run in the group of 
 elements look inside its own:
 
 ```texish
+\use{document}
+\use{box}
 \addto boxstyle {\addto quotestyle {\itshape}}
 ```
 
@@ -192,8 +195,8 @@ the three: it cannot reach the body of another, does not know what is loaded, an
 - Build a heading from `\headinglabel`, `\headingset`, `\headingend` of `document`, which hold the promises above.
 - Set a title once. Measure it with `\widthof`, give what names it elsewhere `\currentlabelname`, and print it a second time
   in `\reprint`: a footnote, a label or an index entry in it is then there once.
-- Names used only inside the package must not look like these. `box` has a `\boxopen` that begins every box and has to give
-  the name up.
+- Names used only inside the package must not look like these: `box` begins every box with `\beginbox`, since `\boxopen` is what a
+  document sets over the text.
 - Test each part alone: that it changes what it says and that numbers, contents, bookmarks and marks stay.
 - With nothing styled, the pages must be as they were.
 
@@ -223,206 +226,9 @@ depend on their letters, so that those in a row stand on one line. `at:` says wh
 every anchor, point of a border and loop: `\at anchor:above-right`, `(a.below 24)`, `loop:left`. The baseline has `baseline`,
 `baseline-center` and `baseline-right`. The compass is left to the package `map`, where it is a direction: the window of `\drawmap west: south: east: north:`.
 
-## Every name, and what it becomes
+## Where the names are listed
 
-Old names are not kept: nothing is released, and two names for one thing are two to learn. The names LaTeX has too are kept
-where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\partname`, `\proofname`), and not otherwise.
+The page of each package in [`reference/packages`](reference/packages) has a table of its styles, layouts and settings, with their defaults. Those of sections, lists, quotations, captions, the contents and the index are on the page of
+[`document`](reference/packages/document.md#settings-and-styles), and those of chapters, parts and covers on that of [`book`](reference/packages/book.md#settings-and-styles).
 
-**Done: `base`, `document`, `book`, `box`, `math`, `glossary`, `exercises`, `bibliography` and `usfm`, the drawing
-packages named in this table, `music`, `chords`, `chess` and `calendar`.**
-
-| Now | Becomes |
-|---|---|
-| `quotetopsep` | `quoteabove`, `quotebelow` |
-| none | `centerabove`, `centerbelow`; `flushleftabove`, `flushleftbelow`, `flushrightabove`, `flushrightbelow` that follow them |
-| `quoteindent`, `quotationindent`, `\quotestyle` | the same; new `\quoteopen`, `\quoteclose`, and all five for `quotation` |
-| (none) | `\rubystyle`, new: a reading over characters, over the type of these |
-| (none) | `verse`, new: `\versestyle`, `verseabove`, `versebelow`, `\verseopen` and `\verseclose` follow those of `quote`; `verseindent`, `verserunoverindent`, `versestanzasep` |
-| `\sectionstyle`, `\subsectionstyle`, `\subsubsectionstyle` | the same; new `…numberstyle`, `…above`, `…below`, `…numbersep`, `…layout` |
-| `\chapterstyle`, `\chapternumberstyle`, `\chaptername` | the same; new `chapterabove`, `chapterbelow`, `chapternumbersep`, `\chapterlayout` |
-| `\partstyle`, `\partnumberstyle` | the same; new `partabove`, `partbelow`, `partnumbersep`, `\partlayout`, `\partname` |
-| `paragraphskip`, `subparagraphskip` | `paragraphabove`, `subparagraphabove`; new `…titlesep`, `…layout` |
-| `\paragraphstyle`, `\subparagraphstyle` | the same |
-| `\headingmeta` | `\headinglabel`, `\headingset`, `\headingend` |
-
-**`document`, the rest.** `tablelist…` follows `figurelist…`, as `quotation…` follows `quote…`.
-
-| Now | Becomes |
-|---|---|
-| `\titlestyle`, `\subtitlestyle`, `\authorstyle`, `\datestyle` | the same; new `titlesep`, `subtitlesep`, `authorsep`, `titleblockabove`, `titleblockbelow`, `\titleblocklayout title subtitle author date`. `subtitlesep` is the space before the author, with a subtitle or without |
-| `\abstractheadingstyle`, `\abstractstyle` | the same; new `\abstractname`, `abstractindent`, `abstractabove`, `abstractbelow`, `abstractheadingsep`, `\abstractopen name`, `\abstractclose` |
-| `\footlinestyle` | the same; `\footline` and `\headline` are the layouts |
-| `\tocformat`, `\tocindent` | the elements `contentspart`, `contentschapter`, `contentssection`, `contentssubsection`, `contentssubsubsection`, each with `…style`, `…above`, `…indent`, `…numbersep` and `…layout num title page`. `\contentsformat` chooses among them. New `contentspagesep` and `contentspagemargin`, for all of them. `\tocentry` is `\contentsentry`, and `\chapter* toc:on` is `\chapter* contents:on` |
-| `\lofformat`, `\lotformat` | `\figurelistlayout`, `\tablelistlayout`, `num title page`, each with `…style`, `…above`, `…indent` and `…numbersep`. `\figurelistformat` and `\tablelistformat` are what the engine calls. A list has this one name everywhere: `\addcontentsline{figurelist}…`, `\listentries{figurelist}` |
-| `\tableofcontentstitle`, `\listoffigurestitle`, `\listoftablestitle` | `\contentsname`, `\listoffiguresname`, `\listoftablesname` |
-| `\indextitle`, `\glossarytitle`, `\bibname` | `\indexname`, `\glossaryname`, `\bibliographyname` |
-| the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, new `\appendixname`, `\itemname` and `\footnotename`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
-| `\dropcaptext t` | `\dropcaptextstyle`; new `\dropcapstyle`, `dropcaplines`, `dropcapsep`, `dropcapwordsep` |
-| `listtopsep`, `sublisttopsep` | `listabove`, `listbelow`, `sublistabove`, `sublistbelow` |
-| `listitemsep`, `sublistitemsep` | `itemsep`, `subitemsep` |
-| `listindent` | the same |
-| `labelsep` | `itemlabelsep` |
-| `\itemlabelstyle` | `\descriptionlabelstyle`; `\itemlabelstyle` is then for bullets and numbers |
-| `\labelitemi` to `iv`, `\labelenumi` to `iv` | `\itemizelabeli` to `iv`, `\enumeratelabeli` to `iv` |
-| `abovecaptionskip` | `captionabove`; new `captionbelow`, and `tablecaptionabove`, `tablecaptionbelow` that follow them. A caption at the top of its float has no space above it, and one at the foot none below |
-| `\makecaption t` | `\captionlayout name num title`; new `\captionstyle`, `\captionnumberstyle` |
-| `marginparwidth`, `marginparsep`, `\marginparstyle` | the same; new `marginparabove`, the least space between two notes |
-| `indexindent`, `indexhang`, `\indexformat` | `indexentryindent`, `indexentryhang`, `\indexentrylayout level term pages`; new `\indexentrystyle` |
-| `\indexgroupstyle`, `\indexgroup g` | `\indexgroupstyle`, `\indexgrouplayout letter`; new `indexgroupabove`, and the words `\indexsymbolsname`, `\indexnumbersname`, `\indexothername`, and `\indexlevelsep`; for the note over any list `\headnotestyle`, `\headnotelayout text`, `headnotebelow` |
-
-**`book`, the rest.**
-
-| Now | Becomes |
-|---|---|
-| `\halftitlestyle`, `\halftitlesubtitlestyle`, `\copyrightpagestyle`, `\headlinestyle`, `\tocpartstyle` | the same, the last as `\contentspartstyle`; new `\halftitlelayout title subtitle`, `halftitleabove`, `halftitlebelow`, `halftitlesep`; the copyright page's indent and paragraph space go into its style |
-| `\foliostyle n` | `\folionumber n`: it says which numerals, and not how they look |
-| `\dedicationfont t`, `dedicationdrop` | `\dedicationstyle`, `dedicationabove`, which is a length and no fraction |
-| `\epigraphfont t`, `\epigraphsourcefont s` | `\epigraphstyle`, `\epigraphsourcestyle` |
-| `epigraphskip`, `epigraphwidth` | `epigraphbelow`, `epigraphwidth`; new `epigraphtextsep`, `\epigraphlayout text source` |
-| the head of a page written into `\headline` | `\runninghead`, the layout of the head on every page but the one a chapter or a part opens on, which has none; `\headline` chooses |
-| rectos for every chapter and part | `chapterside`, `partside`: `right` or `any`, the next page |
-| the space of a part above the back matter in the contents | `contentsendmatterabove`, above the first appendix or chapter of the back matter in a book with parts |
-| `\frontcover[background][bleed]{…}` | `\frontcover[background]{…}`; the bleed is `\geometry bleed:`, and the drawing reads `coverbleed`, `coverwidth`, `coverheight` |
-| | new `\coversheet`, `\spine[background]{…}`, which reads `spinelength` and `spinewidth`; `\barcodearea content` with `barcodewidth`, `barcodeheight`, `barcodesep`, `barcodefill` |
-
-`\sectionsnumbered`, of `document`, is 1 where sections have numbers and 0 where they have none but are in the contents all the
-same. `book` makes it 0 in a chapter without a number. `\def sectionsnumbered {0}` has a whole document so.
-
-**Listings.** New: `\codenumberstyle`, `codenumbers` (`none`, `inside`, `outside`), `codenumberfirst`, `codenumberstep`,
-`codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
-`listingcaptionabove`, `listingcaptionbelow`; for the list, `\listingliststyle`, `listinglistabove` and so on, which follow those of `figurelist`.
-
-**Tables of data.** New: `\datatableheadingstyle`, the look of the headings that `\datatable` sets.
-
-**Tables over pages.** New: `longtableabove`, `longtablebelow`; its caption has the space of any table's, `tablecaptionabove` and `tablecaptionbelow`; the line over
-the head on each page after the first, `\continuedlayout name num`, `\continuedstyle`, `continuedbelow` and the word
-`\continuedname`; the line at the foot of each page before the last, `\tobecontinuedlayout`, `\tobecontinuedstyle`,
-`tobecontinuedabove` and `\tobecontinuedname`. A word that is empty leaves its line out.
-
-**Pages for a printer, and pages on their side.** Commands of the engine, for every document:
-
-| Command | What it does |
-|---|---|
-| `\geometry bleed:3mm` | keeps what is drawn up to that far beyond the edges of the page, on a sheet that much larger. Nothing on the page moves. It has to come before the first page, as `innerbleed:` and `marks:` have to |
-| `\geometry innerbleed:3mm` | the same at the spine of a document printed on both sides, which else has none |
-| `\geometry marks:on` | marks on the sheet where it is to be cut, and where a cover is to be folded |
-| `\geometry turnpages:on` | a PDF shows the pages of `\landscape` turned, for reading on a screen; not with a bleed or marks |
-| `\picture width:… height:… cut:0pt {…}` | does not draw what is outside the picture, or further outside it than the length given, and does not warn of it |
-| `\landscape{…}` | content on pages of its own that lie on their side, for what is wider than it is high. The text around it goes on filling the page, and the turned pages come next; their head and foot stay upright |
-
-**Packages of text.**
-
-| Package | Now | Becomes |
-|---|---|---|
-| `box` | `boxbg`, `boxtitlebg` | `boxfill`, `boxtitlefill` |
-| | `\boxtitleformat t`, `boxtitlecolor` | `\boxtitlestyle` |
-| | `boxparindent`, `boxparskip` | into `\boxstyle`; a kind made with `\newboxkind{rule}` has `\rulestyle` |
-| | `\boxkindtitle heading num title` | `\boxtitlelayout name num title`, for every title: a framed box gives it no name or number |
-| | `boxabove`, `boxbelow`, `boxrule`, `boxrulecolor`, `boxpad`, `boxradius`, `boxframe` | the same |
-| | `\boxopen`, `\boxclose` (its own) | `\beginbox`, `\finishbox`; `\boxopen` and `\boxclose` are what is set over the text and under it |
-| `math` | `theorempreskip`, `theorempostskip` | `theoremabove`, `theorembelow`, and `proofabove`, `proofbelow` that follow them |
-| | `\theoremstyle{remark}` | an option, `\newtheorem style:remark …`, freeing `\theoremstyle` for the text; a kind has `\lemmastyle` |
-| | the heading written into it | `\theoremheadstyle`, `\theoremopen name num note`, `\theoremclose`; `\proofstyle`, `\proofheadstyle`, `\proofopen note`, `\proofclose`, `\qedsymbol` |
-| `glossary` | `\glsformat w`, `\glsfirstformat w` | `\termstyle`, `\termfirststyle` |
-| | `\gls`, `\glspl`, `\Gls`, `\Glspl`; `\acrshort`, `\acrlong`, `\acrfull` and `…pl`; `\glsresetall`; the label `gls:key` | `\term`, `\terms`, `\Term`, `\Terms`; the same with `form:short`, `long`, `full`; `\resetterms`; `term:key` |
-| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout word text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep`, and for headings `glossarygroups`, which is `on` or `off`, `glossarygroupabove`, `\glossarygroupstyle`, `\glossarygrouplayout letter` |
-| | the words `First used on page`, `Page`, `Pages`; `\glossarypagenote key pages` | `\glossaryfirstusename`, `\glossarypagename`, `\glossarypagesname`; `\glossarypagenote pages` |
-| `exercises` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
-| | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout name num label`, `\solutionmarkerlayout label`; new `solutionabove`, `solutionlabelsep`, `\solutionstyle`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
-| | the words `Exercise`, `page`, `Solution on page` | `\solutionexercisename` (what the exercise is called, else `\exercisename`), `\solutionpagename`, `\solutionmarkername` |
-| `bibliography` | `\bibitemskip`, `bibhang` | `bibliographyentryabove`, `bibliographyentryhang`; new `\bibliographyentrystyle`, `bibliographyentryindent`, `\bibliographyentrynumberstyle`, `bibliographyentrynumbersep` |
-| | `\bibannotationskip`, `bibannotationindent`, `\bibannotationstyle` | `bibliographyannotationabove`, and the others the same |
-| | `\bibliographystyle` | `\citationscheme`: it chooses how works are cited, and is no style |
-| | the brackets written into the citations | `\citationopen`, `\citationclose`; new `\citationstyle` |
-| | `\bibformatauthors`, `…title`, `…year`, `…backref pages`, `…annotation a` | `\bibliographyauthorslayout names`, `\bibliographytitlelayout title`, `\bibliographyyearlayout year`, `\bibliographybackreferencelayout pages`, `\bibliographyannotationlayout text`; new `\bibliographyentrylayout num`, `\bibliographyentrynumberlayout num` |
-| | `\bibformatarticle`, `…book`, `…incollection`, `…thesis`, `…publisher`, `…links` | `\bibliographyarticlelayout`, `\bibliographybooklayout` and so on, which read the entry from `bibliographywork`; new `\bibliographyinbooklayout`, `\bibliographyreportlayout`, `\bibliographyweblayout`, `\bibliographymisclayout`, `\bibliographypeoplelayout`, `\bibliographyvolumelayout`, and for notes `\bibliographynotelayout`, `\bibliographyshortnotelayout` |
-| | the stops, the quotation marks and the words written into them | `\bibliographyadd{sep}{text}`, `\bibliographyunit{text}`, `\bibliographyquoted{sep}{text}`, which set what is before a piece; `\bibliographyquoteopen`, `\bibliographyquoteclose`; `\bibliographyeditedbyname`, `\bibliographyinname` and so on; `\citationsep`, `\citationyearsep`, `\citationnotesep` |
-| | `\printbibliography[all annotations backrefs][Title]`, `\citationscheme[citation]{numeric}` | `\printbibliography works:all annotations:on backreferences:on [Title]`, `\citationscheme order:citation {numeric}` |
-| | the prefix `bib` of settings, layouts and words, as in `bibmaxnames`, `\bibandname` | `bibliography`; `bibcitenames` is `citationnames`. Yes and no are `on` and `off`; the label `bib:key` is `work:key` |
-| | the faces written into them | `\bibliographyauthorsstyle`, `\bibliographytitlestyle`, `\bibliographyparttitlestyle`, `\bibliographylinkstyle` |
-| `usfm` | fonts written into `\usfms`, `\usfmmt` and the others; `\usfmversestyle` | `\usfmsstyle`, `\usfmmtstyle` and so on, by the marker, those of words and notes too; `\usfmversestyle` the same |
-| | the spaces written into them | `usfmsabove`, `usfmsbelow` and so on; `usfmsubmt…` for the subtitles, `\mt2` and the rest |
-| | `\usfmfamily`, `usfmqbase`, `usfmqstep` | `\docfont`, and `\headingfont` for titles and headings; `usfmqindent`, `usfmqlevelindent` |
-| | the indents written into `\usfmpi`, `\usfmli` and the others | `usfmpiindent`, `usfmliindent`, `usfmphindent`, `usfmipiindent`, `usfmiliindent`, `usfmioindent`; `usfmpindent` for the first line of a paragraph |
-| | `\usfmchapfig` | `\usfmclayout num`; new `\usfmcstyle`, `usfmcabove`, `usfmclines`, `usfmcsep` |
-| | `\usfmversenum n` | `\usfmverselayout num`; new `usfmverseraise`, `usfmversesep` |
-| | the footnote's font and caller, the look of a figure | `\usfmfootnotestyle`, `\usfmxrefstyle`, `\usfmcallerstyle`; `\usfmfiglayout file width caption`, `\usfmfigcaptionstyle`, `usfmfigcaptionabove` |
-| | `\usfmcenter`, `\usfmleftpar` in the styles of headings | `usfmmtalign`, `usfmsalign` and so on, by the marker: `left`, `center` or `right`; they still work in a style |
-| | no setting for how far a run-over line is in | `usfmqhang`, `usfmlihang`, `usfmilihang`, `usfmiohang`, `usfmphhang` |
-| | no indent for a text in the text | `usfmpmindent`, `usfmmiindent` |
-| | the color written into `\usfmwjstyle` | `usfmwjcolor`; `usfmredletter` |
-| | a macro defined as nothing, to leave something out | `usfmnotes`, `usfmxrefs`, `usfmverses`, with `usfmintro` and `usfmfigures`; `usfmragged`, `usfmnotesby` |
-| | no label for chapters, no range of verses | `\usfmcllayout label num`, `\usfmclstyle`, `usfmclalign`, `usfmclabove`, `usfmclbelow`; `\usfmrangelayout chapter verse tochapter toverse`; `\usfmcalayout num`, `\usfmvalayout num` |
-
-**`letter` and `resume`**, new. Each piece of a letter has a style: `\letternamestyle`, `\lettersenderstyle`,
-`\letteraddressstyle`, `\letterreturnstyle`, `\letterdatestyle`, `\lettersubjectstyle`, `\letterclosingstyle`,
-`\letternotesstyle` and `\letterheadstyle`. Where the pieces of the first page stand is measured from the edges of the paper,
-since the envelope is: `lettersendertop`, `letteraddresstop`, `letteraddressbottom`, `letteraddresswidth`, `lettersideleft`,
-`lettertexttop`. They follow `letterenvelope`, `auto`, `american`, `din` or `none`, until they are set. `letterfolds` puts marks at the
-edge. The later pages have `\letterheadlayout to date page last`, and the words are `\letterpagename`, `\letterofname`,
-`\letterenclosuresname` and `\lettercopiesname`.
-
-A resume has `\namestyle`, `\contactstyle`, `\sectionstyle`, `\entrytitlestyle`, `\entryplacestyle`, `\entrydatesstyle` and
-`\resumeheadstyle`, the layouts `\entrylayout title place` and `\resumeheadlayout name page`, the column of the dates,
-`resumedateswidth` and `resumedatessep`, the line under a heading, `sectionrule`, `sectionrulecolor` and `sectionrulesep`, the spaces
-`entryabove`, `entrylineabove` and `entrytextabove`, and `resumekeep`, the number of lines up to which an entry is not parted.
-
-**Packages of drawings.** A size goes into the style beside it, an ink ends in `color` and an area in `fill`. Measures of
-the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep their names.
-
-| Package | Now | Becomes |
-|---|---|---|
-| `diagram`, `flowchart`, `automaton`, `er` | four packages | `\use{diagram}`, with `\diagram`, `\flowchart`, `\automaton` and `\entitydiagram` |
-| | `dgface`, `dgfont`; `dglabelface`, `dglabelfont`; `dglabelgap` | `\diagramstyle`; `\diagramlabelstyle`; `diagramlabelsep` |
-| | `dgfill`, `dglinecolor`; the numbers written into the package | `diagramfill`, `diagramcolor`; `diagramrule`, `diagramgap`, `diagrampad`, which follow those of all drawings |
-| | `dgminw`, `dgminh`, `dgradius` | `diagramwidth`, `diagramheight`, `diagramradius`; new `diagramdoublegap`, `diagramloopheight`, `diagramhead`, `diagramheadsize` |
-| | `dgsubbar`; the distance between states and between entities, and the arrow of the first state | `flowchartbarsep`; `stategap`, `entitygap`, `statestartsize` |
-| | `dgslant`, `dgdiamondsx`, `dgdiamondsy`, `dghexcut`, `dgbend` | gone, as the engine has the borders |
-| `circuit`, `logic` (now one, `circuit`) | `ckstyle`; `ckcolor`, `cklinewidth` | `circuitstandard`: it is ansi or iec; `circuitcolor`, `circuitrule`, which follow those of `drawing` |
-| | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\circuitlabelstyle`, `\circuitsignstyle` for the letter in a meter and the signs of IEC; `\circuitpinstyle`; `circuitlabelsep` |
-| | `ckresistor`, `ckinductor`, `ckdiode`, `ckfuse`, `ckswitch`; `ckheight`, `ckplate`, `cksource`, `ckdot`, `ckterminal`, halves | `circuitresistorwidth` and so on; `circuitpartheight`, `circuitplateheight`, `circuitcirclesize`, `circuitjunctionsize`, `circuitterminalsize`, wholes; all in `em` |
-| | `ckcapgap`, `ckpitch`, `ckpinlength`; `ckenvelope` | `circuitplategap`, `circuitpingap`, `circuitpinwidth`; `circuitenvelope`, `on` or `off`; new `circuitgap` |
-| | `lgwidth`, `lgpitch`, `lglead`, `lgbubble` | `gatewidth`, `gateinputgap`, `gateleadwidth`, `gatebubblesize` |
-| `calendar` | `caltitlesize`, `calheadsize`, `caldaysize`, `caltitleink`, `calheadink`, `caltext` | into `\calendartitlestyle`, `\calendarheadstyle`, `\calendardaystyle`, with `\calendarweekendstyle` and `\calendartodaystyle` over it, and `\calendaryearstyle` |
-| | `calweekendink`, `caltitlebg`, `calheadbg`, `calgrid`, `caltodayfill`, `calmarkedfill` | `calendarweekendfill`, `calendartitlefill`, `calendarheadfill`, `calendarrulecolor`, `calendartodayfill`, `calendarmarkfill`; new `calendarrule` |
-| | `calcw`, `calch`, `caltitleh`, `calheadh`, `calpad` | `calendarcellwidth`, `calendarcellheight`, `calendartitleheight`, `calendarheadheight`, `calendarpad`, in `em`; new `calendarcompactwidth`, `calendarcompactheight`, `calendargap` |
-| | `calweekstart`, `calweekend`, `caltoday`, `calmarked` | `calendarweekstart` and `calendarweekend`, with the days by their names; the options `today:` and `mark:` |
-| `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesslabelstyle`; `\chessfigurinestyle`, a part of the size of the text; `\chessmovestyle` for the whole of a printed move, `\chessvariationstyle` for one of a variation |
-| | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chessmarkfill`, `chessrulecolor`, `chesspiececolor`; new `chessrule` |
-| | `chesssquare`; `chesscoords`, `chessflip`, `chesshighlight`; `chessfigurines` 1 or 0 | `chesssquaresize`, in `em`; `chesslabels` and `chessview`, options of `\board` too, and its `mark:`; `outline`, `sides` or `letters` |
-| `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordrule`, `chordnutrule`, `chordmarkrule` |
-| | `chordcw`, `chordch`; the radii of dots and rings | `chordstringgap`, `chordfretgap`, `chorddotsize`, `chordmarksize`, `chordmarksep`, in `em`; new `chordstrings`, `chordfrets` |
-| `barcode`, with what was `isbn`, `qrcode` and `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcodecolor`, `datamatrixcolor`; `isbnfill`, `qrcodefill`, `datamatrixfill`. They are black and white, and not the ink and the tint of drawings, since a scanner has to read them |
-| | `qrecc`, `qrcell`, `qrquiet`, `dmcell`, `dmquiet` | `qrcodecorrection` (`low`, `medium`, `quartile`, `high`), `qrcodecell`, `qrcodequiet`, `datamatrixcell`, `datamatrixquiet` |
-| | `\isbndigitstyle`, `\isbnlinestyle` | the same: a plain sans, `\typeface{noto}\sffamily`, in a size that goes with the bars |
-| `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
-| | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
-| | `mapink` | `mapfurniturecolor`: it is the ink of the scale bar, the north arrow and the neatline, and of nothing else |
-| | `\maplabelfont t`, `\mapfurniturefont t`; `\mapwaterfont t` | the styles; new `\mapwater{lon lat}{name}`, as `\maplabel` |
-| | `\mapbounds{w}{s}{e}{n}` before the map; `mapMaxW`, `mapMaxH`; `mapdrawsea`; `mapdotr` | `\drawmap west: south: east: north: width: height: scale: {…}`; `mapwidth`, `mapheight`; `mapsea`, on or off; `mapdotsize` |
-| | `\place[east]{lon}{lat}{name}`, `\marker{lon}{lat}`, `\graticule{1}`, `\scalebar{x}{y}`, `\northarrow{x}{y}` | `\place side:right {lon lat}{name}`, `\marker color: {lon lat}`, `\graticule step:1`, `\scalebar km: at:(x,y)`, `\northarrow at:(x,y)`; new `\route color: rule: line:`, `\region fill:`, `maprouterule`, `mapgraticulerule`, `mapframerule`, `mapregionopacity` |
-| | `\basemap`, a macro of a coast that was projected beforehand | `\land{coast.geojson}`, `\lakes`, `\rivers`, `\borders` with `fill: color: rule: line:`; new `mapcoastrule`, `mapriverrule`, `mapborderrule`, and `maphalocolor` and `mapwaterhalocolor` for the halos of names, or `halo:` for one |
-| `music` | `\musiclyricfont`, `musiclyricsize`; `\musicchordfont`, `musicchordsize`, `musicchordweight` | `\musiclyricstyle`; `\musicchordstyle`; new `\musicchordsignstyle` for the flats and sharps in chord names |
-| | `musicfont`, `musiccolor` | the same: `musicfont` is what the notes are drawn from |
-| | `musickey`, `musictime`, `musicclef`, `\lyrics{…}` before the score | `\score key: time: clef: lyrics: width: scale: {…}` |
-| `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | `\plottickstyle`, which follows `\drawinglabelstyle`; `\plotlabelstyle`, `\plotvaluestyle`, `\plotannotationstyle`, `\plotlegendstyle` and `\plotletterstyle`, which follow it; `\plottitlestyle` |
-| | `plotareaw`, `plotareah`, `plotml`, `plotmr`, `plotmt`, `plotmb` | `plotwidth`, `plotheight`, of the whole; the margins are measured |
-| | `plotPalette`, `plotPaletteLen`; no setting for the ink and the thickness of curves | `plotcolors`; `plotcolor`, `plotfill`, `plotrule`, which follow those of `drawing` |
-| | `plotgridcolorminor`, `plotreflcolor`; `plotaxiscolor` | `plotminorgridcolor`, `plotreferencecolor`; the same, with `plotaxisrule` |
-| | `plotticklen`, `plotmarkr`, `plotmarkshape`, `plotbarfrac`, `ploterrcap`, `plotbubblemin`, `plotbubblemax` | `plotticksize`, `plotmarksize`, `plotmarks`, `plotbarwidth`, `ploterrorsize`, `plotbubblesmallest`, `plotbubblelargest` |
-| | `plotgrid`, `plotclip` of 1 or 0; `plotvalues`, `plotxminor`, `plotzeroaxis`, `plothistbins`, `plottickdec` | `on` or `off`; `\bars values:on`, `\xaxis minor:5 zero:on`, `\histogram bins:9`; the last is not needed |
-| `chemistry` | `bondgap`, `doublesep` | `chemistrylettersep`, `chemistrybondsep`; new `\chemistrystyle` for the letters of formulas, `chemistrycolor` and `chemistryrule` for bonds, which follow `drawing`, `chemistrybondwidth`, `chemistrywedgewidth`, `chemistryarrowwidth` |
-| `units` | | `\unitsstyle`; `unitssep`, `unitsgroupsep`, `unitstimessep`; `unitsdecimal` for another decimal mark than that of the language, `unitsgroupfrom`, `unitstimes` |
-| `slides` | | `\slidestyle`, `\slidetitlestyle`, `\slidefootstyle`, `\slidenotesstyle`; `\slidetitlelayout title`, `\slidefootlayout section num`; the title slide and the sections go by `\titleblocklayout` and `\sectionlayout` of `document` |
-| | | `slidefill`, `slidecolor`, `slideaccentcolor`, `slidequietcolor`, `slidepicturecolor`, `slidepicturefill`; `slidesize`, which all sizes go by; `slidewidth`, `slideheight`, `slidemargin`, `slideabove`, `slidebelow`, `slidefootbelow`, `slidetitlesep`, `slideparagraphsep`, `slidecolumngap`; `slideplace` |
-| | | `slideoutput`: `screen`, `handout` or `notes`; `sectionslides`; `slidenotespaper`, `slidenotesmargin`, `slidenotessep`, `slidenotesrulecolor` |
-| `railroad` | `rrlabelstyle`, `rrterminalstyle`, `rrclassstyle`, `rrtitlestyle` | `\railroadnamestyle`, `\railroadterminalstyle`, `\railroadclassstyle`, `\railroadtitlestyle`, each by itself. Terminals and classes are in the typewriter of the document |
-| | `rrlinecolor`, `rrfill`; `rrtermdark`, `rrccdark`; `rrtintl`, `rrtintc`, `rrtinth` | `railroadcolor`, `railroadfill`, which follow those of all drawings; `railroadterminalfill`, `railroadclassfill`; gone |
-| | `rrboxh`, `rrpadx`, `rrhgap`, `rrvgap`, `rrcr`, `rrah`; `rrahw`, `rrfork`, `rrloop`, `rrloopx`, `rrmargin`, `rrccpt` | `railroadboxheight`, `railroadpad`, `railroadgap`, `railroadrowgap`, `railroadradius`, `railroadheadsize`; gone, as they follow from these |
-| | | new `railroadrule`, `railroadcolumn`, `railroadtitlesep`, `railroadabove`, `railroadbelow`, `railroadbetween` |
-| `timing` | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` | the same, but `\timingperiodstyle` for the last |
-| | `timingcolor`, `timingbusfill`, `timinglinewidth`, `timingrowh`, `timinglabelw`, `timingpad` | `timingcolor`, `timingfill` and `timingrule`, which follow those of all drawings; `timingrowheight`, `timinglabelwidth`, `timinglabelsep` |
-| | the map `timingFill`; `timingunknown`, `timingunknownfill`, `timinghatchcolor`, `timinghatchgap` | `timingtints`, a list; the same |
-| | | new `timingarrowrule`, `timingheadsize` |
-
-`typefaces` has no names to change.
+A name that LaTeX has too is kept where it fits the pattern, as `marginparsep` and `\chaptername`, and not otherwise.
