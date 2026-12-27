@@ -1,0 +1,179 @@
+# Pages
+
+The paper and its margins, where pages end, what stands at their head and foot, footnotes, columns, figures that float,
+and sheets for a printer.
+
+## Paper and margins
+
+`\geometry` says it all at once, before the first word of the document, and holds for all of it:
+
+```texish
+\geometry paper:a5 margin:18mm bottom:22mm
+A small page.
+```
+
+| Option | What it is |
+|---|---|
+| `paper:` | the paper by its name (`letter`, `legal`, `executive`, `a3`, `a4`, `a5`, `a6`, `us-trade`, `digest`, `royal`, `crown-quarto`) or its size, `6x9` in inches or `148x210mm` |
+| `paperwidth:` `paperheight:` | the same as two lengths |
+| `landscape:on` `portrait:on` | which way the paper lies |
+| `margin:` | all four margins; `hmargin:` those at the sides, `vmargin:` those at the head and the foot |
+| `left:` `right:` `top:` `bottom:` | one margin |
+| `inner:` `outer:` | the margins at the spine and at the edge, which make it a document printed on both sides |
+| `textwidth:` `textheight:` | the size of the text, also `width:` and `height:`; the margins follow from it |
+| `centering:on` | the text in the middle of the paper; `hcentering:` and `vcentering:` for one direction |
+| `twoside:on` | printed on both sides: left and right pages differ |
+| `binding:right` | bound at the right, for a script that is read from there |
+| `headsep:` `footskip:` | from the line at the head to the text, and from the text to the line at the foot |
+| `bleed:` `innerbleed:` `marks:` `turnpages:` | see [for a printer](#for-a-printer) |
+
+An option is written `name:value`, with no comma. Without any of this the paper is letter with margins of one inch.
+
+The same as settings, which a macro may read: `paperwidth` 612pt, `paperheight` 792pt, `hoffset` and `voffset` (the left and the
+upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
+`topskip` (from the top of the text to its first line, 10pt).
+
+## Ending a page
+
+| Command | What it does |
+|---|---|
+| `\newpage` | ends the page |
+| `\eject` | ends it, and sets the figures that still wait |
+| `\nextpage` | puts what comes next on another page, with a heading that stands just before it |
+| `\needspace{60pt}` | ends the page if less than that is left on it |
+| `\makeroom{60pt}` | the same, taking a heading along and going ahead of figures that wait |
+| `\keeptogether{…}` | no page ends inside |
+| `\nobreak` `\allowbreak` `\penalty{…}` | between two paragraphs, how bad it is that the page ends there |
+| `\addpenalty{…}` | the same, before the space that stands there already |
+| `\enlargethispage{2}` | this page is two lines higher; also a length, or less than 0 |
+| `\pageroom` | how high a box may be and still go on this page |
+| `\mayendpage` | whether a page may end here |
+
+| Setting | What it is | Default |
+|---|---|---|
+| `raggedbottom` | 1: pages end where their text does. 0: the text of each is stretched to its full height, one ended by `\newpage` too, unless a `\vfill` stands before that | 0; the package `document` sets 1 |
+| `clubpenalty` `widowpenalty` | against the first line of a paragraph alone at the foot, and its last alone at the head | 10000 |
+| `interlinepenalty` | against ending a page between any two lines | 0 |
+| `predisplaypenalty` `postdisplaypenalty` | against ending it just before a displayed formula, and just after | 10000, 0 |
+
+## Head and foot
+
+`\headline` and `\footline` are macros of yours, set at the top and the bottom of every page. `\thepage` is its number.
+
+```texish
+\def headline {\hbox to:\hsize{The Harbor Bell\hfil\thepage}}
+\def footline {}
+The first page.
+\newpage
+The second.
+```
+
+`pageno` is the number of the page as a variable: `\global\set pageno {7}` numbers this page 7. A document that prints its
+numbers in another way defines `\def thepage {\roman{pageno}}`; [`document`](packages/document.md) and
+[`book`](packages/book.md) have a page number and a running head ready made.
+
+**Marks** tell a head what is on its page. `\mark{…}` leaves a text, and the head reads `\firstmark`, the first on the page,
+`\botmark`, the last, `\topmark`, the last of the page before, or `\headmark`, the one that holds at the top. `\submark{…}` is a second
+stream, read as `\firstsubmark` and so on, and `\newmark{verse}` makes another: `\mark[verse]{…}`, `\firstversemark`.
+
+```texish
+\def headline {\hbox to:\hsize{\hfil\firstmark}}
+\mark{Four beats}The bell rings four times.
+\newpage
+Still four.
+```
+
+## Footnotes and notes in the margin
+
+| Command | What it does |
+|---|---|
+| `\footnote{…}` | a number here, and the note at the foot of the page. `\footnote[*]{…}` with a mark of your own, which is not counted |
+| `\marginalnote {offset}{width}{…}` | a note beside the text, `offset` from its left edge; `rise:` moves it up, and `above:` is the least space between two |
+| `\notefont` | in a heading: its footnotes are in the font of the text as it is here |
+| `\closeup{…}` | what belongs to the word before it, as a mark does: no space before it, and a stop that follows is set first. `stops:` says which characters those are |
+
+| Setting | What it is | Default |
+|---|---|---|
+| `footnotesep` | the space above the line over the notes; may stretch | 10pt |
+| `footnotescale` | their size, as a part of that of the text | 0.8 |
+| `footnoteleading` | the distance of their lines, as a multiple of that size | 1 |
+| `footnoteno` | the number of the last one; `\global\set footnoteno {0}` begins again | 0 |
+| `footnoteperpage` | 1: each page begins at 1 | 0 |
+
+[`document`](packages/document.md) has `\marginpar`, which finds the margin by itself.
+
+## Columns
+
+```texish
+\columns gap:18pt {2}{Ash rings. Birch answers. Cedar waits until the line is clear, and then all of them ring at once,
+four beats and four, until the boat has gone. In fog they ring every minute, and whoever has the log writes down the
+hour, the wind, and the name of the boat.}
+```
+
+`\columns gap:… {n}{…}` sets its content in `n` columns, an em apart where `gap:` is not given, and ends them at one height; with
+`balance:off` each is filled before the next begins. `\columnbreak` ends a column. `\carryover level:1 {…}` says what a column repeats
+at its head when a list goes on in it, as an index does.
+
+## Figures that float
+
+| Command | What it does |
+|---|---|
+| `\topinsert{…}` | content for the top of a page, this one if there is room |
+| `\midinsert{…}` | here if there is room, and else at the top of the next page |
+| `\botinsert{…}` | for the foot of a page |
+| `\topinsert[hbt]{…}` | the places in the order they are wanted: `h` here, `t` top, `b` foot |
+| `\beginfloat kind:figure [ht]` … `\endfloat` | the same, for an environment; those of one kind keep their order |
+| `\suppressfloats` | none at the head or the foot of this page after this; `\suppressfloats[t]` none at its head |
+
+| Setting | What it is | Default |
+|---|---|---|
+| `floatsep` | the space between two of them; may stretch | 8.5pt |
+| `textfloatsep` | between them and the text | 14pt |
+| `intextsep` | around one in the text | 12pt plus 2pt minus 2pt |
+| `textfraction` | the least part of a page that is left to the text | 0.2 |
+| `bottomfraction` | the largest part of a page that one takes at the foot, where none may go to its head | 0.3 |
+
+A figure with a number and a caption is an environment of [`document`](packages/document.md), as is a table.
+
+## Text that flows around a figure
+
+| Command | What it does |
+|---|---|
+| `\wrapbox{right}{120pt}{…}` | content in a box so wide at a margin, `left` or `right`, and the text that follows flows around it |
+| `\wrapshape{circle}{right}{120pt}{…}` | the text follows an outline |
+| `\beginwrap{circle}{right}{120pt}` … `\endwrap` | the same, for an environment |
+| `\clearwrap` | goes down past the figure |
+| `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down |
+| `\cutshape{circle}{width}{height}{left}` | a gap of another outline |
+
+`wrapsep` is the distance from the text, 12pt, and `wrappenalty`, 10000, how bad it is to end a page beside a figure.
+
+```texish
+\wrapbox{right}{90pt}{\picture width:90pt height:50pt {\fill{lightblue}\rect{0 0 90 50}}}
+The text that comes after the box goes around it, line after line, and where the box ends the lines are as wide as the
+page again. It takes a paragraph of some length to show this, so here are a few more words about the bell at berth 12,
+which nobody hears twice in one night unless the fog is thick and the keeper has fallen asleep over the log.
+```
+
+## A page of its own
+
+| Command | What it does |
+|---|---|
+| `\landscape{…}` | content that is wider than it is high, on the next page, turned a quarter; the text goes on filling this one |
+| `\shipout label:cover {…}` | a page made of this alone, from the corner of the paper, with no head, foot or number. `folds:{…}` marks where a cover is folded |
+| `\pagecolor{ivory}` | the color of the paper, for all pages from this one on |
+
+## For a printer
+
+| Written | What it does |
+|---|---|
+| `\geometry bleed:3mm` | the sheet is so much larger on all sides, and what is drawn beyond the edge of the page is kept |
+| `\geometry innerbleed:3mm` | the same at the spine of a document printed on both sides, which has none otherwise |
+| `\geometry marks:on` | marks where the sheet is cut |
+| `\geometry turnpages:on` | the PDF shows the pages of `\landscape` turned, for reading on a screen |
+| `\arrange two-up-booklet signature:16` | pages placed two to a sheet, to be folded, 16 to a group; also `four-up-booklet`. `duplexshift:` moves the fronts to the left, and `binding:` is `left` or `right` |
+| `\arrange nup rows:2 cols:2` | several pages on each sheet |
+| `\arrange simple` | a page a sheet, which is so without it |
+
+All of them come before the first word of the document. The settings `bleed`, `innerbleed`, `cropmarks` and `turnpages` hold
+what is chosen, for a macro to read.

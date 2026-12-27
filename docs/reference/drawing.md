@@ -1,0 +1,215 @@
+# Drawing
+
+`\picture` is a drawing in the text: lines, shapes, words and pictures at places that numbers give. Diagrams, plots, circuits and
+maps have packages that draw with it; see [the list](README.md#packages). Images from files are [at the end](#images).
+
+```texish
+\picture width:200pt height:80pt {
+  \fill{lightblue} \stroke{navy} \linewidth{1pt}
+  \rect name:quay radius:4 {10 20 70 40}
+  \circle name:buoy {160 40 18}
+  \connector arrow:end {quay}{buoy}
+  \at {(quay)}{quay}
+  \at {(buoy)}{12}
+}
+```
+
+Numbers are points, x to the right and y **up**, from the lower left corner. What is set, as a color, holds for the shapes after it, to the
+end of the `\group`. What is drawn later lies over what is drawn before.
+
+| Option of `\picture` | What it is |
+|---|---|
+| `width:` `height:` | its size. Without one it is as large as what is drawn |
+| `minwidth:` `minheight:` | the least size, where none is given |
+| `padding:` | room around what is drawn, where no size is given |
+| `baseline:` | the height in it that stands on the line of the text; its bottom otherwise |
+| `cut:` | what is so far outside the size is not drawn; `cut:0pt` cuts at the edges. Without it there is a warning |
+
+## Points
+
+A point is two numbers, bare, `{30 40}`, or in parentheses, `{(30, 40)}`. In parentheses each may be a calculation, `(x + 8, 2 * y)`;
+bare, a calculation stands in braces of its own, `{{x + 8} y}`. A command that takes several points takes them one after another:
+`\line{(0, 0) (50, 20)}`.
+
+`\coordinate{top}{(0, 100)}` names a point, which is `(top)` from then on, to the end of the group.
+
+**Names.** Every shape, path, connector and content placed with `\at` takes `name:a`, and then
+
+| Written | Is |
+|---|---|
+| `(a)` | the middle of it |
+| `(a.above)` `(a.below)` `(a.left)` `(a.right)` `(a.above-right)` … | the point of its border on that side |
+| `(a.30)` | the one at 30 degrees, counter-clockwise from the right |
+| `(a.below 20)` | 20 farther out |
+| `(a.baseline)` | the start of the line its words stand on; also `baseline-center` and `baseline-right` |
+| `(a.start)` `(a.mid)` `(a.end)` `(a.0.25)` | of a line: its ends, its middle, a part of its length |
+
+`\namedas{a}` says whether there is something of the name, `thing` or `point`, and `\ownnames{…}` keeps the names in it to itself, for a macro
+that draws.
+
+## Colors and the pen
+
+| Command | What it does |
+|---|---|
+| `\stroke{navy}` `\nostroke` | the color of lines, black at first; no lines |
+| `\fill{lightblue}` `\nofill` | the color of areas, none at first; no areas |
+| `\linewidth{1.5pt}` | how thick lines are, 1pt at first |
+| `\linetype{dashed}` | `solid`, `dashed`, `dotted` or `dashdot` |
+| `\dash {4 2}` | 4 drawn and 2 left out; `offset:` where in that it begins |
+| `\linecap{round}` | the ends of lines: `butt`, `round`, `square` |
+| `\linejoin{round}` | their corners: `miter`, `round`, `bevel` |
+| `\opacity{0.5}` `\fillopacity{…}` `\strokeopacity{…}` | from 0, clear, to 1: of both, of areas, of lines |
+| `\fillrule{evenodd}` | which parts of a path that crosses itself are inside; `nonzero` at first |
+
+Areas may be filled with more than one color:
+
+| Command | What it does |
+|---|---|
+| `\lineargradient from:{0 0} to:{100 0} {white navy}` | colors from one point to another |
+| `\radialgradient center:{50 50} radius:40 {white navy}` | from a point outward; `focus:` is where the first color is |
+| `\hatch angle:45 spacing:4 width:0.5 color:navy {lines}` | `lines`, `cross` or `dots`, with `background:` behind them |
+
+## Shapes
+
+| Command | What it draws |
+|---|---|
+| `\line{x1 y1 x2 y2}` | a line |
+| `\rect{x y width height}` | a rectangle from its lower left corner; `radius:4` rounds the corners, or `radius:{4 4 0 0}` each |
+| `\circle{x y r}` `\ellipse{x y rx ry}` | about a middle |
+| `\arc{x y r from to}` `\arcn{…}` | a part of a circle between two angles, counter-clockwise, and clockwise |
+| `\polyline{…}` `\polygon{…}` | straight lines through points, open and closed; `radius:` rounds the corners |
+| `\spline{…}` | a smooth line through points; `closed:on`, `tension:` from 0 to 1 (1 is straight), `monotone:on` for a curve that does not overshoot |
+| `\grid step:10 {x1 y1 x2 y2}` | lines across and up between two corners; `step:{10 20}` for each |
+| `\arrow{x1 y1 x2 y2}` | a line with a head; `heads:` `end`, `start` or `both` |
+| `\arrowhead{x1 y1 x2 y2}` | the head alone, at the second point |
+
+`head:` is `triangle`, `stealth`, `bar` or `dot`, and `size:` how long the head is, wherever there is one.
+
+## Paths
+
+A path is drawn as one, with one color inside:
+
+```texish
+\picture width:120pt height:70pt {
+  \stroke{firebrick}\fill{mistyrose}
+  \path {\moveto{10 10} \lineto{60 10} \curveto{90 10 90 60 60 60} \lineto{10 60} \close}
+}
+```
+
+| Command | What it does |
+|---|---|
+| `\path{…}` | draws what is in the braces; `radius:`, `arrow:end`, `head:`, `size:` and `name:` as above |
+| `\moveto{x y}` | begins at a point |
+| `\lineto{x y}` | a line to a point |
+| `\curveto{x1 y1 x2 y2 x y}` | a curve to the last point, by two that pull it; `\quadto{x1 y1 x y}` by one |
+| `\rmoveto` `\rlineto` `\rcurveto` `\rquadto` | the same, counted from where the path is |
+| `\close` | back to its beginning |
+| `\clip{…}` | what is drawn next is seen only inside this, to the end of the group |
+
+Shapes in a `\path` are a part of it.
+
+These take a path as an argument, which is the commands that draw it, or `\pathof{name}` for something drawn already:
+
+| Command | What it gives or draws |
+|---|---|
+| `\pathlength{path}` | how long it is |
+| `\pathpoint{0.5}{path}` | the point at that part of its length |
+| `\pathangle{0.5}{path}` `\pathdirection{0.5}{path}` | which way it goes there, in degrees, or as a point |
+| `\pathfraction{point}{path}` | how far along it is nearest to a point |
+| `\pmeetpaths{path}{path}` | the points where two meet |
+| `\subpath from:0.2 to:0.8 {path}` | a part of it |
+| `\offsetpath{4}{path}` | a line beside it, 4 to its left; `join:` for its corners |
+| `\wavyline{path}` `\zigzag{path}` `\coil{path}` | a wave, a zigzag or a spring along it: `length:` of a turn or `turns:`, `height:`, and `ends:`, the straight part at each end |
+| `\curlybrace{path}` | a brace along it, on its left; `height:` and `at:`, where its point is |
+| `\markpath{0.2 0.5}{path}{…}` | draws something at these places, turned as the path goes |
+| `\textonpath{path}{…}` | words along it; `start:`, `center:` or `end:` a part of its length, and `offset:` from the line |
+
+## Words and lines between things
+
+| Command | What it does |
+|---|---|
+| `\at{point}{…}` | sets words, or anything, with their middle on the point |
+| `\at anchor:left {point}{…}` | another part of them on the point: `above`, `below`, `left`, `right`, the corners, `baseline` |
+| `\at border:rounded padding:6 {point}{…}` | in a border: `rectangle`, `rounded`, `stadium`, `circle`, `ellipse`, `diamond`, `parallelogram`, `hexagon`; `minwidth:`, `minheight:`, `radius:` |
+| `\at halo:white {point}{…}` | with a line of that color around the letters, `halosize:` wide |
+| `\connector{a}{b}` | a line between two names, from border to border, or between points |
+| `\beside{…}` | words beside the connector before it; `at:` a part of its length, `side:` `above`, `below`, `left`, `right` or `on`, `gap:` 3, `of:` another line by its name |
+| `\glyph{point}{9742}` | one character by its number; `\fontglyph{point}{noto}{12}{9742}` from a font of its own |
+| `\textpath{point}{…}` | the outline of words as a shape; `\textoutline{point}{…}` gives it as a list |
+
+A connector takes `arrow:` `end`, `start` or `both`; `route:` `straight`, `curve`, or with corners `hv`, `vh`, `hvh`, `vhv` (across, up); `turn:`, where the
+corner is, and `radius:` for it; `bend:30`, a curve to the left by so many degrees, or `out:` and `in:`, the angles at its ends; `loop:above` and `reach:` for a line
+from a thing to itself; `shift:4`, beside where it would be; and `gap:`, room at its ends.
+
+```texish
+\picture padding:4pt {
+  \at name:a border:rounded {(0, 0)}{asks}
+  \at name:b border:rounded {(110, 0)}{answers}
+  \connector arrow:end bend:30 {a}{b} \beside{four}
+  \connector arrow:end bend:30 {b}{a} \beside{four}
+}
+```
+
+## Groups and fading
+
+| Command | What it does |
+|---|---|
+| `\group{…}` | colors, pen, coordinates and clip are afterwards as they were. `opacity:0.5` and `blend:multiply` make it one thing that is clear, or mixed with what is under it |
+| `\fade from:{0 0} to:{100 0} {…}` | a group that grows clear from one point to another, or with `center:` and `radius:` outward; `opacity:{1 0.5 0}` along the way |
+| `\overlay{…}` `\underlay{…}` | the second draws under the first, which came before it |
+
+The ways of `blend:` are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`,
+`hue`, `saturation`, `color` and `luminosity`.
+
+## Other coordinates
+
+These change where everything after them is drawn, to the end of the group:
+
+| Command | What it does |
+|---|---|
+| `\translate{20 10}` | moves |
+| `\rotate{30}` | turns, counter-clockwise; `about:{50 50}` around a point |
+| `\scale{2}` `\scale{2 1}` | larger, `about:` a point |
+| `\skew{10 0}` | leans |
+| `\reflect{x1 y1 x2 y2}` | mirrors at a line |
+| `\transformby{a b c d e f}` | any of these by its six numbers: (x, y) goes to (ax + cy + e, bx + dy + f) |
+
+`\topicture{point}` gives where a point is in the whole picture, and `\frompicture{point}` the way back. These bend what is drawn in them:
+
+| Command | What it does |
+|---|---|
+| `\perspective{x y width height}{x1 y1 x2 y2 x3 y3 x4 y4}{…}` | puts a rectangle on four corners: bottom left, bottom right, top right, top left |
+| `\bend{path}{…}` | lays the x axis along a path; `origin:` where 0 is on it |
+| `\warp{\macro}{…}` | moves each point as a macro says that is given its two numbers |
+
+## Computing with points
+
+These work anywhere, also in an expression with variables that hold points, `\set a = {\point{(3, 4)}}` and then `padd(a, b)`:
+
+| Command | What it gives |
+|---|---|
+| `\point{(3, 4)}` | a point, for a variable to keep |
+| `\xof{p}` `\yof{p}` | its numbers |
+| `\padd{a}{b}` `\psub{a}{b}` | the sum, the difference |
+| `\pscale{a}{2}` | a point times a number |
+| `\pmid{a}{b}` `\pdist{a}{b}` | the middle between two, how far they are apart |
+| `\pperp{a}` `\pnormalize{a}` | a quarter turn, and the point 1 from the origin that way |
+| `\pfoot{p}{a b}` | the point of a line nearest to a point |
+| `\pmeetlines{a b}{c d}` | where two lines meet |
+| `\pmeetlinecircle{a b}{x y r}` `\pmeetcircles{x y r}{x y r}` | where a line and a circle, or two circles meet, as a list |
+
+## Images
+
+| Command | What it does |
+|---|---|
+| `\includegraphics[width=0.5\linewidth]{bell.png}` | an image, PNG or JPEG, in a width; also `height=` and `scale=` |
+| `\image{bell.png}` | one at its own size, a pixel being `imageScaling` points, 1 |
+| `\defbitmap{mark}{8}{8}{1}{…}` | a small black image written in the document: its name, width and height in pixels, bits for each, and those in base64 |
+| `\usebitmap width:10pt {mark}` | sets it. `\imagessupported` is 0 where no image can be shown |
+
+A file is looked for beside the document.
+
+## Maps
+
+`\readgeojson west:… south:… east:… north:… width:… detail:… {coast.geojson}` reads coasts, borders and rivers as lines to draw. The package
+[`map`](packages/map.md) does that for you.

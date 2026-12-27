@@ -1,0 +1,238 @@
+# Writing texish: a page for language models
+
+texish sets documents to PDF or PNG: `texish paper.texish` writes `paper.pdf`. Its source looks like LaTeX, but it is another language.
+What you know of LaTeX paragraphs, sections, lists, formulas and tables holds. What you know of its preamble, its classes,
+its lengths and its way to define commands does not. Read this page to the end before writing; then write only commands that are
+on it, or that you have looked up in [the list of all commands](reference/commands.md) or the page of a package.
+
+## A whole document
+
+```texish
+\use{document}                          // the package with title, sections, lists, figures
+\geometry paper:a4 margin:1in           // letter and one inch where it is not said
+
+\title{The Harbor Bell}
+\author{Ann Lee}
+\date{\today}
+\maketitle
+
+\section{Beats}\label{beats}
+The bell rings \emph{four} beats, 5% louder at night.  // a comment; % is a percent sign
+
+\begin{itemize}
+\item Ash asks.
+\item Birch answers.
+\end{itemize}
+
+\begin{figure}
+\centering
+\begin{tabular}{l r}
+\toprule Bell & Beats \\ \midrule
+Ash & 4 \\
+Birch & 2 \\ \bottomrule
+\end{tabular}
+\caption{The bells.}\label{bells}
+\end{figure}
+
+By \autoref{bells} and \autoref{beats}, $n = 4$, so
+\begin{equation}
+t = \frac{n}{2} + 1. \label{t}
+\end{equation}
+```
+
+There is no `\documentclass`, no preamble and no `\begin{document}`: settings stand at the top, and the text follows. Without `\use{document}`
+there are no sections and no lists.
+
+## What differs from LaTeX
+
+| Not this | but this |
+|---|---|
+| `\documentclass{article}` | `\use{document}`; `\use{book}` has `\chapter` |
+| `\usepackage{graphicx}` | nothing: images, colors, links, tables, formulas and code are in the engine. `\use{name}` loads one of [the packages below](#the-packages), and there are no others |
+| `\begin{document}` `\end{document}` | nothing |
+| `% a comment` | `// a comment`. A `%` is printed. In an address use `\url{…}` |
+| `\newcommand{\greet}[1]{Hello #1}` | `\def greet name {Hello \name}`: the name bare, parameters with names |
+| `\newcommand{\greet}[2][Ann]{…}` | `\def greet [who:Ann] what {… \who … \what}`, called `\greet who:Bob {x}` |
+| `\renewcommand{\figurename}{Fig.}` | `\def figurename {Fig.}` |
+| `\setlength{\parindent}{0pt}` | `\set parindent {0pt}`; the other works too |
+| `\geometry{margin=1in}` | `\geometry margin:1in paper:a5 bottom:22mm`, options without braces or commas, before the first words. There is no setting `margin` |
+| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\typeface{noto}\fontsize{11pt}\set baselineskip {13pt}` for the text, `\set docfont {noto}` for the headings |
+| `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}` | `\bold{x}` `\italic{x}` `\mono{x}` `\smallcaps{x}` `\sans{x}`; `\emph{x}` is the same |
+| `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}`, `\mono{x}` |
+| `\vspace{6pt}` `\hspace{6pt}` | `\vskip 6pt` or `\vskip {6pt}`, `\hskip 6pt` |
+| `\textwidth` `0.5\textwidth` | `hsize`, `{hsize / 2}` where a length is asked for; `width=0.5\linewidth` in `\includegraphics` |
+| `\ifnum\n>2 … \fi` | `\if {n > 2} … \else … \fi` |
+| `\advance` `\numexpr` `\pgfmathsetmacro` | `\set n = {n + 1}` |
+| `\foreach \x in {1,2,3} {…}` | `\for\x{1 2 3}{…}`: spaces, no commas |
+| `\lstlisting` `minted` | `\begin{code}[python]…\end{code}` |
+| `tikzpicture` | `\picture {…}`, or the packages `diagram`, `plot`, `circuit` |
+| `\framebox[60pt]{x}` | `\fbox{\makebox[60pt]{x}}` |
+| `\bibliography{refs}` | `\use{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
+| `\input{part}` | `\include{part.texish}` |
+
+`#`, `&`, `_`, `^` and `%` are printed as they are in the text, though `\#`, `\&`, `\_` and `\%` do no harm. Only `\ { } $ ~` have a meaning
+there, and `//`, which begins a comment. Type accents and signs as themselves: é, ß, €, →. Quotation marks are typed curly, or as ``` ``these'' ```, for a straight `"` stays straight.
+
+## The language in one block
+
+```texish
+\set n = {3}                            // with = : computed, a number
+\set gap = {2 * 6pt}                    // a length
+\set title {Songs of the sea}           // without = : a text as it is
+There are \the{n + 1} songs in \title.  // \the prints an expression, \name a variable
+
+\if {n > 2 and title != "Psalms"}many\else few\fi
+
+\for\x{Ash Birch Cedar}{\x\if {not forloop.last}, \fi}
+
+\set beats {\map{Ash 4 Birch 5}}
+\set xs {\seq{3 1 2}}
+\the{beats["Ash"]}, \the{xs[1]}, \the{size(xs)}, \the{total(xs)}, \join{\sort{\xs}}{; }
+
+\def bell [color:navy] name beats= {\textcolor{\color}{\name} rings \the{beats * 2}}
+\bell{Ash}{4}. \bell color:firebrick {Birch}{n + 2}.
+
+\newenvironment aside who {\par\begin{quote}\bold{\who:} } {\end{quote}}
+```
+
+Two rules explain it:
+
+1. Braces hold **text**, unless something says *expression*: an `=` before them, `\the{…}`, `\if {…}`, `\while {…}`, and places that take
+   only a number. There a word is the name of a variable, without its backslash, and a text stands in quotes. `=` compares; `and`, `or`,
+   `not`, `in`; `2 * n`, never `2n`.
+2. **Options** stand before the arguments as `name:value`, with no space after the colon, and a value with spaces in braces:
+   `\picture width:200pt {…}`, `gap:{2 * n}`.
+
+More rules that are easily missed:
+
+- A name takes letters only. `\title{}s` ends it before an s.
+- What a macro, a group `{…}` or an environment sets is gone when it ends: a sum made in the rows of a `tabular` is 0 again after it. `\keep\set x …`
+  in a macro holds to the end of the group around, `\global\set x …` everywhere. A loop and an `\if` are no groups.
+- Commands that take a value need the backslash, `\nth{\xs}{2}`; in an expression it is `nth(xs, 2)`. Items are counted from 1.
+- A list is written with spaces: `{1 2 3}`. An item with a space in it stands in braces: `{Ash {Old Birch}}`.
+- `\par` goes inside the group when a size or an alignment is to hold for a paragraph: `{\small Words.\par}`.
+
+## The usual forms
+
+```texish
+\use{document}
+\bold{b} \italic{i} \mono{m} \smallcaps{s} \underline{u} \textcolor{navy}{c} \href{https://example.com}{a link}
+A note\footnote{At the foot.} and code, \verb|x_1|.
+
+{\Large Larger.\par}
+\begin{center}
+In the middle.
+\end{center}
+
+\begin{enumerate}
+\item One.
+\item Two.
+\end{enumerate}
+
+\begin{description}
+\item[Ash] The first bell.
+\end{description}
+
+\begin{code}[python]
+def ring(beats): return beats * 2
+\end{code}
+
+\columns gap:18pt {2}{Text that runs in two columns, balanced at the end.}
+
+\fcolorbox{navy}{lightyellow}{A box around words.}
+
+\begin{align}
+a &= b + c \label{one} \\
+  &= d \notag
+\end{align}
+See \eqref{one}. $\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}$, $\text{if } x \in \mathbb{R}$.
+
+\newpage
+\begin{tabular}{l S p{120pt}}
+\toprule
+Name & Number & Words \\ \midrule
+Ash & 4.25 & Text in a column of this width goes on in further lines. \\
+\multicolumn{2}{c}{both} & \\ \bottomrule
+\end{tabular}
+
+\picture width:160pt height:60pt {      // points, y goes up
+  \stroke{navy} \fill{lightblue}
+  \rect name:a radius:4 {5 15 50 30}
+  \circle name:b {130 30 18}
+  \connector arrow:end {a}{b}
+  \at {(a)}{Ash} \at {(b)}{B}
+}
+```
+
+An image is `\includegraphics[width=0.5\linewidth]{bell.png}`. Data from a file: `\set rows = {readdata("bells.csv")}`, then
+`\datatable{rows}`, or a loop with `\r.name` for a column of the name `name`.
+
+The usual settings, each `\set name {…}`: `docfont`, `headingfont`, `parindent`, `parskip`, `baselineskip`, `language`, `linkcolor`, `codebackground`.
+In a drawing or a table a color is a name of the web, `navy`, or a code, `#14213d`.
+
+## The packages
+
+Each has [a page](reference/README.md#packages) with all it can do. `bibliography` and `glossary` are used with `document` or `book`; the others need no
+other.
+
+| Package | For | Example |
+|---|---|---|
+| `document` | articles and reports | `\section{Beats} Four.` |
+| `book` | books: `\frontmatter`, `\mainmatter`, `\part`, `\chapter`, `\backmatter` | `\chapter{The Bell} It rings.` |
+| `letter` | letters | `\sender{Ann Lee \\ 4 Harbor Street} \begin{letter} to:{The Harbor Office \\ Quay 2} greeting:{Dear Mr. Hale,} closing:{Yours sincerely,} The gate does not close. \end{letter}` |
+| `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry} place:{Harbor Office} dates:{2021–2027} [Engineer] Rebuilt the bells. \end{entry}` |
+| `slides` | a talk | `\title{Bells} \author{Ann Lee} \titleslide \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
+| `bibliography` | citations from BibTeX, | `\bibliographydata{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
+| `box` | framed boxes over pages | `\begin{framed} [For the night shift] Words. \end{framed}` |
+| `math` | theorems, proofs | `\begin{theorem}[Euclid]\label{e} There are infinitely many primes. \end{theorem} \begin{proof} Multiply, and add 1. \end{proof}` |
+| `exercises` | exercises and solutions | `\begin{exercise} Reverse a list. \end{exercise} \begin{solution} Fold it. \end{solution} \printsolutions` |
+| `glossary` | terms and abbreviations | `\newacronym {doi} {DOI} {digital object identifier} A \term{doi}. \printacronyms` |
+| `units` | quantities | `\quantity{1.5}{V} and \quantity{-10..50}{°C}` |
+| `calendar` | months | `\calendar mark:{3 10} weekstart:monday {2027}{6}` |
+| `barcode` | codes to scan | `\qrcode width:1in {https://example.com}` |
+| `diagram` | flowcharts, automata, trees | `\flowchart {\start{a}{Train passes} \decision{b}{Tail lamp?} \process{c}{Close} \arrow{a b} \arrow[yes]{b c}}` |
+| `plot` | curves, points, bars | `\plot width:260 height:150 {\xaxis {hour} \yaxis {beats} \function{sin(x) * 2} \points [measured]{0 1  1 2  2 1.5}}` |
+| `circuit` | electronics | `\circuit {\coordinate{top}{(0,60)} \coordinate{bottom}{(0,0)} \supply [5 V]{top} \resistor [$R_1$]{top bottom} \ground{bottom}}` |
+| `timing` | signals over time | `\timing {\clock{clock}{CLK}{4} \signal{strobe}{/AS}{hl.h}}` |
+| `railroad` | grammars | `\railroad {list ::= item ("," item)*}` |
+| `chemistry` | formulas and molecules | `\ce{CH4 + 2 O2 ->[heat] CO2 + 2 H2O}, \structure{CH3-CH2-CH3}` |
+| `map` | maps, from GeoJSON files | `\drawmap west:18.2 south:-34.4 east:18.9 north:-33.8 width:260 {\graticule step:0.2 \place {18.42 -33.92}{Cape Town}}` |
+| `music` | staff notation | `\score key:G time:3/4 {d4 \| g2 b4 \| a2. \|\|}` |
+| `chords` | chord boxes | `\chord fingers:{. 3 2 . 1 .} {C}{x 3 2 0 1 0}` |
+| `chess` | games and positions | `\newgame \moves{1.e4 e5 2.Nf3 Nc6} \board mark:{f3 c6}` |
+| `usfm` | Scripture | `\usfm{ruth.usfm}` |
+
+## Mistakes, and what is said of them
+
+These stop the run:
+
+| Written | Message |
+|---|---|
+| `\textbf{x}`, `\newcommand…`, `\usepackage…`, `\vspace…` | `Unknown command: \textbf` |
+| `\section{x}` without `\use{document}` | `Unknown command: \section`, and `Unknown environment 'itemize'` for a list |
+| `\begin{document}` | `Unknown environment 'document'` |
+| `\use{tikz}` | `\use: module 'tikz' not found` |
+| `\set x = 5` | `what is computed stands in braces: \set x = {5}` |
+| `\if \n > 2` | `a condition stands in braces: \if {n > 2} … \fi` |
+| `\if {n == 2}` | `equality is written with one =` |
+| `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
+| `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
+| `\if {style = bold}` | `'bold' is not set; a text in an expression stands in quotes, "bold"` |
+| `\begin{table}[htbp]` | `'p' is no place for a float`; `[h]`, `[t]`, `[b]` or nothing |
+| `it costs $5` | `a formula cannot have a blank line in it`; a dollar sign is `\$` |
+| `\textcolor{reddish}{x}` | `color code not recognized: reddish` |
+
+These give **no message**, and a page that is wrong. Look for them before you hand the document over:
+
+| Written | What comes out |
+|---|---|
+| `% a comment` | the comment, printed |
+| `\def\greet#1{Hello #1}` | `#1` printed. Parameters have names: `\def greet name {Hello \name}` |
+| `\geometry{margin=1in}` | `margin=1in` printed |
+| `\framebox[60pt]{x}` | `[60pt]` in a frame |
+| `\fontsize{11pt}{13pt}` | `13pt` printed: it takes the size alone |
+| `\set sum = {…}` in a table, used after it | the value from before the table; write `\global\set` |
+| `\set margin {1in}` | nothing: a variable of that name, which nobody reads |
+| `\for\x{1,2,3}{…}` | one turn, with `1,2,3` |
+| `\nth{xs}{2}` | the letter s; the list is `\xs` |
+| `text // note` and then a blank line | the two paragraphs become one. Put the comment on a line of its own, within a paragraph or after the blank line |

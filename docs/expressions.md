@@ -2,7 +2,7 @@
 
 The design of texish's macro language: what may be computed and where, and how long a variable lasts. All of it is built,
 but for section 8. Sections 1 to 6 give the reasons, and so compare with `\calc`, the prefix comparisons and the scopes that
-were there before. How to write expressions is in [expressions-guide.md](expressions-guide.md).
+were there before. How to write expressions is in [the page of the language](reference/language.md).
 
 ## The language by example
 

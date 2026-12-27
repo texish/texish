@@ -1,0 +1,110 @@
+# Links, labels and lists
+
+How one place of a document names another, and what is gathered from all of it: the table of contents, an index, the outline that
+a reader of PDF shows. The headings, captions and citations that use these are in the packages
+[`document`](packages/document.md), [`book`](packages/book.md) and [`bibliography`](packages/bibliography.md).
+
+## Links
+
+| Command | What it does |
+|---|---|
+| `\url{https://example.com/a_b}` | an address, printed and a link; it may go on on the next line |
+| `\href{https://example.com}{the site}` | words that are a link |
+| `\hypertarget{bell}{…}` | content that a link can lead to |
+| `\hyperlink{bell}{…}` | a link to it |
+| `\breakaddress{…}` | text that is broken into lines as an address, and is no link |
+
+`urlcolor` is the color of addresses, a blue where it is not set, and `linkcolor` that of links in the document, the color of the text.
+
+## Labels
+
+| Command | What it does |
+|---|---|
+| `\label{beats}` | gives a name to the last heading, caption or numbered formula |
+| `\ref{beats}` | its number |
+| `\eqref{beats}` | its number in parentheses |
+| `\autoref{beats}` | the word and the number: Section 3.2 |
+| `\pageref{beats}` `\autopageref{beats}` | its page, and with the word: page 84 |
+| `\nameref{beats}` | its title |
+| `\haslabel{beats}` | whether there is one, for a condition |
+
+A reference may stand before the label: the document is set several times until all are right. One that is nowhere prints `??`, with a
+warning:
+
+```texish error
+See Section~\ref{baets}.
+```
+
+```text
+Warning: harbor.texish: \ref: there is no label 'baets' (line 1, column 13):
+See Section~\ref{baets}.
+            ^
+```
+
+What a `\label` names is held by three variables, which a macro may set itself: `currentlabel`, the number, `currentlabeltype`, the word
+before it, and `currentlabelname`, the title.
+
+```texish
+\newcounter{rule}
+\def rule words {\stepcounter{rule}\keep\set currentlabel {\value{rule}}\keep\set currentlabeltype {Rule}
+  \par\bold{Rule \value{rule}.} \words}
+\rule{Nobody speaks.}\label{silence}
+
+By \autoref{silence} it is quiet.
+```
+
+## Labels in another document
+
+`texish --write-labels part1.labels part1.texish` writes what `part1.texish` has. Another document reads that with
+`\include{part1.labels}`, and `\ref` then finds the labels of both. Each line of the file is a `\newlabel{name}{number}{kind}{title}{page}`, which may also be
+written by hand.
+
+## Counters
+
+| Command | What it does |
+|---|---|
+| `\newcounter{rule}` | a counter, at 0 |
+| `\stepcounter{rule}` | adds 1, and sets back those within it |
+| `\addtocounter{rule}{2}` `\setcounter{rule}{7}` | adds a number, or sets it |
+| `\value{rule}` | what it is, `value("rule")` in an expression |
+| `\counterwithin{rule}{section}` | the second sets the first back; `\counterwithout` ends that |
+| `\counterparent{rule}` | the one that sets it back |
+| `\counterexists{rule}` | whether there is one |
+
+A counter belongs to the whole document, whatever group it is changed in. `\arabic{4}`, `\roman{4}`, `\Roman{4}`, `\alph{4}`,
+`\Alph{4}` and `\fnsymbol{4}` print a number as 4, iv, IV, d, D and §: `\roman{\value{rule}}`.
+
+## Lists made of the whole document
+
+| Command | What it does |
+|---|---|
+| `\addcontentsline{contents}{1}{\value{rule}}{Nobody speaks}` | adds a line to a list: its level, number and title. The list may be one of your own |
+| `\contentsentry{1}{…}{…}` | the same for the list `contents` |
+| `\contentslist{rules}{ruleline}` | sets the lines of a list, each by a macro that is given the level, the number, the title and the page |
+| `\listentries{contents}` | the same for a list of the package `document`, by its macro `contentsformat` |
+| `\indexlist{index}{format}` | the lines of a list in the order of the alphabet, each once with all its pages. `group:`, `continued:` and `levelsep:` name macros for the heading of a letter, for an entry that goes on in the next column, and for what parts an entry from its subentry; `ranges:marked` leaves pages in a row apart |
+| `\indexterm{…}` | what an entry of an index is filed as |
+
+```texish
+\def ruleline level num title page {\hbox to:\hsize{\num\quad\title\dotfill\page}}
+\contentslist{rules}{ruleline}
+
+\addcontentsline{rules}{1}{1}{Nobody speaks}The first rule.\vfill\newpage
+\addcontentsline{rules}{1}{2}{Nobody sleeps}The second.
+```
+
+A document makes its table of contents with `\tableofcontents` and its index with `\index` and `\printindex`, all of `document`.
+`\filedsource` and `\keptpart` stand in what the engine writes for itself in such lists, and are not for documents.
+
+## The outline and the properties of the PDF
+
+| Command | What it does |
+|---|---|
+| `\pdfbookmark level:2 {…}` | an item in the outline that a reader shows beside the pages. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
+| `\pdfinfo{title}{The Harbor Bell}` | the title that the file has; also `author`, `subject`, `keywords` and `creator` |
+
+`outlinedepth` is the deepest level that is in the outline, 1, which are the sections.
+
+## Printing something twice
+
+`\reprint{…}` sets again what has its own place elsewhere, as a title in a running head: without its footnotes, labels and lines in lists.

@@ -1,0 +1,143 @@
+# Formulas
+
+Formulas are part of the engine and need no package. The commands are the ones that LaTeX and its package amsmath have made
+usual. Theorems, proofs and truth tables are in [the package `math`](packages/math.md); quantities with units in
+[`units`](packages/units.md); the signs are listed on [a page of their own](symbols.md).
+
+| Written | What it is |
+|---|---|
+| `$…$` | a formula in the line |
+| `$$…$$` | one on a line of its own, in the middle |
+| `\begin{equation}…\end{equation}` | the same, with a number |
+
+```texish
+A right triangle has $a^2 + b^2 = c^2$, and the solutions of $ax^2 + bx + c = 0$ are
+$$x_{1,2} = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}.$$
+```
+
+Letters are variables, and set in italics. Spaces mean nothing, and a blank line in a formula is an error. A dollar sign in the
+text is `\$`.
+
+## Building a formula
+
+| Command | What it does |
+|---|---|
+| `x^2` `x_i` `x_{i,j}^{2n}` | raised and lowered; more than one sign stands in braces |
+| `f'` `f''` | primes |
+| `\frac{a}{b}` | a fraction; `\dfrac` and `\tfrac` are as large as in a display, or as small as in a line |
+| `\frac left:( right:) rule:0pt {a}{b}` | one with fences, or a line of another thickness; `style:` is `display`, `text`, `script` or `scriptscript` |
+| `\cfrac{1}{2 + \cfrac{1}{3}}` | a continued fraction; `[l]` or `[r]` puts the numerator to a side |
+| `\binom{n}{k}` | a binomial; `\dbinom` and `\tbinom` as above |
+| `\sqrt{x}` `\sqrt[3]{x}` | roots |
+| `\text{…}` | words, with their spaces |
+| `\operatorname{rank}` | a word that is an operator, as `\sin` is; `\operatorname*{argmax}` has its limits below |
+| `\overbrace{…}^{…}` `\underbrace{…}_{…}` | a brace with a label |
+| `\overset{a}{=}` `\underset{a}{=}` `\overunderset{a}{b}{=}` | something small over a sign, under it, or both. `\stackrel{a}{=}` makes it a relation |
+| `\boxed{…}` | a frame |
+| `\cancel{…}` `\cancelto{0}{…}` | struck out, and with an arrow to what is left |
+| `\not=` | the sign after it, struck through |
+| `\pmod{n}` `\mod{n}` `\pod{n}` | (mod *n*), mod *n*, (*n*) |
+| `a \over b` `a \atop b` | what is before them over what is after, with a line and without |
+
+`\limits` after an operator puts its scripts above and below, and `\nolimits` beside it. `\sideset{_a^b}{_c^d}\prod` sets signs at the
+corners of one. `\varinjlim`, `\varprojlim`, `\varlimsup` and `\varliminf` are limits with an arrow or a line, and `\idotsint` an integral
+over any number of variables.
+
+## Fences
+
+| Command | What it does |
+|---|---|
+| `\left( … \right)` | fences as high as what is between them; `.` is none, and `\\|` a double bar |
+| `\middle\|` | one between them, as high |
+| `\big(` `\Big(` `\bigg(` `\Bigg(` | larger by steps. They open with an `l`, `\bigl(`, `\Bigl(`, `\biggl(`, `\Biggl(`, close with an `r`, `\bigr)`, `\Bigr)`, `\biggr)`, `\Biggr)`, and stand between with an `m`, `\bigm`, `\Bigm`, `\biggm`, `\Biggm` |
+| `\fence size:2 class:open {(}` | the same by a number; the class is `open`, `close` or left out |
+
+## Marks and arrows over letters
+
+`\hat` `\check` `\tilde` `\acute` `\grave` `\dot` `\ddot` `\dddot` `\ddddot` `\breve` `\bar` `\vec` `\mathring` stand over one letter: `\vec{x}`.
+
+`\widehat`, `\widetilde`, `\overline`, `\underline`, `\overrightarrow`, `\overleftarrow`, `\overleftrightarrow`, `\underrightarrow`, `\underleftarrow`
+and `\underleftrightarrow` are as wide as what they stand over.
+
+These arrows are as long as the words over them, and under them in brackets, `\xrightarrow[below]{above}`: `\xrightarrow`, `\xleftarrow`,
+`\xleftrightarrow`, `\xRightarrow`, `\xLeftarrow`, `\xLeftrightarrow`, `\xmapsto`, `\xrightleftharpoons`, `\xleftrightharpoons`.
+
+## Letters
+
+| Command | What it gives |
+|---|---|
+| `\mathbb{R}` `\mathcal{L}` `\mathfrak{g}` | double, script and Fraktur letters |
+| `\mathbf{x}` `\boldsymbol{\alpha}` | bold upright, and bold as the letter is |
+| `\mathrm{d}` `\mathit{ab}` `\mathsf{A}` `\mathtt{A}` | upright, italic as a word, sans-serif, monospaced |
+
+## Space
+
+`\,` `\:` `\;` (also `\thinspace`, `\medspace`, `\thickspace`), `\!` (`\negthinspace`, `\negmedspace`, `\negthickspace`), `\quad`, `\qquad` and
+`\ ` as in the text; `\mspace{18mu}` is so many eighteenths of the size. `\phantom` and `\smash` are with [the boxes](boxes.md#moving-a-box).
+`\mathstrut` has the height of a parenthesis and is not seen.
+
+`\displaystyle`, `\textstyle`, `\scriptstyle` and `\scriptscriptstyle` choose the size of what comes after them. `\mathord`, `\mathop`,
+`\mathbin`, `\mathrel`, `\mathopen`, `\mathclose`, `\mathpunct` and `\mathinner`, each with an argument in braces, say what a sign counts as
+for the space around it.
+
+## Matrices and cases
+
+| Written | What it is |
+|---|---|
+| `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` | a matrix in parentheses; also `\pmatrix{a & b \\ c & d}` |
+| `matrix` `bmatrix` `Bmatrix` `vmatrix` `Vmatrix` | with no fence, with brackets, braces, bars, double bars; as commands `\matrix`, `\bmatrix`, `\Bmatrix`, `\vmatrix`, `\Vmatrix` |
+| `smallmatrix` | one for a line of text |
+| `\begin{array}{c\|c}` | with its columns said, `\hline` between rows |
+| `\begin{cases} 1 & \text{if } n > 0 \\ 0 & \text{else} \end{cases}` | a brace over cases |
+| `\cases{1 & if $n > 0$ \\ 0 & else}` | the same, with words in the second place |
+| `\hdotsfor{3}` | dots over three columns |
+| `\substack{i < n \\ j < m}` | several lines under an operator; `\begin{subarray}{l}` has them flush left |
+
+A loop may make the rows: see [the language](language.md#rows-of-a-table-from-a-loop).
+
+```texish
+$$A = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}, \qquad
+|x| = \begin{cases} x & \text{if } x \ge 0 \\ -x & \text{if } x < 0 \end{cases}$$
+```
+
+## Displays with numbers and several lines
+
+| Environment | What it is |
+|---|---|
+| `equation` | one formula with a number |
+| `align` | several, lined up at the `&`; a second `&` begins another pair on the line |
+| `gather` | several, each in the middle |
+| `multline` | one that is too long for a line: the first part at the left, the last at the right |
+| `flalign` `alignat` | as `align`, from margin to margin, or `\begin{alignat}{2}` with no space between the pairs |
+| `split` `aligned` `alignedat` `gathered` | lines inside a display, with one number for all |
+
+With a star, `align*`, there are no numbers. `\label{…}` in a row names its number, `\eqref{…}` prints that in parentheses.
+
+```texish
+\begin{align}
+f(x) &= (x + 1)^2 \label{f} \\
+     &= x^2 + 2x + 1 \notag
+\end{align}
+By \eqref{f} it is never less than 0.
+```
+
+| Command | What it does |
+|---|---|
+| `\notag` `\nonumber` | no number on this row |
+| `\tag{*}` | this in place of the number; `\tag*{*}` without parentheses |
+| `\intertext{…}` `\shortintertext{…}` | a line of words between two rows |
+| `\shoveleft{…}` `\shoveright{…}` | a line of a `multline` at a side |
+| `\displaybreak` | a page may end after this row; `\displaybreak[4]` ends it |
+| `\allowdisplaybreaks` | pages may end between rows, from here on |
+| `\eqno (7)` `\leqno (7)` | in a `$$…$$`: a number at the right, or at the left |
+| `\besidelast{…}{otherwise}` | sets the first at the end of the display or the line before it, if there is room, as the sign at the end of a proof |
+
+| Setting | What it is | Default |
+|---|---|---|
+| `abovedisplayskip` `belowdisplayskip` | the space around a display; may stretch | 8.3pt plus 1.7pt minus 1.7pt |
+| `interdisplaylinepenalty` | against ending a page between two rows | 10000 |
+| `mathsurround` | room at each side of a formula in a line | 0pt |
+| `relpenalty` `binoppenalty` | against ending a line after a relation, and after an operator | 500, 700 |
+
+`\theequation` is the macro that prints the number, `\def theequation {\value{section}.\value{equation}}` for instance, and
+`\equationname` the word that `\autoref` puts before it. Inside another command, `\ifmath{yes}{no}` asks whether this is a formula.

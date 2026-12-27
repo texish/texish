@@ -1,0 +1,111 @@
+#!/bin/zsh
+# Compares the commands and settings that the engine knows with the pages of docs/reference.
+#
+#   tools/docs-commands.zsh [--write] <engine>
+#
+# What the engine knows is asked of the engine: every word between quotes in its source is tried as a command, and those
+# that mean something there are its commands. The symbols of formulas are those of texish/math/symbols.avin, and the settings
+# those of texish/engine/parameters.avin and texish/typeset/known_variables.avin.
+#
+# Each command has to be on a page of docs/reference as `\name`, and each setting by its name, in a piece of code. What is
+# not is printed, and so is a name that stands in docs/reference/commands.md and is known no more. That page is the list of
+# all of them with the page that has each, which --write makes anew. Exit status: 0 nothing missing, 1 something, 2 usage.
+exec python3 - "${0:A:h:h}" "$@" <<'END'
+import glob, os, re, subprocess, sys, tempfile
+
+repo, args = sys.argv[1], sys.argv[2:]
+write = args[:1] == ["--write"]
+if write: args = args[1:]
+if len(args) != 1:
+    print("usage: tools/docs-commands.zsh [--write] <engine>", file=sys.stderr); sys.exit(2)
+engine, reference = os.path.abspath(args[0]), os.path.join(repo, "docs", "reference")
+def read(*parts): return open(os.path.join(repo, *parts), encoding="utf-8").read()
+
+# the commands
+tried = set("'`^\"=.~,:;!/@|-+*<>()[]&%$#_{}")
+for file in glob.glob(repo + "/texish/**/*.avin", recursive=True):
+    for quoted in re.findall(r'"((?:[^"\\\n]|\\.)*)"', open(file, encoding="utf-8").read()):
+        tried.update(re.findall(r"[A-Za-z]+", quoted))
+# some names are put together in the source, as `hfil` and `vfil`, `bigl`, `overbrace`
+words = [word for word in tried if word.isalpha()]
+tried |= {part + word for word in words for part in "hv"} | {word + part for word in words for part in ("l", "r", "m", "brace", "set")}
+ordered = sorted(tried)
+source = "".join(f"\\ifx\\{name}\\notacommandatall\\else\\message{{KNOWN {i}}}\\fi\n" for i, name in enumerate(ordered))
+with tempfile.TemporaryDirectory() as place:
+    with open(place + "/names.texish", "w") as file: file.write(source + "x\n")
+    done = subprocess.run([engine, "-o", "names.pdf", "names.texish"], cwd=place, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+if done.returncode:
+    print(done.stdout + done.stderr, file=sys.stderr); sys.exit(2)
+commands = [ordered[int(i)] for i in re.findall(r"KNOWN (\d+)", done.stdout + done.stderr)]
+
+# the symbols of formulas
+text = read("texish", "math", "symbols.avin")
+def table(name): return re.search(r"private val %s: .*?\{\n(.*?)\n\}" % name, text, re.S)[1]
+symbols = {name for group in ("ordinary", "binary", "relations", "largeOperators", "openers", "closers", "dots", "punctuation", "spaced", "spaces")
+           for name in re.findall(r'^  "([^"]+)":', table(group), re.M)}
+symbols |= {name for group in ("sideOperators", "limitOperators") for name in re.findall(r'"([^"]+)"', table(group))}
+
+# the settings
+parameters = re.findall(r'(?:Number|Glue)Param\("(\w+)"\)', read("texish", "engine", "parameters.avin"))
+known = read("texish", "typeset", "known_variables.avin")
+def listed(name): return re.findall(r'"(\w+)"', re.search(r"val %s: Vector\[string\] = \[(.*?)\]" % name, known, re.S)[1])
+settings = set(parameters) | set(listed("settings")) | {p + n for p in ("code", "verbatim") for n in listed("listingSettings")}
+
+# the pages, with nothing left of each but its code
+pages = {}
+for page in sorted(glob.glob(reference + "/*.md")):
+    if os.path.basename(page) in ("README.md", "commands.md"): continue
+    whole = open(page, encoding="utf-8").read()
+    fenced = "\n".join(re.findall(r"^```.*?^```", whole, re.S | re.M))
+    rest = re.sub(r"^```.*?^```", "", whole, flags=re.S | re.M)
+    # what a table or a sentence says of a name counts before an example in which it stands
+    pages[os.path.basename(page)] = ("\n".join(a or b for a, b in re.findall(r"``(.+?)``|`([^`\n]+)`", rest)).replace("\\|", "|"), fenced)
+
+def page_of(name, is_command):
+    end = r"(?![A-Za-z@])"
+    pattern = (r"\\" + re.escape(name) + (end if name[0].isalpha() else "")) if is_command else r"(?<![A-Za-z@\\])" + name + end
+    for part in (0, 1):
+        for page, code in sorted(pages.items(), key=lambda item: (item[0] == "language.md", item[0] == "symbols.md", item[0])):
+            if re.search(pattern, code[part]): return page
+    return None
+
+rows, missing = [], []
+for name in sorted(set(commands) | symbols, key=lambda n: (n[0].isalpha(), n.lower(), n)):
+    page = page_of(name, True)
+    if page: rows.append((f"`\\{name}`" if name != "`" else "`` \\` ``", page))
+    elif name not in settings: missing.append(f"\\{name}")
+settled = []
+for name in sorted(settings):
+    page = page_of(name, False)
+    if page: settled.append((f"`{name}`", page))
+    else: missing.append(name)
+
+def lists(rows):
+    groups = {}
+    for shown, page in rows:
+        letter = re.search(r"[A-Za-z]", shown)
+        groups.setdefault(letter[0].upper() if letter else "Signs", []).append(f"[{shown}]({page})")
+    return "\n\n".join(f"**{letter}** " + " · ".join(links) for letter, links in groups.items())
+made = f"""# Every command and setting
+
+All that the engine itself knows, each with the page that says what it does. This page is made by `tools/docs-commands.zsh`.
+The commands of the packages, as `\\section` and `\\plot`, are on [their pages](README.md#packages).
+
+## Commands
+
+{lists(rows)}
+
+## Settings
+
+These are variables, given a value with `\\set name {{…}}`.
+
+{lists(settled)}
+"""
+index = os.path.join(reference, "commands.md")
+for name in missing: print(f"on no page: {name}")
+if write: open(index, "w", encoding="utf-8").write(made)
+elif not os.path.exists(index) or open(index, encoding="utf-8").read() != made:
+    missing.append(""); print("docs/reference/commands.md is not as --write makes it")
+print(f"{len(commands)} commands, {len(symbols)} symbols, {len(settings)} settings")
+sys.exit(1 if missing else 0)
+END

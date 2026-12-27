@@ -1,0 +1,129 @@
+# Fonts and languages
+
+Which letters the text is set in, how large, and by the rules of which language.
+
+A font has a **typeface**, as `ebgaramond`; a **size**, in points; and a **style**, as `bold italic`. Each can be changed by
+itself. A change holds to the end of the group it is made in: `{\bfseries four} beats`.
+
+## Shapes
+
+These take the words that they change:
+
+| Command | What it does |
+|---|---|
+| `\emph{…}` | emphasis: italic, and upright in a text that is italic already |
+| `\bold{…}` `\italic{…}` `\slanted{…}` | bold, italic, or upright letters that lean |
+| `\smallcaps{…}` `\allsmallcaps{…}` | small capitals: for the small letters, or for the capitals too |
+| `\sans{…}` `\serif{…}` `\mono{…}` | the sans-serif, the serif or the monospaced letters that go with the text |
+
+These change all that comes after them in the group:
+
+| Command | What it does |
+|---|---|
+| `\bfseries` `\mdseries` | bold, and the usual weight again |
+| `\itshape` `\slshape` `\upshape` | italic, slanted, upright |
+| `\emshape` | as `\emph`: italic, or upright where the text is italic |
+| `\scshape` `\allscshape` | small capitals |
+| `\rmfamily` `\sffamily` `\ttfamily` | the serif, the sans-serif and the monospaced letters |
+| `\normalfont` | all of these back to the usual |
+
+```texish
+\emph{Ash} rings, \bold{Birch} answers, and \smallcaps{Cedar} waits. {\itshape Nobody speaks, \emph{ever}.}
+```
+
+`\set shapebreaklimit {12}` keeps the words of a command of the first table on one line where they have 12 characters or
+fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
+
+## Typeface and size
+
+| Command | What it does |
+|---|---|
+| `\font ebgaramond 11 regular` | typeface, size and style at once. The style may be several words, and ends with the line or the group |
+| `\typeface{ebgaramond}` | another typeface, in the size and style of the text |
+| `\fontsize{14}` | another size; `\fontsize{0.8em}` is a part of the size there is. The lines are 1.2 times that apart |
+| `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
+| `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
+| `\fontfeatures{oldstyle ss01 -liga}` | features of the font: `oldstyle` or `lining`, and `proportional` or `tabular`, for figures, or any four letters that the font knows. A `-` leaves one out. It holds through changes of font |
+
+The styles are `regular`, `bold`, `italic`, `slanted` (or `oblique`), `smallcaps`, `allsmallcaps`, `sans` and `mono`, and the
+weights `thin`, `extralight`, `light`, `medium`, `semibold` (or `demibold`), `extrabold` and `black`, where the typeface has them. The
+sizes by name, `\small`, `\large` and the rest, are those of [the package `base`](packages/document.md#type-sizes-and-spaces).
+
+```texish
+\font newcm 11 regular
+New Computer Modern, {\fontsize{16}larger}, {\fontscale{0.8}{bold} smaller and bold}, and {\fontfeatures{oldstyle}1998}.
+```
+
+A document that changes the typeface of its text should change that of its headings too, which the package
+[`typefaces`](packages/typefaces.md) has the settings for.
+
+These typefaces come with texish:
+
+| Name | What it is |
+|---|---|
+| `lmroman` | Latin Modern, with sans-serif and monospaced letters; what a document starts in, at 10 points |
+| `newcm` | New Computer Modern, which has Greek and Cyrillic too |
+| `noto` | Noto Serif and Noto Sans |
+| `jetbrains` | JetBrains Mono, for code |
+
+`lmmath`, `bravura`, `chess` and `emoji` have only signs, and are used by the engine and the packages. With `texish-fonts`
+[installed](start.md#installing) there are also, for Latin letters, `ebgaramond`, `alegreya`, `alegreyasans`, `gentium`, `gentiumbook`,
+`cinzel`, `pt`, `nosifer` and `rubik-wet-paint`; for other scripts `hebrew`, `ezra`, `arabic`, `amiri`, `devanagari`, `bengali`, `gujarati`,
+`gurmukhi`, `kannada`, `telugu`, `tamil`, `ethiopic`, `thai`, `cjksc` (Chinese, simplified), `cjktc` (Chinese, traditional), `cjkjp` (Japanese)
+and `cjkkr` (Korean); and `petaluma`, for music that looks handwritten. A character that the typeface of the text does not have
+is taken from one of these, and a warning says which for a whole script.
+
+## The monospaced and the sans-serif letters
+
+| Setting | What it is | Default |
+|---|---|---|
+| `\set monofont {jetbrains}` | the typeface of `\mono`, `\ttfamily`, `\url` and `\verb` | that of the text, where it has monospaced letters |
+| `\set monoscale {0.9}` | its size, as a part of that of the text | 1 |
+| `\ttdefault{jetbrains}` | the typeface whose monospaced letters serve a typeface that has none | `lmroman` |
+| `\sfdefault{noto}` | the same for sans-serif letters | `lmroman` |
+
+## Measures of the font
+
+`em` is the size of the font and `ex` the height of its x, wherever a length is written. `\glyphwidth{lmroman}{10}{65}`,
+`\glyphheight` and `\glyphdepth` give in points how far the ink of a character reaches to the right, above the baseline and
+below it; the last argument is its number in Unicode.
+
+`\strut` is an invisible box as high and as deep as a line, and `\italiccorrection` room for a letter that leans over what
+comes next.
+
+## Languages
+
+The language says where words are parted at the end of a line, how `\today` and quotations are written, and the order of an index.
+
+| Command | What it does |
+|---|---|
+| `\language{fr}` | the text is French, to the end of the group. The names are those of the web: `en-us`, which a document starts in, `en-gb`, `de`, `sr-Cyrl`, `ja`. With `none` no word is parted |
+| `\foreign{de}{Schadenfreude}` | a few words in another language |
+| `\thelanguage` | the language as it is now |
+| `\hyphenation{boat-swain texish}` | where these words are parted, in the language in force; one without a hyphen nowhere |
+| `\loadhyphenation{elvish}{elvish.tex}` | patterns from a file, for a language of that name |
+| `\rtl` `\ltr` | the text is read from the right, or from the left. Before anything else in the document, `\rtl` is said of the pages too, which are then bound at the right |
+
+```texish
+\language{fr}
+Il était une fois un gardien. \foreign{en-us}{Nobody speaks.} Il écoutait.
+```
+
+`\numeral{1200}` prints a number in the numerals of the document. `\set numerals {persian}` chooses them, and
+`\numeral in:hebrew {15}` for one number. There are `arabic` (1 2 3, what a document starts with), `arabic-indic`, `persian`,
+`devanagari`, `bengali`, `gurmukhi`, `gujarati`, `odia`, `tamil`, `telugu`, `kannada`, `malayalam`, `thai`, `lao`, `tibetan`, `burmese`,
+`khmer`, `ethiopic`, `hebrew`, `hebrew-marked`, `chinese`, `chinese-traditional`, `chinese-digits` and `japanese`.
+
+| Setting | What it is | Default |
+|---|---|---|
+| `numerals` | the numerals of the document | `arabic` |
+| `sortlanguage` | the language whose order an index and `\sortwords` go by, as `de-u-co-phonebk` | that of the text |
+| `cjklatinspace` | the space between a Chinese or Japanese character and a Latin letter, as a part of the width of the former | 0.25 |
+| `hangulpenalty` | what it costs to end a line inside a Korean word: 0 is after any syllable, 10000 only at a space | 5000 |
+| `pardir` | 1 where the paragraph is read from the right; what `\rtl` sets | 0 |
+| `pagedir` | 1 where the pages are bound at the right | 0 |
+
+## The day
+
+`\today` is the day the document is set, as its language writes it: December 26, 2026. In an expression `today.year`,
+`today.month`, `today.day` and `today.weekday` are its parts; see [the language](language.md#the-day).
