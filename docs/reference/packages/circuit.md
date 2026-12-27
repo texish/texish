@@ -236,6 +236,7 @@ Set a word or a color with `\set`, a length in `em` or a style with `\def`, afte
 | `circuitcirclesize` | the diameter of a source, a meter and a lamp | `2em` |
 | `circuitjunctionsize` | the diameter of the dot of a junction | `0.36em` |
 | `circuitterminalsize` | the diameter of the ring of a terminal | `0.44em` |
+| `\circuitterminalfill` | the color inside that ring, which is that of what the drawing stands on | the page's |
 | `circuitenvelope` | `on` or `off`: the circle around a transistor | `on` |
 | `circuitpingap` | from pin to pin of a chip | `1.4em` |
 | `circuitpinwidth` | how long the pins of a chip are | `1em` |
