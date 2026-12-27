@@ -1,0 +1,235 @@
+module tests.layout
+
+// Readings over characters: where their letters stand, what they hang over, and where a line may end among them.
+import texish.layout.{Box, Color, Content, Font, GlyphExtents, Glyphs, LineBreaker, LinkTarget}
+
+import texish.layout.{
+  ScriptSpacing, TextLine, hbox, link, rubyBoxes, spacedByScript, textOf, textRun
+}
+
+// A font whose ideographs are squares of its size, which reach 0.88 of it above the baseline, and whose letters are half
+// as wide. The marks have their ink in the first or the last half of the square.
+private class RubyFont(val size: real): Font
+  override typeface -> string = "ideographs"
+  override space -> real = size / 4.0
+  override xHeight -> real = size / 2.0
+  override glyphIndex(c: char) -> int = int(c)
+  override square -> Option[(real, real)] = Some((size * 0.88, size * 0.12))
+
+  override glyphExtents(glyph: int) -> GlyphExtents
+    val c = char(glyph)
+    if "「".contains(c.toString) then
+      GlyphExtents(size, size * 0.6, size * 0.9, size * 0.8, 0.0)
+    else if "」、。".contains(c.toString) then
+      GlyphExtents(size, size * 0.1, size * 0.4, size * 0.8, 0.0)
+    else if c >= '\u{2e80}' then GlyphExtents(size, size * 0.1, size * 0.9, size * 0.8, 0.0)
+    else
+      GlyphExtents(size / 2.0, 0.0, size / 2.0, size * 0.7, if c == 'g' then size * 0.24 else 0.0)
+
+private val textFont = RubyFont(20.0)
+private val readingFont = RubyFont(10.0)
+
+private rubyText(s: string) -> Box = textRun(textFont, s, Color.black)
+
+private rubies(base: string, reading: string) -> Vector[Box] =
+  rubyBoxes([rubyText(base)], [textRun(readingFont, reading, Color.black)], textRun).ok.get
+
+private ruby(base: string, reading: string) -> Box = rubies(base, reading) match
+  [only] -> only
+  boxes -> fail(s"$base is ${boxes.length} boxes")
+
+// Each text that is drawn of `box`, with how far it is from the left and above the baseline.
+private placesIn(box: Box) -> Vector[(string, real, real)]
+  val canvas = Recorder()
+  box.draw(canvas, 0.0, 0.0)
+  canvas.texts.map((s, x, y) -> (s, x, -y))
+
+private spelledPlaces(box: Box) -> string =
+  placesIn(box).map((s, x, _) -> f"$s$x%.2f").mkString(" ")
+
+// The row that `boxes` are in a box, and in the lines of a paragraph.
+private row(boxes: Vector[Box]) -> string =
+  spelledPlaces(hbox(spacedByScript(boxes, textRun, ScriptSpacing(), lines = false)))
+
+private rubyLines(boxes: Vector[Box], hsize: real) -> Vector[TextLine] =
+  LineBreaker(hsize, lenient).lines(boxes)
+
+private placesInLines(boxes: Vector[Box], hsize: real) -> Vector[string] =
+  rubyLines(boxes, hsize).map(line -> spelledPlaces(hbox(line.boxes)))
+
+@test("a reading as wide as its character is over it, its square on that of the character")
+overCharacter()
+  val box = ruby("漢", "かん")
+  assertEq(placesIn(box).map((s, x, _) -> (s, x)), [("漢", 0.0), ("か", 0.0), ("ん", 10.0)])
+  // 0.88 of 20, and 0.12 of 10
+  for (_, _, up) in placesIn(box).drop(1) do assertNear(up, 18.8)
+  assertNear(box.width, 20.0)
+  assertNear(box.ascent, 18.8 + 8.0)
+  assertNear(box.descent, 0.0)
+
+@test("a shorter reading of one character is over its middle, and a longer one keeps its letters together")
+overOne()
+  assertEq(spelledPlaces(ruby("手", "て")), "手0.00 て5.00")
+  assertEq(spelledPlaces(ruby("志", "こころざし")), "志15.00 こ0.00 こ10.00 ろ20.00 ざ30.00 し40.00")
+  assertEq(spelledPlaces(ruby("中", "zhōng")), "中2.50 zhōng0.00")
+
+@test("a shorter reading of several characters is spread, half as much at its ends as between its letters")
+spreadReading()
+  // 60 less 30 over three letters: 5, 10, 10 and 5
+  assertEq(spelledPlaces(ruby("紫陽花", "あじさ")), "紫0.00 陽20.00 花40.00 あ5.00 じ25.00 さ45.00")
+  // at the ends no more than a letter: of 80 there are 60 over two, which would be 15 at each
+  assertEq(
+    spelledPlaces(ruby("一二三四", "かな")),
+    "一0.00 二20.00 三40.00 四60.00 か10.00 な60.00",
+  )
+  assertEq(spelledPlaces(ruby("東京", "x")), "東0.00 京20.00 x17.50")
+
+@test("characters are spread under a longer reading, and letters are not")
+spreadCharacters()
+  // 60 for 40
+  assertEq(
+    spelledPlaces(ruby("一二", "あいうえおか")),
+    "一5.00 二35.00 あ0.00 い10.00 う20.00 え30.00 お40.00 か50.00",
+  )
+  assertEq(spelledPlaces(ruby("一二", "abcdefghijkl")), "一5.00 二35.00 abcdefghijkl0.00")
+  assertEq(spelledPlaces(ruby("ab", "かなか")), "ab5.00 か0.00 な10.00 か20.00")
+  assertEq(spelledPlaces(ruby("abcd", "かな")), "abcd0.00 か5.00 な25.00")
+
+@test("each character of a word has its own reading over it where all are short enough")
+eachItsOwn()
+  assertEq(spelledPlaces(ruby("上手", "かみ|て")), "上0.00 手20.00 か0.00 み10.00 て25.00")
+  // else all of the word is as one
+  assertEq(
+    spelledPlaces(ruby("京都", "きょう|と")),
+    "京0.00 都20.00 き0.00 ょ10.00 う20.00 と30.00",
+  )
+  assertEq(
+    spelledPlaces(ruby("東京|都", "とうきょう|と")),
+    "東0.00 京20.00 都40.00 と0.00 う10.00 き20.00 ょ30.00 う40.00 と50.00",
+  )
+
+@test("readings of letters stay over their own characters, a space apart")
+lettersApart()
+  // 25 and 20 wide, and a space of 2.5 between
+  assertEq(
+    spelledPlaces(ruby("中国", "zhong|quo4")),
+    "中2.50 国27.50 zhong0.00 quo427.50",
+  )
+  assertEq(row([ruby("中", "zhong"), ruby("国", "quo4")]), "中2.50 zhong0.00 国27.50 quo427.50")
+  // two of kana may touch
+  assertEq(row([ruby("東", "とう"), ruby("都", "みや")]), "東0.00 と0.00 う10.00 都20.00 み20.00 や30.00")
+
+@test("a character with an empty reading is text among the others")
+emptyReadings()
+  val boxes = rubies("食べ物", "た||もの")
+  assertEq(boxes.length, 3)
+  assertEq(row(boxes), "食0.00 た5.00 べ20.00 物40.00 も40.00 の50.00")
+  assertEq(rubies("食物", "").map(textOf).mkString(""), "食物")
+  assertEq(rubies("食物", "|").map(textOf).mkString(""), "食物")
+  assertEq(rubies("", ""), [])
+
+@test("parts that do not go together are told of, and set as one")
+mismatch()
+  val wrong = rubyBoxes([rubyText("一二三")], [textRun(readingFont, "あ|い", Color.black)], textRun)
+    .err.get
+  assertEq((wrong.characters, wrong.readings), (3, 2))
+  assertEq(wrong.joined.map(spelledPlaces), ["一0.00 二20.00 三40.00 あ10.00 い40.00"])
+
+@test("a longer reading hangs over kana by a letter at most, and not over ideographs or letters")
+hangingOverKana()
+  // 40 over 20: 10 beyond on each side
+  assertEq(
+    row([rubyText("の"), ruby("志", "ここざし"), rubyText("は")]),
+    "の0.00 志20.00 こ10.00 こ20.00 ざ30.00 し40.00 は40.00",
+  )
+  assertEq(
+    row([rubyText("大"), ruby("志", "ここざし"), rubyText("大")]),
+    "大0.00 志30.00 こ20.00 こ30.00 ざ40.00 し50.00 大60.00",
+  )
+  // 60 over 20: 20 beyond, of which 10 hang
+  assertEq(
+    row([rubyText("ー"), ruby("志", "ここざしここ")]),
+    "ー0.00 志30.00 こ10.00 こ20.00 ざ30.00 し40.00 こ50.00 こ60.00",
+  )
+  // the usual quarter of an ideograph beside a letter
+  assertEq(row([rubyText("a"), ruby("志", "し")]), "a0.00 志15.00 し20.00")
+
+@test("a longer reading hangs over the empty half of a mark, and over one that belongs to it")
+hangingOverMarks()
+  // the comma has its ink in 0 to 10, and 10 empty
+  assertEq(row([rubyText("、"), ruby("志", "ここざし")]), "、0.00 志20.00 こ10.00 こ20.00 ざ30.00 し40.00")
+  assertEq(row([ruby("志", "ここざし"), rubyText("。")]), "志10.00 こ0.00 こ10.00 ざ20.00 し30.00 。30.00")
+
+@test("two readings that hang over one kana are a letter of theirs apart")
+bothOverOne()
+  val reading = "ここざし"
+  // the first hangs over 10 of the 20, and the second over none
+  assertEq(
+    row([ruby("志", reading), rubyText("の"), ruby("志", reading)]),
+    "志10.00 こ0.00 こ10.00 ざ20.00 し30.00 の30.00 志60.00 こ50.00 こ60.00 ざ70.00 し80.00",
+  )
+
+@test("a reading hangs over nothing at the ends of a line, where it is as far out as the line")
+hangingAtEnds()
+  val boxes = [rubyText("のの"), ruby("志", "ここざし"), rubyText("のの")]
+  assertEq(
+    placesInLines(boxes, 40.0),
+    ["の0.00 の20.00", "志10.00 こ0.00 こ10.00 ざ20.00 し30.00", "の0.00 の20.00"],
+  )
+  // in the middle of one it does
+  assertEq(
+    placesInLines(boxes, 100.0),
+    ["の0.00 の20.00 志40.00 こ30.00 こ40.00 ざ50.00 し60.00 の60.00 の80.00"],
+  )
+
+@test(
+  "a line ends between the characters of a word that each have a reading, and each part is set anew"
+)
+breaksInWord()
+  val word = ruby("京都", "きょう|と")
+  assertEq(
+    placesInLines([rubyText("大"), word], 50.0),
+    ["大0.00 京25.00 き20.00 ょ30.00 う40.00", "都0.00 と5.00"],
+  )
+  // unbroken it is what it is in a box
+  assertEq(placesInLines([word], 60.0), [spelledPlaces(word)])
+  // the character left over is narrower than its reading, and has the room for it
+  assertEq(
+    placesInLines([rubyText("大"), ruby("都京", "と|きょう")], 45.0),
+    ["大0.00 都20.00 と25.00", "京5.00 き0.00 ょ10.00 う20.00"],
+  )
+
+@test("and where the word is longer than a line, in more places than one")
+breaksInLongWord()
+  val word = ruby("一二三四五", "い|に|さ|し|ご")
+  assertEq(
+    placesInLines([word], 40.0),
+    ["一0.00 二20.00 い5.00 に25.00", "三0.00 四20.00 さ5.00 し25.00", "五0.00 ご5.00"],
+  )
+
+@test("no line ends in a word with one reading, nor before a sign that begins none")
+keptWhole()
+  assertEq(rubyLines([ruby("今日", "きょう")], 20.0).length, 1)
+  assertEq(rubyLines([ruby("人々", "ひと|びと")], 20.0).length, 1)
+  assertEq(rubyLines([rubyText("大"), ruby("人", "ひと"), rubyText("。")], 40.0).map(line ->
+    textOf(hbox(line.boxes))), ["大", "人。"])
+
+@test("a line may end before and after a ruby, in a link too")
+breaksBeside()
+  texts(boxes: Vector[Box], hsize: real) -> Vector[string] =
+    rubyLines(boxes, hsize).map(line -> textOf(hbox(line.boxes)))
+  assertEq(texts([rubyText("大小"), ruby("志", "し"), rubyText("大")], 40.0), ["大小", "志大"])
+  val linked = link(ruby("志", "し"), LinkTarget.Address("x"))
+  assertEq(texts([rubyText("大小"), linked, rubyText("大")], 40.0), ["大小", "志大"])
+
+@test("words of letters stand clear of the characters under them, and on one height")
+heightOfLetters()
+  heights(reading: string) -> Vector[real] = placesIn(ruby("国", reading)).drop(1).map(_.2).distinct
+  assertNear(heights("guo").head, 17.6 + 2.4)
+  assertNear(heights("ren").head, 17.6 + 2.4)
+  assertNear(heights("くに").head, 17.6 + 1.2)
+
+@test("the text of a ruby is its characters")
+textOfRuby()
+  assertEq(textOf(hbox([rubyText("大"), ruby("京都", "きょう|と")])), "大京都")
+  assert(ruby("京都", "きょう").content is Content.Ruby(_))

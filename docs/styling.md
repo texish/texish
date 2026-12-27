@@ -231,6 +231,7 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `quotetopsep` | `quoteabove`, `quotebelow` |
 | none | `centerabove`, `centerbelow`; `flushleftabove`, `flushleftbelow`, `flushrightabove`, `flushrightbelow` that follow them |
 | `quoteindent`, `quotationindent`, `\quotestyle` | the same; new `\quoteopen`, `\quoteclose`, and all five for `quotation` |
+| (none) | `\rubystyle`, new: a reading over characters, over the type of these |
 | (none) | `verse`, new: `\versestyle`, `verseabove`, `versebelow`, `\verseopen` and `\verseclose` follow those of `quote`; `verseindent`, `verserunoverindent`, `versestanzasep` |
 | `\sectionstyle`, `\subsectionstyle`, `\subsubsectionstyle` | the same; new `…numberstyle`, `…above`, `…below`, `…numbersep`, `…layout` |
 | `\chapterstyle`, `\chapternumberstyle`, `\chaptername` | the same; new `chapterabove`, `chapterbelow`, `chapternumbersep`, `\chapterlayout` |
