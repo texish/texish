@@ -373,8 +373,9 @@ the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep 
 | | `chesssquare`; `chesscoords`, `chessflip`, `chesshighlight`; `chessfigurines` 1 or 0 | `chesssquaresize`, in `em`; `chesslabels` and `chessview`, options of `\board` too, and its `mark:`; `outline`, `sides` or `letters` |
 | `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordrule`, `chordnutrule`, `chordmarkrule` |
 | | `chordcw`, `chordch`; the radii of dots and rings | `chordstringgap`, `chordfretgap`, `chorddotsize`, `chordmarksize`, `chordmarksep`, in `em`; new `chordstrings`, `chordfrets` |
-| `isbn`, `qrcode`, `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcolor`, `dmcolor`; `isbnfill`, `qrfill`, `dmfill` |
-| | `\isbndigitstyle`, `\isbnlinestyle` | the same |
+| `barcode`, with what was `isbn`, `qrcode` and `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcodecolor`, `datamatrixcolor`; `isbnfill`, `qrcodefill`, `datamatrixfill`. They are black and white, and not the ink and the tint of drawings, since a scanner has to read them |
+| | `qrecc`, `qrcell`, `qrquiet`, `dmcell`, `dmquiet` | `qrcodecorrection` (`low`, `medium`, `quartile`, `high`), `qrcodecell`, `qrcodequiet`, `datamatrixcell`, `datamatrixquiet` |
+| | `\isbndigitstyle`, `\isbnlinestyle` | the same: a plain sans, `\typeface{noto}\sffamily`, in a size that goes with the bars |
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
 | | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
 | | `mapink` | `mapfurniturecolor`: it is the ink of the scale bar, the north arrow and the neatline, and of nothing else |
@@ -398,4 +399,4 @@ the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep 
 | | the map `timingFill`; `timingunknown`, `timingunknownfill`, `timinghatchcolor`, `timinghatchgap` | `timingtints`, a list; the same |
 | | | new `timingarrowrule`, `timingheadsize` |
 
-`barcode`, `float` and `typefaces` have no names to change.
+`float` and `typefaces` have no names to change.
