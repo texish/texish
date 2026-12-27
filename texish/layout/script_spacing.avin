@@ -57,6 +57,10 @@ private val clustersShrink = 1
 // The reading of a ruby that is longer than what it is for hangs over the kana and the empty half of the marks beside it,
 // but not at the end of a line, and two readings of letters are kept apart.
 //
+// A formula, an address, or a box is a word to the text of these scripts beside it, and a line may end on either side of it, as
+// UAX #14 has it (LB20). A box that begins or ends with text is as that text is there, spaced from what is beside it too. A
+// box of text that is raised or lowered, as the sign of a note is, belongs to what is before it, and a line may end after it.
+//
 // Text in a typewriter face keeps to its columns, and is only cut. An address is spaced from the text around it and is
 // not cut, for lines end in it where [addressBreaks] says. The boxes are the very ones given where there is no such text.
 spacedByScript(
@@ -75,7 +79,9 @@ spacedByScript(
 private hasUnspacedScript(box: Box) -> bool = box.content match
   Glyphs(run) -> run.text.exists(isUnspaced)
   Ruby -> true
-  _ -> decorated(box).exists(_.exists(hasUnspacedScript))
+  _ if decorated(box) is Some(inner) -> inner.exists(hasUnspacedScript)
+  _ -> isBoxedWord(box) and
+    [false, true].exists(atEnd -> edgeLetter(box, atEnd).exists(isUnspaced))
 
 // Whether `c` is of one of the scripts whose text is cut.
 private isUnspaced(c: char) -> bool =
@@ -152,10 +158,16 @@ private data Character(
 
     // Whether it is as wide as an ideograph, for one at the edge of a box.
     square: bool = false,
+
+    // Whether it stands for a box with no text at its edge, as a picture is.
+    thing: bool = false,
 )
 
 impl Character
   private isCjk -> bool = Cjk.isCjk(c)
+
+  // Whether it is of such a script itself, and stands for no box.
+  private isIdeograph -> bool = isCjk and not thing
 
   // Whether it is a mark whose empty part is set beside it as space.
   private isMark -> bool = blank.kind != MarkKind.Plain
@@ -167,6 +179,9 @@ private areApart(a: char, b: char) -> bool =
 // A formula, as the text around it is spaced from it.
 private val formulaLetter = Character('x')
 
+// A box with no text at its edge, which is as an ideograph is to an ideograph beside it.
+private val thingLetter = Character('〓', thing = true)
+
 private isForeign(c: char) -> bool =
   (c.isLetter or c.isDigit) and not Cjk.isCjk(c) and not Cjk.isHangul(c)
 
@@ -177,8 +192,12 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
   // The character that stands right before what comes next, and nothing but what only marks a point between.
   private var last: Option[Character] = None
 
-  // Whether what comes next is right after a box that is a word of its own, after which a line may end.
+  // Whether what comes next is right after a box, a formula or an address, after which a line may end where a script written
+  // without spaces goes on.
   private var afterWord = false
+
+  // What stands before a box of text that is raised or lowered, where that is the last thing here.
+  private var beforeScript: Option[Character] = None
 
   // Whether anything but space is set yet.
   private var begun = false
@@ -197,21 +216,36 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
   // Adds `box`, the one at `index`, which `next` comes after.
   add(box: Box, next: Option[Box], index: int)
     val isBeside = afterWord
-    if not box.isControl then afterWord = false
+    val marked = beforeScript
+    if not setsNothing(box) then
+      afterWord = false
+      beforeScript = None
     box.content match
       FormulaEdge(begins) ->
-        if begins then out ++= spaceBefore(formulaLetter)
+        if begins then
+          if last.exists(isWritten) then endLineBefore()
+          else out ++= spaceBefore(formulaLetter)
         ruby = None
         out += box
         last = Some(formulaLetter)
         begun = true
         inFormula = begins
+        afterWord = not begins
+        beforeScript = None
       _ if inFormula -> out += box
       Glyphs(run) if run.division == InAddress and run.text.nonEmpty ->
+        if last.exists(isWritten) then endLineBefore()
         addWhole(box, ends(run, run))
+        afterWord = true
       Glyphs(run) if run.text.nonEmpty ->
-        if isBeside and lines and mayBeginLine(run.text.head) then
-          out += scriptSpace(wordGlue(characterAt(run, run.text.head, 0)))
+        val first = run.text.head
+        if lines and (isBeside or marked.isDefined) and mayBeginLine(first) then
+          // where an ideograph is before it, that has the place
+          if not last.exists(_.isIdeograph) then
+            out += scriptSpace(wordGlue(characterAt(run, first, 0)))
+            last = None
+        else if lines and marked is Some(before) then
+          out ++= afterScript(before, characterAt(run, first, 0))
         addRun(box, run, next, index)
       Ruby(word) if edges(box) is Some(found) ->
         addWhole(box, found, Some(word.left))
@@ -219,21 +253,52 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
       Penalty ->
         endText(Some(box))
         out += box
-      _ if box.isControl -> out += box
-      _ -> edges(box) match
-        Some(found) -> addWhole(box, found)
-        None ->
-          val isWord = isBoxedWord(box)
-          if isWord and lines and mayStandBefore(box) then
-            last.filter(letter -> mayEndLine(letter.c)) foreach (letter ->
-              out += scriptSpace(wordGlue(letter)))
-          endText(Some(box))
-          out += (box.content match
-            Flex(glue) if next exists beginsWithShad -> flex(glue.unbreakable)
-            _ -> box)
-          if not box.isSpace then begun = true
-          afterWord = isWord and mayStandAfter(box)
+      _ if setsNothing(box) -> out += box
+      _ if isScript(box) ->
+        val before = last orElse marked
+        endText(Some(box))
+        out += box
+        begun = true
+        beforeScript = before
+      _ if edges(box).isDefined or isBoxedWord(box) -> addWord(box)
+      _ ->
+        endText(Some(box))
+        out += (box.content match
+          Flex(glue) if next exists beginsWithShad -> flex(glue.unbreakable)
+          _ -> box)
+        if not box.isSpace then begun = true
     if next.isEmpty then endText(None)
+
+  // Has a line end before what comes next, which is a word to the text of a script written without spaces before it.
+  private endLineBefore()
+    if lines then
+      last.filter(letter -> mayEndLine(letter.c)) foreach (letter ->
+        out += scriptSpace(wordGlue(letter)))
+    last = None
+
+  // Adds `box`, which is a word to the text beside it.
+  private addWord(box: Box)
+    val first = edgeCharacter(box, false)
+    if last.exists(isWritten) and not first.exists(_.isIdeograph) then
+      if mayStandBefore(box) then endLineBefore()
+      last = None
+    else out ++= spaceBefore(first getOrElse thingLetter)
+    ruby = None
+    out += box
+    last = Some(edgeCharacter(box, true) getOrElse thingLetter)
+    begun = true
+    afterWord = mayStandAfter(box)
+
+  // The place where a line may end after a raised or lowered text that belongs to `before`, with `b` after it.
+  private afterScript(before: Character, b: Character) -> Vector[Box] =
+    if not before.isCjk and not b.isCjk or before.korean or b.korean or not Cjk.breakableBetween(
+      before.c,
+      b.c,
+    )
+    then []
+    else
+      val stretch = (if b.isCjk then b.width else before.width) / 4.0
+      [scriptSpace(Glue(0.0, stretch, stretchTurn = charactersStretch))]
 
   // `box`, which is not cut, spaced from what is before it by the characters it begins and ends with. `left` is its left
   // end where it is a ruby.
@@ -491,7 +556,9 @@ private class ScriptSpacer(setText: TextSetter, spacing: ScriptSpacing, lines: b
           stretchTurn = charactersStretch,
           shrinkTurn = if a.blank.kind == MarkKind.Dot then dotsShrink else shrinkTurnOf(b),
         )
-    val free = not korean and Cjk.breakableBetween(a.c, b.c)
+    // a picture is as an ideograph only beside one
+    val isLoose = a.thing and not b.isIdeograph or b.thing and not a.isIdeograph
+    val free = not korean and not isLoose and Cjk.breakableBetween(a.c, b.c)
     val inWord = korean and isOfWord(a.c) and isOfWord(b.c)
       and not Cjk.noBreakBefore(b.c) and not Cjk.noBreakAfter(a.c)
     val held = glue with {stretch = 0.0, noBreak = true}
@@ -520,11 +587,32 @@ private shrinkTurnOf(letter: Character) -> int =
 // Whether `box` is a word to the text of a script written without spaces that is beside it: something with a width, that stands
 // in the line and is not raised over it as the sign of a note is.
 private isBoxedWord(box: Box) -> bool = box.width > 0.0 and (box.content match
-  HBox | VBox | Frame | Transform | Drawing | Raster -> true
+  HBox | VBox | Frame | Transform | Drawing | Raster | Rule | VRule -> true
+  Placed -> not isScript(box)
+  Link(inner, _) -> isBoxedWord(inner)
+  Underline(inner, _, _) -> isBoxedWord(inner)
+  Overline(inner, _, _, _) -> isBoxedWord(inner)
   _ -> false)
 
+// Whether `box` is text that is raised or lowered in the line, or has letters of its font made for that: a [shift] of it.
+private isScript(box: Box) -> bool = box.content match
+  Placed([Part(inner, 0.0, _)]) ->
+    inner.metrics == box.metrics and edgeLetter(inner, false).isDefined
+  Link(inner, _) -> isScript(inner)
+  _ -> false
+
+// Whether `box` leaves the text on either side of it as if it were not there: what only marks a point, a text with nothing
+// in it, and a strut.
+private setsNothing(box: Box) -> bool = box.content match
+  Penalty -> false
+  Glyphs(run) -> run.text.isEmpty and run.glyphs.isEmpty
+  Placed([]) -> box.width == 0.0
+  _ -> box.isControl
+
 // Whether a line may begin with `box`, and whether one may end after it, by the text at that edge of it.
-private mayStandBefore(box: Box) -> bool = not edgeLetter(box, false).exists(Cjk.noBreakBefore)
+private mayStandBefore(box: Box) -> bool = not edgeLetter(box, false).exists(c ->
+  Cjk.noBreakBefore(c) or WrittenScript.of(c).exists(_.continues(c)))
+
 private mayStandAfter(box: Box) -> bool = not edgeLetter(box, true).exists(Cjk.noBreakAfter)
 
 // The character that `box` begins with, or ends with where it is asked for `atEnd`; `None` where that is no text.
@@ -533,11 +621,35 @@ private edgeLetter(box: Box, atEnd: bool) -> Option[char] = box.content match
   HBox(row) ->
     val inner = row.filterNot(_.isControl)
     (if atEnd then inner.lastOption else inner.headOption).flatMap(edgeLetter(_, atEnd))
+  _ -> innerBox(box).flatMap(edgeLetter(_, atEnd))
+
+// The same as a character that what is beside the box is spaced from.
+private edgeCharacter(box: Box, atEnd: bool) -> Option[Character] = box.content match
+  Glyphs(run) if run.text.nonEmpty ->
+    val (first, final) = ends(run, run)
+    Some(if atEnd then final else first)
+  HBox(row) ->
+    val inner = row.filterNot(part -> setsNothing(part) or part.isControl or isScriptSpace(part))
+    (if atEnd then inner.lastOption else inner.headOption).flatMap(edgeCharacter(_, atEnd))
+  Ruby -> edges(box).map((first, final) -> if atEnd then final else first)
+  _ -> innerBox(box).flatMap(edgeCharacter(_, atEnd))
+
+// The box that `box` is, with something drawn over it, under it or not at all: that of a link, of text with a line, and of
+// text that is struck.
+private innerBox(box: Box) -> Option[Box] = box.content match
+  Link(inner, _) -> Some(inner)
+  Underline(inner, _, _) -> Some(inner)
+  Overline(inner, _, _, _) -> Some(inner)
+  Placed(parts) -> parts
+    .findLast(part -> part.dx == 0.0 and part.dy == 0.0 and part.box.width == box.width)
+    .map(_.box)
   _ -> None
 
 // Whether a line may begin with `c`, of a script written without spaces, after a word of another; and end with it before one.
 private mayBeginLine(c: char) -> bool = WrittenScript.of(c).exists(not _.continues(c))
 private mayEndLine(c: char) -> bool = isPartingMark(c) or WrittenScript.of(c).exists(not _.leads(c))
+
+private isWritten(letter: Character) -> bool = mayEndLine(letter.c)
 
 // The first and the last character of `box`, a ruby, a link, or text with a line over or under it, where it begins and ends
 // with text.

@@ -45,6 +45,9 @@ fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
 | `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
 | `\fontfeatures{oldstyle ss01 -liga}` | features of the font: `oldstyle` or `lining`, and `proportional` or `tabular`, for figures, or any four letters that the font knows. A `-` leaves one out. It holds through changes of font |
 
+A font is set by its tables `GSUB` and `GPOS`, which nearly every font has. Some of those that come with a Mac have only Apple's own,
+`morx` and `kerx`; letters are then not joined and not kerned, and a warning says so.
+
 The styles are `regular`, `bold`, `italic`, `slanted` (or `oblique`), `smallcaps`, `allsmallcaps`, `sans` and `mono`, and the
 weights `thin`, `extralight`, `light`, `medium`, `semibold` (or `demibold`), `extrabold` and `black`, where the typeface has them. The
 sizes by name, `\small`, `\large` and the rest, are those of [the package `base`](packages/document.md#type-sizes-and-spaces).
@@ -104,6 +107,12 @@ The language says where words are parted at the end of a line, how `\today` and 
 | `\hyphenation{boat-swain texish}` | where these words are parted, in the language in force; one without a hyphen nowhere |
 | `\loadhyphenation{elvish}{elvish.tex}` | patterns from a file, for a language of that name |
 | `\rtl` `\ltr` | the text is read from the right, or from the left. Before anything else in the document, `\rtl` is said of the pages too, which are then bound at the right |
+
+The PDF says which language most of its text is in, so that a program that reads it aloud pronounces it right. In a document that is
+not in English, say its language even if nothing in it is parted, as in Japanese.
+
+Chinese, Japanese, Thai, Lao, Khmer and Burmese have no spaces between words. A line of them ends between two characters or two words,
+and on either side of a link, a box, a formula or a change of font, but not before a comma or after an opening bracket.
 
 ```texish
 \language{fr}

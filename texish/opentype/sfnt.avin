@@ -11,6 +11,14 @@ private data TableRecord(offset: long, length: long)
 // How large a script in the text is, and how far its baseline is from that of the text, as parts of the size of the text.
 data ScriptShape(size: real, distance: real)
 
+// What a font can do by Apple's tables alone: `forms` says that it draws other glyphs for some, by `morx`, `ligatures` that
+// it makes one of several unless it is told not to, and `kerning` that it kerns, by `kerx`.
+data UnreadShaping(forms: bool, ligatures: bool, kerning: bool)
+
+impl UnreadShaping
+  // The names of the tables.
+  names -> string = [("morx", forms), ("kerx", kerning)].filter(_.1).map(_.0).mkString(", ")
+
 // The tables of a font file, by their tags; of a collection of fonts, those of its first.
 //
 // A table is copied out of `file` when it is first asked for, and parsed once at most, so there is to be
@@ -82,12 +90,49 @@ class Sfnt(file: ByteView)
   lazy val substitutions: Option[Gsub] =
     table("GSUB").flatMap(bytes -> Gsub.read(bytes, definitions))
 
+  // What the font says in tables of Apple's alone, which are not read here, and in none that are.
+  lazy val unread: UnreadShaping =
+    val forms = Vector(table("morx"), table("mort")).flatten.headOption.filter(_ -> not has("GSUB"))
+    UnreadShaping(
+      forms.isDefined,
+      has("morx") and forms.exists(formsLigatures),
+      has("kerx")
+        and not has("GPOS")
+        and not has("kern")
+        and table("kerx").exists(bytes -> binary.read(bytes, r -> r u32At 4).ok.exists(_ > 0)),
+    )
+
   // What the font says of setting formulas, where it is made for that.
   lazy val mathTable: Option[MathTable] =
     table("MATH").flatMap(bytes -> MathTable.read(bytes, unitsPerEm))
 
   private number(tag: string, at: int) -> Option[int] =
     table(tag).flatMap(bytes -> binary.read(bytes, r -> r u16At at).ok)
+
+// Whether a chain of the table `morx` in `bytes` has a subtable of ligatures that is in use where nothing else is asked for.
+// After its version, a chain has the flags that are set, its length and how many features and subtables it has, twelve
+// bytes for each feature, and then the subtables, each with its length, its kind in the last byte of a number, and its flags.
+private formsLigatures(bytes: Array[byte]) -> bool = binary.read(bytes, r ->
+  var chain: long = 8
+  var left = r u32At 4
+  var found = false
+  while left > 0 and not found and chain + 16 <= long(r.length) do
+    val used = r u32At int(chain)
+    val length = r u32At int(chain) + 4
+    val features = r u32At int(chain) + 8
+    var tables = r u32At int(chain) + 12
+    var at = chain + 16 + 12 * features
+    while tables > 0 and not found and at + 12 <= long(r.length) do
+      val kind = (r u32At int(at) + 4) & 0xff
+      found = kind == ligatureKind and ((r u32At int(at) + 8) & used) != 0
+      at += (r u32At int(at)) max 12
+      tables -= 1
+    chain += length max 16
+    left -= 1
+  found
+).ok.getOrElse(false)
+
+private val ligatureKind: long = 2
 
 // The tag a collection of fonts begins with, where one font has its version.
 private val collectionTag = "ttcf"

@@ -10,7 +10,7 @@ import texish.code.{
 }
 
 import texish.engine.{FontChoice, Param, VerticalMode, codeRow, usualLeading}
-import texish.font.{Cluster, glyphClusters, joinsNeighbours}
+import texish.font.{Cluster, cellColumns, glyphClusters, joinsNeighbours}
 import texish.highlight.{AssetGrammars, Grammar}
 
 import texish.lang.{
@@ -19,7 +19,7 @@ import texish.lang.{
 }
 
 import texish.layout.{
-  BlockSkip, Box, Color, Finite, Glue, Glyphs, ListingStrip, aligned, StripDecoration, hbox,
+  BlockSkip, Box, Color, Finite, Glue, Glyphs, ListingStrip, aligned, StripDecoration, hbox, hspace,
   inSurroundings, inhibitBreak, listingStrip, zeroGlue
 }
 
@@ -149,6 +149,31 @@ impl ListingLook
       elif blank(i - 1) and not blank(i) then blankPenalty
       else linePenalty
     )
+
+// A part of a line of code. One that is to be in the column it has in the source has as many columns before it to `spare`.
+private data LinePiece(run: CodeRun, spare: Option[int])
+
+// `runs`, a line of code, cut before everything that is to be in its column.
+private piecesInColumns(runs: Vector[CodeRun]) -> Vector[LinePiece]
+  val pieces = Buffer[LinePiece]()
+  var spaces = 0
+  // whether the character before is a piece of a frame
+  var inFrame = false
+  for run in runs
+    val cs = run.text.chars
+    var from = 0
+    var spare: Option[int] = None
+    for (c, i) in cs.zipWithIndex
+      val ofFrame = joinsNeighbours(c)
+      if spaces > 1 and c != ' ' or ofFrame and not inFrame then
+        if i > from
+          pieces += LinePiece(run with {text = cs.slice(from, i).mkString("")}, spare)
+        from = i
+        spare = Some(if ofFrame then spaces else spaces - 1)
+      spaces = if c == ' ' then spaces + 1 else 0
+      inFrame = ofFrame
+    pieces += LinePiece(run with {text = cs.drop(from).mkString("")}, spare)
+  pieces.toVector
 
 private isBlank(runs: Vector[CodeRun]) -> bool = runs.forall(_.text.forall(_ == ' '))
 
@@ -555,7 +580,31 @@ impl Typesetting
     if inked.isEmpty then return Ok([engine.exactBox(" ")])
     val boxes = Buffer[Box]()
     for run in inked do boxes += runBox(run)?
-    Ok(inSurroundings(boxes.toVector, engine.textSetter))
+    val row = inSurroundings(boxes.toVector, engine.textSetter)
+    if engine.font.monospace and hasForeignLetters(row) then rowInColumns(inked) else Ok(row)
+
+  // The boxes of a line with words in it that are not as wide as the columns they take in the source. What was put in a
+  // column with two spaces or more before it, or is a piece of a frame, is in that column, by more or less room before it,
+  // but never less than a space; everything else comes straight after what is before it.
+  private rowInColumns(runs: Vector[CodeRun]) -> Result[Vector[Box], TexishError]
+    val pieces = piecesInColumns(runs)
+    val set = Buffer[Box]()
+    for piece in pieces do set += runBox(piece.run)?
+    val cell = engine.font.space
+    val row = Buffer[Box]()
+    var column = 0
+    var pen = 0.0
+    for (box, piece) in inSurroundings(set.toVector, engine.textSetter).zip(pieces)
+      piece.spare.foreach(spare ->
+        val move = math.max(real(column) * cell - pen, -real(spare) * cell)
+        if math.abs(move) > 0.001 then
+          row += hspace(move)
+          pen += move
+      )
+      row += box
+      column += cellColumns(piece.run.text)
+      pen += box.width
+    Ok(row.toVector)
 
   private runBox(run: CodeRun) -> Result[Box, TexishError]
     engine.enterGroup()
