@@ -351,6 +351,19 @@ the head on each page after the first, `\continuedlayout name num`, `\continueds
 | | a macro defined as nothing, to leave something out | `usfmnotes`, `usfmxrefs`, `usfmverses`, with `usfmintro` and `usfmfigures`; `usfmragged`, `usfmnotesby` |
 | | no label for chapters, no range of verses | `\usfmcllayout label num`, `\usfmclstyle`, `usfmclalign`, `usfmclabove`, `usfmclbelow`; `\usfmrangelayout chapter verse tochapter toverse`; `\usfmcalayout num`, `\usfmvalayout num` |
 
+**`letter` and `resume`**, new. Each piece of a letter has a style: `\letternamestyle`, `\lettersenderstyle`,
+`\letteraddressstyle`, `\letterreturnstyle`, `\letterdatestyle`, `\lettersubjectstyle`, `\letterclosingstyle`,
+`\letternotesstyle` and `\letterheadstyle`. Where the pieces of the first page stand is measured from the edges of the paper,
+since the envelope is: `lettersendertop`, `letteraddresstop`, `letteraddressbottom`, `letteraddresswidth`, `lettersideleft`,
+`lettertexttop`. They follow `letterenvelope`, `auto`, `american`, `din` or `none`, until they are set. `letterfolds` puts marks at the
+edge. The later pages have `\letterheadlayout to date page last`, and the words are `\letterpagename`, `\letterofname`,
+`\letterenclosuresname` and `\lettercopiesname`.
+
+A resume has `\namestyle`, `\contactstyle`, `\sectionstyle`, `\entrytitlestyle`, `\entryplacestyle`, `\entrydatesstyle` and
+`\resumeheadstyle`, the layouts `\entrylayout title place` and `\resumeheadlayout name page`, the column of the dates,
+`resumedateswidth` and `resumedatessep`, the line under a heading, `sectionrule`, `sectionrulecolor` and `sectionrulesep`, the spaces
+`entryabove`, `entrylineabove` and `entrytextabove`, and `resumekeep`, the number of lines up to which an entry is not parted.
+
 **Packages of drawings.** A size goes into the style beside it, an ink ends in `color` and an area in `fill`. Measures of
 the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep their names.
 
