@@ -137,6 +137,15 @@ in the first row of the file. `\datarows{names}{fields}` makes the same of what 
 \for\s{\sortby\s{\coast}{-s.sold}}{\s.name, \s.sold }
 ```
 
+In a `\plot` the options of a series name the columns, and a loop draws one series for each value of a column:
+
+```texish
+\plot{\bars x:name y:sold {\stations}}
+\plot{
+  \for\l{Coast Hill}{\points x:opened y:sold [\l]{\filter\s{\stations}{s.line = l}}}
+}
+```
+
 A table with a layout of its own is a `tabular` or a `longtable` in which `\tablerows` sets a row for each item. It stands at
 the start of a row, and ends each row that it sets:
 
