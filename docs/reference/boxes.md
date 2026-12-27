@@ -1,0 +1,107 @@
+# Boxes
+
+A box is set by itself and then stands in the text, or on the page, as one thing: no line and no page ends inside. Frames,
+content that is turned or scaled, and measuring are here too. Text that flows around a box is under
+[pages](pages.md#text-that-flows-around-a-figure).
+
+## Making a box
+
+| Command | What it does |
+|---|---|
+| `\mbox{…}` | words on one line, as a part of the text around |
+| `\makebox[60pt][r]{…}` | the same in a width; the content is in the middle, at the left with `l`, at the right with `r`, or spread with `s` |
+| `\parbox{120pt}{…}` | paragraphs in a width, in the line. `\parbox[t][80pt][b]{…}{…}`: its first line on the line of the text (`t`), its last (`b`) or its middle (`c`, without this); its height; and where the content stands in that |
+| `\beginminipage[t]{120pt}` … `\endminipage` | the same for an environment, as `minipage` of [`document`](packages/document.md) is |
+| `\shortstack[l]{a \\ b}` | short lines one under another, in the middle, or at the side named |
+| `\hbox{…}` | content side by side. Between paragraphs it is a line of its own |
+| `\vbox{…}` | paragraphs and boxes one under another, standing on the last line |
+| `\vtop{…}` | the same, hanging from the first line |
+| `\vcenter{…}` | in a formula: the same, about the height of a minus sign |
+
+`\hbox`, `\vbox` and `\vtop` take `to:` a size, or `spread:` by so much more than their own. An `\hbox` also takes `within:`, a width
+beyond which there is a warning, and `order:line`, which has the first thing at the right in a text that is read from there.
+
+```texish
+\hbox to:\hsize{left\hfil middle\hfil right}
+
+A \parbox{90pt}{\noindent box of two or three short lines} in the text, and \makebox[80pt][r]{right} after it.
+```
+
+Something wider than its box stands out of it, and there is a warning. `\hss` at the side where that is wanted keeps it quiet.
+
+## Moving a box
+
+| Command | What it does |
+|---|---|
+| `\raisebox{3pt}{…}` | content higher, or lower for a negative length; the line makes room for it |
+| `\raise 3pt \hbox{…}` `\lower 3pt \hbox{…}` | the box is drawn higher or lower, in the room it had |
+| `\phantom{…}` | the room of the content, and nothing in it; `\hphantom{…}` its width alone, `\vphantom{…}` its height |
+| `\smash{…}` | the content, and no height; `\smash[t]{…}` without what is above the line, `\smash[b]{…}` without what is below it |
+
+## Frames and colored boxes
+
+| Command | What it does |
+|---|---|
+| `\fbox{…}` `\framebox{…}` | a frame around words on one line |
+| `\colorbox{lightblue}{…}` | a color behind them |
+| `\fcolorbox{navy}{lightblue}{…}` | a frame and a color |
+
+`fboxrule` is how thick the frame is, 0.4pt, and `fboxsep` the room inside it, 3pt. `\colorbox[0.5]{…}{…}` has an opacity. Boxes with a
+title, over several pages, are in [the package `box`](packages/box.md).
+
+```texish
+\set fboxsep {5pt}
+\fbox{four beats} and \fcolorbox{navy}{aliceblue}{four more}
+```
+
+## Turning and scaling
+
+| Command | What it does |
+|---|---|
+| `\rotatebox{90}{…}` | turned, in degrees counter-clockwise |
+| `\scalebox{1.5}{…}` | larger or smaller; `\scalebox{2}[1]{…}` across and up by themselves |
+| `\resizebox{120pt}{!}{…}` | to a width and a height; `!` for one keeps the proportions |
+| `\reflectbox{…}` | as in a mirror |
+
+`\fadebox opacity:0.5 {…}` sets words faded: `toward:right` lets them grow clear to that side, `left`, `up` or `down`, and `blend:` mixes
+them with what is under them, in one of the [ways](drawing.md#groups-and-fading) of a drawing.
+
+## Keeping a box
+
+A box may be kept under a name, measured, and set later. The name is a word without
+braces. Where a stop or a comma comes straight after it, the command stands in a group, `{\copy sign}.`:
+
+| Command | What it does |
+|---|---|
+| `\setbox name \hbox{…}` | builds a box now and keeps it. With `\global` before it, beyond the group |
+| `\copy name` | sets it, and it is kept |
+| `\box name` | sets it, and the name is empty again |
+| `\unhbox name` `\unvbox name` | sets what is in it, in a line or down the page, and empties the name |
+| `\wd name` `\ht name` `\dp name` | its width, its height above the line, and its depth below it; `wd("name")` in an expression |
+| `\isvoid name` | whether there is no box of the name |
+| `\vsplit name to:100pt` | cuts so much from the top of it, as at the end of a page. `minlines:2` is the fewest lines on either side |
+| `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment |
+| `\boxparts name` | what is in it, as a list of maps for a macro to look at. Each has `kind`, `x`, `y`, `width`, `height`, `depth`, and more by its kind |
+
+```texish
+\setbox sign \hbox{Four beats}
+The sign is \the{wd("sign")} wide: {\copy sign}. Twice: {\box sign}.
+```
+
+## Measuring
+
+These give a value, for an expression or in the text, and set nothing:
+
+| Command | What it gives |
+|---|---|
+| `\widthof{…}` | how wide the content is on one line |
+| `\isoneline{…}` | whether it fits on one line of the page |
+| `\inkleft{low}{high}{…}` `\inkright{low}{high}{…}` | where what is drawn between two heights begins and ends |
+| `\rehearse{…}{value}` | what the value would be after the content was set |
+
+`\whereused{…}` keeps content as it is written until it is used, for a macro whose size goes by the font around it, as a logo.
+
+## Steps
+
+For slides: `\stepmark from:2 to:3` says that what comes after it in the box is seen only at those steps, and `\atstep{2}{…}` sets
+content as it is seen at one. The package [`slides`](packages/slides.md) makes its steps of these.

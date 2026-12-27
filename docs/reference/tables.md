@@ -1,0 +1,110 @@
+# Tables
+
+`tabular` is a table that stands in the text as a word does. `longtable` stands between paragraphs and goes on over several
+pages. Both are part of the engine; a table with a caption and a number, `\begin{table}`, and one made of a file of data,
+`\datatable`, are in [the package `document`](packages/document.md).
+
+```texish
+\begin{tabular}{l S p{120pt}}
+\toprule
+Bell & Weight & Heard \\
+\midrule
+Ash & 240.5 & in all of the harbor, and in still weather at the lighthouse \\
+Birch & 87.25 & as far as berth 9 \\
+\bottomrule
+\end{tabular}
+```
+
+`&` parts two cells, and `\\` ends a row. `\tabular{columns}{rows}` is the same as a command. Options stand after the name:
+`\begin{tabular} width:300pt pos:t {…}`.
+
+| Option | What it is | Default |
+|---|---|---|
+| `width:` | how wide the table is, a length or a part of the line, `0.5\linewidth`; `X` columns take what the others leave, and without any the spaces between the columns grow | its own width |
+| `pos:` | which line stands on that of the text: the first, `t`, the last, `b`, or the middle, `c` | `c` |
+
+## Columns
+
+| Written | What the column has |
+|---|---|
+| `l` `c` `r` | entries at the left, in the middle, at the right |
+| `p{120pt}` | paragraphs of that width, hanging from their first line |
+| `m{120pt}` `b{120pt}` | the same, standing by their middle, or on their last line |
+| `X` | paragraphs in what the other columns leave of the table's `width:`; `X{2}` takes two shares |
+| `S` | numbers with their points under one another. `tabulardecimal` is the sign that is the point, `.` |
+| `\|` | an upright line |
+| `>{\bfseries}l` | what is set before each entry of the column that comes next |
+| `l<{ kg}` | what is set after each entry of the one before |
+| `@{ : }` | what stands between two columns, in place of the space |
+| `!{ : }` | the same, with the space |
+| `*{3}{r}` | three columns alike |
+
+## Rows and cells
+
+| Command | What it does |
+|---|---|
+| `\\[4pt]` | ends the row and leaves so much more space |
+| `\\*` | ends it, and no page ends there |
+| `\hline` `\cline{2-3}` | a line across the table, or under some of its columns, touching the rows |
+| `\toprule` `\midrule` `\bottomrule` | lines with space around them, for the top, below the head, and the bottom |
+| `\cmidrule(lr){2-3}` | a thin one under some columns; `(l)`, `(r)` or `(lr)` make it shorter at a side |
+| `\multicolumn{2}{c}{…}` | a cell over several columns, with a column of its own |
+| `\multirow{2}{*}{…}` | a cell over several rows; those below have an empty one. The width is `*`, its own, or a length; `[t]` or `[b]` before all puts it on the first or the last of them |
+| `\rowcolor{lightblue}` | the row on a color, at its start |
+| `\rowcolors{white}{whitesmoke}` | the rows from here on by turns; an empty one is none |
+| `\cellcolor{pink}` | the cell; `\columncolor{pink}` in a `>{…}` the column. An opacity may stand in brackets before the color |
+| `\noalign{…}` | what is set between two rows, across the table |
+| `\tablerows\r{items}{…}` | a row for each item of a list; see [rows from a loop](language.md#rows-of-a-table-from-a-loop) |
+| `\omit` | at the start of a cell: without what the column sets around it |
+
+A cell is a group: what is changed in it ends with it. A line end in a cell of paragraphs is `\newline`.
+
+```texish
+\begin{tabular}{|l|r|r|}
+\hline
+\rowcolor{aliceblue}\multirow{2}{*}{Bell} & \multicolumn{2}{c|}{Beats} \\ \cline{2-3}
+ & clear & fog \\ \hline
+Ash & 4 & 12 \\
+Birch & 5 & \cellcolor{mistyrose}13 \\ \hline
+\end{tabular}
+```
+
+`tabcolsep` is the space at each side of a column, 6pt; it may stretch.
+
+## Tables over several pages
+
+```texish
+\use{document}
+\begin{longtable}{l r}
+\caption{The bells of the harbor}\label{tab:bells} \\
+\toprule Bell & Beats \\ \midrule
+Ash & 4 \\
+Birch & 5 \\
+\bottomrule
+\end{longtable}
+Table~\ref{tab:bells} has two.
+```
+
+The columns and rows are written as those of a `tabular`. The head, down to the first line across the table, is set again on each
+page, and the line at the end closes each. To say it otherwise, `\endhead` stands after the head, `\endfirsthead` after another for
+the first page, `\endfoot` after the foot of each page, and `\endlastfoot` after that of the last. `\newpage` between two rows ends
+the page, and `\nobreak` forbids it.
+
+`\caption` needs the package `document`. A package may define four macros that the table then runs: `longtableopen` before
+it, `longtableclose` after it, `longtablecontinued` for the line over the head on each page after the first, and
+`longtabletobecontinued` for that under the foot of each before the last.
+
+## Tables from a template
+
+`\halign` is the plain tool that has no space or lines of its own. Its first line is a template, with `#` for the entry; each row
+ends with `\cr`:
+
+```texish
+\halign{#\hfil&\quad\hfil#\cr
+Ash & 4 \cr
+Birch & 12 \cr}
+```
+
+`&&` before a template repeats it, and those after it, as often as a row needs. `\span` in place of `&` lets an entry go on into the
+next column, and `\multispan{2}` at the start of an entry has it go over two. `\halign to:300pt {…}` sets the table in a width by
+the space `tabskip`, 0pt, that stands around its columns; `spread:` makes it wider by so much.

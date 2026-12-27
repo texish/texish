@@ -106,7 +106,8 @@ Still four.
 
 ```texish
 \columns gap:18pt {2}{Ash rings. Birch answers. Cedar waits until the line is clear, and then all of them ring at once,
-four beats and four, until the boat has gone.}
+four beats and four, until the boat has gone. In fog they ring every minute, and whoever has the log writes down the
+hour, the wind, and the name of the boat.}
 ```
 
 `\columns gap:… {n}{…}` sets its content in `n` columns, an em apart where `gap:` is not given, and ends them at one height; with
