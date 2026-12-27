@@ -127,7 +127,7 @@ written in, a variable or macro, a function or value command, the constants `pi`
 - A glue counts as its natural size. Glue is written as today, `\vskip {2 * gap} plus 1fil`; `plus` and `minus` are
   words of the glue arguments and not of expressions.
 - `=` compares as `\=` does now: as numbers where both are, an absence equal only to an absence, a material by its text.
-- `<` and its like compare two texts by their characters and anything else as numbers. They chain: `2 < n < 5`.
+- `<` and its like compare two texts by their characters, unless both are numbers, and anything else as numbers. They chain: `2 < n < 5`.
 - `x in m` asks for a key of a map, an item of a sequence, or a piece of a text (`\maphas` and `\contains`).
 - `and` and `or` stop as soon as the answer is known, and give a truth value.
 - **There is no operator that joins texts.** `+` on `"1"` and `"2"` would have to guess; Lua gave joining its own `..`

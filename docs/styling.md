@@ -292,6 +292,8 @@ same. `book` makes it 0 in a chapter without a number. `\def sectionsnumbered {0
 `codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
 `listingcaptionabove`, `listingcaptionbelow`; for the list, `\listingliststyle`, `listinglistabove` and so on, which follow those of `figurelist`.
 
+**Tables of data.** New: `\datatableheadingstyle`, the look of the headings that `\datatable` sets.
+
 **Tables over pages.** New: `longtableabove`, `longtablebelow`; its caption has the space of any table's, `tablecaptionabove` and `tablecaptionbelow`; the line over
 the head on each page after the first, `\continuedlayout name num`, `\continuedstyle`, `continuedbelow` and the word
 `\continuedname`; the line at the foot of each page before the last, `\tobecontinuedlayout`, `\tobecontinuedstyle`,

@@ -1,0 +1,121 @@
+module texish.lang
+
+import texish.assets.DataFile
+import texish.data.{Table, readSeparated}
+
+// Tables of data: read from a file or written in the document. Either is a sequence of maps, one for each row, from the
+// names of the columns to what the row has there. A column of it is `rows.name`, a sequence too.
+private registerTables(processor: Processor)
+  processor.registerFunction("readdata", 1, readDataCommand)
+  processor.registerValue("datarows", dataRowsCommand)
+
+// `\readdata{file}`: the rows of a file, whose ending says how it is written.
+//
+// A mistake in the file is reported at its place there, and a file that cannot be read where its name is written.
+private readDataCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val from = processor.searchDirs
+  val written = processor.peekToken().position.orElse(place)
+  val name = readFileName(processor, place)?
+  if name.isEmpty then return failure("\\readdata expects a file path", written)
+  val separator = name.toLower match
+    lower if lower.endsWith(".csv") -> ','
+    lower if lower.endsWith(".tsv") -> '\t'
+    _ -> return failure(
+      s"\\readdata: '$name' is of no kind that can be read; the name of a table ends in .csv or .tsv",
+      written,
+    )
+  val bytes = processor
+    .findFile(DataFile, name, from)
+    .flatMap(_.bytes())
+    .mapErr(unreadableFile("readdata", name, _, written))?
+  val table = readSeparated(bytes, separator).mapErr(fault -> string.fromUtf8(bytes) match
+    Ok(text) ->
+      val line = Source(text, Some(name)).lineStart(fault.line)
+      val at = line with {column = fault.column, offset = line.offset + fault.column - 1}
+      TexishError(s"\\readdata: ${fault.message}", Some(at))
+    // there is no text to show the line of
+    Err(_) ->
+      TexishError(s"\\readdata: $name, line ${fault.line}: ${fault.message}", written))?
+  if table.columns is [only] and [";", ",", "\t"].exists(sign -> only contains sign)
+    processor.handler.warning(
+      s"\\readdata: $name has one column, '$only'; the fields of a ${if separator == ',' then
+        ".csv file are parted by commas"
+      else ".tsv file are parted by tabs"}",
+      written,
+    )
+  giveData(processor, rowsOf(table))
+
+private rowsOf(table: Table) -> Value =
+  Sequence(table.rows.map(row -> rowOf(table.columns, row.map(fieldValue))))
+
+private rowOf(columns: Vector[string], fields: Vector[Value]) -> Value =
+  Mapping(SeqMap(columns.zip(fields)*))
+
+// What the characters of a field are worth: a number where the number shows as those very characters, and else the text
+// they are. So `4.50`, `007` and a number of twenty digits are printed as they are written; they count as numbers
+// wherever one is wanted, as every text of digits does. The end of a line in a field is one character, however the file
+// ends its lines.
+fieldValue(field: string) -> Value = field.toRealOption match
+  Some(number) if number.isFinite and formatNumber(number) == field -> Num(number)
+  _ -> Text(field.replace("\r\n", "\n").replace("\r", "\n"))
+
+// `\datarows{names}{fields}`: the rows of a table written in the document, one field after another, both lists as `\seq`
+// has them.
+private dataRowsCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val columns = writtenFields(processor, place)?.map(_.toString)
+  if columns.isEmpty
+    return failure(raw"\datarows: the first braces name the columns, and are empty", place)
+  if columns.diff(columns.distinct).headOption is Some(name)
+    return failure(s"\\datarows: two columns are called '$name'", place)
+  val fields = writtenFields(processor, place)?
+  if fields.length rem columns.length != 0
+    val (fieldsSaid, columnsSaid) = (
+      countOf(fields.length, "field"),
+      countOf(columns.length, "column"),
+    )
+    return failure(
+      s"\\datarows: $fieldsSaid do not fill rows of $columnsSaid (${columns.mkString(", ")})",
+      place,
+    )
+  giveData(
+    processor,
+    Sequence(fields.grouped(columns.length).map(row -> rowOf(columns, row)).toVector),
+  )
+
+// Reads a list, in which what is only characters is worth what it would be in a file.
+private writtenFields(
+    processor: Processor,
+    place: Option[Position],
+) -> Result[Vector[Value], TexishError]
+  val span = processor.readBareSpan(place)?
+  val items = itemsOf(span)
+  if items is [item] and item.tokens.exists(_.isNamed)
+    processor.pushBack([BeginGroup(place)] ++ span.tokens ++ [EndGroup(place)])
+    return processor.evalLoopItems(place)
+  val values = Vector.newBuilder[Value]()
+  for item in items
+    values.addOne(stripOuterBraces(item.tokens) match
+      [Token.Text(s, _)] -> fieldValue(s)
+      _ -> writtenItems(processor, [item], place)?.headOption.getOrElse(Nil))
+  Ok(values.result())
+
+impl Value
+  // The column `name` of the rows of a table: what each map of a sequence has under the name. `None` where this is no
+  // sequence of maps, or none of them has it. Of no rows every column is empty.
+  column(name: string) -> Option[Value] = self match
+    Sequence(rows) if rows.forall(_ is Mapping(_)) ->
+      val fields = rows.map(match
+        Mapping(entries) -> entries.get(name)
+        _ -> None)
+      Option.when(
+        rows.isEmpty or fields.exists(_.isDefined),
+        Sequence(fields.map(_.getOrElse(Nil))),
+      )
+    _ -> None
+
+  // The names of the columns of the rows of a table, in the order they are met; none where this is no sequence of maps.
+  columnNames -> Vector[string] = self match
+    Sequence(rows) if rows.forall(_ is Mapping(_)) -> rows.flatMap(match
+      Mapping(entries) -> entries.keys.toVector
+      _ -> []).distinct
+    _ -> []

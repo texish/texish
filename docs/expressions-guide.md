@@ -85,6 +85,43 @@ A list may stand in a variable as it is written. Its items in braces stay items,
 \for\p{\pairs}{…}                                     // twice: 1 2, and 3 4
 ```
 
+## Data from a file
+
+`readdata` reads a file whose name ends in `.csv` or `.tsv`. The value is a sequence of maps, one for each row, by the names
+in the first row of the file. `\datarows{names}{fields}` makes the same of what is written in the document.
+
+```texish
+\set stations = {readdata("stations.csv")}
+\set readings {\datarows{temperature kiloohms}{-20 96.36  -10 55.05  0 32.55}}
+
+\datatable{stations}                          // a table of all of it, with `document`
+\datatable columns:{name sold} headings:{Station {Sold a day}} places:{sold 2} {stations}
+\datatable long:on {readdata("stations.csv")} // over as many pages as it needs
+
+\the{stations[1].name}                        // a field of a row
+\the{total(stations.sold)}                    // a column is a sequence: total, maximum, size, a loop
+\the{total(stations["Unit price"])}           // a name with a space
+\set coast {\filter\s{\stations}{s.line = "Coast"}}
+\for\s{\sortby\s{\coast}{-s.sold}}{\s.name, \s.sold }
+```
+
+A table with a layout of its own is a `tabular` or a `longtable` in which `\tablerows` sets a row for each item. It stands at
+the start of a row, and ends each row that it sets:
+
+```texish
+\begin{tabular}{l S}
+\toprule Station & Sold \\ \midrule
+\tablerows\s{\stations}{\s.name & \fixed{\s.sold}{1}}
+\bottomrule
+\end{tabular}
+```
+
+A field is a number where the number is printed as the file has it, and else a text: `4.50`, `04101` and a number of twenty
+digits stay as they are written. Such a text still counts as a number in a sum, a comparison and a sort. What a
+field holds is never read as source, so `&`, `%`, `$` and `\` in it are printed. An empty field is an empty text: `given(s.note)`
+asks for one, and `total` refuses it, so that a number that is missing is not taken for 0. `isnumber(x)` tells a number, or a
+text that writes one, from the rest.
+
 ## Macros that compute
 
 ```texish
@@ -209,6 +246,7 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\if {titel = "x"}` | `'titel' is not set; did you mean title?` |
 | `\if {title}` | `title is the text "Psalms", not true or false; given(title) asks whether there is one` |
 | `\if n > 2` | `a condition stands in braces: \if {n > 2} … \fi` |
+| `\the{stations.sould}` | `stations has no column 'sould'; there are name, line, sold` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}; …` |
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |

@@ -1,0 +1,250 @@
+module tests.lang
+
+// Tables of data: `\readdata`, `\datarows` and the columns of rows.
+import texish.assets.MemoryAssets
+import texish.data.{Table, TableFault, readSeparated}
+import texish.lang.{Mapping, Num, Processor, Sequence, Text, Value, fieldValue}
+
+// The rows of a file `t.csv` that holds `text`.
+private fileRows(text: string) -> Value
+  val done = runAmong(MemoryAssets({"doc/t.csv": text}), "\\set v = {readdata(\"t.csv\")}")
+  assertEq(done.error.map(_.message), None)
+  done.handler.get("v")
+
+// What a document writes that has the stations as `v`.
+private withStations(source: string) -> string =
+  writtenWith({"doc/s.csv": stations}, "\\set v = {readdata(\"s.csv\")}" + source)
+
+private stationsError(source: string) -> string =
+  errorIn(runAmong(
+    MemoryAssets({"doc/s.csv": stations}),
+    "\\set v = {readdata(\"s.csv\")}" + source,
+  )).0
+
+private val stations =
+  "name,line,sold,Unit price\nHarbor,Coast,1204,4.50\nBirch,Coast,87.5,12.25\nAsh,Hill,,3.00\n"
+
+@test("a CSV file is a sequence of maps, one a row, with numbers as numbers and texts as texts")
+readsRows()
+  assertEq(
+    fileRows("name,sold\nHarbor,1204\nBirch,-87.5\n"),
+    Sequence([
+      Mapping({"name": Text("Harbor"), "sold": Num(1204.0)}),
+      Mapping({"name": Text("Birch"), "sold": Num(-87.5)}),
+    ]),
+  )
+  // as a command, and with an ending in capitals
+  val files = {"doc/t.CSV": "a\n1\n2\n"}
+  assertEq(writtenWith(files, raw"\set v {\readdata{t.CSV}}\size{\v}\the{v[2].a}"), "22")
+  assertEq(writtenWith(files, raw"<\readdata{t.CSV}>"), "<>")
+  assertEq(writtenWith(files, raw"\for\r{\readdata{t.CSV}}{[\r.a]}"), "[1][2]")
+
+@test("a TSV file is parted by tabs, and a comma in it is a comma")
+readsTabs()
+  val files = {"doc/t.tsv": "a\tb\n1,5\tx y\n"}
+  assertEq(
+    writtenWith(files, "\\set v = {readdata(\"t.tsv\")}\\the{v[1].a}|\\the{v[1].b}"),
+    "1,5|x y",
+  )
+
+@test("a field that a number would not show as is a text, and counts as a number all the same")
+fieldsAsWritten()
+  for written in ["12", "-3", "0.5", "1884", "0"]
+    assert(fieldValue(written) is Num(_), written)
+  for written in [
+    "4.50",
+    "007",
+    "04101",
+    "+5",
+    "1e5",
+    " 7",
+    "12345678901234567890",
+    "1.10",
+    "",
+    "NaN",
+    "inf",
+    "3pt",
+    "2027-05-04",
+  ]
+    assertEq(fieldValue(written), Text(written))
+  assertEq(withStations("\\the{v[1][\"Unit price\"]} \\the{v[1][\"Unit price\"] * 2}"), "4.50 9")
+  assertEq(
+    withStations("\\if {v[1][\"Unit price\"] < v[2][\"Unit price\"]}less\\else more\\fi"),
+    "less",
+  )
+
+@test("quotes hold commas, quotes and the ends of lines, and a mark or the ends of the lines of Windows are no data")
+quotedFields()
+  val rows = fileRows("\u{FEFF}a,b\r\n\"x, \"\"y\"\"\",\"one\r\ntwo\"\r\n\r\n\"\",z")
+  assertEq(
+    rows,
+    Sequence([
+      Mapping({"a": Text("x, \"y\""), "b": Text("one\ntwo")}),
+      Mapping({"a": Text(""), "b": Text("z")}),
+    ]),
+  )
+
+@test("what a field holds is printed as it is and never read as source")
+fieldsAreData()
+  val wild = raw"\bfseries & 50% $$x$$ #1 {y} ~ ^_ // \the{1}"
+  val files = {"doc/t.csv": s"a\n\"$wild\"\n"}
+  val set = "\\set v = {readdata(\"t.csv\")}"
+  assertEq(writtenWith(files, set + raw"\the{v[1].a}"), wild)
+  assertEq(writtenWith(files, set + raw"\for\r{\v}{\r.a}"), wild)
+  assertEq(writtenWith(files, set + raw"\def show x {<\x>}\for\r{\v}{\show{\r.a}}"), s"<$wild>")
+
+@test("names are without the spaces around them, and a column without one is called by its number")
+columnNames()
+  assertEq(
+    readSeparated("a , ,c\n1,2,3".utf8, ','),
+    Ok(Table(["a", "2", "c"], [["1", "2", "3"]])),
+  )
+  assertEq(fileRows("a,b\n"), Sequence([]))
+
+@test("a mistake in a file is an error at its line there")
+faultsOfFiles()
+  for (text, message, place) in [
+    ("", "the file is empty; its first row names the columns", "1:1"),
+    ("a,b\n1,2\n1,2,3\n", "the row has 3 fields, and the first row names 2", "3:1"),
+    ("a,b\n\"1\n1\",2\n1\n", "the row has 1 field, and the first row names 2", "4:1"),
+    ("a,b,a\n", "two columns are called 'a', the 1st and the 3rd", "1:1"),
+    ("a,b\n1,\"2\n", "a quoted field is not closed", "2:3"),
+    ("a,b\n1,2\"\n", "a quote inside a field that does not begin with one", "2:4"),
+    (
+      "a,b\n\"1\"x,2\n",
+      "expected the delimiter or the end of the line after a quoted field",
+      "2:4",
+    ),
+  ]
+    val done = runAmong(MemoryAssets({"doc/t.csv": text}), raw"\readdata{t.csv}")
+    assertEq(errorIn(done), (s"\\readdata: $message", place))
+    assertEq(done.error.flatMap(_.position).flatMap(_.source.name), Some("t.csv"))
+  // the offset is that of the column, which the excerpt goes by
+  val far = runAmong(MemoryAssets({"doc/t.csv": "a,b\n1,\"2\n"}), raw"\readdata{t.csv}")
+  assertEq(far.error.flatMap(_.position).map(_.offset), Some(6))
+  assertEq(
+    readSeparated([byte(97), byte(10), byte(255), byte(10)].toArray(), ','),
+    Err(TableFault("a field that is not UTF-8", 2)),
+  )
+
+@test("a file that is not there, or is of another kind, is an error where its name is written")
+unreadableTables()
+  val none = runAmong(MemoryAssets({}), "x\n\\set v = {readdata(\"t.csv\")}")
+  assertEq(
+    errorIn(none).0,
+    raw"\readdata: cannot read file 't.csv' (looked for doc/t.csv, ./t.csv)",
+  )
+  assertEq(
+    errorIn(runAmong(MemoryAssets({"doc/t.xls": ""}), raw"\readdata{t.xls}")),
+    (
+      raw"\readdata: 't.xls' is of no kind that can be read; the name of a table ends in .csv or .tsv",
+      "1:11",
+    ),
+  )
+  assertEq(errorOf(raw"\readdata{}").0, raw"\readdata expects a file path")
+
+@test("a file whose fields are parted by another sign is a warning")
+otherSeparators()
+  for (file, text, warned) in [
+    ("t.csv", "a;b\n1;2\n", true),
+    ("t.csv", "a\tb\n1\t2\n", true),
+    ("t.tsv", "a,b\n1,2\n", true),
+    ("t.csv", "a\n1\n", false),
+    ("t.csv", "a;b,c\n1,2\n", false),
+  ]
+    val handler = WarningHandler()
+    val read =
+      Processor(handler, MemoryAssets({(file): text})).process(s"\\set v {\\readdata{$file}}")
+    assert(read.isOk)
+    assertEq(handler.warnings.length, if warned then 1 else 0, text)
+  val handler = WarningHandler()
+  Processor(handler, MemoryAssets({"t.csv": "a;b\n1;2\n"})).process(raw"\readdata{t.csv}").ok.get
+  assertEq(
+    handler.warnings.toVector,
+    [raw"\readdata: t.csv has one column, 'a;b'; the fields of a .csv file are parted by commas"],
+  )
+
+@test("a table is found beside the file that names it")
+tablePlaces()
+  val files = {
+    "doc/ch/one": raw"\global\set v {\readdata{t.csv}}",
+    "doc/ch/t.csv": "a\ninner\n",
+    "doc/t.csv": "a\nouter\n",
+  }
+  val read = raw"\include{ch/one}\the{v[1].a}"
+  assertEq(writtenWith(files, read), "inner")
+  assertEq(writtenWith(files.removed("doc/ch/t.csv"), read), "outer")
+
+@test("rows.name is a column of rows, a sequence for total, maximum and a loop")
+columnsOfRows()
+  for (source, shown) in [
+    (raw"\the{maximum(v.sold)}", "1204"),
+    (raw"\the{total(slice(v.sold, 1, 2))}", "1291.5"),
+    ("\\the{total(v[\"Unit price\"])}", "19.75"),
+    (raw"\the{v.name[2]}", "Birch"),
+    (raw"\for\n{\v.name}{[\n]}", "[Harbor][Birch][Ash]"),
+    (raw"\join{\v.name}{, }", "Harbor, Birch, Ash"),
+    ("\\set k {line}\\the{v[k][3]}", "Hill"),
+    ("\\set k {2}\\the{v[k].name}", "Birch"),
+    (raw"\the{size(v)}.", "3."),
+    (raw"\set w {\filter\r{\v}{given(r.sold) and r.sold > 100}}\the{size(w)} \the{w.name[1]}", "1 Harbor"),
+    // of no rows every column is empty
+    (raw"\set w {\filter\r{\v}{given(r.sold) and r.sold > 9999}}\the{total(w.sold)}", "0"),
+    (raw"\set w {\sortby\r{\v}{r.name}}\join{\w.name}{ }", "Ash Birch Harbor"),
+  ]
+    assertEq(withStations(source), shown, source)
+
+@test("a column that is not there is an error, and an empty field is not counted as 0")
+wrongColumns()
+  assertEq(
+    stationsError(raw"\the{v.sould}"),
+    "v has no column 'sould'; there are name, line, sold, Unit price",
+  )
+  assertEq(
+    stationsError("\\the{v[\"price\"]}"),
+    "v has no column 'price'; there are name, line, sold, Unit price",
+  )
+  assertEq(stationsError(raw"\the{total(v.sold)}"), raw"\total: item 3 is empty, not a number")
+  assertEq(errorOf(raw"\set v {\seq{1 2}}\the{v.a}").0, "v is a sequence, which has no '.a'")
+
+@test("datarows makes rows of what is written in the document")
+rowsWritten()
+  val source = raw"\set v {\datarows{temperature note}{-20 {very cold} 30 warm}}"
+  assertEq(
+    valueOf(source),
+    Sequence([
+      Mapping({"temperature": Num(-20.0), "note": Text("very cold")}),
+      Mapping({"temperature": Num(30.0), "note": Text("warm")}),
+    ]),
+  )
+  // what is written in a file is worth the same here
+  assertEq(written(raw"\set v {\datarows{a b}{4.50 007}}\the{v[1].a} \the{v[1].b}"), "4.50 007")
+  assertEq(
+    written(raw"\set n {3}\set v {\datarows{a b}{\n {} 5 6}}\the{v[1].a}[\the{v[1].b}]"),
+    "3[]",
+  )
+  assertEq(written(raw"\set xs {\seq{1 2 3 4}}\set v {\datarows{a b}{\xs}}\the{total(v.b)}"), "6")
+  assertEq(written(raw"\set v {\datarows{a b}{}}\the{size(v)}"), "0")
+
+@test("fields that fill no rows are an error")
+wrongRows()
+  assertEq(
+    errorOf(raw"\datarows{a b}{1 2 3}").0,
+    raw"\datarows: 3 fields do not fill rows of 2 columns (a, b)",
+  )
+  assertEq(
+    errorOf(raw"\datarows{}{1}").0,
+    raw"\datarows: the first braces name the columns, and are empty",
+  )
+  assertEq(errorOf(raw"\datarows{a a}{1 2}").0, raw"\datarows: two columns are called 'a'")
+
+@test("isnumber tells a number and a text that writes one from any other value")
+numbersTold()
+  for (value, holds) in [
+    ("3", true),
+    ("\"4.50\"", true),
+    ("\"2027-05-04\"", false),
+    ("2pt", false),
+    ("none", false),
+  ]
+    assertEq(written(s"\\the{isnumber($value)}"), holds.toString, value)
