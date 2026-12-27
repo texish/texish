@@ -109,7 +109,7 @@ $$A = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}, \qquad
 | `gather` | several, each in the middle |
 | `multline` | one that is too long for a line: the first part at the left, the last at the right |
 | `flalign` `alignat` | as `align`, from margin to margin, or `\begin{alignat}{2}` with no space between the pairs |
-| `split` `aligned` `alignedat` `gathered` | lines inside a display, with one number for all |
+| `split` `aligned` `alignedat` `gathered` | lines inside a display, with one number for all; `\begin{aligned}[t]` puts the first line on that of the formula around, `[b]` the last. `split` does not take this |
 
 With a star, `align*`, there are no numbers. `\label{…}` in a row names its number, `\eqref{…}` prints that in parentheses.
 
@@ -128,7 +128,7 @@ By \eqref{f} it is never less than 0.
 | `\intertext{…}` `\shortintertext{…}` | a line of words between two rows |
 | `\shoveleft{…}` `\shoveright{…}` | a line of a `multline` at a side |
 | `\displaybreak` | a page may end after this row; `\displaybreak[4]` ends it |
-| `\allowdisplaybreaks` | pages may end between rows, from here on |
+| `\allowdisplaybreaks` | pages may end between rows, from here on. `\allowdisplaybreaks[1]` allows it less readily, from 0, never, to 4, which it is without a number |
 | `\eqno (7)` `\leqno (7)` | in a `$$…$$`: a number at the right, or at the left |
 | `\besidelast{…}{otherwise}` | sets the first at the end of the display or the line before it, if there is room, as the sign at the end of a proof |
 

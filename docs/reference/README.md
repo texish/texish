@@ -56,9 +56,8 @@ A package is loaded with `\use{name}` at the beginning of the document. All of t
 | | [`music`](packages/music.md) | staff notation |
 | | [`chords`](packages/chords.md) | chord boxes for the guitar |
 | | [`chess`](packages/chess.md) | games and positions |
-| What the others share | [`typefaces`](packages/typefaces.md) | the typeface that packages set their own words in |
+| What the others share | [`base`](packages/base.md) | type sizes, spaces, alignment, quotations: for a poster or a card, without the rest of `document` |
+| | [`typefaces`](packages/typefaces.md) | the typeface that packages set their own words in |
 | | [`drawing`](packages/drawing.md) | the settings that all drawings follow |
-
-`document` and all that build on it load `base`, which has the sizes from `\tiny` to `\Huge`, the skips and the alignment; a document that
-wants no more than those may load it alone. `blocks` and `currentlabel` are for writers of packages, and are described at the top of
-their files.
+| For writers of packages | [`blocks`](packages/blocks.md) | the space around what stands between paragraphs |
+| | [`currentlabel`](packages/currentlabel.md) | what a `\label` names |
