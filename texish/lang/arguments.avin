@@ -150,24 +150,33 @@ impl Processor
 
     // Whether the optional parameters come that the brackets among the names were for.
     var isFirstRun = false
+
+    // Whether the last thing read was an argument in braces.
+    var isAfterBraces = false
     for (param, i) in params.zipWithIndex
       if param.kind is Mandatory | Raw then checkOption(command, params, i, place)?
+      if param.kind is Mandatory and isAfterBraces then warnOfMark(command, params, param)
+      isAfterBraces = param.kind is Mandatory and beginsGroup
       val written = param.kind match
         Mandatory if param.takesValue -> writtenOr(place, readWord)?
         Mandatory -> bareOr(place, readWord)?
         Optional(default) ->
           if given.isEmpty
             val run = params.drop(i).takeWhile(_.kind is Optional(_))
-            given = Some(readOptions(params, run, place)?)
+            given = Some(readOptions(command, params, run, place, isAfterArgument = i > 0)?)
             isFirstRun = true
           given.getOrElse([]).findLast((name, _) -> name == param.calledBy) match
             Some((_, value)) -> value
             None if isFirstRun -> default.whole()
             None ->
-              val bracketed = readOptionalArg()
-              if param.takesValue then checkNoneNamed(params, bracketed.getOrElse([]), place)?
-              bracketed.fold(default, Code(_)).whole()
-        Star -> Code(readStarFlag(place)).whole()
+              readBrackets() match
+                Some(tokens) -> namedInBrackets(command, params, tokens, place)? match
+                  Some(named) ->
+                    given = given.map(_ ++ named)
+                    named.findLast((name, _) -> name == param.calledBy).fold(default.whole(), _.1)
+                  None -> Code(tokens).whole()
+                None -> default.whole()
+        Star -> Code(readStarFlag(place, isAfterArgument = i > 0)).whole()
         Raw ->
           skipSpaces()
           val brace = peekToken().position.filter(_.hasText("{"))
@@ -176,10 +185,26 @@ impl Processor
           val begins = brace.map(_.after(1)).filter(_.hasText(text))
           Code([Token.Text(text, begins orElse place)]).whole()
       if param.kind is not Optional(_) then isFirstRun = false
-      arguments.addOne(if param.takesValue then valueGiven(param.name, written, place)?
+      arguments.addOne(if param.takesValue then valueGiven(command, param.name, written, place)?
         else written.forParameter)
     if params.last.isOptional then checkOption(command, params, params.length, place)?
     Ok(arguments.result())
+
+  // Warns where a mark of punctuation comes next, straight after an argument in braces, `\oven{425}, and`, and is read as
+  // the argument for `param`: it belongs to the text, and the argument has been left out.
+  private warnOfMark(command: string, params: Vector[MacroParam], param: MacroParam)
+    if peekToken() is Text(s, at) and ",;:!?.".contains(s.head.toString)
+      if s.head != '.' or not s.tail.headOption.exists(_.isDigit)
+        val count = params.count(_.kind is Mandatory | Raw)
+        handler.warnHere(
+          s"\\$command takes $count arguments, and '${s.head}' is read as '${param.name}'; one that is to be empty is written {}",
+          at,
+        )
+
+  // Whether an argument in braces comes next, after spaces or a line end or none.
+  private beginsGroup -> bool
+    skipArgumentSpaces()
+    peekToken() is BeginGroup(_)
 
   // Looks whether a word that comes next, where the parameter at `i` has its argument, or after the last, is written as
   // an option is and is none that is taken there. It is an error where the word can only be meant as an option:
@@ -219,6 +244,12 @@ impl Processor
 
   private putBack(passed: Buffer[Span])
     for span in passed.toVector.reverse do pushBack(span, [])
+
+  // Puts back the blanks `passed` that no option comes after. After an argument they are all of the text; those after the
+  // name of the macro, or after the value of an option without braces, end that, and only a line end stays.
+  private putBackText(passed: Buffer[Span], isAfterArgument: bool)
+    if isAfterArgument then putBack(passed)
+    else putBack(passed.filter(_.first is Newline(_)))
 
   // Whether the option that comes next stands before an argument in braces for
   // each of the parameters `left`, with nothing between but other options. All of it is still to be read afterwards.
@@ -295,24 +326,10 @@ impl Processor
       if peekToken() is Newline(_) then lines += 1
       passed += takeSpan()
 
-  // Fails where the expression between brackets is written as the option of a declaration, `[pad=3pt]`, which would
-  // compare the two.
-  private checkNoneNamed(
-      params: Vector[MacroParam],
-      written: Vector[Token],
-      place: Option[Position],
-  ) -> Outcome
-    if written.headOption is Some(Text(s, at)) and s.splitOnce("=") is Some((name, _))
-      if optionNames(params).contains(name)
-        return failure(
-          s"an option is given by its name as $name:…, not in brackets",
-          at.orElse(place),
-        )
-    Ok(())
-
   // Evaluates the argument of a parameter, an expression, and answers what stands for the value. An empty one is an
-  // empty value. The current result is left as it was: an argument is no part of what the macro writes.
+  // empty value. The current result is left as it was: an argument is no part of what the macro `command` writes.
   private valueGiven(
+      command: string,
       name: string,
       written: Span,
       place: Option[Position],
@@ -325,25 +342,29 @@ impl Processor
     lastResult = outerResult
     resultText = outerText
     val at = (if written.isEmpty then None else written.first.position).orElse(place)
-    Ok(argumentHolding(Variable(name, value), at))
+    Ok(argumentHolding(Variable(name, value, givenTo = Some(command)), at))
 
   // What is given for the optional parameters `run`, which come one after another, in brackets, and for any of `params`
-  // by name, before those brackets, between them and after them, in the order written.
+  // by name, before those brackets, in them, between them and after them, in the order written.
   private readOptions(
+      command: string,
       params: Vector[MacroParam],
       run: Vector[MacroParam],
       place: Option[Position],
+      isAfterArgument: bool,
   ) -> Result[Vector[(string, Span)], TexishError]
-    var given = readNamedArguments(params, place)?
+    var given = readNamedArguments(params, place, isAfterArgument)?
     var afterBrackets = false
     for param in run
-      if not given.exists((name, _) -> name == param.calledBy)
-        if (not afterBrackets or comesNext(startsWith("["))) and readOptionalArg() is Some(tokens)
-          if param.takesValue then checkNoneNamed(params, tokens, place)?
+      var isAwaited = true
+      while isAwaited and not given.exists((name, _) -> name == param.calledBy)
+        if (not afterBrackets or comesNext(startsWith("["))) and readBrackets() is Some(tokens)
           afterBrackets = true
-          given = given :+ (param.calledBy, Code(tokens).whole())
+          given = given ++ namedInBrackets(command, params, tokens, place)?
+            .getOrElse([(param.calledBy, Code(tokens).whole())])
           if comesNext(token -> namedOption(params, token).isDefined)
-            given = given ++ readNamedArguments(params, place)?
+            given = given ++ readNamedArguments(params, place, isAfterArgument = true)?
+        else isAwaited = false
     Ok(given)
 
   // Whether a token that `opens` something comes next, or after spaces and no more than one line end, which all stay
@@ -358,26 +379,32 @@ impl Processor
     pushBack(passed.result())
     found
 
+  // Reads the options that come next by name. `isAfterArgument` says that an argument, or something in brackets, stands
+  // before them.
   private readNamedArguments(
       params: Vector[MacroParam],
       place: Option[Position],
+      isAfterArgument: bool,
   ) -> Result[Vector[(string, Span)], TexishError]
     val given = Vector.newBuilder[(string, Span)]()
+    var isAfter = isAfterArgument
     loop
-      val skipped = skipArgumentSpaces(token -> namedOption(params, token).isDefined)
+      val skipped = Buffer[Span]()
+      passBlanks(skipped)
       namedOption(params, peekToken()) match
         Some((name, rest)) ->
           val at = nextToken().position
+          isAfter = rest.isEmpty and beginsGroup
           given.addOne((
             name,
             if rest.nonEmpty then Code([Token.Text(rest, at)]).whole()
             elif colorCode() is Some(code) then Code([code]).whole()
             elif params.exists(p -> p.calledBy == name and p.takesValue)
-              then readWrittenSpan(place)?
-            else readBareSpan(place)?,
+              then writtenOr(place, takeSpan)?
+            else bareOr(place, takeSpan)?,
           ))
         None ->
-          pushBack(skipped.toVector)
+          putBackText(skipped, isAfter)
           return Ok(given.result())
 
   // Takes a color such as `#fde8e8` that stands without braces as the value of an option, where one comes next: the sign and
@@ -400,11 +427,20 @@ impl Processor
     peekToken() match
       Text(s, at) if s.startsWith("[") ->
         nextToken()
-        pushBack(textTokens(s.sliceFrom(1), at))
+        val rest = s.sliceFrom(1)
+        pushBack(textTokens(rest, rest.placeIn(s, at)))
         Some(readToBracket())
       _ ->
         pushBack(skipped.toVector)
         None
+
+  // As [readOptionalArg], for a macro: where no bracket comes, the spaces before what does are of the text after it.
+  private readBrackets() -> Option[Vector[Token]]
+    val skipped = Buffer[Span]()
+    passBlanks(skipped)
+    if startsWith("[")(peekToken()) then return readOptionalArg()
+    putBack(skipped)
+    None
 
   private readToBracket() -> Vector[Token]
     val tokens = Vector.newBuilder[Token]()
@@ -429,16 +465,17 @@ impl Processor
     tokens.result()
 
   // Reads the `*` of a form like `\section*`: the answer is `1` where one comes next, and `0`, with
-  // nothing taken, where none does.
-  readStarFlag(place: Option[Position]) -> Vector[Token]
-    val skipped = skipArgumentSpaces(startsWith("*"))
+  // nothing taken, where none does. The spaces before what comes instead stay if it `isAfterArgument`.
+  readStarFlag(place: Option[Position], isAfterArgument: bool = false) -> Vector[Token]
+    val skipped = Buffer[Span]()
+    passBlanks(skipped)
     peekToken() match
       Text(s, at) if s.startsWith("*") ->
         nextToken()
         pushBack(textTokens(s.sliceFrom(1), at))
         [Text("1", at)]
       _ ->
-        pushBack(skipped.toVector)
+        putBackText(skipped, isAfterArgument)
         [Text("0", place)]
 
   // Reads a braced argument verbatim: its characters as written, with no comment, escape, active character
