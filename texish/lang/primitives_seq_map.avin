@@ -57,6 +57,7 @@ private writtenItems(
     items: Vector[Span],
     place: Option[Position],
 ) -> Result[Vector[Value], TexishError]
+  processor.checkItems(items, place)
   val standsForWords = items match
     [item] -> item.tokens match
       [token] -> token.isNamed
@@ -140,7 +141,7 @@ private catCommand(processor: Processor, place: Option[Position]) -> Outcome
 
 // `\head{items}`: the first item of a sequence or character of a text, `Nil` where there is none.
 private headCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val value = processor.evalArgumentExpr(place)?.plain match
+  val value = processor.evalListArgument(place)?.plain match
     Sequence(items) -> items.headOption.getOrElse(Nil)
     Text(s) -> s.headOption.fold(Nil, c -> Value.Text(c.toString))
     _ -> Nil
@@ -148,7 +149,7 @@ private headCommand(processor: Processor, place: Option[Position]) -> Outcome
 
 // `\tail{items}`: all but the first. The variable `seq` is set to it too.
 private tailCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val value = processor.evalArgumentExpr(place)?.plain match
+  val value = processor.evalListArgument(place)?.plain match
     Sequence(items) if items.nonEmpty -> Value.Sequence(items.tail)
     Text(s) if s.nonEmpty -> Value.Text(s.tail)
     _ -> Nil
@@ -157,7 +158,7 @@ private tailCommand(processor: Processor, place: Option[Position]) -> Outcome
 
 // `\last{items}`: the last item or character.
 private lastCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val value = processor.evalArgumentExpr(place)?.plain match
+  val value = processor.evalListArgument(place)?.plain match
     Sequence(items) -> items.lastOption.getOrElse(Nil)
     Text(s) -> s.lastOption.fold(Nil, c -> Value.Text(c.toString))
     _ -> Nil
@@ -165,7 +166,9 @@ private lastCommand(processor: Processor, place: Option[Position]) -> Outcome
 
 // `\map{key value …}`: a map that keeps its entries in the order written.
 private mapCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val items = literalItems(processor, itemsOf(processor.readBareSpan(place)?), place)?
+  val written = itemsOf(processor.readBareSpan(place)?)
+  processor.checkCommas(written, place, step = 2)
+  val items = literalItems(processor, written, place)?
   if items.length rem 2 != 0
     return failure("Map requires an even number of elements (key-value pairs)", place)
   var entries: SeqMap[string, Value] = {}
@@ -197,13 +200,83 @@ private mapDelCommand(processor: Processor, place: Option[Position]) -> Outcome
 
 // `\keys{map}` and `\values{map}`: in the map's order; empty for what is no map.
 private keysCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val keys = processor.evalArgumentExpr(place)? match
+  val keys = processor.evalListArgument(place)? match
     Mapping(entries) -> entries.iterator().map((k, _) -> Value.Text(k)).toVector
     _ -> []
   giveData(processor, Sequence(keys))
 
 private valuesCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val values = processor.evalArgumentExpr(place)? match
+  val values = processor.evalListArgument(place)? match
     Mapping(entries) -> entries.iterator().map((_, v) -> v).toVector
     _ -> []
   giveData(processor, Sequence(values))
+
+impl Processor
+  // Warns where the author has written the items of a list in a way that is none here: a range as `1..4`, the call of a
+  // function, `range(1, 3)`, or commas between the items. Each is a text, and a loop would go through that.
+  private checkItems(items: Vector[Span], place: Option[Position])
+    if items.isEmpty or not place.exists(log.isAuthors) then return ()
+    items.head.tokens match
+      [Text(s, _)] if items.length == 1 and rangeIn(s) is Some((from, to)) ->
+        warnOnce(
+          s"$s is a text here, and one item; the numbers from one to the other are \\range{$from}{$to}",
+          place,
+        )
+      [
+        Text(s, _),
+        _*,
+      ] if s.splitOnce("(") is Some((name, _)) and isCalled(name) and endsCall(items) ->
+        warnOnce(
+          s"$name(…) is a text here: a function is called so in an expression, \\the{$name(…)}, and is the command \\$name{…} elsewhere",
+          place,
+        )
+      _ -> checkCommas(items, place)
+
+  // Whether a function or a macro of the name can be called in an expression.
+  private isCalled(name: string) -> bool =
+    (isName(name)
+      and (primitives.get(name).exists(_.called.isDefined)
+        or handler.variables.look(name) is Macro(_, _, _)))
+
+  private endsCall(items: Vector[Span]) -> bool =
+    items.last.tokens.last is Text(s, _) and s.endsWith(")")
+
+  // Warns of commas between the items, `{1,2,3}` or `{1, 2, 3}`, where they are parts of them: that is one item with a
+  // comma between two parts of it, or several of which each but the last ends with one. `step` is 2 where only every
+  // second item may, the values of a map. An item in braces may have a comma, and so may a formula.
+  private checkCommas(items: Vector[Span], place: Option[Position], step: int = 1)
+    if items.isEmpty or not place.exists(log.isAuthors) then return ()
+    endsWithComma(item: Span) -> bool = item.tokens.last match
+      Text(s, _) -> s.endsWith(",") and (s != "," or item.tokens.length > 1)
+      _ -> false
+    val isParted =
+      if items.length <= step then step == 1 and hasCommaWithin(items.head.tokens)
+      else items.zipWithIndex.forall((item, i) ->
+        (i + 1) rem step != 0 or endsWithComma(item) == (i < items.length - 1))
+    if isParted
+      warnOnce(
+        "spaces part the items of a list, as in {1 2 3}, and a comma here is a part of an item; one that is to have it stands in braces",
+        place,
+      )
+
+// The ends of a range that is written with dots, `1..4` or `1...4`.
+private rangeIn(s: string) -> Option[(string, string)] = s.splitOnce("..") match
+  Some((from, rest)) ->
+    val to = rest.stripPrefix(".")
+    Option.when(from.toIntOption.isDefined and to.toIntOption.isDefined, (from, to))
+  None -> None
+
+// Whether a comma stands between two parts of `tokens`, in no braces of theirs and in no formula.
+private hasCommaWithin(tokens: Vector[Token]) -> bool
+  if tokens.exists(_ is Active('$', _)) then return false
+  var depth = 0
+  for (token, i) in tokens.zipWithIndex
+    token match
+      BeginGroup(_) -> depth += 1
+      EndGroup(_) -> depth -= 1
+      Text(s, _) if depth == 0 ->
+        val from = if i == 0 then s.dropWhile(_ == ',') else s
+        val inner = if i == tokens.length - 1 then from.reverse.dropWhile(_ == ',') else from
+        if inner.contains(",") then return true
+      _ -> ()
+  false

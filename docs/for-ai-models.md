@@ -213,6 +213,11 @@ These stop the run:
 | `\begin{document}` | `Unknown environment 'document'` |
 | `\use{tikz}` | `\use: module 'tikz' not found` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}` |
+| `\set n += {1}` | `what is computed stands in braces: \set n = {n + …}` |
+| `\fontsize{11pt}{13pt}` | `\fontsize takes the size alone`; `\set baselineskip {13pt}` after it |
+| `\set margin {1in}` | a warning: `it is an option of \geometry` |
+| `\set color {red}` | a warning: `\color is a command, and a variable does not take its place` |
+| `\for\x{1,2,3}{…}` `\for\x{1..3}{…}` | a warning, and one turn: `{1 2 3}`, `{\range{1}{3}}` |
 | `\if \n > 2` | `a condition stands in braces: \if {n > 2} … \fi` |
 | `\if {n == 2}` | `equality is written with one =` |
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
@@ -230,9 +235,5 @@ These give **no message**, and a page that is wrong. Look for them before you ha
 | `\def\greet#1{Hello #1}` | `#1` printed. Parameters have names: `\def greet name {Hello \name}` |
 | `\geometry{margin=1in}` | `margin=1in` printed |
 | `\framebox[60pt]{x}` | `[60pt]` in a frame |
-| `\fontsize{11pt}{13pt}` | `13pt` printed: it takes the size alone |
 | `\set sum = {…}` in a table, used after it | the value from before the table; write `\global\set` |
-| `\set margin {1in}` | nothing: a variable of that name, which nobody reads |
-| `\for\x{1,2,3}{…}` | one turn, with `1,2,3` |
-| `\nth{xs}{2}` | the letter s; the list is `\xs` |
-| `text // note` and then a blank line | the two paragraphs become one. Put the comment on a line of its own, within a paragraph or after the blank line |
+| `word// note` and a word on the next line | the two words joined: a comment takes the end of its line. Leave a space before it |

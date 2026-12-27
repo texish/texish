@@ -69,7 +69,7 @@ them with what is under them, in one of the [ways](drawing.md#groups-and-fading)
 ## Keeping a box
 
 A box may be kept under a name, measured, and set later. The name is a word without
-braces. Where a stop or a comma comes straight after it, the command stands in a group, `{\copy sign}.`:
+braces. A stop or a comma straight after it is of the text:
 
 | Command | What it does |
 |---|---|
@@ -85,7 +85,7 @@ braces. Where a stop or a comma comes straight after it, the command stands in a
 
 ```texish
 \setbox sign \hbox{Four beats}
-The sign is \the{wd("sign")} wide: {\copy sign}. Twice: {\box sign}.
+The sign is \the{wd("sign")} wide: \copy sign. Twice: \box sign.
 ```
 
 ## Measuring
