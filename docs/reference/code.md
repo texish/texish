@@ -38,6 +38,26 @@ the braces, without commas:
 | `mark:{3,5-7}` | lines that are set apart by a color, by their numbers | |
 | `notes:` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code |
 
+The numbers of the lines are drawn, and are no text of the PDF: who copies the listing has the code alone.
+
+`# mark::[]` and `# label::name[]` at the end of a line are not printed. To show how they are written, put a backslash before the
+first of them in the comment, and it is printed without the backslash; or have a whole listing show its marks with `notes:shown`. A
+backslash works before the `tag::loop[]` of a file too.
+
+```texish
+\begin{code}[python]
+strike()  # mark::[]
+clear()   # \mark::[]
+\end{code}
+\begin{code}[python, notes:shown]
+strike()  # mark::[]
+\end{code}
+```
+
+Words of a script that the font of the code has not, as Arabic, Hindi or Amharic, have the size of the code and their own width, and
+what follows comes right after them. What has two spaces or more before it in the source, as a column of comments, stays in its column if
+the words leave it room. Chinese and Japanese characters take two columns each.
+
 The languages are `algol`, `avin`, `b`, `bash`, `bib`, `bnf`, `c`, `clojure`, `emit`, `erlang`, `fortran`, `go`, `haskell`, `java`, `json`,
 `lisp`, `prolog`, `python`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `sysl`, `texish` and `usfm`. A grammar for another,
 `klingon.tmLanguage.json`, may stand beside the document.
@@ -71,6 +91,7 @@ themselves.
 | `codenumberstep` | `verbatimnumberstep` | as `step:` | 1 |
 | `codenumbersep` | `verbatimnumbersep` | from the numbers to the code | 8pt |
 | `codenumberstyle` | `verbatimnumberstyle` | a macro with the look of the numbers | in `base`: small and gray |
+| `codenotes` | `verbatimnotes` | as `notes:` | `read`; `shown` for a whole file or text in `verbatim` |
 | `codeminlines` | `verbatimminlines` | the fewest lines that the end of a page leaves on either side | 1 |
 | `codekeeplines` | `verbatimkeeplines` | a listing of so many lines or fewer is on one page | 0 |
 | `codelinepenalty` | `verbatimlinepenalty` | against ending a page between two lines | 0 |

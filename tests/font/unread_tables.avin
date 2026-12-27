@@ -1,0 +1,111 @@
+module tests.font
+
+// Fonts of a document's own that say how they are to be set in tables of Apple's alone, which are not read.
+import avin.binary.BinaryWriter
+import avin.fs
+import texish.assets.DirectoryAssets
+import texish.engine.FontChoice
+import texish.font.{DocumentFonts, FontFiles}
+import texish.layout.Color
+import texish.opentype.UnreadShaping
+import tests.opentype.{fontFile, view, written}
+import texish.opentype.Sfnt
+
+// The font file `name` of the tests with each table of `renamed` under the name beside it.
+private retagged(name: string, renamed: Vector[(string, string)]) -> Array[byte]
+  val bytes = fs.readBytes(s"tests/fonts/$name").ok.get
+  val count = int(bytes(4)) * 256 + int(bytes(5))
+  for i in 0..<count
+    val at = 12 + 16 * i
+    val tag = string.fromUtf8Lossy(bytes.slice(at, at + 4))
+    renamed.find(_.0 == tag) foreach ((_, other) ->
+      for (b, k) in other.bytes.toVector.zipWithIndex do bytes(at + k) = b)
+  bytes
+
+// What is warned of where the words of `texts` are set in the typeface `own`, whose file has these bytes.
+private warnedOf(file: Array[byte], features: Set[string], texts: string*) -> Vector[string]
+  val temporary = fs.tempDir("texish-font").ok.get
+  defer temporary.close()
+  val dir = temporary.path
+  assert(fs.writeBytes(s"$dir/Own.otf", file).isOk)
+  val warnings = Buffer[string]()
+  val fonts =
+    DocumentFonts(FontFiles(DirectoryAssets(dir), library), message -> warnings += message, [], [])
+  assertEq(fonts.load("own", "Own.otf", [dir], None).err.map(_.message), None)
+  val font = fonts.font(FontChoice("own", 10.0, features = features)).ok.get
+  for text in texts do fonts.setText(font, text, Color.black)
+  warnings.toVector
+
+@test("a font with its kerning in kerx alone is warned of once, and only for a word")
+unreadKerning()
+  val file = retagged("lmroman10-regular.otf", [("GPOS", "kerx"), ("kern", "xxxx")])
+  assertEq(
+    warnedOf(file, Set.empty(), "AVA", "To"),
+    [
+      "The font own has its kerning only in Apple's tables kerx, which texish does not read; a version of the font with the tables GSUB and GPOS sets them",
+    ],
+  )
+  assertEq(warnedOf(file, Set.empty(), "A", "12", ".", "A B"), [])
+  assertEq(warnedOf(file, {"-kern"}, "AVA"), [])
+  assertEq(warnedOf(retagged("lmroman10-regular.otf", []), Set.empty(), "AVA"), [])
+  // a typewriter face kerns nothing
+  assertEq(warnedOf(retagged("lmmono10-regular.otf", [("GPOS", "kerx")]), Set.empty(), "AVA"), [])
+
+@test(
+  "a font whose letters take their forms by morx alone is warned of for a script that needs them"
+)
+unreadForms()
+  val file = retagged("NotoNaskhArabic-Regular.ttf", [("GSUB", "morx"), ("GPOS", "kerx")])
+  val said = warnedOf(file, Set.empty(), "سلام", "كتاب")
+  assertEq(said.length, 1, said.toString)
+  assert(
+    said(0)
+      .startsWith("The font own has the forms and the order of the letters of this script only in Apple's tables morx, kerx,"),
+    said(0),
+  )
+  assertEq(warnedOf(retagged("NotoNaskhArabic-Regular.ttf", []), Set.empty(), "سلام"), [])
+
+// A table `morx` of one chain, in which the flag 1 is set, with subtables of these kinds and flags.
+private chain(subtables: (int, int)*) -> Array[byte] = written(w ->
+  w.u16(2)
+  w.u16(0)
+  w.u32(1)
+  w.u32(1)
+  w.u32(16 + 12 + 16 * subtables.length)
+  w.u32(1)
+  w.u32(subtables.length)
+  w.zeros(12)
+  for (kind, flags) in subtables
+    w.u32(16)
+    w.u32(kind)
+    w.u32(flags)
+    w.u32(0)
+)
+
+private kerxOf(tables: int) -> Array[byte] = written(w ->
+  w.u16(2)
+  w.u16(0)
+  w.u32(tables)
+)
+
+private unreadIn(tables: (string, Array[byte])*) -> UnreadShaping =
+  Sfnt(view(fontFile(tables.toVector))).unread
+
+@test("what a font has in Apple's tables alone is known by its tables")
+tablesUnread()
+  assertEq(unreadIn(), UnreadShaping(false, false, false))
+  assertEq(unreadIn(("morx", chain((4, 1), (2, 1)))), UnreadShaping(true, true, false))
+  // no ligatures, or some that have to be asked for
+  assertEq(unreadIn(("morx", chain((4, 1)))), UnreadShaping(true, false, false))
+  assertEq(unreadIn(("morx", chain((2, 2)))), UnreadShaping(true, false, false))
+  assertEq(unreadIn(("kerx", kerxOf(1))), UnreadShaping(false, false, true))
+  assertEq(unreadIn(("kerx", kerxOf(0))), UnreadShaping(false, false, false))
+  // the others are read where they are there
+  val none = 0.toString.bytes.toArray()
+  assertEq(
+    unreadIn(("morx", chain((2, 1))), ("GSUB", none), ("kerx", kerxOf(1)), ("GPOS", none)),
+    UnreadShaping(false, false, false),
+  )
+  assertEq(unreadIn(("kerx", kerxOf(1)), ("kern", none)), UnreadShaping(false, false, false))
+  // cut short, a table says nothing
+  assertEq(unreadIn(("morx", chain((2, 1)).slice(0, 20))).ligatures, false)

@@ -110,6 +110,8 @@ A document makes its table of contents with `\tableofcontents` and its index wit
 | `\pdfbookmark level:2 {…}` | an item in the outline that a reader shows beside the pages. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
 | `\pdfinfo{title}{The Harbor Bell}` | the title that the file has; also `author`, `subject`, `keywords` and `creator` |
 
+The language that the PDF says it is in is that of most of its text, by [`\language`](fonts.md#languages).
+
 `outlinedepth` is the deepest level that is in the outline, 1, which are the sections.
 
 ## Printing something twice

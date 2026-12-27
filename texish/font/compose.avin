@@ -2,7 +2,7 @@ module texish.font
 
 import avin.c.ByteBlock
 import avin.math
-import avin.unicode.{Script, combiningClass}
+import avin.unicode.{Script, combiningClass, script}
 import texish.layout.{Box, Color, Font, GlyphRun, GlyphExtents, Glyphs}
 import texish.layout.{PlacedGlyph, Surroundings, glyphRun}
 import texish.opentype.{Placement, Sfnt}
@@ -49,7 +49,9 @@ impl DocumentFonts
   // The text goes through the substitutions of its font, so that a letter and the glyphs that set it need not be one
   // to one. Each glyph stands after the one before it by its advance and the kern its font gives the two, and a mark
   // is put on its letter; nothing is kerned across a change of font. In a typewriter face what comes from another
-  // font, and what is wide, takes whole cells, so that columns of text stay in line.
+  // font, and what is wide, takes whole cells, so that columns of text stay in line. But a word of a script whose letters
+  // join, or are drawn too closely to be moved apart, is as wide as it is: in cells it would have gaps at its ends, or be
+  // smaller than the word beside it. A listing brings what comes after it back into its column.
   //
   // Where the text begins with a mark on a letter of another run, that letter is set too, for the mark to be put on it,
   // and is then left out: the mark is drawn left of the origin, over the end of that run.
@@ -89,11 +91,13 @@ impl DocumentFonts
         val letters = clusters(passage, stretch.places)
         // a mark on a letter of another run is set with that letter alone
         val words =
-          if start > 0 then letters.map(letter -> CellWord([letter], false))
+          if start > 0 then
+            letters.map(letter -> CellWord([letter], false, isSetInWords(script(cs(letter.head)))))
           else inWords(letters, cs, stretch.font != font)
         words.map(word ->
-          val room = real(cells(word.letters.flatten.map(cs))) * font.space
-          inCells(passage, word, stretch.font, font, room))
+          val places = word.letters.flatten
+          if word.whole then laid(passage, places, stretch.font, kerned = true)
+          else inCells(passage, word, stretch.font, font, real(cells(places.map(cs))) * font.space))
       else [laid(passage, stretch.places, stretch.font, kerned = true)]
     )
     val glyphs = Vector.newBuilder[PlacedGlyph]()
@@ -210,9 +214,9 @@ impl DocumentFonts
   // `word` in the middle of a room `width` wide, for text in the typewriter face `primary`. What the room has more than the
   // word takes is shared out between the letters of a loose one, half of it at the ends.
   //
-  // What comes from another font and is wider than the room is set smaller, so as not to print over its
-  // neighbours; and ink that leans out of the room, as that of some fonts does far beyond the advance, is
-  // moved into it. What must meet its neighbours is left as it is.
+  // A sign from another font that is wider than the room is set smaller, so as not to print over its neighbours, and a word
+  // that is keeps its size, which is that of the others, and takes more room. Ink that leans out of the room, as that of some
+  // fonts does far beyond the advance, is moved into it. What must meet its neighbours is left as it is.
   private inCells(
       passage: Passage,
       word: CellWord,
@@ -224,6 +228,7 @@ impl DocumentFonts
     val piece = laid(passage, places, font, kerned = true)
     val rigid = font == primary or joinsNeighbours(passage.chars(places.head))
     val span = piece.span
+    if word.loose and span > width then return piece
     val fitted =
       if rigid or width <= 0.0 or span <= width then piece
       else laid(passage, places, smaller(font, width / span), kerned = true)
@@ -277,6 +282,7 @@ impl DocumentFonts
       font.glyphIndex,
       usage,
     )
+    setting.foreach(s -> warnOfUnread(s, passage, places, not font.monospace, usage))
     val placements = passage.placements(run, tables, kerned and usage.has("kern"))
     val placesMarks = tables.positioning.exists(_.placesMarks)
     val point = font.size / real(tables.unitsPerEm)
@@ -340,6 +346,33 @@ impl DocumentFonts
       val sources = run sources at
       Span(sources.map(i -> passage.whole(i).first).min, sources.map(i -> passage.whole(i).last).max))
     Piece(glyphs.toVector, spans.toVector, pen, marked, begins.getOrElse(pen))
+
+  // Warns of a font that has what the text at `places` of `passage` needs in tables of Apple's alone, once for each font.
+  // Its letters are `joined` and kerned where it is no typewriter face.
+  private warnOfUnread(
+      setting: Setting,
+      passage: Passage,
+      places: Vector[int],
+      joined: bool,
+      usage: FeatureUse,
+  )
+    val unread = setting.tables.unread
+    if not unread.forms and not unread.kerning then return ()
+    lacks(what: string) =
+      val label = labelOf(setting)
+      warnOnce(
+        s"The font $label has $what only in Apple's tables ${unread.names}, which texish does not read; a version of the font with the tables GSUB and GPOS sets them",
+        s"unread $label",
+      )
+    if unread.forms and passage.isShaped
+      lacks("the forms and the order of the letters of this script")
+    else if joined
+      val isWord = places.zip(places.drop(1)).exists((a, b) ->
+        b == a + 1 and passage.chars(a).isLetter and passage.chars(b).isLetter)
+      val lost =
+        (if unread.ligatures and usage.has("liga") then ["ligatures"] else [])
+          ++ (if unread.kerning and usage.has("kern") then ["kerning"] else [])
+      if isWord and lost.nonEmpty then lacks("its " + lost.mkString(" and "))
 
 // Whether the mark `c`, with these measures, is made to be placed by the tables of its font: it has no advance, and is not
 // drawn back over what is before it, but from the pen on, or on both sides of it alike. A sign of a syllabic script that is
