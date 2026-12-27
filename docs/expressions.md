@@ -305,10 +305,10 @@ the value, and those that a reading of every macro that sets a variable added.
 | Package | Macros |
 |---|---|
 | plot | `plotReadPoints plotEndsOf plotPutColor plotSums`, which hand back working values |
-| document | `title subtitle author date appendix item listbegin itemmarki` to `itemmarkiv`, `enummarki` to `enummarkiv`, `enumeratenumbers beginnumberless beginfigure begintable longtableopen headingset headnote bibitem dropcapcloser` |
+| document | `title subtitle author date appendix item documentListBegin itemmarki` to `itemmarkiv`, `enummarki` to `enummarkiv`, `documentEnumerateNumbers documentBeginNumberless documentBeginFigure documentBeginTable longtableopen headingset documentHeadNote bibitem dropcapcloser` |
 | book | `frontmatter mainmatter backmatter appendix` |
 | base, currentlabel, math | `beginblock beginquoted beginsubequations`; `keeplabel`; the code of a theorem environment |
-| box, exercises | `boxstyled beginbox boxmeasure`, the code of a kind of box; `solutionrecordgroup` |
+| box, exercises | `boxStyled beginbox boxMeasure`, the code of a kind of box; `solutionRecordGroup` |
 | bibliography | `bibauthorsof bibnameone bibputface` |
 | chess | `ckboardsize ckcastlemen ckcastleblack ckflipxy ckhintfile ckhintrank ckapplypromo` |
 | music | `musicReadTime musicReadFraction musicReadKey musicDynLaneNext musicFlag` |

@@ -42,6 +42,18 @@ Four of the files — `hyph-ar`, `hyph-fa`, `hyph-he`, `hyph-vi` — carry an em
 block. That is upstream's deliberate statement that the language is not hyphenated, and it is why
 naming one of them succeeds and produces no break points rather than failing.
 
+## How much is left on a line
+
+A header states under `typesetting:` how many characters are to stand before and after a break, and that is what texish goes by.
+Fourteen files state only `generation:`, the minima their patterns were made with:
+
+| Files | Taken as | Source |
+|---|---|---|
+| `as`, `bn`, `gu`, `hi`, `kn`, `ml`, `mr`, `or`, `pa`, `ta`, `te` | 2 and 2, counted in syllables as they are written | babel's locales for `bn`, `kn`, `ml`, `mr`, `ta`, `te`, polyglossia for these and `or`; the other four have no value there and follow them. The unit is that of W3C's Indic Layout Requirements |
+| `lt` | 2 and 2, as generated | babel, polyglossia, TeX Live |
+| `mul-ethi` | 1 and 1, as generated | babel's `am` and `ti`, TeX Live: each character is a syllable |
+| `fi-x-school` | 1 and 1, as generated | TeX Live's `schoolfinnish` |
+
 ## Which of these ship where
 
 `hyph-en-us`, `hyph-es`, `hyph-fr`, `hyph-it` and `hyph-pt` are compiled into the texish artifact

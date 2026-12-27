@@ -370,6 +370,9 @@ Ask the printer for the thickness of a page, or for the width of the spine.
 | `\…layout num title` | the arrangement | flush left | centered |
 | `\…name` | the word | Chapter | Part |
 | `…side` | the page it opens on, `right` or `any` | `right` | `right` |
+| `\thechapter`, `\thepart` | the number as it is printed | 1, 2, 3; in an appendix A, B, C | I, II, III |
+
+`\thesection` is the number of a section, `\thechapter.\numeral{\value{section}}`, and may be defined anew as these may.
 
 ### The opening pages
 
