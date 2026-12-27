@@ -140,7 +140,7 @@ A figure with a number and a caption is an environment of [`document`](packages/
 | Command | What it does |
 |---|---|
 | `\wrapbox{right}{120pt}{…}` | content in a box so wide at a margin, `left` or `right`, and the text that follows flows around it |
-| `\wrapshape{circle}{right}{120pt}{…}` | the text follows an outline: `rectangle`, `ellipse`, `circle`, `triangleup`, `triangledown` or `diamond` |
+| `\wrapshape{circle}{right}{120pt}{…}` | the text follows an outline: `rectangle`, `circle` (or `ellipse`), `triangleup`, `triangledown` or `diamond` |
 | `\beginwrap{circle}{right}{120pt}` … `\endwrap` | the same, for an environment |
 | `\clearwrap` | goes down past the figure |
 | `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down |
