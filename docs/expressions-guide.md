@@ -334,4 +334,5 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\def a {\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |
 
 A macro of your own says what is wrong with `\error{…}`. One that reads a text as it is written, `<text>`, can show the
-place in it: `\errorat{\text}{5}{…}` is an error at its fifth character.
+place in it: `\errorat{\text}{5}{…}` is an error at its fifth character. Of an argument read as others are the number counts the
+items that `\seq` would make of it. `\warningat{\text}{5}{…}` is a warning there.
