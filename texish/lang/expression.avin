@@ -34,6 +34,8 @@ private data Form
   Applied(name: string, function: Option[Function], variable: Variable, arguments: Arguments)
   // `given(label)`: whether there is anything.
   IsGiven(operand: Expression)
+  // `attempt(1 / x)`: what it is worth, and nothing where a calculation in it has no result.
+  Attempt(operand: Expression)
   // `0.5\hsize`: so many times a length.
   Times(factor: real, length: Expression)
   Negated(operand: Expression)
@@ -353,8 +355,8 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
     Given(name, number) ->
       if span.arguments.isEmpty
         return processor.evalTokensExpr([ControlSeq(name, expression.place)], expression.place)
-      valueOf(span.arguments(number), expression.place)
-    Passed(_, argument) -> valueOf(argument, expression.place)
+      valueOf(span.arguments(number).now, expression.place)
+    Passed(_, argument) -> valueOf(argument.now, expression.place)
     Quoted(code) ->
       processor.evalBodyExpr(code.whole(span.arguments), expression.place).map(value ->
         if value is Material(_, _) then value else Text(value.toString))
@@ -369,7 +371,17 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
       _ -> function match
         Some(function) -> apply(name, function, arguments, expression.place).map(_.value)
         None -> callCommand(name, arguments, expression.place)
+    Attempt(operand) -> attempted(operand)
     _ -> quantity(expression).map(_.value)
+
+  // What `operand` is worth, and nothing where a calculation in it has no result: one that divides by zero, or that gives
+  // no finite number, as the logarithm of 0 and the root of -1. Any other mistake in it stays one.
+  private attempted(operand: Expression) -> Result[Value, TexishError] =
+    processor.attempting(() -> value(operand)) match
+      Ok(Num(amount)) if not amount.isFinite -> Ok(Nil)
+      Ok(Dimen(points)) if not points.isFinite -> Ok(Nil)
+      Err(error) if error.isNoResult -> Ok(Nil)
+      outcome -> outcome
 
   // What the argument of a parameter is worth: a text, or in `\calc` an expression of its own.
   private valueOf(argument: Span, place: Option[Position]) -> Result[Value, TexishError] =
@@ -602,7 +614,7 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
     Plus -> Ok(Measured(left.amount + right.amount, left.isLength or right.isLength))
     Minus -> Ok(Measured(left.amount - right.amount, left.isLength or right.isLength))
     Multiply -> Ok(Measured(left.amount * right.amount, left.isLength != right.isLength))
-    _ if right.amount == 0.0 -> Err(TexishError("division by zero", step.place))
+    _ if right.amount == 0.0 -> Err(dividedByZero(step.place))
     Divide -> Ok(Measured(left.amount / right.amount, left.isLength and not right.isLength))
     Remainder -> Ok(Measured(left.amount rem right.amount, left.isLength))
 
@@ -624,6 +636,7 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
       OfOne(f) -> Ok(Measured(f(first.amount), function.keepsLength and first.isLength))
       OfTwo(f) if arguments.length == 2 ->
         val second = quantity(arguments(1))?
+        if name == "mod" and second.amount == 0.0 then return Err(dividedByZero(place))
         Ok(Measured(f(first.amount, second.amount), function.keepsLength and first.isLength))
       OfTwo(f) -> Ok(Measured(f(first.amount, 0.0), function.keepsLength and first.isLength))
       OfSome(start, f) ->
@@ -662,18 +675,19 @@ private class Evaluation(processor: Processor, span: Span, inWords: bool)
         place,
       ))
     held(param: MacroParam, argument: Expression) -> Result[Span, TexishError] =
-      Ok(Code([Token.Held(Variable(param.name, value(argument)?), argument.place)]).whole())
+      Ok(argumentHolding(Variable(param.name, value(argument)?), argument.place))
     val inOrder = given.inOrder.iterator()
     val arguments = Vector.newBuilder[Span]()
     for param in params
       arguments.addOne(param.kind match
         Mandatory -> held(param, inOrder.next())?
-        Raw -> Code([Token.Text(value(inOrder.next())?.toString, place)]).whole()
-        Star -> Code([Token.Text("0", place)]).whole()
+        Raw ->
+          Code([Token.Text(value(inOrder.next())?.toString, place)]).whole().forParameter
+        Star -> Code([Token.Text("0", place)]).whole().forParameter
         Optional(default) -> given.byName.findLast((option, _) -> option == param.calledBy) match
           Some((_, argument)) -> held(param, argument)?
           None if param.takesValue -> processor.valueGiven(param.name, default.whole(), place)?
-          None -> default.whole())
+          None -> default.whole().forParameter)
     val taken = arguments.result()
     if processor.expressionOfBody(body, taken) is Some(whole)
       return nested(() -> processor.evalExpression(whole, place))
@@ -807,9 +821,21 @@ impl Processor
       and handler.get("the") is Undefined)
     Option.when(isExpression, body.spanAsWritten(2, body.length - 1, arguments))
 
+  // Runs `body`. What it has opened and not closed when it fails is closed, so that whoever asked may go on.
+  attempting[A](body: () -> Result[A, TexishError]) -> Result[A, TexishError]
+    val groups = groupsOpen
+    val environments = openEnvironments.length
+    val result = body()
+    if result.isErr
+      closeGroups(groups)
+      if openEnvironments.length > environments
+        openEnvironments.trimEnd(openEnvironments.length - environments)
+      handler.reach = Here
+    result
+
   // The names that an expression may call, for one that is misspelled.
   private functionNames -> Vector[string] =
-    (functions.keys.toVector
+    ((functions.keys.toVector ++ [givenWord, attemptWord])
       ++ primitives.iterator().filter((_, p) -> p.called.isDefined).map(_.0).toVector
       ++ handler.variables.namesOf(_ is Macro(_, _, _)))
 
@@ -853,6 +879,7 @@ impl Expression
     Negated(operand) -> operand.dependsOnFont
     Chain(first, steps) -> first.dependsOnFont or steps.exists(_.operand.dependsOnFont)
     Applied(_, _, _, arguments) -> arguments.inOrder.exists(_.dependsOnFont)
+    Attempt(operand) -> operand.dependsOnFont
     _ -> false
 
   // Whether it is one command, with the groups or the field after it.
@@ -880,6 +907,9 @@ private computes(s: string) -> bool =
 
 // A value of an expression, in which a name that was never set and an entry that is not there are nothing.
 private orNothing(value: Value) -> Value = if value is Undefined then Nil else value
+
+private dividedByZero(place: Option[Position]) -> TexishError =
+  TexishError("division by zero", place, isNoResult = true)
 
 // What is said of functions that go by another name here, or that are only commands.
 private val functionAdvice: Map[string, string] = {

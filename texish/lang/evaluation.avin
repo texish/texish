@@ -249,7 +249,10 @@ impl Processor
       rest = rest.rest.settled
     rest.tokens match
       [Text(s, _)] -> given.write(s)
-      _ -> given.addValue(evalSpan(rest, place)?)
+      _ ->
+        if rest.isGroup then given.openGroup()
+        given.addValue(evalSpan(rest, place)?)
+        if rest.isGroup then given.closeGroup()
     Ok(given.textOrMaterial)
 
   // The value of text and commands together. Where each command in it is a fixed text or a variable it is
@@ -262,20 +265,42 @@ impl Processor
     val dollars = tokens.count(_ is Active('$', _))
     if dollars > 0 and dollars rem 2 == 0 then return evalBodyExpr(span, place)
     val inlined = inlineLiterals(tokens, 0)
-    if inlined.exists(runs) then evalBodyExpr(span, place) else Ok(evalText(inlined))
+    if inlined.exists(runs) then evalBodyExpr(span, place)
+    else Ok(evalList(inlined).getOrElse(evalText(inlined)))
+
+  // The value of tokens as [evalText] has them, where they are a list with an item in braces and the value is kept.
+  private evalList(tokens: Vector[Token]) -> Option[Value]
+    if not keeping or not tokens.exists(_ is BeginGroup(_)) then return None
+    val written = Collector()
+    for token in tokens
+      token match
+        BeginGroup(_) -> written.openGroup()
+        EndGroup(_) -> written.closeGroup()
+        Text(s, _) -> written.write(s)
+        Space(s, _) -> written.write(s)
+        Newline(_) -> written.write("\n")
+        Active(c, _) -> written.write(c.toString)
+        ControlSeq(" " | "\n" | "\r" | "\t", _) -> written.write(" ")
+        ControlSeq(_, _) | Held(_, _) -> meaningOf(token) match
+          Undefined | Nil | Macro(_, _, _) -> ()
+          value -> written.addValue(value)
+        _ -> ()
+    written.list
 
   // Whether a token is worth more than the text of a value: a command that does something, a macro or a primitive
   // with no fixed text, a name that nothing defines yet, a variable that holds what is to be set, or a map, which may
   // have the name of a field after it.
   private runs(token: Token) -> bool = token match
     ControlSeq(name, _) -> handler.get(name) match
-      Macro(_, _, _) | Material(_, _) | Mapping(_) -> true
+      Macro(_, _, _) | Mapping(_) -> true
+      Material(_, content) -> not content.forall(_.isPlain)
       Undefined -> primitives.get(name).fold(true, _.fixedText.isEmpty)
       Native(host) if host.isSet -> true
       // in content a command that does something comes before a variable of its name
       _ -> isCommand(name) and primitives.get(name).exists(_.fixedText.isEmpty)
     Held(variable, _) -> variable.value match
-      Macro(_, _, _) | Material(_, _) | Mapping(_) -> true
+      Macro(_, _, _) | Mapping(_) -> true
+      Material(_, content) -> not content.forall(_.isPlain)
       Native(host) -> host.isSet
       _ -> false
     _ -> false
@@ -362,7 +387,8 @@ impl Processor
       Some(value) if printed == resultText or printed.trim == value.toString.trim -> value
       // a sequence or a point writes nothing, and the spaces around the command that gave it are no text
       Some(value) if resultText.isEmpty and printed.trim.isEmpty -> value
-      _ -> if printed.nonEmpty then Text(printed) else result.getOrElse(Nil)
+      _ if printed.isEmpty -> result.getOrElse(Nil)
+      _ -> if keeping then written.textOrMaterial else Text(printed)
     Ok(if keeping then value else value.plain)
 
   // Runs `body` with what it writes collected, and answers that and the last result given.

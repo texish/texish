@@ -19,6 +19,11 @@ An argument with commands or a formula in it is run, once, by `evalBodyExpr`. Wh
 number is drawn once. What is collected is a `Text` where only characters were written, and else a `Material`. An argument
 that is read for its text alone, as a condition is, keeps no more than that.
 
+A list written out may be set to a variable, `\set pairs {{1 2} {3 4}}`. It is the text `1 2 3 4` for whatever reads or sets
+text, and is kept as a `Material` whose parts are only `Words` and `Group`, a group for each item in braces that has
+white space in it or nothing. `\seq`, `\for` and the like make the same items of it as of the list where it is written.
+Braces around the whole, or inside a word, mean nothing and are not kept.
+
 A formula is known by where it came from: the handler gives it to the collector when it meets the `$` or the
 `\begin{equation}` of one. No text is searched for dollar signs, so `\cat{\chr{36}}{x\chr{36}}` is the text `$x$` and is
 printed so.
@@ -32,7 +37,7 @@ printed so.
 | `Words` | characters | a text value is: word by word, so that lines break between the words |
 | `Formula` | its tokens, its form (`$…$`, `$$…$$` or the environment it is), its source, where it was written | the same formula typed there |
 | `Recorded` | a command that is a part of a line, its arguments settled, and what a reader sees of it | the same command written there |
-| `Group` | nodes, a change of the font or the colour the first of them | they are, in a group, with which the change ends |
+| `Group` | nodes, a change of the font or the colour the first of them; or an item in braces of a list | they are, in a group, with which the change ends |
 | `Symbol` | the name of a symbol, `\alpha` or `\sum`, in a value written in a formula, `$\set k {\alpha}…$`, and its character | the symbol, and outside a formula a formula with it |
 | `AsSource` | a text that is source, which `\indexterm` gives | its characters |
 | `Held` | an object of the host's, a box | that box, as it is |
