@@ -1,0 +1,99 @@
+module texish.lang
+
+// A loop, `\for` or `\while`, that runs `body` for each turn. `names` are the variables that it sets for each.
+private abstract class Loop(val names: Vector[string], val body: Span)
+  // The values of the variables in the next turn, None where the loop is over.
+  next() -> Result[Option[Vector[Value]], TexishError]
+
+// A loop in the rows of a table, under the turn that is being read. Between two turns nothing comes next, for a command
+// at the end of the body to read, and only the processing of tokens goes on to the next. `before` are the values that the
+// variables of the loop had, and get back when it is over.
+private class TurnSource(val turning: Loop, val before: Vector[Value]): TokenSource
+  var isOver: bool = false
+
+  override peek() -> Token = EndOfInput(None)
+  override next() -> Token = EndOfInput(None)
+  override atEnd() -> bool = isOver
+  override spent -> bool = isOver
+  override isBound -> bool = not isOver
+
+impl Processor
+  // Runs a loop. What it makes in a table are cells and rows, which begin and end in the text that the table is read from,
+  // so there the turns are read one after another in the place of the loop, as the body of a macro is.
+  private runLoop(turning: Loop) -> Outcome
+    if floor == tableFloor
+      cellHasLoop = true
+      pushSource(TurnSource(turning, turning.names.map(handler.get)))
+      return Ok(())
+    givingBack(turning.names, () ->
+      while turning.next()? is Some(values)
+        setAll(turning.names, values)?
+        processTurn(turning.body)?
+      Ok(()))
+
+  private setAll(names: Vector[string], values: Vector[Value]) -> Outcome
+    for (name, value) in names.zip(values) do handler.set(name, value)?
+    Ok(())
+
+  // Begins the next turn of a loop in a table, or ends the loop. White space after what sets nothing at the beginning of a
+  // turn sets nothing, as in [Processor.processTurn].
+  private takeTurn(turns: TurnSource) -> Outcome
+    val turning = turns.turning
+    before = Blank(false)
+    expansions = 0
+    turning.next()? match
+      Some(values) ->
+        setAll(turning.names, values)?
+        pushSource(SpanSource(turning.body))
+      None ->
+        turns.isOver = true
+        setAll(turning.names, turns.before)?
+    Ok(())
+
+  // Goes on in the loops of a table to the next token there is, in the sources above the lowest `lowest`.
+  passTurns(lowest: int) -> Outcome
+    while hasMoreTokensAbove(lowest) and top is turns: TurnSource
+      closeEnded()
+      takeTurn(turns)?
+    Ok(())
+
+  // Runs the token that comes next where a cell or, with `isRow`, a row of a table begins, if it is a command that only
+  // says what is read next, a conditional or a loop. At the beginning of a row it may be one that gives a name its
+  // meaning too, or sets a counter, where a loop or a macro makes the rows: what these set is of no cell. Answers whether
+  // it was one. A source at or below `lowest` is not read.
+  runBeforeCell(lowest: int, isRow: bool) -> Result[bool, TexishError]
+    if peekTokenAbove(lowest) is not ControlSeq(name, place) then return Ok(false)
+    if not steering.contains(name) and not (isRow and assigning.contains(name) and isRowMaker)
+      return Ok(false)
+    if primitiveBefore(handler.get(name), name) is not Some(primitive) then return Ok(false)
+    nextToken()
+    primitive.run(self, place).mapErr(_.at(place))?
+    Ok(true)
+
+  // Whether a loop or a macro in the rows of the table is what is being read.
+  private isRowMaker -> bool =
+    sources.drop(tableFloor).exists(source -> source is TurnSource or source.since >= 0)
+
+  // Opens the group that a cell of a table is.
+  openCell() -> Outcome
+    cellHasLoop = sources.drop(tableFloor).exists(_ is TurnSource)
+    handler.enterScope()
+
+  // Closes the group of a cell. A macro or a loop that makes more than the cell goes on after it, and with it what it has
+  // set: that of a macro to the end of the macro, and that of a loop, which is no scope, as if there were no cell.
+  closeCell() -> Outcome
+    val macros = sources.drop(tableFloor).map(_.since).filter(_ >= 0).toVector
+    if macros.isEmpty and not cellHasLoop then return handler.exitScope()
+    handler.variables.exitHolding(() -> handler.exitScope(), number ->
+      macros.filter(_ < number).maxOption.orElse(Option.when(cellHasLoop, tableRunning)))
+
+// The commands that say what is read next.
+private val steering: Set[string] = {
+  "if", "ifx", "else", "fi", "for", "while", "done", "usename", "inplace"
+}
+
+// The commands that change what a name means, or a counter.
+private val assigning: Set[string] = {
+  "set", "def", "gdef", "let", "addto", "mapset", "mapdel", "keep", "global", "newcounter",
+  "setcounter", "addtocounter", "stepcounter",
+}

@@ -73,10 +73,12 @@ class Scopes
     val variable = changing(name)
     val group = groupHere()
     if group == 0 or group == numbers.length or variable.depth == group
-      return put(variable, value, group)
+      put(variable, value, group)
+      variable.isKept = true
+      return ()
     // the macros may have set it too, and what the group has to put back is what it was before them
     val end = starts(group)
-    var (was, depth) = (variable.value, variable.depth)
+    var (was, depth, wasKept) = (variable.value, variable.depth, variable.isKept)
     var i = replaced.length
     while depth > group and i > end
       i -= 1
@@ -84,11 +86,13 @@ class Scopes
       if entry.variable === variable
         was = entry.value
         depth = entry.depth
+        wasKept = entry.isKept
     if depth != group
-      replaced.insert(end, Replaced(variable, was, depth))
+      replaced.insert(end, Replaced(variable, was, depth, wasKept))
       for scope in group..<starts.length do starts(scope) = starts(scope) + 1
     variable.value = value
     variable.depth = group
+    variable.isKept = true
 
   // Sets a variable in every open scope, so that it is visible now and still set when all have closed.
   setGlobal(name: string, value: Value) = put(changing(name), value, 0)
@@ -96,9 +100,10 @@ class Scopes
   // Sets `variable` in the scope that has `depth` scopes open with it.
   private put(variable: Variable, value: Value, depth: int)
     if variable.depth != depth
-      if depth > 0 then replaced.addOne(Replaced(variable, variable.value, variable.depth))
+      if depth > 0 then replaced.addOne(variable.asItIs)
       variable.depth = depth
     variable.value = value
+    variable.isKept = false
 
   // How many scopes are open with the innermost. The one of the macro that is running is opened now, if it has none and
   // has opened no group either.
@@ -139,6 +144,39 @@ class Scopes
     groups -= 1
     while numbers.length > base and kinds.last == OfEndedMacro do close()
 
+  // Runs `exit`, which closes the innermost group, and sets again outside it what was set in it, and in the scopes of the
+  // macros that are running in it, as far as `heldBy` says. That is asked of the number of each of these scopes, and
+  // answers what [Scopes.running] is in the macro that its variables go on with, or None where they end here. What was kept
+  // in the group ends with it.
+  exitHolding(exit: () -> Outcome, heldBy: (int) -> Option[int]) -> Outcome
+    var held: Vector[(Variable, Value, int)] = []
+    // what each variable is in the scopes that have not been gone through yet
+    val under = mutable.Map[Variable, Replaced]()
+    var i = numbers.length
+    var end = replaced.length
+    var isGroup = false
+    while not isGroup
+      i -= 1
+      isGroup = kinds(i) == OfGroup
+      val holder = heldBy(numbers(i))
+      var own: Vector[(Variable, Value, int)] = []
+      while end > starts(i)
+        end -= 1
+        val entry = replaced(end)
+        val variable = entry.variable
+        val set = under.getOrElse(variable, variable.asItIs)
+        if set.depth == i + 1
+          if holder is Some(macro) and not set.isKept then own = (variable, set.value, macro) +: own
+          under(variable) = entry
+      held = own ++ held
+    exit()?
+    val outer = running
+    defer running = outer
+    for (variable, value, macro) in held
+      running = macro
+      put(variable, value, scopeHere())
+    Ok(())
+
   // The macro to begin now, as [Scopes.running] has it.
   nextMacro -> int = latest
 
@@ -160,9 +198,7 @@ class Scopes
     while replaced.length > start
       val last = replaced.remove(replaced.length - 1)
       // a variable that has been set globally since, or kept in a group outside, is not put back
-      if last.variable.depth == depth
-        last.variable.value = last.value
-        last.variable.depth = last.depth
+      if last.variable.depth == depth then last.putBack()
 
   // Runs `body` as if no scope were open: what it sets outside of its own is set in all of them, and is still set when
   // they have closed, or when a [Scopes.restoring] around this has ended.
@@ -194,9 +230,7 @@ class Scopes
       before = outer
       // a variable that something inside put back may be here twice, and the earlier is what it was
       while changed.nonEmpty
-        val last = changed.remove(changed.length - 1)
-        last.variable.value = last.value
-        last.variable.depth = last.depth
+        changed.remove(changed.length - 1).putBack()
       restorings += 1
     body()
 
@@ -205,7 +239,7 @@ class Scopes
     val variable = found(name)
     if before is Some(changed) and variable.noted != restorings
       variable.noted = restorings
-      changed.addOne(Replaced(variable, variable.value, variable.depth))
+      changed.addOne(variable.asItIs)
     variable
 
   // The names that a document may type of the variables whose value `counts`.
@@ -231,9 +265,18 @@ class Scopes
 
 // A variable. One that `Scopes` has is found by its name; the value of an argument that a macro takes is one that only
 // the tokens have that stand for it, and goes with them.
-class Variable(val name: string, var value: Value = Undefined)
+//
+// `givenTo` is the macro that has it for the value of a parameter, for what is said of a value that does not fit.
+class Variable(
+    val name: string,
+    var value: Value = Undefined,
+    val givenTo: Option[string] = None,
+)
   // How many scopes were open where it was set; 0 is outside every one.
   private var depth: int = 0
+
+  // Whether it was set by [Scopes.keep], for the group and not for the macro that did it.
+  private var isKept: bool = false
 
   // When its value was last kept to be put back.
   private var noted: int = 0
@@ -245,6 +288,8 @@ class Variable(val name: string, var value: Value = Undefined)
   private var key: string = name
   private var isNamed: bool = false
 
+  private asItIs -> Replaced = Replaced(self, value, depth, isKept)
+
 impl Debug for Variable
   debug(out: Writer, spec: FormatSpec) = out.writeField(s"Variable($name)", spec)
 
@@ -255,7 +300,13 @@ private data ScopeKind
   // A macro that ended with a group still open in it, or in one of the scopes in it.
   OfEndedMacro
 
-private data Replaced(variable: Variable, value: Value, depth: int)
+private data Replaced(variable: Variable, value: Value, depth: int, isKept: bool)
+
+impl Replaced
+  putBack()
+    variable.value = value
+    variable.depth = depth
+    variable.isKept = isKept
 
 // What parts the name of a parameter from the letters that tell its variable from others.
 private val ownMark: string = "ꟷ"
