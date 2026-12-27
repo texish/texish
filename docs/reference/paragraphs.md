@@ -19,6 +19,7 @@ A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a s
 | `\ifparagraph{yes}{no}` | the first while a paragraph is being set, the second between paragraphs |
 | `\ifoneline{yes}{no}` | the first where all is on one line, in an `\hbox` or a cell of a table |
 | `\endparenv` | ends a block, as a list, that belongs to the paragraph around it: text straight after it is not indented |
+| `\beginitems{name}{item}` `\beginitem` `\enditems` | for an environment that is a list: they stand where it begins, where an item does, after the `\par` before it, and at its end. Text before the first item is warned of |
 
 ## The shape of a paragraph
 

@@ -1,0 +1,147 @@
+module texish.lang
+
+// Lengths that a text is given as if it were computed, `\set w {0.5\hsize}`: the text would be the number and then the
+// length, 0.5468.
+
+// Such a length: how it is written, and as an expression. `isWhole` says that this is all of the text.
+private data LengthInText(
+    written: string,
+    computed: string,
+    isWhole: bool,
+    place: Option[Position],
+)
+
+impl Processor
+  // As [evalKeptArgument], for the value that a command stores as a text. It is an error where that begins with an amount
+  // and has a number directly before a length in it, or is a length of the text with a sign of an expression after it, which
+  // would change that length. `advice` says how the command takes the expression it is given.
+  evalStoredArgument(
+      place: Option[Position],
+      advice: string -> string = expression -> s"\\the{$expression} is what it is worth",
+  ) -> Result[Value, TexishError]
+    val given = readWrittenSpan(place)?
+    val written = given.resolved
+    if lengthInText(written.tokens) is Some(length)
+      val said =
+        if given.isParameter
+          then s"\\set x = {${length.computed}} before this computes it, and \\x gives it"
+        elif length.isWhole then advice(length.computed)
+        else s"\\the{${length.computed}} is what it is worth"
+      return failure(
+        s"${length.written} is not computed in a text; $said",
+        length.place.orElse(place),
+      )
+    keepingContent(() -> evalSpan(written, place))
+
+  // The value of the argument `given` of a macro, which stands in an expression: a text as everywhere, but for a length that
+  // only an expression computes.
+  evalGiven(given: Span, place: Option[Position]) -> Result[Value, TexishError] =
+    if lengthInText(given.tokens).isDefined then evalExpression(given, place)
+    else evalSpan(given, place)
+
+  // The length in `tokens` that only an expression computes, if there is one. A number before a command that is a text,
+  // `Room 5\suffix`, or before a number, is none.
+  private lengthInText(tokens: Vector[Token]) -> Option[LengthInText]
+    if tokens.length < 2 or not tokens.exists(_.isNamed) then return None
+    var core = trimBlanks(tokens)
+    while isWrappingGroup(core) do core = trimBlanks(core.slice(1, core.length - 1))
+    if core.length < 2 then return None
+    val factor = factorIn(core)
+    if factor.isEmpty and not computesMeasure(core) then return None
+    val place = factor.fold(core.head, i -> core(i)).position
+    expressionOf(core) match
+      Some(computed) -> Some(LengthInText(writtenAs(core), computed, true, place))
+      None ->
+        val part = factor.map(i -> core.drop(i))?
+        val number = part.head match
+          Text(s, _) -> numberAtEnd(s)?
+          _ -> return None
+        val (length, count) = lengthAt(part, 1)
+        val written = s"$number${writtenAs(part.slice(1, 1 + count))}"
+        Some(LengthInText(written, s"$number * $length", false, place))
+
+  // Where in `core`, which begins with an amount, a number stands directly before a length.
+  private factorIn(core: Vector[Token]) -> Option[int]
+    val begins = core.head match
+      Text(s, _) -> startsAmount(s) or isSignRun(s)
+      token -> standsForLength(token)
+    if not begins then return None
+    for i in 0..<core.length - 1
+      core(i) match
+        Text(s, _) if numberAtEnd(s).isDefined and standsForLength(core(i + 1)) -> return Some(i)
+        Text(_, _) -> ()
+        token if token.isBlank or standsForLength(token) -> ()
+        _ -> return None
+    None
+
+  // Whether `core` is a number, a space and a length of the text, or begins with such a length and a sign of an expression.
+  private computesMeasure(core: Vector[Token]) -> bool
+    val parts = core.filter(not _.isBlank)
+    parts match
+      [Text(s, _), length] if isNumber(s) -> isMeasure(length)
+      [length, Text(s, _), _*] if isMeasure(length) -> "+-*/".contains(s.head.toString)
+      _ -> false
+
+  // Whether `token` is a length that the engine has, `\hsize` or `\textwidth`, and no variable of the document's.
+  private isMeasure(token: Token) -> bool =
+    token is ControlSeq(name, _)
+      and (quantityPrimitives.contains(name) or textMeasures.contains(name))
+      and not isBoxDimension(name)
+      and standsForLength(token)
+
+  // Whether `token` is a length where one is read.
+  private standsForLength(token: Token) -> bool = token match
+    ControlSeq(name, _) if isBoxDimension(name) ->
+      handler.get(name) is Undefined and primitives.contains(name)
+    _ -> isLength(token)
+
+  // `core` as an expression, where there are only numbers, lengths and signs in it.
+  private expressionOf(core: Vector[Token]) -> Option[string]
+    val parts = Buffer[string]()
+    var i = 0
+    while i < core.length
+      core(i) match
+        token if token.isBlank -> i += 1
+        Text(s, _) if isArithmetic(s) ->
+          parts += s
+          i += 1
+        token if standsForLength(token) ->
+          if parts.lastOption.exists(s -> numberAtEnd(s).isDefined) then parts += "*"
+          val (length, count) = lengthAt(core, i)
+          parts += length
+          i += count
+        _ -> return None
+    Some(parts.mkString(" "))
+
+  private isArithmetic(s: string) -> bool =
+    s.forall(c -> "0123456789.+-*/()".contains(c.toString))
+      or parseDimension(s, handler.fontUnit).isDefined
+
+  // The length at `i` as an expression has it, and how many tokens it is: the dimension of a box has the box after it.
+  private lengthAt(tokens: Vector[Token], i: int) -> (string, int)
+    val name = tokenName(tokens(i))
+    if not isBoxDimension(name) then return (name, 1)
+    val blanks = tokens.drop(i + 1).takeWhile(_.isBlank).length
+    tokens.drop(i + 1 + blanks) match
+      [Token.Text(s, _), _*] -> (s"$name(\"$s\")", blanks + 2)
+      _ -> (s"$name(…)", 1)
+
+// The number that `s` ends with, where that is all of it or a sign stands before it.
+private numberAtEnd(s: string) -> Option[string]
+  val digits = s.chars.reverse.takeWhile(c -> '0' <= c <= '9' or c == '.').reverse.mkString("")
+  val before = s.stripSuffix(digits)
+  Option.when(
+    isNumber(digits) and before.lastOption.forall(c -> "+-*/(".contains(c.toString)),
+    if isSignRun(before) and before.nonEmpty then s else digits,
+  )
+
+private tokenName(token: Token) -> string = token match
+  ControlSeq(name, _) -> name
+  Held(variable, _) -> variable.name
+  _ -> ""
+
+// `tokens` as they are written, a value by its name.
+private writtenAs(tokens: Vector[Token]) -> string =
+  sourceText(
+    tokens.map(token -> if token.isNamed then ControlSeq(tokenName(token), None) else token)
+  ).trim

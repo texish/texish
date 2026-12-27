@@ -1,9 +1,10 @@
 module texish.typeset
 
+import avin.collections.mutable
 import avin.math
 import texish.engine.{Mode, Param, VBoxMode}
 import texish.lang.{Body, BoxArgument, Bracket, Options, Quantity, Whole}
-import texish.lang.{Outcome, Position, TexishError, failure}
+import texish.lang.{Outcome, Position, TexishError, Token, failure}
 
 import texish.layout.{
   Box, Content, Natural, Target, To, atStep, filGlue, forceBreak, phantom, raise, shift, smashed,
@@ -140,7 +141,15 @@ private placeIn(
     command: string,
     letters: string,
     place: Option[Position],
-) -> Result[Option[char], TexishError] = t.optionalWord() match
+) -> Result[Option[char], TexishError] = placeNamed(t.optionalWord(), command, letters, place)
+
+// The place that `written` says, as [placeIn] has it.
+private placeNamed(
+    written: Option[string],
+    command: string,
+    letters: string,
+    place: Option[Position],
+) -> Result[Option[char], TexishError] = written.map(_.trim).filter(_.nonEmpty) match
   None -> Ok(None)
   Some(word) if letters.contains(word.head) and word.forall(_.isLetter) -> Ok(Some(word.head))
   Some(word) ->
@@ -190,8 +199,8 @@ private data BoxShape(where: char, width: real, height: Option[real], inside: ch
 impl BoxShape
   private target -> Target = height.fold(Natural, To)
 
-  // Without a height it has the baseline of its first line where it is placed by its top.
-  private hasTopBaseline -> bool = where == 't' and height.isEmpty
+  // Placed by its top it has the baseline of its first line, and with space above that its top edge for one.
+  private hasTopBaseline -> bool = where == 't'
 
   private fillsAbove -> bool = height.isDefined and (inside == 'b' or inside == 'c')
   private fillsBelow -> bool = height.isDefined and (inside == 't' or inside == 'c')
@@ -200,20 +209,39 @@ impl BoxShape
   private placed(box: Box) -> Box =
     if where == 't' or where == 'b' then box else raise(box, (box.descent - box.ascent) / 2.0)
 
-// Reads `[where][height][inside]{width}`. The first is `t`, `b` or, as where there is none, `c`; the third may be
-// `s` too, for content spread by its own glue, and is as the first where there is none.
+// What the brackets before the width of a paragraph box are, in their order, by the names that they may be given by too.
+private val shapeOptions = ["pos", "height", "inner"]
+
+// Reads `[pos][height][inner]{width}`. The first is `t`, `b` or, as where there is none, `c`; the third may be
+// `s` too, for content spread by its own glue, and is as the first where there is none. Each may be given by its name
+// before the brackets or after them, `height:60pt`, and the brackets are then those of the others.
 private readShape(
     t: Typesetting,
     command: string,
     place: Option[Position],
 ) -> Result[BoxShape, TexishError]
-  val where = placeIn(t, command, "tcb", place)?.getOrElse('c')
-  val height = t.optionalLength(command, place)?
-  val inside = placeIn(t, command, "tcbs", place)?.getOrElse(where)
+  val name = command.stripPrefix("\\")
+  var given = t.optionsOf(name, shapeOptions, place)?
+  val brackets = mutable.Map[string, Vector[Token]]()
+  for option in shapeOptions if not given.contains(option)
+    if t.processor.readOptionalArg() is Some(tokens) then brackets(option) = tokens
+  given = given followedBy t.optionsOf(name, shapeOptions, place)?
+  placeOf(option: string, letters: string) -> Result[Option[char], TexishError] =
+    placeNamed(
+      given.get(option).fold(brackets.get(option).map(sourceText), value -> Some(value.toString)),
+      command,
+      letters,
+      place,
+    )
+  val where = placeOf("pos", "tcb")?.getOrElse('c')
+  val height = brackets.get("height") match
+    Some(tokens) if sourceText(tokens).trim.nonEmpty -> Some(t.lengthIn(tokens, command, place)?)
+    _ -> t.amountOption(name, given, "height", place)?
+  val inside = placeOf("inner", "tcbs")?.getOrElse(where)
   val width = t.lengthIn(t.processor.readWrittenSpan(place)?, command, place)?
   Ok(BoxShape(where, width, height, inside))
 
-// `\parbox[where][height][inside]{width}{…}`: paragraphs in a box in the line, which begins a paragraph where there is
+// `\parbox[pos][height][inner]{width}{…}`: paragraphs in a box in the line, which begins a paragraph where there is
 // none. The first of those in it is not indented, whatever the text around it is.
 private paragraphBox(t: Typesetting, place: Option[Position]) -> Outcome
   val shape = readShape(t, raw"\parbox", place)?

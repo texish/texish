@@ -1114,3 +1114,9 @@ ewtheorem*` has the same | new |
 | 2026-12-27 | `cancelrule`, `fboxrule`, `fboxsep`, `outlinedepth` and `tabskip` have their usual values from the start | a calculation with them was an error until they were set | error before |
 | 2026-12-27 | A whole number too large to be exact, above 9007199254740991, is an error also as an argument; computed ones may be compared | `cat(12345678901234567890, "")` lost its last digits in silence | wrong digits before |
 | 2026-12-27 | A space after the name of a length ends the name after a factor too, `\kern0.5\hsize b` | as after any command | such a space was kept |
+| 2026-12-27 | A number directly before a length in a text that is kept, `\set w {0.5\hsize}`, is an error with the expression to write; a number before a text or a bare number is text | it was kept as 0.5468 in silence | wrong lengths before |
+| 2026-12-27 | An argument that is a multiple of a length is computed in an expression, and an option without braces takes the length after its number | as options of commands do | wrong or an error before |
+| 2026-12-27 | A parameter that is a length takes a factor though its value is a bare number | `0.5\baselineskip` was refused under `document` | error before |
+| 2026-12-27 | A paragraph box with a height and `t` stands by its first line, or by its top edge where `inner` leaves space above | LaTeX's `\vtop to`; departs from the earlier engine | where `\parbox[t][60pt]` stands |
+| 2026-12-27 | `pos:`, `height:` and `inner:` name the brackets of `\parbox` and `minipage` | names can be read, three brackets cannot | none |
+| 2026-12-27 | Text before the first item of a list is warned of, and a list directly in a list is not | LaTeX complains of both; the second is set as meant | a new warning |
