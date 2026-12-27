@@ -891,13 +891,13 @@ and `centerbelow`.
 
 `document` is made of smaller packages, each of which can be loaded alone.
 
-**`base`** has the alignment, the quotations and verse, the type sizes, the spaces and the logos, and sets the text in Latin Modern Roman 10 on 12.
+**[`base`](base.md)** has the alignment, the quotations and verse, the type sizes, the spaces and the logos, and sets the text in Latin Modern Roman 10 on 12.
 It has no headings, lists, figures or page numbers. Use it for a poster or a card.
 
-**`blocks`** gives the space around something that stands between paragraphs. `\beginblock` ends the paragraph before it, and `\blockspace{space}` is
+**[`blocks`](blocks.md)** gives the space around something that stands between paragraphs. `\beginblock` ends the paragraph before it, and `\blockspace{space}` is
 written above and below. Where two blocks meet, the larger of their spaces is kept, and there is none at the top of a page.
 
-**`currentlabel`** is what a `\label` names. An environment with a number sets `currentlabel` to the number, `currentlabeltype` to the word for
+**[`currentlabel`](currentlabel.md)** is what a `\label` names. An environment with a number sets `currentlabel` to the number, `currentlabeltype` to the word for
 `\autoref` and `currentlabelname` to the title, between `\keeplabel` and `\restorelabel`. `\counternumber{name}` is the number of a counter as it is
 printed, with that of the section or chapter it is counted within.
 

@@ -140,7 +140,7 @@ A figure with a number and a caption is an environment of [`document`](packages/
 | Command | What it does |
 |---|---|
 | `\wrapbox{right}{120pt}{…}` | content in a box so wide at a margin, `left` or `right`, and the text that follows flows around it |
-| `\wrapshape{circle}{right}{120pt}{…}` | the text follows an outline |
+| `\wrapshape{circle}{right}{120pt}{…}` | the text follows an outline: `rectangle`, `circle` (or `ellipse`), `triangleup`, `triangledown` or `diamond` |
 | `\beginwrap{circle}{right}{120pt}` … `\endwrap` | the same, for an environment |
 | `\clearwrap` | goes down past the figure |
 | `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down |
@@ -159,9 +159,34 @@ which nobody hears twice in one night unless the fog is thick and the keeper has
 
 | Command | What it does |
 |---|---|
-| `\landscape{…}` | content that is wider than it is high, on the next page, turned a quarter; the text goes on filling this one |
+| `\landscape{…}` | content that is wider than it is high, on the next page, turned a quarter; the text goes on filling this one. See [below](#a-page-on-its-side) |
 | `\shipout label:cover {…}` | a page made of this alone, from the corner of the paper, with no head, foot or number. `folds:{…}` marks where a cover is folded |
 | `\pagecolor{ivory}` | the color of the paper, for all pages from this one on |
+
+### A page on its side
+
+`\landscape{…}` is for a table or a drawing that is too wide for the page. Its lines are as wide as the text of a page is high:
+
+```texish
+\use{document}
+\geometry turnpages:on
+
+The weights are in \autoref{weights}, on a page of its own.
+\landscape{
+  \begin{table}[h]
+  \centering
+  \caption{The weights of the bells}\label{weights}
+  \begin{tabular} width:\linewidth {l X X X}
+  \toprule Bell & Cast & Weighed & Heard \\ \midrule
+  Ash & at the foundry in Portland & every spring, with its clapper & in all of the harbor \\ \bottomrule
+  \end{tabular}
+  \end{table}
+}
+The text goes on, still on the first page.
+```
+
+It is turned to the left, on left-hand and right-hand pages alike, and the head and the foot stay where they are on every other page. Content that is too much for one page goes
+on over several. In the PDF the page is upright, as a printer wants it, and the reader turns the book; `\geometry turnpages:on` has a reader on a screen show it turned.
 
 ## For a printer
 
@@ -170,7 +195,7 @@ which nobody hears twice in one night unless the fog is thick and the keeper has
 | `\geometry bleed:3mm` | the sheet is so much larger on all sides, and what is drawn beyond the edge of the page is kept |
 | `\geometry innerbleed:3mm` | the same at the spine of a document printed on both sides, which has none otherwise |
 | `\geometry marks:on` | marks where the sheet is cut |
-| `\geometry turnpages:on` | the PDF shows the pages of `\landscape` turned, for reading on a screen |
+| `\geometry turnpages:on` | the PDF shows the pages of `\landscape` turned, for reading on a screen, so it is not taken together with a bleed or marks |
 | `\arrange two-up-booklet signature:16` | pages placed two to a sheet, to be folded, 16 to a group; also `four-up-booklet`. `duplexshift:` moves the fronts to the left, and `binding:` is `left` or `right` |
 | `\arrange nup rows:2 cols:2` | several pages on each sheet |
 | `\arrange simple` | a page a sheet, which is so without it |

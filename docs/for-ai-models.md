@@ -1,7 +1,7 @@
 # Writing texish: a page for language models
 
 texish sets documents to PDF or PNG: `texish paper.texish` writes `paper.pdf`. Its source looks like LaTeX, but it is another language.
-What you know of LaTeX paragraphs, sections, lists, formulas and tables holds. What you know of its preamble, its classes,
+What you know of LaTeX paragraphs, sections, lists, tables and the inside of formulas holds, but for what is in the table below. What you know of its preamble, its classes,
 its lengths and its way to define commands does not. Read this page to the end before writing; then write only commands that are
 on it, or that you have looked up in [the list of all commands](reference/commands.md) or the page of a package.
 
@@ -69,6 +69,14 @@ there are no sections and no lists.
 | `\framebox[60pt]{x}` | `\fbox{\makebox[60pt]{x}}` |
 | `\bibliography{refs}` | `\use{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\input{part}` | `\include{part.texish}` |
+| `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
+| `\bm{x}` `\mathscr{L}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathcal{L}` `\mathbf{x}`, `\operatorname{lcm}` |
+| `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
+| `\begin{figure}[htbp]` `[H]` | `\begin{figure}[ht]` `[h]`; the places are `h`, `t` and `b` |
+| `\clearpage` `\pagestyle{empty}` | `\newpage`, `\def footline {}` |
+| `\definecolor{ink}{HTML}{14213d}` `red!50` | `\set ink {#14213d}` and `\textcolor{\ink}{…}`, `\mixcolor{red}{white}{0.5}` |
+| `\begin{itemize}[noitemsep]` | `\set itemsep {0pt}` before the list |
+| `\rule{60pt}{1pt}` | `\vrule width:60pt height:1pt` |
 
 `#`, `&`, `_`, `^` and `%` are printed as they are in the text, though `\#`, `\&`, `\_` and `\%` do no harm. Only `\ { } $ ~` have a meaning
 there, and `//`, which begins a comment. Type accents and signs as themselves: é, ß, €, →. Quotation marks are typed curly, or as ``` ``these'' ```, for a straight `"` stays straight.
@@ -84,6 +92,8 @@ There are \the{n + 1} songs in \title.  // \the prints an expression, \name a va
 \if {n > 2 and title != "Psalms"}many\else few\fi
 
 \for\x{Ash Birch Cedar}{\x\if {not forloop.last}, \fi}
+\for\i{\range{1}{n}}{\the{i * i} }       // counts from 1 to n: 1 4 9
+\the{fixed(10 / 4, 2)}, \the{n % 2}      // 2.50, with both places (round gives 2.5); the remainder, 1
 
 \set beats {\map{Ash 4 Birch 5}}
 \set xs {\seq{3 1 2}}
@@ -108,8 +118,9 @@ More rules that are easily missed:
 - A name takes letters only. `\title{}s` ends it before an s.
 - What a macro, a group `{…}` or an environment sets is gone when it ends: a sum made in the rows of a `tabular` is 0 again after it. `\keep\set x …`
   in a macro holds to the end of the group around, `\global\set x …` everywhere. A loop and an `\if` are no groups.
+- `\else` is the only other branch of an `\if`: a third is an `\if` in it, with its own `\fi`. `\set n = {n + 1}` is the only way to count up.
 - Commands that take a value need the backslash, `\nth{\xs}{2}`; in an expression it is `nth(xs, 2)`. Items are counted from 1.
-- A list is written with spaces: `{1 2 3}`. An item with a space in it stands in braces: `{Ash {Old Birch}}`.
+- A list is written with spaces, no commas and no `..`: `{1 2 3}`, `\seq{1 2 3}`. An item with a space in it stands in braces: `{Ash {Old Birch}}`.
 - `\par` goes inside the group when a size or an alignment is to hold for a paragraph: `{\small Words.\par}`.
 
 ## The usual forms
@@ -161,6 +172,7 @@ Ash & 4.25 & Text in a column of this width goes on in further lines. \\
   \circle name:b {130 30 18}
   \connector arrow:end {a}{b}
   \at {(a)}{Ash} \at {(b)}{B}
+  \for\i{1 2 3}{\line{(i * 10, 0) (i * 10, 5)}}   // a calculation stands in parentheses
 }
 ```
 
@@ -179,7 +191,7 @@ other.
 |---|---|---|
 | `document` | articles and reports | `\section{Beats} Four.` |
 | `book` | books: `\frontmatter`, `\mainmatter`, `\part`, `\chapter`, `\backmatter` | `\chapter{The Bell} It rings.` |
-| `letter` | letters | `\sender{Ann Lee \\ 4 Harbor Street} \begin{letter} to:{The Harbor Office \\ Quay 2} greeting:{Dear Mr. Hale,} closing:{Yours sincerely,} The gate does not close. \end{letter}` |
+| `letter` | letters | `\sender{Ann Lee \\ 4 Harbor Street} \begin{letter} to:{The Harbor Office \\ Quay 2} date:{May 4, 2027} greeting:{Dear Mr. Hale,} closing:{Yours sincerely,} The gate does not close. \end{letter}`; the date is that of the day without `date:`, and `\date` is not read |
 | `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry} place:{Harbor Office} dates:{2021–2027} [Engineer] Rebuilt the bells. \end{entry}` |
 | `slides` | a talk | `\title{Bells} \author{Ann Lee} \titleslide \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
 | `bibliography` | citations from BibTeX, | `\bibliographydata{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
@@ -223,6 +235,8 @@ These stop the run:
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
 | `\if {style = bold}` | `'bold' is not set; a text in an expression stands in quotes, "bold"` |
+| `\[ x \]`, `\and`, `\clearpage` | `Unknown command: \[` |
+| `7 mod 2` | `write '%', not 'mod'` |
 | `\begin{table}[htbp]` | `'p' is no place for a float`; `[h]`, `[t]`, `[b]` or nothing |
 | `it costs $5` | `a formula cannot have a blank line in it`; a dollar sign is `\$` |
 | `\textcolor{reddish}{x}` | `color code not recognized: reddish` |
@@ -237,3 +251,4 @@ These give **no message**, and a page that is wrong. Look for them before you ha
 | `\framebox[60pt]{x}` | `[60pt]` in a frame |
 | `\set sum = {…}` in a table, used after it | the value from before the table; write `\global\set` |
 | `word// note` and a word on the next line | the two words joined: a comment takes the end of its line. Leave a space before it |
+| `\begin{itemize}[noitemsep]` | `[noitemsep]` printed |

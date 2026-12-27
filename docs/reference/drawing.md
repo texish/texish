@@ -133,9 +133,9 @@ These take a path as an argument, which is the commands that draw it, or `\patho
 | `\at border:rounded padding:6 {point}{…}` | in a border: `rectangle`, `rounded`, `stadium`, `circle`, `ellipse`, `diamond`, `parallelogram`, `hexagon`; `minwidth:`, `minheight:`, `radius:` |
 | `\at halo:white {point}{…}` | with a line of that color around the letters, `halosize:` wide |
 | `\connector{a}{b}` | a line between two names, from border to border, or between points |
-| `\beside{…}` | words beside the connector before it; `at:` a part of its length, `side:` `above`, `below`, `left`, `right` or `on`, `gap:` 3, `of:` another line by its name |
-| `\glyph{point}{9742}` | one character by its number; `\fontglyph{point}{noto}{12}{9742}` from a font of its own |
-| `\textpath{point}{…}` | the outline of words as a shape; `\textoutline{point}{…}` gives it as a list |
+| `\beside{…}` | words beside the connector before it; `at:` a part of its length, `side:` `above`, `below`, `left`, `right` or `on`, `gap:` 3, `of:` another line by its name. It takes `border:` and what goes with it, as `\at` does |
+| `\glyph{point}{9742}` | one character by its number; `\fontglyph{point}{noto}{12}{9742}` from a font of its own. Its `baseline` is on the point, or what `anchor:` says |
+| `\textpath{point}{…}` | the outline of words as a shape; `\textoutline{point}{…}` gives it as a list. Its middle is on the point, or what `anchor:` says |
 
 A connector takes `arrow:` `end`, `start` or `both`; `route:` `straight`, `curve`, or with corners `hv`, `vh`, `hvh`, `vhv` (across, up); `turn:`, where the
 corner is, and `radius:` for it; `bend:30`, a curve to the left by so many degrees, or `out:` and `in:`, the angles at its ends; `loop:above` and `reach:` for a line
@@ -155,7 +155,7 @@ from a thing to itself; `shift:4`, beside where it would be; and `gap:`, room at
 | Command | What it does |
 |---|---|
 | `\group{…}` | colors, pen, coordinates and clip are afterwards as they were. `opacity:0.5` and `blend:multiply` make it one thing that is clear, or mixed with what is under it |
-| `\fade from:{0 0} to:{100 0} {…}` | a group that grows clear from one point to another, or with `center:` and `radius:` outward; `opacity:{1 0.5 0}` along the way |
+| `\fade from:{0 0} to:{100 0} {…}` | a group that grows clear from one point to another, or with `center:` and `radius:` outward, and `focus:` where it begins; `opacity:{1 0.5 0}` along the way |
 | `\overlay{…}` `\underlay{…}` | the second draws under the first, which came before it |
 
 The ways of `blend:` are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`,
@@ -169,8 +169,8 @@ These change where everything after them is drawn, to the end of the group:
 |---|---|
 | `\translate{20 10}` | moves |
 | `\rotate{30}` | turns, counter-clockwise; `about:{50 50}` around a point |
-| `\scale{2}` `\scale{2 1}` | larger, `about:` a point |
-| `\skew{10 0}` | leans |
+| `\scale{2 1}` | larger, across and up; `about:` a point |
+| `\skew{10 0}` | leans, by degrees across and up; `about:` a point |
 | `\reflect{x1 y1 x2 y2}` | mirrors at a line |
 | `\transformby{a b c d e f}` | any of these by its six numbers: (x, y) goes to (ax + cy + e, bx + dy + f) |
 
@@ -205,7 +205,7 @@ These work anywhere, also in an expression with variables that hold points, `\se
 | `\includegraphics[width=0.5\linewidth]{bell.png}` | an image, PNG or JPEG, in a width; also `height=` and `scale=` |
 | `\image{bell.png}` | one at its own size, a pixel being `imageScaling` points, 1 |
 | `\defbitmap{mark}{8}{8}{1}{…}` | a small black image written in the document: its name, width and height in pixels, bits for each, and those in base64 |
-| `\usebitmap width:10pt {mark}` | sets it. `\imagessupported` is 0 where no image can be shown |
+| `\usebitmap width:10pt {mark}` | sets it, in a width, a `height:` or both. `\imagessupported` is 0 where no image can be shown |
 
 A file is looked for beside the document.
 
