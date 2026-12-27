@@ -4,60 +4,219 @@ import avin.collections.mutable
 import avin.fs
 import texish.assets.FileRoot
 
-// `project` with the packages that it has in folders, and those that these name in turn. There is one of each name: what the
-// manifest of the project says of a name holds for all, and two packages that name two folders for one are an error. With
-// `limit`, a package outside that folder is one too.
+// A package that a project uses: where it is from, its files, and who names it at which state of it. `None` is the project
+// itself.
+data UsedPackage(
+    name: string,
+    source: PackageSource,
+    root: FileRoot,
+    askedBy: Vector[(Option[string], PackageSource)],
+)
+
+// `project` with the packages that its manifest names, and those that these name in turn. There is one of each name, and what
+// the manifest of the project says of a name holds for all. Of releases the highest that any manifest names is taken.
+// Where two packages name different folders, commits or repositories, or versions whose first numbers differ, it is
+// for the project to say which. With `limit`, a package in a folder outside that one is an error.
+//
+// Those that are fetched are from `cache`, or where the project has a folder `vendor`, from there; and each is held to
+// its line in `texish.sum`.
 private withPackages(
     project: Project,
     engine: string,
     limit: Option[string],
+    cache: PackageCache,
 ) -> Result[Project, string]
-  val roots = Buffer[FileRoot]()
-  val warnings = Buffer[string]()
-  // the folder of each name, and which package named it
-  val known = mutable.Map[string, (string, string)]()
-  val waiting = Buffer[(PackageFolder, Option[string])]()
-  for folder in project.packageFolders do waiting += (folder, None)
-  var next = 0
-  while next < waiting.length
-    val (asked, user) = waiting(next)
-    next += 1
-    val isSettled = user.isDefined and project.packages.contains(asked.name)
-    if not isSettled
-      val folder = packageFolder(asked, project.root, limit)?
-      known.get(asked.name) match
-        Some((other, _)) if other == folder -> ()
-        Some((other, first)) ->
-          return Err(s"${asked.place}: ${user getOrElse "the project"} and $first name two folders for ${asked.name}, $folder and $other: name the one to use in packages of ${project.name}")
-        None ->
-          known(asked.name) = (folder, user getOrElse "the project")
-          val manifest = readPackage(asked, folder, engine)?
-          warnings addAll manifest.warnings
-          roots += FileRoot(folder, Some(asked.name), manifest.assets, manifest.packages)
-          for folder in manifest.folders do waiting += (folder, Some(asked.name))
-  Ok(project with {packageRoots = roots.toVector, warnings = project.warnings ++ warnings.toVector})
+  if project.packages.isEmpty then return Ok(project)
+  val vendor = fs.join(project.root, "vendor")
+  if fs.isLink(vendor)
+    return Err(s"$vendor is a link: the packages in it have to be in the project")
+  val store: PackageStore = if fs.isDir(vendor) then VendoredPackages(vendor) else cache
+  Resolution(project, engine, limit, store, readSums(project.root)?).whole()
 
-// The folder of a package, without links in its path.
-private packageFolder(
-    asked: PackageFolder,
-    root: string,
-    limit: Option[string],
-) -> Result[string, string] = fs.canonicalize(asked.folder) match
-  Ok(folder) if not fs.isDir(folder) -> Err(s"${asked.place}: '${asked.path}' is no folder")
-  Ok(folder) if folder == root ->
-    Err(s"${asked.place}: '${asked.path}' is the folder of the project itself")
-  Ok(folder) if limit.exists(top -> not fs.startsWith(folder, top)) ->
-    Err(s"${asked.place}: '${asked.path}' is outside ${limit.getOrElse("")}")
-  Ok(folder) -> Ok(folder)
-  Err(_) -> Err(s"${asked.place}: there is no folder '${asked.path}'")
+// One naming of a package, by the project or by the package `user`.
+private data Ask(entry: PackageEntry, source: PackageSource, user: Option[string])
 
-private readPackage(
-    asked: PackageFolder,
-    folder: string,
+impl Ask
+  private title -> string = user getOrElse "the project"
+
+// A package that has been read. `isFetched` where it is not one in a folder of the user's.
+private data ReadPackage(root: FileRoot, manifest: PackageManifest, isFetched: bool)
+
+// The most packages, each version for itself, that a project may lead to.
+private val mostPackages = 500
+
+private class Resolution(
+    project: Project,
     engine: string,
-) -> Result[PackageManifest, string]
-  val file = fs.join(folder, manifestName)
-  if not fs.isFile(file)
-    return Err(s"${asked.place}: there is no $manifestName in $folder, so it is no package")
-  val bytes = fs.readBytes(file).mapErr(e -> s"cannot read $file: ${e.kind.description}")?
-  readPackageManifest(bytes, file, asked.name, folder, engine)
+    limit: Option[string],
+    store: PackageStore,
+    sums: PackageSums,
+)
+  private val warnings = Buffer[string]()
+  private val asks = Buffer[Ask]()
+  private val packages = mutable.Map[PackageSource, ReadPackage]()
+
+  whole() -> Result[Project, string]
+    for entry in project.packages do add(entry, project.root, None, false)?
+    var next = 0
+    while next < asks.length
+      val ask = asks(next)
+      next += 1
+      val found = packages.get(ask.source) match
+        Some(known) -> known
+        None ->
+          if packages.size == mostPackages
+            return Err(
+              s"${project.name}: the packages it names lead to more than $mostPackages others"
+            )
+          val read = readPackage(ask)?
+          packages(ask.source) = read
+          for entry in read.manifest.packages
+            add(entry, read.root.folder, Some(ask.entry.name), read.isFetched)?
+          read
+      checkEntry(ask, found.manifest)?
+    val used = usedPackages()
+    if sums.save() is Err(problem) then warnings += problem
+    Ok(project with {used = used, warnings = project.warnings ++ warnings.toVector})
+
+  // Notes that `entry` stands in the manifest in `folder`, which is that of the package `user`, unless the project has settled
+  // what the name means.
+  private add(
+      entry: PackageEntry,
+      folder: string,
+      user: Option[string],
+      isFetched: bool,
+  ) -> Result[unit, string]
+    val named = entry.source(folder, isFetched)
+    if user.isDefined and settled(entry.name) is Some(own) and not fits(own, named)
+      return Ok(())
+    val source = named match
+      InFolder(place) ->
+        InFolder(packageFolder(entry, place, if isFetched then Some(folder) else None)?)
+      _ -> named
+    val ask = Ask(entry, source, user)
+    if asks.find(_.entry.name == entry.name) is Some(first) and not fits(first.source, source)
+      return Err(clash(first, ask))
+    asks += ask
+    Ok(())
+
+  // What the project itself says of the package `name`.
+  private settled(name: string) -> Option[PackageSource] =
+    asks.find(ask -> ask.user.isEmpty and ask.entry.name == name).map(_.source)
+
+  // Whether one package can serve for both.
+  private fits(one: PackageSource, other: PackageSource) -> bool = (one, other) match
+    (Released(address, version), Released(there, wanted)) ->
+      address == there and version.major == wanted.major
+    _ -> one == other
+
+  private clash(first: Ask, second: Ask) -> string
+    val name = first.entry.name
+    val what = (first.source, second.source) match
+      (InFolder(one), InFolder(other)) ->
+        s"${second.title} and ${first.title} name two folders for $name, $other and $one"
+      (Released(one, version), Released(other, wanted)) if one == other ->
+        s"${first.title} needs $name $version and ${second.title} needs $wanted"
+      (one, other) ->
+        s"${first.title} needs $name ${described(one)} and ${second.title} needs it ${described(other)}"
+    s"${second.entry.place}: $what: name the one to use in packages of ${project.name}"
+
+  private described(source: PackageSource) -> string = source match
+    InFolder(_) -> source.shown
+    _ -> s"${source.shown} from ${addressOf(source)}"
+
+  // The folder of a package, without links in its path. With `top`, that of the fetched package that names it, it is in that.
+  private packageFolder(
+      entry: PackageEntry,
+      place: string,
+      top: Option[string],
+  ) -> Result[string, string]
+    val path = entry.path.getOrElse("")
+    val at = s"${entry.place}: packages.${entry.name}.path"
+    if top.exists(folder -> not fs.startsWith(fs.normalize(place), folder))
+      return Err(s"$at: '$path' is outside the package, on the machine of its author: name ${entry.name} in packages of ${project.name}")
+    fs.canonicalize(place) match
+      Ok(folder) if not fs.isDir(folder) -> Err(s"$at: '$path' is no folder")
+      Ok(folder) if folder == project.root ->
+        Err(s"$at: '$path' is the folder of the project itself")
+      Ok(folder) if top.isEmpty and limit.exists(outer -> not fs.startsWith(folder, outer)) ->
+        Err(s"$at: '$path' is outside ${limit.getOrElse("")}")
+      Ok(folder) if not fs.isFile(fs.join(folder, manifestName)) ->
+        Err(s"$at: there is no $manifestName in $folder, so it is no package")
+      Ok(folder) -> Ok(folder)
+      Err(_) -> Err(s"$at: there is no folder '$path'")
+
+  private readPackage(ask: Ask) -> Result[ReadPackage, string]
+    val name = ask.entry.name
+    ask.source match
+      InFolder(folder) ->
+        val file = fs.join(folder, manifestName)
+        val manifest = readManifestOf(file, file, folder)?
+        warnings addAll manifest.warnings
+        // one within a fetched package is as that is
+        val isFetched = packages.values.exists(other ->
+          other.isFetched and fs.startsWith(folder, other.root.folder))
+        Ok(ReadPackage(rootOf(ask, folder, manifest), manifest, isFetched))
+      source ->
+        val about = s"$name ${source.shown}"
+        val kept = store.read(name, source).mapErr(why -> s"${ask.entry.place}: $why")?
+        if not sums.accepts(source, kept.sum)
+          return Err(s"${ask.entry.place}: ${store.mismatch(about)}")
+        val file = fs.join(kept.folder, manifestName)
+        if not fs.isFile(file)
+          return Err(s"${ask.entry.place}: $about has no $manifestName, so ${addressOf(source)} is no package")
+        // what is doubtful in it is for its author
+        val manifest = readManifestOf(file, s"$about/$manifestName", kept.folder)?
+        Ok(ReadPackage(rootOf(ask, kept.folder, manifest), manifest, true))
+
+  private readManifestOf(
+      file: string,
+      called: string,
+      folder: string,
+  ) -> Result[PackageManifest, string]
+    val bytes = fs.readBytes(file).mapErr(e -> s"cannot read $file: ${e.kind.description}")?
+    readPackageManifest(bytes, called, folder, engine)
+
+  private rootOf(ask: Ask, folder: string, manifest: PackageManifest) -> FileRoot = FileRoot(
+    folder,
+    Some(ask.entry.name),
+    manifest.assets,
+    manifest.packages.map(_.name),
+    addedAs(ask.entry.name, ask.source),
+  )
+
+  // Checks that the package is what `ask` takes it for: one of that name, and in a folder also one that will do for the
+  // version beside the path.
+  private checkEntry(ask: Ask, manifest: PackageManifest) -> Result[unit, string]
+    val entry = ask.entry
+    if manifest.name.exists(_ != entry.name)
+      return Err(s"${entry.place}: packages.${entry.name}: the package there calls itself ${manifest.name.getOrElse("")}, and has to be named so")
+    (ask.source, entry.version) match
+      (InFolder(_), Some(wanted)) ->
+        val isMet = manifest.version.exists(has -> has.major == wanted.major and has >= wanted)
+        if isMet then Ok(())
+        else
+          val has = manifest.version.fold("does not say its version", there -> s"is $there")
+          Err(s"${entry.place}: packages.${entry.name}: version $wanted is asked for, and the package in ${entry.path.getOrElse("")} $has")
+      _ -> Ok(())
+
+  // The packages that the project gets, from those it names on: one of each name, the highest that is named.
+  private usedPackages() -> Vector[UsedPackage]
+    val chosen = mutable.Map[string, PackageSource]()
+    for ask in asks
+      (chosen.get(ask.entry.name), ask.source) match
+        (Some(Released(_, version)), Released(_, wanted)) if version >= wanted -> ()
+        _ -> chosen(ask.entry.name) = ask.source
+    val names = Buffer[string]()
+    for entry in project.packages do names += entry.name
+    val used = Buffer[UsedPackage]()
+    var next = 0
+    while next < names.length
+      val name = names(next)
+      next += 1
+      if not used.exists(_.name == name) and chosen.get(name) is Some(source)
+        val root = packages(source).root
+        val askedBy = asks.toVector.filter(_.entry.name == name).map(ask -> (ask.user, ask.source))
+        used += UsedPackage(name, source, root, askedBy)
+        names addAll root.packages
+    used.toVector

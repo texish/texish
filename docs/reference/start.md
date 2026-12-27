@@ -81,7 +81,8 @@ and with `-` for the file, it reads what is piped to it and writes `out.pdf`.
 | `-t`, `--type <pdf\|png>` | what is written, where `-o` does not say | `pdf` |
 | `-p`, `--paper <name\|WxH>` | the size of the paper | `letter` |
 | `-r`, `--resolution <sd\|hd\|fhd\|number>` | the resolution of images: 96, 150 or 300 pixels to the inch, or a number of them | `hd` |
-| `--root <folder>` | reads no file outside the folder, but for what comes with texish: for a document that is [not your own](projects.md#naming-files) | none |
+| `--root <folder>` | reads no file outside the folder, but for what comes with texish and the [packages](projects.md#packages) that are fetched: for a document that is [not your own](projects.md#naming-files) | none |
+| `--offline` | fetches no [package](projects.md#packages) of a project, and uses those that are on this machine | |
 | `--date <YYYY-MM-DD>` | the day that `\today` gives, and that the PDF names as the day it was made | the date of the project, or the day it is |
 | `--view` | opens what has been written in the program that the system shows such files in | |
 | `--write-labels <file>` | writes the labels of the document to a file as well, for [another document](references.md#labels-in-another-document) to refer to | |

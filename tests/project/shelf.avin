@@ -1,0 +1,105 @@
+module tests.project
+
+// Repositories in a folder of the test's own, and a cache beside them: what the network and the machine of a user are to
+// texish.
+import avin.fs
+import avin.process
+import avin.process.Command
+import texish.project.{PackageCache, Project, Repositories, findProject}
+
+// Runs `body` with an empty shelf, which is removed after it.
+withShelf(body: Shelf -> unit)
+  val made = fs.createTempDir("texish-shelf").ok.get
+  defer
+    _ = fs.removeAll(made)
+  body(Shelf(fs.canonicalize(made).ok.get))
+
+class Shelf(base: string)
+  // The lines that were said in fetching.
+  val said = Buffer[string]()
+
+  val cacheFolder = s"$base/cache/pkg"
+
+  // The repositories as texish reads them. A manifest has no way to ask for the protocol `file`.
+  repositories(environment: Map[string, string] = process.environment()) -> Repositories =
+    Repositories(s"file://$base/repositories/", "file", environment)
+
+  cache(mayFetch: bool = true) -> PackageCache =
+    PackageCache(Some(cacheFolder), repositories(), mayFetch, line -> said += line)
+
+  // Writes the file `name` in the project.
+  write(name: string, text: string) =
+    assert(fs.writeText(s"$base/project/$name", text, createParents = true).isOk, name)
+
+  val root = s"$base/project"
+
+  // The project with this manifest.
+  project(manifest: string, cache: PackageCache = cache()) -> Result[Project, string]
+    write("texish.hocon", manifest)
+    findProject(root, "0.1.0", cache = cache).map(_.get).mapErr(_.replace(s"$base/", ""))
+
+  problem(manifest: string, cache: PackageCache = cache()) -> string =
+    project(manifest, cache) match
+      Ok(_) -> fail(s"no error in $manifest")
+      Err(message) -> message
+
+  // The lines of texish.sum without the checksums.
+  sums() -> Vector[string] = fs
+    .readText(s"$root/texish.sum")
+    .getOrElse("")
+    .lines
+    .map(line -> line.split(" sha256:").head)
+
+  // Releases `files` as this version of the package at `address`, in place of what was in it, and answers the commit. With an
+  // empty version it is a commit alone.
+  release(address: string, version: string, files: Vector[(string, string)]) -> string
+    val folder = open(address)
+    for entry in fs.listDir(folder).ok.get if entry != ".git"
+      assert(fs.removeAll(s"$folder/$entry").isOk)
+    for (name, text) in files
+      assert(fs.writeText(s"$folder/$name", text, createParents = true).isOk, name)
+    git(address, "add", "--all", "--force")
+    commit(address, version)
+
+  // Releases a package with this manifest and one file, which defines a command of its name that says its version.
+  package(address: string, version: string, manifest: string = "") -> string
+    val name = fs.fileName(address).get
+    release(
+      address,
+      version,
+      [
+        ("texish.hocon", s"package { name = $name, version = $version }\n$manifest"),
+        (
+          s"$name.texish",
+          s"\\def $name {\\message{$name $version}}",
+        ),
+      ],
+    )
+
+  // Commits what is noted to be committed, and tags it.
+  commit(address: string, version: string) -> string
+    git(address, "commit", "--quiet", "--allow-empty", "--message", "x")
+    if version.nonEmpty then git(address, "tag", "--force", "-a", "-m", "x", s"v$version")
+    git(address, "rev-parse", "HEAD").strip
+
+  folderOf(address: string) -> string = s"$base/repositories/$address"
+
+  private open(address: string) -> string
+    val folder = folderOf(address)
+    if not fs.isDir(folder)
+      assert(fs.createDirAll(folder).isOk)
+      git(address, "init", "--quiet")
+    folder
+
+  git(address: string, arguments: string*) -> string
+    val whole = [
+      "-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false"
+    ]
+      ++ arguments
+    Command("git", whole*)
+      .inDir(folderOf(address))
+      .withEnv("GIT_CONFIG_NOSYSTEM", "1")
+      .withEnv("GIT_CONFIG_GLOBAL", "/dev/null")
+      .output()
+      .ok
+      .get

@@ -4,7 +4,11 @@ module tests.project
 import avin.fs
 import avin.time.date
 import texish.lang.Value
-import texish.project.{Project, findProject, readManifest}
+
+import texish.project.{
+  Committed, InFolder, Project, Released, Version, addedAs, findProject, isAddress, isPackageName,
+  readManifest, readVersion
+}
 
 // The folder of the project, which is there. The manifests are not.
 private val root = fs.canonicalize("tests/project").ok.get
@@ -199,35 +203,82 @@ engines()
   for engine in ["0.10.0", "0.10.1", "1.0.0"]
     assert(read("document { texish = \"0.10.0\" }", engine).isOk, engine)
 
-@test("packages are checked, and it is said that none is fetched")
+@test("the packages that a manifest names, where they are from, and what is wrong with an entry")
 packages()
-  val fine = projectIn("""
+  val commit = "3f9a2c1d5e8b4a6f7c0d1e2f3a4b5c6d7e8f9a0b"
+  val fine = projectIn(s"""
 document {}
 packages {
   book = "1.2.0"
   plot = 1.0.3
   signs { git = "github.com/ann/signs", version = "0.1.0" }
-  exam { git = "github.com/ann/exam", commit = "3f9a2c1" }
+  exam { git = "github.com/Ann/x_1.y", commit = "$commit" }
   own { path = "../own" }
+  both {
+    path = "../both"
+    version = "0.2.0"
+  }
 }
 """)
+  assertEq(fine.warnings, [])
   assertEq(
-    fine.warnings,
+    fine.packages.map(entry -> (entry.name, entry.place)),
     [
-      "texish.hocon:2: texish 0.4.2 fetches no packages: but for those with a path, \\use takes what is installed with it, whatever version is named here",
+      ("book", "texish.hocon:3"),
+      ("plot", "texish.hocon:4"),
+      ("signs", "texish.hocon:5"),
+      ("exam", "texish.hocon:6"),
+      ("own", "texish.hocon:7"),
+      ("both", "texish.hocon:9"),
     ],
   )
-  assertEq(fine.packages, ["book", "plot", "signs", "exam", "own"])
-  assertEq(fine.packageFolders.map(own -> (own.name, own.path)), [("own", "../own")])
-  assertEq(projectIn("packages {}").warnings, [])
-  assertEq(projectIn("packages { own { path = ../own } }").warnings, [])
+  assertEq(
+    fine.packages.map(_.source("/p", false)),
+    [
+      Released("github.com/texish/book", Version(1, 2, 0)),
+      Released("github.com/texish/plot", Version(1, 0, 3)),
+      Released("github.com/ann/signs", Version(0, 1, 0)),
+      Committed("github.com/Ann/x_1.y", commit),
+      InFolder("/p/../own"),
+      InFolder("/p/../both"),
+    ],
+  )
+  // the folders of whoever wrote a package are not here
+  assertEq(
+    fine.packages.last.source("/p", true),
+    Released("github.com/texish/both", Version(0, 2, 0)),
+  )
+  assertEq(
+    fine.packages.map(entry -> addedAs(entry.name, entry.source("/p", false))),
+    [
+      Some("book@1.2.0"),
+      Some("plot@1.0.3"),
+      Some("github.com/ann/signs@0.1.0"),
+      None,
+      None,
+      None,
+    ],
+  )
+  assertEq(projectIn("packages {}").packages.length, 0)
   for (entry, message) in [
+    (
+      s"book { version = 1.0.0, commit = $commit }",
+      "packages.book has a version or a commit, and not both",
+    ),
+    (
+      "book { commit = 3f9a2c1 }",
+      "packages.book.commit is the whole id of a commit, 40 digits from 0 to 9 and a to f, and not '3f9a2c1'",
+    ),
+    (
+      "\"été\" = 1.0.0",
+      "packages.été: a package of texish's own has a name in plain letters: write its git, such as \"github.com/ann/signs\"",
+    ),
     ("book = new", "packages.book is a version, such as \"1.0.3\", and not 'new'"),
     ("book = 1.2", "packages.book is a version, such as \"1.0.3\", and not '1.2'"),
     ("book = [a]", "packages.book is a text, such as \"1.0.3\", and not a list"),
     ("book { version = x }", "packages.book.version is a version, such as \"1.0.3\", and not 'x'"),
-    ("book { path = [] }", "packages.book.path is a text, such as \"…\", and not a list"),
-    ("book { git = \"a/b\" }", "packages.book needs a version, a commit or a path"),
+    ("book { path = [] }", "packages.book.path is a text, such as \"../signs\", and not a list"),
+    ("book { git = \"github.com/a/b\" }", "packages.book needs a version, a commit or a path"),
     ("book {}", "packages.book needs a version, a commit or a path"),
     (
       "book { verson = 1.0.0 }",
@@ -239,6 +290,102 @@ packages {
     errorIn("packages = [book]"),
     "texish.hocon:1: packages is a section, { … }, and not a list",
   )
+
+@test("an address is that of a repository read over https, and nothing that git or the shell takes for something else")
+addresses()
+  for good in ["github.com/ann/signs", "gitlab.com/group/sub/x-1_y.z", "git.sr.ht/~ann/signs"]
+    assert(isAddress(good), good)
+  for bad in [
+    "",
+    "signs",
+    "ann/signs",
+    "github.com/ann",
+    "github.com//signs",
+    "github.com/ann/signs/",
+    "https://github.com/ann/signs",
+    "http://github.com/ann/signs",
+    "file:///tmp/a/b",
+    "/tmp/a/b",
+    "git@github.com:ann/signs",
+    "ssh://git@github.com/ann/signs",
+    "ext::sh -c touch% /tmp/x",
+    "--upload-pack=touch x/a/b",
+    "-c/a/b",
+    "github.com/--upload-pack=x/b",
+    "github.com/ann/-signs",
+    "github.com/ann/signs.git",
+    "github.com/ann/signs.GIT",
+    "github.com/../signs",
+    "github.com/ann/..",
+    "github.com/ann/.git",
+    "github.com/ann/a b",
+    "github.com/ann/a\nb",
+    "github.com/ann/a?b",
+    "github.com/ann/a#b",
+    "github.com/ann/a%2e",
+    "github.com/ann/é",
+    "github.com:443/ann/signs",
+    "ann@github.com/ann/signs",
+    "GitHub.com/ann/signs",
+    "localhost/ann/signs",
+    "127.0.0.1/ann/signs",
+    "0x7f.0.0.0x1/ann/signs",
+    "2130706433/ann/signs",
+    "[::1]/ann/signs",
+    "-x.com/ann/signs",
+    "github.com./ann/signs",
+  ]
+    assert(not isAddress(bad), bad)
+    val quoted = bad.replace("\n", "\\n")
+    assert(
+      errorIn(
+        s"packages { signs { version = 1.0.0, git = \"$quoted\" } }"
+      ) contains "packages.signs.git is a repository",
+      bad,
+    )
+
+@test("the names and versions of packages")
+namesAndVersions()
+  for good in ["signs", "x", "a-b_c", "Signs2", "été"] do assert(isPackageName(good), good)
+  for bad in [
+    "",
+    "-x",
+    "--upload-pack",
+    "_x",
+    "a b",
+    "a/b",
+    "..",
+    "a.b",
+    "a\nb",
+    "a\u{1B}[2J",
+    "a@b",
+    "a:b",
+  ]
+    assert(not isPackageName(bad), bad)
+  assert(
+    errorIn("packages { \"../x\" = 1.0.0 }") contains "the name of a package has letters, digits"
+  )
+  assert(errorIn(
+    "packages { \"--x\" { path = x } }"
+  ) contains "the name of a package has letters, digits")
+  assertEq(readVersion("1.10.3"), Some(Version(1, 10, 3)))
+  for bad in [
+    "",
+    "1",
+    "1.2",
+    "1.2.3.4",
+    "1.2.x",
+    "v1.2.3",
+    "-1.2.3",
+    "1.2.3-rc1",
+    "1..3",
+    "1.2.99999999999",
+    "1.2.3 ",
+    "١.٢.٣",
+  ]
+    assertEq(readVersion(bad), None, bad)
+  assert(Version(1, 10, 0) > Version(1, 9, 9) and Version(2, 0, 0) > Version(1, 99, 99))
+  assertEq(Version(1, 0, 3).toString, "1.0.3")
 
 @test("the folders of assets are in the project, by their own names, and one that is missing is warned of")
 assets()

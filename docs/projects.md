@@ -1,7 +1,7 @@
 # Projects
 
 How a texish document of more than one file is put together: its manifest, packages, typefaces, files and data. A
-design, decided on 2026-12-26. **Built: pieces 1 and 2 of [the order of work](#the-order-of-work)**, which
+design, decided on 2026-12-26. **Built: pieces 1 to 3 of [the order of work](#the-order-of-work)**, which
 [the reference](reference/projects.md) describes; nothing else is. [packages.md](packages.md) holds for versions, the cache and the commands,
 except where section 2 changes it. What the language or the engine has not got is marked **new**.
 
@@ -260,6 +260,8 @@ Each names the file and line, in the manifest or the source.
 - The tree of `avin-lang/json` gives `4.50` as 4.5 and rounds a number of twenty digits; it should keep a number's text,
   as those of `hocon` and `yaml` do.
 - `format` of a date knows English names only. Names by language belong in avin.
+- `File.read(max)` of avin answers fewer bytes than it is asked for after a `readLine`, though the file goes on. A
+  package with a file of more than about 8 KB cannot be fetched until that is put right.
 - avin's own fetching leaves large-file filters and line ends as the machine has them, so its checksums have the fault
   named under "Security".
 - Its code for coordinates, versions, checksums and `vendor/` is inside the compiler, in sysl. As an avin library it
@@ -276,7 +278,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 |---|---|
 | 1, built | The manifest: finding and checking it, `document`, `main`, `output`, `\title` over it |
 | 2, built | Files: root, `./`, `assets`, letter case, nothing outside; packages with a root of their own, `path` |
-| 3 | Fetching: cache, versions, `texish.sum`, offline, a hostile project as a test |
+| 3, built, but waits for avin ("What is missing") | Fetching: cache, versions, `texish.sum`, offline, a hostile project as a test |
 | 4 | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |
 | 5 | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |
 | 6 | The typeface repositories, the small installation, `texish-fonts` |

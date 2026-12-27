@@ -16,6 +16,9 @@ data FileRoot(
 
     // The packages that its manifest names.
     packages: Vector[string] = [],
+
+    // What `texish add` takes to name the package, `theorem@1.2.0`; `None` for the project, and for one that it does not take.
+    added: Option[string] = None,
 )
 
 impl FileRoot
@@ -45,7 +48,7 @@ pathBelow(store: FileStore, folder: string, names: Vector[string]) -> Option[Fou
   Some(FoundPath(met.result(), isExact))
 
 // The files of a project, in `store`: those of the first of `roots`, which is the project, of the others, which are the
-// packages it uses from folders, and of the `installed` trees, for whatever comes with texish.
+// packages it uses, and of the `installed` trees, for whatever comes with texish.
 //
 // A file is asked for from the directory of the file that names it, the first of those given. What that is in, the
 // project or a package, is where the name leads, and never out of it, links included:
@@ -57,6 +60,8 @@ pathBelow(store: FileStore, folder: string, names: Vector[string]) -> Option[Fou
 //
 // A package, a font, a grammar, patterns and words may come from the packages and the installed trees too. The name of a
 // package is that of a file in the folder of one that the manifest names, or of an installed one, or of a file in the root.
+// One that is there only because another package names it is an error, so that a document names all that it uses. Those that
+// come with texish need not be named, and are the same for all, whoever asks.
 class ProjectAssets(
     store: FileStore,
     roots: Vector[FileRoot],
@@ -72,7 +77,8 @@ class ProjectAssets(
       Document | Listing | Bibliography | DataFile | Image ->
         val sought = seek(name, name, root, directory)?
         sought.asset.okOr(sought.error(name))
-      Package if not name.contains("/") -> findPackage(name, root, directory)
+      Package if not name.contains("/") ->
+        findPackage(name, root, directory, from.headOption.exists(isInstalled))
       Package ->
         val sought = seek(name, Package.fileName(name), root, directory)?
         sought.asset.okOr(sought.error(name))
@@ -94,6 +100,10 @@ class ProjectAssets(
     around.maxByOption(root -> fs.components(root.folder).length) match
       Some(root) -> (root, full)
       None -> (project, project.folder)
+
+  // Whether `directory` is one of an installed tree.
+  private isInstalled(directory: string) -> bool =
+    installed.exists(tree -> fs.startsWith(directory, tree))
 
   // Looks for `file`, which a document calls `name`, by the rules for all files.
   private seek(
@@ -215,7 +225,13 @@ class ProjectAssets(
       .orElse(nearIn(trees, inFolder, fs.components(kind.folder).length))
     Err(Sought(None, looked, near).error(name))
 
-  private findPackage(name: string, root: FileRoot, directory: string) -> Result[Asset, IoError]
+  // Finds a package by its name, for a file in `directory`, or for one that `isShipped` with texish.
+  private findPackage(
+      name: string,
+      root: FileRoot,
+      directory: string,
+      isShipped: bool,
+  ) -> Result[Asset, IoError]
     val file = Package.fileName(name)
     // the files of a package are what its own names mean before all others
     val own = seek(name, file, root, directory)?
@@ -233,23 +249,43 @@ class ProjectAssets(
         _*,
       ] -> return Err(refusal(s"'$name' is in the package ${first.name.getOrElse("")} and in the package ${second.name.getOrElse("")}"))
       [] -> ()
+    if not isShipped and own.asset.isEmpty and unnamed is [holder, _*]
+      return Err(refusal(broughtBy(name, holder, root)))
     val shipped = fs.join(Package.folder, file)
     if inInstallation(shipped) is Some(found) then return Ok(found)
     if own.asset is Some(found) then return Ok(found)
-    if unnamed.headOption.flatMap(_.name) is Some(holder)
-      return Err(refusal(broughtBy(name, holder)))
     val named = roots.filter(other -> other.name.exists(root.packages.contains)).map(_.folder)
     val near = own.near.orElse(nearIn(named, file, 0)).orElse(nearIn(installed, shipped, 1))
+    if near.isEmpty and not isShipped and isPlainName(name)
+      return Err(refusal(notNamed(name, root)))
     val trees = installed.map(tree -> fs.join(tree, shipped))
     Err(Sought(None, trees ++ own.looked, near).error(name))
 
-  // Why `name`, a file of the package `holder`, is not for a document whose manifest does not name that package.
-  private broughtBy(name: string, holder: string) -> string
-    val user = roots.tail.find(_.packages contains holder).flatMap(_.name).getOrElse("a package")
-    if name == holder then
-      s"'$name' is here only because $user needs it: name it in packages of texish.hocon"
-    else
-      s"'$name' is here only because $user needs the package $holder: name that in packages of texish.hocon"
+  // Whether `name` may be that of a package, and is no more than misspelt or missing.
+  private isPlainName(name: string) -> bool =
+    name.nonEmpty and name.forall(c -> c.isLetterOrDigit or c == '-' or c == '_')
+
+  // Why `name` is not found, which no package that the manifest names has.
+  private notNamed(name: string, root: FileRoot) -> string = root.name match
+    None -> s"the package '$name' is not in texish.hocon: add it with texish add $name"
+    Some(user) -> s"the package '$name' is not in texish.hocon of the package $user, which uses it"
+
+  // Why `name`, a file of the package `holder`, is not for a file in `root`, whose manifest does not name that package.
+  private broughtBy(name: string, holder: FileRoot, root: FileRoot) -> string
+    val package = holder.name.getOrElse("")
+    if root.name is Some(user)
+      return s"'$name' is of the package $package, which is not in texish.hocon of the package $user"
+    val needing =
+      roots.tail.find(_.packages contains package).flatMap(_.name).getOrElse("a package")
+    val (what, it) =
+      if name == package
+        (needing + " needs it", "it")
+      else
+        (s"$needing needs the package $package", "that")
+    val cure = holder.added match
+      Some(added) -> s"add $it with texish add $added"
+      None -> s"name $it in packages of texish.hocon"
+    s"'$name' is here only because $what: $cure"
 
 // What came of looking for a file: the file, or else the places looked at and `near`, the name of one that differs only in
 // the case of its letters.

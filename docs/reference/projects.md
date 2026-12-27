@@ -113,7 +113,59 @@ A document **without** a manifest names what files it likes. `texish --root fold
 outside the folder is not read, but for what comes with texish. Names are looked for as without a project, and a manifest above
 the folder does not count.
 
-## Packages in a folder
+## Packages
+
+A package is a set of macros with its files, in a repository of its own. The manifest names each that the document uses, and texish
+fetches it when the document is set:
+
+```hocon
+packages {
+  music = "1.0.3"
+  seating { git = "github.com/someone/seating", version = "0.4.0" }
+  draft { git = "github.com/someone/draft", commit = "3f9a2c1d5e8b4a6f7c0d1e2f3a4b5c6d7e8f9a0b" }
+  signs { path = "../signs" }
+}
+```
+
+| Written | Is |
+|---|---|
+| `music = "1.0.3"` | release 1.0.3 of `github.com/texish/music`, one of texish's own |
+| `git` with `version` | a release of the repository at that address, its tag `v0.4.0` |
+| `git` with `commit` | one commit of it, by its whole id, for what has no release |
+| `path` | the package [in that folder](#packages-in-a-folder) |
+
+- **The document names all that it uses itself.** What its packages need is fetched too, but `\use{theorem}` in the document wants
+  `theorem` in the manifest, though another package brought it.
+- **The packages that come with texish need no entry**: `document`, `book`, `music` and [the others](README.md#packages) are there as
+  installed. One that the manifest names is taken from where that says. They have no repositories of their own yet, so do not
+  name one of them with a version.
+- **Of each package there is one copy, the highest version that any manifest names**, and never a newer one that nobody
+  named. Where the first numbers differ, as in 1.4.0 and 2.0.0, that is an error until the manifest of the document names the
+  package: then its first number holds. A commit or a folder that it names holds in every case.
+- The name in `packages` is the one that the package has in its own manifest: letters, digits, `-` and `_`.
+- An address is written without `https://` and `.git`, in one way for all.
+
+### What is fetched, and where it is kept
+
+Packages are fetched with the program `git`, over `https`, from repositories that everybody may read. Texish says so in a line for each. No password
+is asked for or sent, and your settings of git are not used. A proxy is taken from the variable `https_proxy` of the environment.
+
+They are kept for all documents in `~/Library/Caches/texish/pkg`, and on Linux in `~/.cache/texish/pkg`. **What is there is used without
+the network.** With the option `--offline` nothing is fetched, and a package that is missing is an error. The folder can be removed at any time.
+
+**`texish.sum`**, beside the manifest, has the checksum of each version that was read. Texish writes it; keep it with the document, in
+git too. When a release is fetched later and is not the same, texish stops. The first time a package is seen it is believed.
+
+```text
+github.com/someone/seating v0.4.0 sha256:6f1b…
+```
+
+A project that has a folder `vendor/`, laid out as the cache is, uses the packages in it and fetches nothing.
+
+**Only the manifests have packages fetched**, that of the project and those of its packages; nothing in a document does. A fetched package reads the files in its own folder
+and no others. Links in its repository, and other repositories within it, are left out.
+
+### Packages in a folder
 
 A package of your own, or one you work on, can be in a folder, in the project or beside it. The folder has a `texish.hocon` with
 a section `package`, and each `.texish` file in it is a name for `\use`:
@@ -125,30 +177,18 @@ signs/
   marks/arrow.png
 ```
 
-```hocon
-packages {
-  signs { path = "../signs" }
-}
-```
-
-`\use{signs}` then finds it there, also where texish has a package of that name.
+`signs { path = "../signs" }` then finds it there, also where texish has a package of that name.
 
 - **It has a root of its own**: `\image{marks/arrow.png}` in `signs.texish` is its own picture, by the same rules and with its own
   `assets`. It cannot name a file of the project. A name that the document gives to one of its macros is the document's.
 - `fonts/`, `grammars/`, `hyphenation/` and `words/` in it are looked in as those of the project are.
-- It names the packages it needs in `packages` of its own manifest. The document uses only those that its own manifest names, and
-  the packages that come with texish. What the manifest of the project says of a name holds for all.
+- It names the packages it needs in `packages` of its own manifest. What the manifest of the project says of a name holds for all.
 - `texish` in the section `package` is the least version of texish that it needs.
+- **With a `version` beside the `path`** the package in the folder has to be of that version or a higher one with the same first
+  number. A package that is fetched is read by its version, or commit, and not by its `path`, which is on the machine of its author. So
+  an entry may have both.
 
-An entry with a version, or with `git`, is checked and no more yet, and texish says so in a warning: `\use` takes the package that
-is installed with texish, whatever version the manifest names.
-
-```hocon
-packages {
-  book = "1.2.0"
-  signs { git = "github.com/ann/signs", version = "0.1.0" }
-}
-```
+All this holds for a package that is fetched too: its repository is such a folder.
 
 ## Messages
 
@@ -165,6 +205,14 @@ Each names the manifest and the line, or the document and the line.
 | `\include: '../../notes.texish' is outside the project, which is …` | move or copy the file into the project |
 | `\image: '/Users/ann/a.png' is an absolute path, …` | write the path from the root |
 | `\image: cannot read file 'plan.png' (looked for …)` | write `./plan.png` for a file beside the chapter |
+| `\use: the package 'music' is not in texish.hocon: …` | name it in `packages`, or correct the name |
 | `\use: 'theorem' is here only because solutions needs it: …` | name `theorem` in `packages` too |
+| `music has no release 1.0.9; the latest is 1.0.3` | name a version that there is |
+| `solutions needs theorem 2.0.0 and exam needs 1.4.0: …` | name `theorem` in `packages`, in the version that is to hold |
+| `music 1.0.3 is not what texish.sum says: …` | ask its author why. If you trust the new one, remove its line from `texish.sum` |
+| `music 1.0.3 was changed on this machine after it was fetched: remove …` | remove the folder that is named; texish fetches it again. To change a package, use a copy in a folder |
+| `music 1.0.3 is not on this machine, and github.com cannot be reached` | connect once; from then on it is there |
+| `music 1.0.3: there is no repository …` | correct the name or the address. A package that comes with texish is not named with a version |
+| `packages.signs: version 0.2.0 is asked for, and the package in ../signs is 0.1.0` | correct the version, or remove it |
 | `packages.signs.path: there is no texish.hocon in …, so it is no package` | give the folder a manifest with a section `package` |
 | `document is what texish.hocon says and cannot be set; \title changes the title` | choose another name for the variable |

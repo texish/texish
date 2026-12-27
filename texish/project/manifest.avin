@@ -25,24 +25,23 @@ readDay(what: string, value: string) -> Result[Date, string] = parseDate(value) 
   Err(OutOfRange(_, _)) if value.charCount == 10 -> Err(s"$what: there is no day $value")
   _ -> Err(s"$what takes a day as YYYY-MM-DD, such as 2027-05-04, and not '$value'")
 
-// Reads the manifest `bytes` of the package `name` in the folder `folder`, which messages call `file`.
+// Reads the manifest `bytes` of the package in the folder `folder`, which messages call `file`.
 private readPackageManifest(
     bytes: Array[byte],
     file: string,
-    name: string,
     folder: string,
     engine: string,
 ) -> Result[PackageManifest, string]
   val whole = hocon.parse(bytes, file).mapErr(_.toString)?
   ManifestReader(file, folder, engine, Source(string.fromUtf8Lossy(bytes), Some(file)))
-    .readPackage(whole, name)
+    .readPackage(whole)
 
-// What the manifest of a package says of the files it uses. `packages` are all that it names, and `folders` those of them
-// that are in a folder.
+// What the manifest of a package says: what it calls itself, where it does, and which files and packages it uses.
 private data PackageManifest(
+    name: Option[string],
+    version: Option[Version],
     assets: Vector[string],
-    packages: Vector[string],
-    folders: Vector[PackageFolder],
+    packages: Vector[PackageEntry],
     warnings: Vector[string],
 )
 
@@ -58,20 +57,31 @@ private val packageFields = ["version", "git", "commit", "path"]
 
 private class ManifestReader(name: string, root: string, engine: string, source: Source)
   private val warnings = Buffer[string]()
-  private val packages = Buffer[string]()
-  private val folders = Buffer[PackageFolder]()
+  private val packages = Buffer[PackageEntry]()
   private val assets = Buffer[string]()
 
-  readPackage(whole: hocon.Value, package: string) -> Result[PackageManifest, string]
+  readPackage(whole: hocon.Value) -> Result[PackageManifest, string]
     val sections = fieldsOf("a manifest", whole)?
     val fields = sections.find(_.key == "package") match
       Some(section) -> fieldsOf("package", section.value)?
       None -> return Err(s"$name has no section package, so its folder is no package")
     if fields.find(_.key == "texish") is Some(field) then checkEngine(field)?
+    val calledItself = fields.find(_.key == "name") match
+      Some(field) -> Some(textOf("package.name", field.value, "signs")?)
+      None -> None
+    val version = fields.find(_.key == "version") match
+      Some(field) -> Some(versionOf("package.version", field.value)?)
+      None -> None
     // what else is there is for whoever works on the package
     for section in sections if section.key == "packages" or section.key == "assets"
       checkSection(section)?
-    Ok(PackageManifest(assets.toVector, packages.toVector, folders.toVector, warnings.toVector))
+    Ok(PackageManifest(
+      calledItself,
+      version,
+      assets.toVector,
+      packages.toVector,
+      warnings.toVector,
+    ))
 
   read(whole: hocon.Value) -> Result[Project, string]
     val sections = fieldsOf("a manifest", whole)?
@@ -101,7 +111,6 @@ private class ManifestReader(name: string, root: string, engine: string, source:
       warnings.toVector,
       assets.toVector,
       packages.toVector,
-      folders.toVector,
     ))
 
   private wrong[A](place: hocon.Place, message: string) -> Result[A, string] =
@@ -136,9 +145,9 @@ private class ManifestReader(name: string, root: string, engine: string, source:
 
   private checkEngine(field: hocon.Field) -> Result[unit, string]
     val asked = textOf("texish", field.value, "0.1.0")?
-    versionIn(asked) match
+    readVersion(asked) match
       None -> wrong(field.value.place, s"texish is a version, such as \"0.1.0\", and not '$asked'")
-      Some(least) if versionIn(engine).exists(_ < least) -> wrong(
+      Some(least) if readVersion(engine).exists(_ < least) -> wrong(
         field.value.place,
         s"$manifestName asks for texish $asked, and this is $engine: brew upgrade texish",
       )
@@ -152,11 +161,6 @@ private class ManifestReader(name: string, root: string, engine: string, source:
       "packages" ->
         val entries = fieldsOf("packages", value)?
         for entry in entries do checkPackage(entry)?
-        if packages.length > folders.length
-          warn(
-            section.keyPlace,
-            s"texish $engine fetches no packages: but for those with a path, \\use takes what is installed with it, whatever version is named here",
-          )
         Ok(())
       "assets" ->
         for folder in textsOf("assets", value, "images")? do addAssets(folder, value.place)?
@@ -183,33 +187,76 @@ private class ManifestReader(name: string, root: string, engine: string, source:
   // An entry of `packages`: a version, or a section that says where the package is and which one of it is meant.
   private checkPackage(entry: hocon.Field) -> Result[unit, string]
     val what = s"packages.${entry.key}"
-    packages += entry.key
-    if entry.value.asFields.isEmpty then return checkVersion(what, entry.value)
+    if not isPackageName(entry.key)
+      return wrong(
+        entry.keyPlace,
+        s"the name of a package has letters, digits, - and _, and '${entry.key}' has something else",
+      )
+    if entry.value.asFields.isEmpty
+      val version = versionOf(what, entry.value)?
+      return addPackage(entry, entry.value.place, version = Some(version))
     val fields = fieldsOf(what, entry.value)?
+    var (path, address, version, commit) =
+      (None: Option[string], None: Option[string], None: Option[Version], None: Option[string])
+    var place = entry.keyPlace
     for field in fields
-      if not packageFields.contains(field.key)
-        val advice = nearestTo(field.key, packageFields).fold("", near -> s"; did you mean $near?")
-        return wrong(
-          field.keyPlace,
-          s"$what has version, git, commit and path, and no '${field.key}'$advice",
-        )
-      if field.key == "version" then checkVersion(s"$what.version", field.value)?
-      else
-        val text = textOf(s"$what.${field.key}", field.value, "…")?
-        if field.key == "path"
-          folders += PackageFolder(
-            entry.key,
-            text,
-            fs.join(root, text),
-            s"$name:${field.value.place.line}: $what.path",
+      val called = s"$what.${field.key}"
+      field.key match
+        "version" -> version = Some(versionOf(called, field.value)?)
+        "path" -> path = Some(textOf(called, field.value, "../signs")?)
+        "git" ->
+          val text = textOf(called, field.value, "github.com/ann/signs")?
+          if not isAddress(text)
+            return wrong(
+              field.value.place,
+              s"$called is a repository, such as \"github.com/ann/signs\", which is read over https, and not '$text'",
+            )
+          address = Some(text)
+        "commit" ->
+          val text = textOf(called, field.value, "3f9a2c1…")?
+          if not isCommit(text)
+            return wrong(
+              field.value.place,
+              s"$called is the whole id of a commit, 40 digits from 0 to 9 and a to f, and not '$text'",
+            )
+          commit = Some(text)
+        _ ->
+          val advice =
+            nearestTo(field.key, packageFields).fold("", near -> s"; did you mean $near?")
+          return wrong(
+            field.keyPlace,
+            s"$what has version, git, commit and path, and no '${field.key}'$advice",
           )
-    if fields.exists(field -> field.key != "git") then Ok(())
-    else wrong(entry.keyPlace, s"$what needs a version, a commit or a path")
+      if field.key != "git" and (path.isEmpty or field.key == "path") then place = field.value.place
+    if version.isDefined and commit.isDefined
+      return wrong(entry.keyPlace, s"$what has a version or a commit, and not both")
+    if version.isEmpty and commit.isEmpty and path.isEmpty
+      return wrong(entry.keyPlace, s"$what needs a version, a commit or a path")
+    addPackage(entry, place, path, address, version, commit)
 
-  private checkVersion(what: string, value: hocon.Value) -> Result[unit, string]
+  // Adds the package to those that are named, at `place`. Without an address it is one of texish's own.
+  private addPackage(
+      entry: hocon.Field,
+      place: hocon.Place,
+      path: Option[string] = None,
+      address: Option[string] = None,
+      version: Option[Version] = None,
+      commit: Option[string] = None,
+  ) -> Result[unit, string]
+    val from = address.getOrElse(ownAddress(entry.key))
+    if (version.isDefined or commit.isDefined) and not isAddress(from)
+      return wrong(
+        entry.keyPlace,
+        s"packages.${entry.key}: a package of texish's own has a name in plain letters: write its git, such as \"github.com/ann/signs\"",
+      )
+    packages += PackageEntry(entry.key, s"$name:${place.line}", path, from, version, commit)
+    Ok(())
+
+  private versionOf(what: string, value: hocon.Value) -> Result[Version, string]
     val text = textOf(what, value, "1.0.3")?
-    if versionIn(text).isDefined then Ok(())
-    else wrong(value.place, s"$what is a version, such as \"1.0.3\", and not '$text'")
+    readVersion(text) match
+      Some(version) -> Ok(version)
+      None -> wrong(value.place, s"$what is a version, such as \"1.0.3\", and not '$text'")
 
   // Warns of each field of the author's own that is nearly one that texish knows. Where the manifest has that one too,
   // both are meant.
@@ -298,11 +345,3 @@ private kindOf(value: hocon.Value) -> string = value.node match
   hocon.Num(_) -> "a number"
   hocon.Bool(holds) -> s"$holds"
   hocon.Null -> "null"
-
-// The three numbers of a version, such as 1.0.3.
-private versionIn(text: string) -> Option[(int, int, int)]
-  val parts = text.split('.')
-  if not parts.forall(part -> part.nonEmpty and part.forall(c -> '0' <= c <= '9')) then return None
-  parts.traverse(_.toIntOption) match
-    Some([major, minor, patch]) -> Some((major, minor, patch))
-    _ -> None
