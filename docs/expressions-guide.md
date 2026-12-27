@@ -214,3 +214,6 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
 | `\the{\calc{n + 1}}` | ``Unknown command: \calc; \the{…} sets what an expression gives, and \set x = {…} keeps it`` |
 | `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
+
+A macro of your own says what is wrong with `\error{…}`. One that reads a text as it is written, `<text>`, can show the
+place in it: `\errorat{\text}{5}{…}` is an error at its fifth character.

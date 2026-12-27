@@ -387,10 +387,15 @@ the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep 
 | | `plotgridcolorminor`, `plotreflcolor`; `plotaxiscolor` | `plotminorgridcolor`, `plotreferencecolor`; the same, with `plotaxisrule` |
 | | `plotticklen`, `plotmarkr`, `plotmarkshape`, `plotbarfrac`, `ploterrcap`, `plotbubblemin`, `plotbubblemax` | `plotticksize`, `plotmarksize`, `plotmarks`, `plotbarwidth`, `ploterrorsize`, `plotbubblesmallest`, `plotbubblelargest` |
 | | `plotgrid`, `plotclip` of 1 or 0; `plotvalues`, `plotxminor`, `plotzeroaxis`, `plothistbins`, `plottickdec` | `on` or `off`; `\bars values:on`, `\xaxis minor:5 zero:on`, `\histogram bins:9`; the last is not needed |
-| `railroad` | `rrface`, `rrfont`; `rrtitlefont`; `rrbase` | `\rrlabelstyle`; `\rrtitlestyle`; `rrfill`. New `\rrterminalstyle`, the label's in bold, and `\rrclassstyle` that follows it |
-| `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
-| | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
 | `chemistry` | `bondgap`, `doublesep` | `chemistrylettersep`, `chemistrybondsep`; new `\chemistrystyle` for the letters of formulas, `chemistrycolor` and `chemistryrule` for bonds, which follow `drawing`, `chemistrybondwidth`, `chemistrywedgewidth`, `chemistryarrowwidth` |
 | `units` | | `\unitsstyle`; `unitssep`, `unitsgroupsep`, `unitstimessep`; `unitsdecimal` for another decimal mark than that of the language, `unitsgroupfrom`, `unitstimes` |
+| `railroad` | `rrlabelstyle`, `rrterminalstyle`, `rrclassstyle`, `rrtitlestyle` | `\railroadnamestyle`, `\railroadterminalstyle`, `\railroadclassstyle`, `\railroadtitlestyle`, each by itself. Terminals and classes are in the typewriter of the document |
+| | `rrlinecolor`, `rrfill`; `rrtermdark`, `rrccdark`; `rrtintl`, `rrtintc`, `rrtinth` | `railroadcolor`, `railroadfill`, which follow those of all drawings; `railroadterminalfill`, `railroadclassfill`; gone |
+| | `rrboxh`, `rrpadx`, `rrhgap`, `rrvgap`, `rrcr`, `rrah`; `rrahw`, `rrfork`, `rrloop`, `rrloopx`, `rrmargin`, `rrccpt` | `railroadboxheight`, `railroadpad`, `railroadgap`, `railroadrowgap`, `railroadradius`, `railroadheadsize`; gone, as they follow from these |
+| | | new `railroadrule`, `railroadcolumn`, `railroadtitlesep`, `railroadabove`, `railroadbelow`, `railroadbetween` |
+| `timing` | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` | the same, but `\timingperiodstyle` for the last |
+| | `timingcolor`, `timingbusfill`, `timinglinewidth`, `timingrowh`, `timinglabelw`, `timingpad` | `timingcolor`, `timingfill` and `timingrule`, which follow those of all drawings; `timingrowheight`, `timinglabelwidth`, `timinglabelsep` |
+| | the map `timingFill`; `timingunknown`, `timingunknownfill`, `timinghatchcolor`, `timinghatchgap` | `timingtints`, a list; the same |
+| | | new `timingarrowrule`, `timingheadsize` |
 
 `barcode`, `float` and `typefaces` have no names to change.
