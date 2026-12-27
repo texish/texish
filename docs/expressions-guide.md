@@ -163,6 +163,25 @@ field holds is never read as source, so `&`, `%`, `$` and `\` in it are printed.
 asks for one, and `total` refuses it, so that a number that is missing is not taken for 0. `isnumber(x)` tells a number, or a
 text that writes one, from the rest.
 
+## The day
+
+`\today` in the text is the day the document is set, written as the language of the text writes it: "December 26, 2026", in
+British English "26 December 2026". Where the engine does not know the months of a language it is `2026-12-26`, with a
+warning. In an expression the day has parts, which are numbers, so that a macro can write it in another way:
+
+```texish
+\today                                     // December 26, 2026
+\the{today.day}.\the{today.month}.\the{today.year}    // 26.12.2026
+\if {today.weekday > 5}…\fi                // the days of a week are counted from Monday, 1, to Sunday, 7
+
+\set mois {janvier février mars avril mai juin juillet août septembre octobre novembre décembre}
+\def ledate d= {\the{d.day} \the{nth(words(mois), d.month)} \the{d.year}}
+\ledate{today}                             // 26 décembre 2026
+```
+
+A part that a day does not have is an error. `\set d = {today}` keeps the day, with its parts. A macro, a variable or an option
+of yours that is called `today` goes before the command. `texish --date 2027-05-04` fixes the day.
+
 ## Macros that compute
 
 ```texish
