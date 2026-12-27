@@ -1,0 +1,169 @@
+#!/usr/bin/env python3 -I
+"""Makes the two archives of a release, and the formulas that install them.
+
+    packaging/archives.py --engine <file> --fonts <dir> --out <dir> [--platform macos-arm64]
+
+    texish-<version>-<platform>.tar.xz   the command, with its packages, hyphenation, grammars, words and own typefaces
+    texish-fonts-<version>.tar.xz        the other typefaces, the same on every machine
+    texish.rb, texish-fonts.rb           the formulas, with the version and the checksums filled in
+
+`--engine` is the command, built by `avin build -O2`. `--fonts` is the directory that holds the repositories of the
+typefaces, `font-alegreya` and the others of github.com/texish, side by side. packaging/fonts.tsv says which typefaces go
+where, and which repository has each.
+
+Nothing is made where a typeface has no license text beside it, a file is missing, a font says of itself that it is
+under the GPL, or the engine is of another version than the package. All that is wrong is named at once.
+
+The same files give the same archives, byte for byte.
+"""
+
+import argparse
+import fnmatch
+import hashlib
+import io
+import lzma
+import os
+import re
+import struct
+import subprocess
+import sys
+import tarfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SHARED = ["packages", "hyphenation", "grammars", "words"]
+
+
+def listing():
+    """The typefaces of fonts.tsv: folder, archive, license, file of its text, patterns, repository."""
+    with open(os.path.join(HERE, "fonts.tsv"), encoding="utf-8") as lines:
+        rows = [line.rstrip("\n").split("\t") for line in lines if line.strip() and not line.startswith("#")]
+    return [(folder, archive, license, text, patterns.split(), repository)
+            for folder, archive, license, text, patterns, repository in rows]
+
+
+def names_in(file):
+    """What a font says of its copyright and its license."""
+    with open(file, "rb") as opened:
+        data = opened.read()
+    if data[:4] not in (b"\0\1\0\0", b"OTTO", b"true"):
+        raise ValueError("it is not a font")
+    said = []
+    for at in range(12, 12 + 16 * struct.unpack(">H", data[4:6])[0], 16):
+        tag, _, start, _ = struct.unpack(">4sIII", data[at:at + 16])
+        if tag == b"name":
+            _, count, texts = struct.unpack(">HHH", data[start:start + 6])
+            for record in range(start + 6, start + 6 + 12 * count, 12):
+                system, _, _, name, length, offset = struct.unpack(">6H", data[record:record + 12])
+                if name in (0, 13, 14):
+                    text = data[start + texts + offset:start + texts + offset + length]
+                    said.append(text.decode("latin-1" if system == 1 else "utf-16-be", "replace"))
+    return " ".join(said)
+
+
+def typeface(folder, license, text, patterns, place, wrong):
+    """The files of the typeface whose folder is `place`, by their paths in the archive. What is wrong is added to `wrong`."""
+    if not os.path.isdir(place):
+        wrong.append(f"{folder}: there is no folder {place}")
+        return {}
+    files = {}
+    for pattern in patterns:
+        inside, shape = os.path.split(pattern)
+        within = os.path.join(place, inside)
+        there = [name for name in os.listdir(within) if fnmatch.fnmatchcase(name, shape)] if os.path.isdir(within) else []
+        for name in there:
+            files[os.path.join(folder, inside, name)] = os.path.join(within, name)
+        if not there:
+            wrong.append(f"{folder}: there is no font file {pattern}")
+    for path, file in files.items():
+        try:
+            if re.search(r"\bA?GPL|GNU General", names_in(file)):
+                wrong.append(f"{path}: the font says that it is under the GPL")
+        except (ValueError, struct.error) as error:
+            wrong.append(f"{path}: {error}")
+    words = os.path.join(place, text)
+    if not os.path.isfile(words) or os.path.getsize(words) == 0:
+        wrong.append(f"{folder}: there is no license text: {text}, of {license}")
+    else:
+        files[os.path.join(folder, text)] = words
+    about = os.path.join(place, "README.txt")
+    if os.path.isfile(about):
+        files[os.path.join(folder, "README.txt")] = about
+    return files
+
+
+def shared():
+    """The files of the installation that git keeps, so that nothing else goes along that lies in the folders."""
+    kept = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--", *SHARED], check=True, capture_output=True)
+    return [name for name in kept.stdout.decode().split("\0") if name]
+
+
+def write(archive, top, files, time):
+    """Writes `files`, by their paths below `top`, and answers the checksum."""
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for path in sorted(files):
+            with open(files[path], "rb") as opened:
+                data = opened.read()
+            entry = tarfile.TarInfo(f"{top}/{path}")
+            entry.size, entry.mtime = len(data), time
+            entry.mode = 0o755 if path.startswith("bin/") else 0o644
+            tar.addfile(entry, io.BytesIO(data))
+    data = lzma.compress(packed.getvalue(), preset=9)
+    with open(archive, "wb") as out:
+        out.write(data)
+    unpacked = sum(os.path.getsize(file) for file in files.values())
+    print(f"{archive}: {len(files)} files, {len(data) / 1e6:.1f} MB, {unpacked / 1e6:.1f} MB unpacked")
+    return hashlib.sha256(data).hexdigest()
+
+
+def formula(name, out, version, checksum):
+    """The formula `name`, with the version and the checksum of the archive in place of those that stand in it."""
+    with open(os.path.join(HERE, "homebrew", name), encoding="utf-8") as opened:
+        text = opened.read()
+    for field, value in (("version", version), ("sha256", checksum)):
+        text, count = re.subn(rf'^  {field} "[^"]*"$', f'  {field} "{value}"', text, flags=re.M)
+        if count != 1:
+            sys.exit(f"archives: {name} has {count} lines for its {field}")
+    with open(os.path.join(out, name), "w", encoding="utf-8") as made:
+        made.write(text)
+
+
+def main():
+    options = argparse.ArgumentParser(usage="archives.py --engine <file> --fonts <dir> --out <dir> [--platform <name>]")
+    options.add_argument("--engine", required=True)
+    options.add_argument("--fonts", required=True)
+    options.add_argument("--out", required=True)
+    options.add_argument("--platform", default="macos-arm64")
+    given = options.parse_args()
+
+    wrong = []
+    with open(os.path.join(ROOT, "avin.hocon"), encoding="utf-8") as manifest:
+        version = re.search(r'^  version = "([^"]+)"', manifest.read(), re.M).group(1)
+    said = subprocess.run([given.engine, "--version"], capture_output=True, text=True).stdout.strip()
+    if said != f"texish {version}":
+        wrong.append(f"the engine is '{said}', and avin.hocon has {version}")
+
+    archives = {"texish": {}, "texish-fonts": {}}
+    for folder, archive, license, text, patterns, repository in listing():
+        place = os.path.join(given.fonts, repository, "fonts", folder)
+        archives[archive].update(typeface(folder, license, text, patterns, place, wrong))
+    if wrong:
+        sys.exit("archives: nothing is made:\n  " + "\n  ".join(wrong))
+
+    engine = {f"share/texish/fonts/{path}": file for path, file in archives["texish"].items()}
+    engine.update({f"share/texish/{name}": os.path.join(ROOT, name) for name in shared()})
+    engine["bin/texish"] = given.engine
+    engine["share/texish/LICENSE"] = os.path.join(ROOT, "LICENSE")
+    engine["share/texish/LICENSE-UNICODE"] = os.path.join(HERE, "LICENSE-UNICODE")
+    others = {f"fonts/{path}": file for path, file in archives["texish-fonts"].items()}
+
+    os.makedirs(given.out, exist_ok=True)
+    time = int(subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%ct"], check=True, capture_output=True).stdout)
+    checksum = write(os.path.join(given.out, f"texish-{version}-{given.platform}.tar.xz"), f"texish-{version}", engine, time)
+    formula("texish.rb", given.out, version, checksum)
+    checksum = write(os.path.join(given.out, f"texish-fonts-{version}.tar.xz"), "texish-fonts", others, time)
+    formula("texish-fonts.rb", given.out, version, checksum)
+
+
+main()

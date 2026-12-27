@@ -1,0 +1,52 @@
+# Making a release
+
+`archives.py` makes the two archives of a release and the two formulas, and `smoke-test.zsh` tries them.
+
+| Archive | Holds |
+|---|---|
+| `texish-<version>-macos-arm64.tar.xz` | a prefix: `bin/texish`, and `share/texish` with `packages`, `hyphenation`, `grammars`, `words`, `fonts` and the licenses |
+| `texish-fonts-<version>.tar.xz` | `texish-fonts/fonts`, with the other typefaces |
+
+| File | |
+|---|---|
+| `fonts.tsv` | which typefaces go in which archive, with the license, the files and the repository of each |
+| `link-fonts.zsh` | makes a `fonts` folder for a development copy, of links into the repositories of the typefaces |
+| `LICENSE-UNICODE` | the license of the data of Unicode in the program |
+| `homebrew/` | the formulas, with no version and no checksum |
+| `smoke/` | the pages that `smoke-test.zsh` sets |
+
+## The typefaces
+
+Each family has a repository of its own at [github.com/texish](https://github.com/texish), `font-alegreya` and so on, with the
+folders that texish knows in its `fonts/`, the license, and where the files are from. The scripts here take the directory that
+holds them all side by side. A new typeface is a repository, a row in `fonts.tsv`, and a family in `texish/font/catalogue.avin`.
+
+A font goes in only with the text of its license beside it, and never one under the GPL: `archives.py` stops and names it.
+
+## The steps
+
+1. Set the version in `avin.hocon` and in `texish/cli/arguments.avin`.
+2. `avin build . -O2 -o <file>`
+3. `packaging/archives.py --engine <file> --fonts <directory of the repositories> --out <directory>`
+4. `packaging/smoke-test.zsh <directory>/texish-*-macos-arm64.tar.xz <directory>/texish-fonts-*.tar.xz <directory of the repositories>`
+5. Tag the commit `v<version>`, and make the release at GitHub with both archives.
+6. Copy `<directory>/texish.rb` and `texish-fonts.rb` to `Formula/` in the tap, `edadma/homebrew-tap`, and push it.
+7. `brew update`, `brew upgrade texish`, `brew install edadma/tap/texish-fonts`, and `brew test` of both.
+
+A release that changes no typeface needs no new `texish-fonts`: its formula stays as it is.
+
+## A development copy
+
+A program that is tried from its build needs the typefaces too, in the `fonts` of an installed tree.
+
+    packaging/link-fonts.zsh <directory of the repositories> <directory>/fonts
+
+makes such a folder, of links. Beside it go links to `packages`, `hyphenation`, `grammars` and `words` of the working copy, and
+`TEXISHHOME=<directory>` names the whole to texish.
+
+The tests that read real fonts look for them in `../../texish-old/fonts`, and pass without them, saying so.
+
+## Installing without Homebrew
+
+Unpack the first archive anywhere, and run the `bin/texish` in it, or link to that. It needs the libraries Cairo, FreeType,
+libpng and Oniguruma where Homebrew has them. Unpack `texish-fonts` beside it.
