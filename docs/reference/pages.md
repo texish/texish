@@ -42,11 +42,11 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 | `\nextpage` | puts what comes next on another page, with a heading that stands just before it |
 | `\needspace{60pt}` | ends the page if less than that is left on it |
 | `\makeroom{60pt}` | the same, taking a heading along and going ahead of figures that wait |
-| `\keeptogether{…}` | no page ends inside |
+| `\keeptogether{…}` | no page ends inside, unless it is longer than a page |
 | `\nobreak` `\allowbreak` `\penalty{…}` | between two paragraphs, how bad it is that the page ends there |
 | `\addpenalty{…}` | the same, before the space that stands there already |
 | `\enlargethispage{2}` | this page is two lines higher; also a length, or less than 0 |
-| `\pageroom` | how high a box may be and still go on this page |
+| `\pageroom` | how high a box may be and still go on this page; in `\keeptogether`, on a page with what it stands right below |
 | `\mayendpage` | whether a page may end here |
 
 | Setting | What it is | Default |

@@ -7,8 +7,8 @@ import texish.layout.{
   Band, Below, Box, Content, Finite, Glue, LineBreaker, ParagraphStyle, bandInsets, bandsOf
 }
 
-import texish.layout.{Reporter, TextLine, TextSetter, below, filGlue, flex, forceBreak, hbox}
-import texish.layout.penalty
+import texish.layout.{Reporter, Steps, TextLine, TextSetter, below, filGlue, flex, forceBreak, hbox}
+import texish.layout.{isDroppedAtBreak, penalty}
 
 // A paragraph. When it ends it is broken into lines, which go on the vertical list it was begun in with
 // what migrates out of them, and with penalties against breaking a page where one would be bad. The footnotes of a
@@ -53,7 +53,12 @@ class ParagraphMode(
     _ = breakLine()
     super.controlSpace()
 
+  // A point from which on something is seen at certain steps is before the labels that hang here where nothing but them has
+  // been set yet, so that the label of an item is seen when its text is.
   override add(box: Box) -> Outcome
+    if box.content is Steps and labels.nonEmpty and not items.exists(isBesideLabels)
+      list.insertBefore(labels.head.0, box)
+      return Ok(())
     // space that is asked for at the beginning of a line sets it in, and so is not to go with the break
     val setsIn = lineHasEnded and box.isSpace and not box.isControl
     if not box.isControl then breakLine()?
@@ -80,11 +85,14 @@ class ParagraphMode(
     Ok(())
 
   // What ends a line where it is, and leaves it short.
-  private lineEnder -> Vector[Box]
+  private lineEnder -> Vector[Box] = lineFiller :+ penalty(forceBreak)
+
+  // What fills up a line that is left short: nothing where a margin does, as in centred text.
+  private lineFiller -> Vector[Box]
     val (start, end) = params.margins
     val ragged = [start, end].exists(margin ->
       margin.stretchOrder != Finite and margin.stretch > 0.0)
-    (if ragged then [] else [flex(filGlue)]) :+ penalty(forceBreak)
+    if ragged then [] else [flex(filGlue)]
 
   private emptyBox -> Box = hbox([])
 
@@ -93,6 +101,9 @@ class ParagraphMode(
     val box = label.hung(params.isOn(Param.parDir), setText)
     labels += (box, label)
     add(box)
+
+  // Whether `item` is something set here that is none of the labels.
+  private isBesideLabels(item: Box) -> bool = item.isMaterial and not labels.exists(_.0 == item)
 
   override lineEnd(tied: bool) -> Outcome = if hasContent then super.lineEnd(tied) else Ok(())
 
@@ -220,57 +231,86 @@ class ParagraphMode(
     place with {baseline = baseline, slots = slots.toVector}
 
   // The lines of `content` at `place`, what they were broken by, and the first of those that go below the figures there,
-  // where one does. What has too little room beside them begins a line, the one before it ending short, and that and
-  // those after it have the whole measure. A line that is only too long because no breaking is within the tolerance is no
-  // such thing: then the lines are as loose as they need to be, as LaTeX's `\sloppy` has them.
+  // where one does. What has too little room beside them begins a line, and that and those after it have the whole measure.
+  // The text before it is broken as a paragraph that ends there, whose last line is as short as it comes, and what follows
+  // as one that begins there, so that neither has lines the worse for the other.
   private brokenBeside(engine: Engine, place: Place, content: Vector[Box]) -> Broken
-    val insets = (n: int) -> place.insets(n)
-    var below: Option[int] = None
-
-    // The content as it is broken, and what has been put at the beginning of a line for want of room.
-    var text = content
-    var wide: Option[Box] = None
-    var moves = 0
-    var tooLong: Option[string] = None
-    loop
-      val until = below
-      val justifying = LineBreaker(
+    // breaks lines of which those from `below` on are below the figures
+    breakerFor(below: Option[int], style: ParagraphStyle = styleOf(params)) -> LineBreaker =
+      LineBreaker(
         params.number(Param.hsize),
-        styleOf(params),
+        style,
         engine.hyphenators(),
         engine.textSetter,
-        n -> if until.exists(_ <= n) then (0.0, 0.0) else insets(n),
+        n -> if below.exists(_ <= n) then (0.0, 0.0) else place.insets(n),
         engine.words,
       )
-      var breaker =
-        if params.isOn(Param.raggedFallback) then justifying.orRagged(text) else justifying
-      var lines = breaker.lines(text)
-      firstCramped() -> Option[int] = lines.indices.find(n ->
-        until.forall(n < _) and insets(n) != (0.0, 0.0) and not breaker.fits(lines, n))
-      partsAt(n: int) -> Option[(Vector[Box], Box, Vector[Box])] =
-        if wide.isEmpty then breaker.partedBeforeWide(text, lines, n) else None
-      var cramped = firstCramped()
-      if cramped.isDefined and cramped.flatMap(partsAt).isEmpty
-        breaker = breaker.loosened(3.0 * engine.font.size)
-        lines = breaker.lines(text)
-        cramped = firstCramped()
-      cramped match
-        Some(n) if place.bands.nonEmpty ->
-          tooLong = breaker.tooLongText(lines, n)
-          partsAt(n) match
-            Some((before, own, after)) ->
-              text = before ++ lineEnder ++ after
-              wide = Some(own)
-              below = Some(n + 1)
-            None -> below = Some(n)
-        _ ->
-          // with more or fewer lines before it than there were, it is broken again
-          val at = wide.map(own -> lines.indexWhere(_.boxes contains own)).filter(_ > 0)
-          if at.isDefined and at != below and moves < 4
-            below = at
-            moves += 1
-          else
-            return Broken(breaker, lines, below, place, tooLong)
+    val mayBeRagged = params.isOn(Param.raggedFallback)
+    asGood(breaker: LineBreaker, text: Vector[Box]) -> LineBreaker =
+      if mayBeRagged then breaker.orRagged(text) else breaker
+    allFrom(n: int, tooLong: Option[string]) -> Broken
+      val breaker = asGood(breakerFor(Some(n)), content)
+      Broken(breaker, breaker.lines(content), Some(n), place, tooLong)
+
+    val breaker = asGood(breakerFor(None), content)
+    val (lines, cramped) = fittedBeside(engine, breaker, place, content)
+    // a line may be as short as it comes for what has no room on the next, and so none need be too long
+    val shortest =
+      if place.bands.isEmpty then breaker.hsize
+      else (0..lines.length).map(n -> breaker.measure(n, n > 0)).min
+    val ending =
+      if lineFiller.isEmpty then styleOf(params) else styleOf(params) with {parFillSkip = filGlue}
+    for wide in breaker.partsWiderThan(content, shortest)
+      val text = content.take(wide.from)
+      val isFirst = not text.exists(_.isMaterial)
+      val alone = asGood(breakerFor(None, ending), text)
+      val (above, stuck) = if isFirst then ([], None) else fittedBeside(engine, alone, place, text)
+      val first = above.length
+      if place.insets(first) != (0.0, 0.0) and stuck.isEmpty and not breaker.hasRoomFor(wide, first)
+        val tooLong = breaker.tooLongText(wide.boxes, breaker.measure(first, first > 0))
+        if isFirst then return allFrom(0, tooLong)
+        val rest = content.drop(wide.from).dropWhile(isDroppedAtBreak)
+        val below = breakerFor(Some(first))
+        val isRagged = mayBeRagged
+          and not (breakerFor(None, ending).breaksWell(text) and below.breaksWell(rest, first))
+        // the lines above and below are ragged alike
+        if not isRagged
+          return Broken(
+            below,
+            shortened(above) ++ below.lines(rest, first),
+            Some(first),
+            place,
+            tooLong,
+          )
+        val (ragged, _) = fittedBeside(engine, breakerFor(None, ending).ragged, place, text)
+        val under = breakerFor(Some(ragged.length)).ragged
+        val all = shortened(ragged) ++ under.lines(rest, ragged.length)
+        return Broken(under, all, Some(ragged.length), place, tooLong)
+    cramped match
+      Some(n) ->
+        val room = breaker.measure(n, n > 0 and not lines(n - 1).ended)
+        allFrom(n, breaker.tooLongText(lines(n).boxes, room))
+      None -> Broken(breaker, lines, None, place, None)
+
+  // The lines of `text` broken by `breaker` at `place`, and the first of those beside a figure that is too long all the same.
+  // Where one is only too long because no breaking is within the tolerance they are as loose as they need to be, as
+  // LaTeX's `\sloppy` has them.
+  private fittedBeside(
+      engine: Engine,
+      breaker: LineBreaker,
+      place: Place,
+      text: Vector[Box],
+  ) -> (Vector[TextLine], Option[int])
+    firstCramped(lines: Vector[TextLine]) -> Option[int] = lines.indices.find(n ->
+      place.insets(n) != (0.0, 0.0) and not breaker.fits(lines, n))
+    val lines = breaker.lines(text)
+    if firstCramped(lines).isEmpty then return (lines, None)
+    val looser = breaker.loosened(3.0 * engine.font.size).lines(text)
+    (looser, firstCramped(looser))
+
+  // `lines` with the last as short as it comes, for others to follow that begin anew.
+  private shortened(lines: Vector[TextLine]) -> Vector[TextLine] =
+    lines.init :+ (lines.last with {boxes = lines.last.boxes ++ lineFiller, ended = true})
 
   // Where the paragraph stands on `galley`. It is found once, before any line is added: a line may ship a
   // page and move the figures, and all the lines are to keep the place beside them they were broken for.

@@ -82,9 +82,9 @@ So is their product.
 \end{proof}
 ```
 
-Begins with "Proof", or with the **heading** in its place, and ends with a hollow square at the right, on the last line. After a list or a formula without a number the square is on its last line.
+Begins with "Proof", or with the **heading** in its place, and ends with a hollow square at the right, on the last line, also where that is a line of a list or a formula. Under the number of a formula that has one, it is on the line below.
 
-`\qedhere` puts the square where it is written, and `\qed` ends with one a text that is no `proof`.
+The square finds these places by itself. `\qedhere` puts it where it is written, as on a line in the middle of a proof; on a row of an `align` it takes the place of the number. `\qed` ends with one a text that is no `proof`.
 
 ```texish
 \begin{proof}[Proof of the lemma]

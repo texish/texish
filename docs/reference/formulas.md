@@ -130,7 +130,8 @@ By \eqref{f} it is never less than 0.
 | `\displaybreak` | a page may end after this row; `\displaybreak[4]` ends it |
 | `\allowdisplaybreaks` | pages may end between rows, from here on |
 | `\eqno (7)` `\leqno (7)` | in a `$$…$$`: a number at the right, or at the left |
-| `\besidelast{…}{otherwise}` | sets the first at the end of the display or the line before it, if there is room, as the sign at the end of a proof |
+| `\besidelast{…}{otherwise}` | sets the first at the end of the display or the line before it, if there is room, as the sign at the end of a proof; under the number of a display that has one there |
+| `\displaysign{…}` | in a display: this where its number is, or under that of an `equation`, as `\qedhere` of [`math`](packages/math.md) does |
 
 | Setting | What it is | Default |
 |---|---|---|
