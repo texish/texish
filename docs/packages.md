@@ -103,7 +103,7 @@ The rest go to repositories of their own:
 
 | Repository | `\use` names |
 |---|---|
-| one each | `barcode`, `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `circuit`, `diagram`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `units`, `usfm` |
+| one each | `barcode`, `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `circuit`, `diagram`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `slides`, `solutions`, `theorem`, `timing`, `units`, `usfm` |
 
 A family is one repository because its members are built on one another and are released together.
 
