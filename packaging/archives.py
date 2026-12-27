@@ -7,9 +7,9 @@
     texish-fonts-<version>.tar.xz        the other typefaces, the same on every machine
     texish.rb, texish-fonts.rb           the formulas, with the version and the checksums filled in
 
-`--engine` is the command, built by `avin build -O2`. `--fonts` is the folder that has a folder for each typeface.
-packaging/fonts.tsv says which typefaces go where. packaging/fonts has the files that are taken in place of those of
-the folder, and packaging/licenses the license texts that it has not.
+`--engine` is the command, built by `avin build -O2`. `--fonts` is the directory that holds the repositories of the
+typefaces, `font-alegreya` and the others of github.com/texish, side by side. packaging/fonts.tsv says which typefaces go
+where, and which repository has each.
 
 Nothing is made where a typeface has no license text beside it, a file is missing, a font says of itself that it is
 under the GPL, or the engine is of another version than the package. All that is wrong is named at once.
@@ -35,10 +35,11 @@ SHARED = ["packages", "hyphenation", "grammars", "words"]
 
 
 def listing():
-    """The typefaces of fonts.tsv: folder, archive, license, file of its text, patterns."""
+    """The typefaces of fonts.tsv: folder, archive, license, file of its text, patterns, repository."""
     with open(os.path.join(HERE, "fonts.tsv"), encoding="utf-8") as lines:
         rows = [line.rstrip("\n").split("\t") for line in lines if line.strip() and not line.startswith("#")]
-    return [(folder, archive, license, text, patterns.split()) for folder, archive, license, text, patterns in rows]
+    return [(folder, archive, license, text, patterns.split(), repository)
+            for folder, archive, license, text, patterns, repository in rows]
 
 
 def names_in(file):
@@ -60,27 +61,19 @@ def names_in(file):
     return " ".join(said)
 
 
-def typeface(folder, license, text, patterns, fonts, wrong):
-    """The files of a typeface, by their paths in the archive. What is wrong is added to `wrong`."""
-    own = [os.path.join(HERE, "fonts", folder), os.path.join(fonts, folder)]
-    given = [os.path.join(HERE, "licenses", folder), os.path.join(fonts, folder)]
+def typeface(folder, license, text, patterns, place, wrong):
+    """The files of the typeface whose folder is `place`, by their paths in the archive. What is wrong is added to `wrong`."""
+    if not os.path.isdir(place):
+        wrong.append(f"{folder}: there is no folder {place}")
+        return {}
     files = {}
-
-    def find(name, places):
-        return next((os.path.join(place, name) for place in places if os.path.isfile(os.path.join(place, name))), None)
-
     for pattern in patterns:
         inside, shape = os.path.split(pattern)
-        there = {name for place in own if os.path.isdir(os.path.join(place, inside))
-                 for name in os.listdir(os.path.join(place, inside)) if fnmatch.fnmatchcase(name, shape)}
-        # a typeface of one file may stand in the folder of all, without one of its own
-        alone = [] if there else [name for name in os.listdir(fonts)
-                                  if fnmatch.fnmatchcase(name, shape) and name.split("-")[0] == folder]
+        within = os.path.join(place, inside)
+        there = [name for name in os.listdir(within) if fnmatch.fnmatchcase(name, shape)] if os.path.isdir(within) else []
         for name in there:
-            files[os.path.join(folder, inside, name)] = find(os.path.join(inside, name), own)
-        for name in alone:
-            files[os.path.join(folder, name)] = os.path.join(fonts, name)
-        if not there and not alone:
+            files[os.path.join(folder, inside, name)] = os.path.join(within, name)
+        if not there:
             wrong.append(f"{folder}: there is no font file {pattern}")
     for path, file in files.items():
         try:
@@ -88,14 +81,14 @@ def typeface(folder, license, text, patterns, fonts, wrong):
                 wrong.append(f"{path}: the font says that it is under the GPL")
         except (ValueError, struct.error) as error:
             wrong.append(f"{path}: {error}")
-    words = find(text, given)
-    if words is None or os.path.getsize(words) == 0:
+    words = os.path.join(place, text)
+    if not os.path.isfile(words) or os.path.getsize(words) == 0:
         wrong.append(f"{folder}: there is no license text: {text}, of {license}")
     else:
         files[os.path.join(folder, text)] = words
-        about = find("README.txt", given[:1])
-        if about:
-            files[os.path.join(folder, "README.txt")] = about
+    about = os.path.join(place, "README.txt")
+    if os.path.isfile(about):
+        files[os.path.join(folder, "README.txt")] = about
     return files
 
 
@@ -152,8 +145,9 @@ def main():
         wrong.append(f"the engine is '{said}', and avin.hocon has {version}")
 
     archives = {"texish": {}, "texish-fonts": {}}
-    for folder, archive, license, text, patterns in listing():
-        archives[archive].update(typeface(folder, license, text, patterns, given.fonts, wrong))
+    for folder, archive, license, text, patterns, repository in listing():
+        place = os.path.join(given.fonts, repository, "fonts", folder)
+        archives[archive].update(typeface(folder, license, text, patterns, place, wrong))
     if wrong:
         sys.exit("archives: nothing is made:\n  " + "\n  ".join(wrong))
 
@@ -161,7 +155,7 @@ def main():
     engine.update({f"share/texish/{name}": os.path.join(ROOT, name) for name in shared()})
     engine["bin/texish"] = given.engine
     engine["share/texish/LICENSE"] = os.path.join(ROOT, "LICENSE")
-    engine["share/texish/LICENSE-UNICODE"] = os.path.join(HERE, "licenses", "LICENSE-UNICODE")
+    engine["share/texish/LICENSE-UNICODE"] = os.path.join(HERE, "LICENSE-UNICODE")
     others = {f"fonts/{path}": file for path, file in archives["texish-fonts"].items()}
 
     os.makedirs(given.out, exist_ok=True)
