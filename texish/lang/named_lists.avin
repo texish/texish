@@ -1,0 +1,147 @@
+module texish.lang
+
+// Finding the list or the map that a word or a command names, and telling of one that nothing has set.
+
+// What is written where a list may be named: `xs`, `row.parts`, or the same after a backslash, which `isCommand` says.
+// `held` is what the first name of it is worth, and `keys` are the others.
+private data NamedPath(
+    name: string,
+    held: Value,
+    keys: Vector[string],
+    isCommand: bool,
+    isParameter: bool = false,
+)
+
+// Where a path leads.
+private data PathEnd
+  Reached(value: Value)
+  // There is no `key` in what `owner` names, as `message` says; `near` is one there is, for which it may be meant.
+  NoSuchKey(owner: string, near: Option[string], message: string)
+  // What it leads to has no entries, so that what is written after it is text.
+  HasNoKeys
+
+impl NamedPath
+  // Goes from what the first name is worth to an entry of that map, or to a column of those rows, and so on.
+  private target -> PathEnd
+    var (found, owner) = (held, name)
+    for key in keys
+      found = found match
+        Mapping(entries) -> entries.get(key) match
+          Some(entry) -> entry
+          None ->
+            val near = nearestTo(key, entries.keys.toVector)
+            return NoSuchKey(owner, near, noEntry(owner, key, near))
+        Sequence(_) -> found.column(key) match
+          Some(column) -> column
+          None ->
+            val names = found.columnNames
+            val message =
+              if names.isEmpty then s"$owner is a sequence, which has no '.$key'"
+              else noColumn(owner, key, names)
+            return NoSuchKey(owner, nearestTo(key, names), message)
+        _ -> return HasNoKeys
+      owner = s"$owner.$key"
+    Reached(found)
+
+  // The list or the map that it leads to.
+  private list -> Option[Value] = target match
+    Reached(value) if isList(value) -> Some(value)
+    _ -> None
+
+  // It with the first name `other`, which is worth `value`.
+  private under(other: string, value: Value) -> NamedPath = self with {name = other, held = value}
+
+private isList(value: Value) -> bool = value is Sequence(_) | Mapping(_)
+
+// What is said of a key that a map does not have, `near` being one that it has.
+private noEntry(owner: string, key: string, near: Option[string]) -> string
+  val advice = near.fold(
+    s"given($owner.$key) asks whether there is one",
+    other -> s"did you mean $owner.$other?",
+  )
+  s"'$owner.$key' is not set; $advice"
+
+// What is said of a column that rows do not have, `names` being those they have.
+private noColumn(owner: string, key: string, names: Vector[string]) -> string =
+  s"$owner has no column '$key'; there are ${names.mkString(", ")}"
+
+impl Processor
+  // The list or the map that `span` names and is no more than: one word, `xs`, or with points in it, `row.parts`, which
+  // may have a backslash before it. A command alone is evaluated like any other.
+  private namedList(span: Span) -> Option[Value] =
+    pathIn(span).filter(path -> not path.isCommand or path.keys.nonEmpty).flatMap(_.list)
+
+  private pathIn(span: Span) -> Option[NamedPath] = span.tokens match
+    [Text(s, at)] ->
+      val names = s.split('.')
+      if not names.forall(isName) then return None
+      val (name, keys) = (names.head, names.drop(1))
+      Some(at.flatMap(_.call).flatMap(_.argument(name)) match
+        Some(argument) ->
+          NamedPath(name, valueOfPath(argument), keys, isCommand = false, isParameter = true)
+        None -> NamedPath(name, handler.get(name), keys, isCommand = false))
+    [head] if head.isNamed ->
+      Some(NamedPath(head.writtenName, meaningOf(head), [], isCommand = true))
+    [head, Text(s, _)] if head.isNamed and s.startsWith(".") ->
+      val keys = s.sliceFrom(1).split('.')
+      Option.when(
+        keys.forall(isName),
+        NamedPath(head.writtenName, meaningOf(head), keys, isCommand = true),
+      )
+    _ -> None
+
+  // What the argument of a macro is worth where it is a command or a path that begins with one.
+  private valueOfPath(argument: Span) -> Value = pathIn(argument).filter(_.isCommand).map(_.target) match
+    Some(Reached(value)) -> value
+    _ -> Undefined
+
+  // Fails where `written`, a list or an item of one, is a command that nothing has set or defined, or an entry that its map
+  // does not have. A variable that holds nothing is empty, and no mistake.
+  private checkNamed(written: Span, place: Option[Position]) -> Outcome
+    val tokens = stripOuterBraces(trimBlanks(written.tokens))
+    val unset = tokens match
+      [head] -> nameUnset(head)
+      [head, Text(_, _)] -> nameUnset(head)
+      _ -> None
+    val at = tokens.headOption.flatMap(_.position).orElse(place)
+    if unset is Some(name) then return failure(whyUnset(name, written.code.parameters), at)
+    pathIn(Code(tokens).whole()) match
+      Some(path) if path.isCommand and path.target is NoSuchKey(_, _, message) ->
+        failure(message, at)
+      _ -> Ok(())
+
+  // The name of the command `token` where it has no meaning at all.
+  private nameUnset(token: Token) -> Option[string] = token match
+    ControlSeq(name, at) if spelledOut(name)
+        and valueNamed(name) is Undefined
+        and not handler.variables.isSet(name)
+        and primitives.get(name).isEmpty
+        and handler.symbol(name, at).isEmpty ->
+      Some(name)
+    _ -> None
+
+  private whyUnset(name: string, parameters: Vector[string]) -> string
+    if handler.hasCommand(name)
+      return s"\\$name is a sign of formulas, and is written between dollar signs, $$\\$name$$"
+    val near = meantBy(name, namesInExpressions ++ parameters)
+    val advice =
+      if near.nonEmpty then near else insteadOfCommand(name).fold("", advice -> s"; $advice")
+    s"'$name' is not set$advice"
+
+  // Warns where the author has written one word for a list, which is a text since it names none, and nearly names one.
+  private warnOfNearList(written: Span, place: Option[Position])
+    if not place.exists(log.isAuthors) then return ()
+    if trimBlanks(written.tokens) is not [token @ Text(s, at)] then return ()
+    if pathIn(Code([token]).whole()) is not Some(path) then return ()
+    val meant = path.target match
+      NoSuchKey(owner, near, _) -> near.map(key -> s"$owner.$key")
+      _ if path.held is Undefined and not path.isParameter ->
+        nearestTo(path.name, handler.variables.namesOf(isList))
+          .filter(name -> path.under(name, handler.variables.look(name)).list.isDefined)
+          .map(name -> (name +: path.keys).mkString("."))
+      _ -> None
+    if meant is Some(name)
+      warnOnce(
+        s"$s is a text here, since no list has that name; did you mean $name? In braces of its own, {{$s}}, it is a text without this warning",
+        at.orElse(place),
+      )

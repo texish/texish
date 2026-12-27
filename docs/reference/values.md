@@ -6,7 +6,7 @@ The commands that compute and that handle data. How they are used in macros, con
 Every command of this page that gives a value may be written as a command, `\nth{\xs}{2}`, and as a function in an expression,
 `nth(xs, 2)`. Items are counted from 1. In a
 command a variable is written with its backslash, `{\xs}`. A list or a map may be named without it, `\nth{xs}{2}`; any other word is
-a text, which counts as the list of its characters. In an expression a variable is the bare name.
+a text, which counts as the list of its characters. A name with a backslash that is not set is an error. In an expression a variable is the bare name.
 
 ## Variables and macros
 

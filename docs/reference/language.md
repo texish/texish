@@ -113,7 +113,13 @@ A command of these that stands in the text by itself keeps its list and prints n
 
 `\for`, `\filter`, `\transform`, `\sortby`, `\sortwords`, `\tablerows` and the other commands that go through items take one word that
 names a list or a map, `{xs}` or `{row.parts}`, for that list, as `{\xs}` is. So do the functions of lists and maps, `\nth{xs}{2}`
-and `\join{xs}{, }`. Any other word is a text, and `\nth{word}{2}` is its second letter.
+and `\join{rows.name}{, }`, which takes a column. Any other word is a text, and `\nth{word}{2}` is its second letter. One that is
+nearly the name of a list is warned of, `cots is a text here, since no list has that name; did you mean costs?`, and in braces
+of its own, `{{cots}}`, it is not.
+
+With its backslash a name has to be there. `\for\c{\cots}{…}` and `\total{\cots}` are errors, `'cots' is not set; did you mean costs?`,
+and so are `\join{\row.prts}{, }` and an item of a list that is not set. A list that is set and empty, and an argument that is, have no
+items.
 
 Spaces part the items of a list, and nothing else does. `\for\x{1,2,3}{…}` has one turn, with a warning, for a comma is a part of the
 item it stands in; so does `\for\x{1..3}{…}`. Write `{1 2 3}` or `{\range{1}{3}}`. An item that is to have a comma stands in braces.
@@ -382,6 +388,9 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
 | `\def f x= {\the{x * 2}}\f{"red"}` | `\f: x is the text "red", not a number`, at the argument |
 | `\the{costs.Boat}` | `'costs.Boat' is not set; did you mean costs.Boats?` |
+| `\for\c{\cots}{…}` | `'cots' is not set; did you mean costs?` |
+| `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, sold` |
+| `\def step-two {x}` | `\def: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |
 | `\value{figre}` | `there is no counter 'figre'; did you mean figure?` |
 | `\the{10 ^ 21}` | `this number is too large: whole numbers are exact up to 9007199254740991` |
 | `\def a {\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |

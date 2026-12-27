@@ -117,7 +117,7 @@ These settings may also be written the short way, `\hsize=150pt`, for one plain 
 | `\vfil` `\vfill` `\vss` | space that fills what is left; `\vfill` goes before `\vfil`, and `\vss` may also shrink |
 | `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more:4pt` adds to it |
 | `\addheadingskip` `\headingskip` | the same above a heading, and the space below one, for the packages |
-| `\hrule` | a line across the page, 0.4pt thick; it takes `width:`, `height:` and `depth:` |
+| `\hrule` | a line across the page, 0.4pt thick; it takes `width:`, `height:` and `depth:`, which may go on over a line end |
 
 Space at the top of a page falls away. An empty box before it, `\hbox{}`, keeps it: `\hbox{}\vskip 60pt`.
 
@@ -130,9 +130,9 @@ Space at the top of a page falls away. An empty box before it, `\hbox{}`, keeps 
 | `\hskip 12pt plus 1fil` | space, which may stretch |
 | `\hfil` `\hfill` `\hss` | space that fills the line; `\hfill` goes before `\hfil`, and `\hss` may also shrink |
 | `\kern{-1pt}` | a fixed distance, at which no line ends |
-| `\dotfill` `\hrulefill` | fill the line with dots, or with a rule |
+| `\dotfill` `\hrulefill` | fill the line with dots, which stand under those of the lines above, or with a rule |
 | `\leaders\hbox to:10pt{\hss.\hss} 0pt plus 1fil` | fill it with copies of a box; `\cleaders` puts them in the middle of the space, and `\xleaders` spreads them |
-| `\vrule` | an upright line, as high as the line of text; it takes `width:`, `height:` and `depth:` |
+| `\vrule` | an upright line, as high as the line of text; it takes `width:`, `height:` and `depth:`, which may go on over a line end |
 
 ```texish
 \hbox to:\hsize{Four beats\dotfill 12}
