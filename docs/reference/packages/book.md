@@ -191,6 +191,9 @@ them are counted.
 | `\copyrightpage{text}` | the back of the title page, with small text at its foot |
 | `\dedication{text}` | a right-hand page with centered text in italics |
 
+A page of your own begins with `\openpage`, which ends the page and goes on at the next right-hand one, as a chapter does. In a book that
+is not two-sided it goes on at the next page.
+
 ```texish
 \title{The Beach at Low Water}
 \subtitle{Nine mornings}
