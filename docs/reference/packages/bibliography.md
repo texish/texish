@@ -62,7 +62,7 @@ The examples of this page use this file, `refs.bib`:
 \bibliographydata{file.bib}
 ```
 
-Reads a file, which stands beside the document. It may be written more than once, for several files, and stands before the first citation. Programs that keep references export such files.
+Reads a file, which stands beside the document, or in a [project](../projects.md#naming-files) where its path from the root says. It may be written more than once, for several files, and stands before the first citation. Programs that keep references export such files.
 
 The file may hold more works than are cited; only the cited ones are printed.
 

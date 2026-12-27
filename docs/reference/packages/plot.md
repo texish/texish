@@ -184,7 +184,7 @@ Quarry,Hill,2010,45,6.00
 }
 ```
 
-The file is looked for beside the document. A column whose name has a space in it stands in braces, `y:{Unit price}`.
+The file is looked for beside the document. In a [project](../projects.md#naming-files) its name is a path from the root. A column whose name has a space in it stands in braces, `y:{Unit price}`.
 
 | Command | Options that name columns |
 |---|---|

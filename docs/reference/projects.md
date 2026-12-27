@@ -83,23 +83,76 @@ The section `document` is a map of that name, in the document, in the files it i
 manifest, so texish warns where the two have different words. A line break, a change of font, capitals and punctuation are no
 difference.
 
-## Packages and assets
+## Naming files
 
-A manifest may have a section `packages` and a list `assets`. texish checks how they are written and does no more yet, and says
-so in a warning: `\use` takes the packages that are installed with texish, whatever version the manifest names, and a file is
-named by its path from the document, not looked for in the folders of `assets`.
+In a project these rules hold for every command that reads a file: `\include`, `\image`, `\includegraphics`, `\codefile`,
+`\verbatimfile`, `\usfm`, `\readdata`, `\readgeojson`, `\readbibtex`, `\loadfont`, `\loadhyphenation` and `\use`.
+
+| Written | Is |
+|---|---|
+| `images/harbor.jpg` | from the folder of the manifest, the root |
+| `./plan.png`, `../plan.png` | from the file that says it |
+| `harbor.jpg` | in the root, or in a folder of `assets`, not below them |
+| `/Users/ann/harbor.jpg`, `~/harbor.jpg` | an error |
+
+```hocon
+assets = ["images", "data"]
+```
+
+- **A chapter names a file beside it with `./`.** Outside a project a plain name is looked for there too.
+- **Nothing outside the project is read**, not through a link either.
+- **A bare name that is in two of the folders is an error**, and so is one that is in the root and in one of them.
+- **The case of letters must be right.** `Harbor.jpg` for `harbor.jpg` would work on one machine and not on another.
+- **A name counts from where it was written.** In `\poster{./plan.png}` that is the chapter, though the macro `\poster` is from
+  elsewhere, and in `\set plan {./plan.png}` it is where that line stands. A name that is put together, `\folder/plan.png`, counts from where its
+  first part was written. A path in a data file counts from the root.
+- Fonts, grammars, hyphenation patterns and lists of words are found where texish is installed too, as everywhere.
+- The files of a book that were set without a manifest may need `./` before some names. The message says where each was looked for.
+
+A document **without** a manifest names what files it likes. `texish --root folder file.texish` sets one that is not your own: what is
+outside the folder is not read, but for what comes with texish. Names are looked for as without a project, and a manifest above
+the folder does not count.
+
+## Packages in a folder
+
+A package of your own, or one you work on, can be in a folder, in the project or beside it. The folder has a `texish.hocon` with
+a section `package`, and each `.texish` file in it is a name for `\use`:
+
+```text
+signs/
+  texish.hocon        package { name = "signs", version = "0.1.0" }
+  signs.texish
+  marks/arrow.png
+```
+
+```hocon
+packages {
+  signs { path = "../signs" }
+}
+```
+
+`\use{signs}` then finds it there, also where texish has a package of that name.
+
+- **It has a root of its own**: `\image{marks/arrow.png}` in `signs.texish` is its own picture, by the same rules and with its own
+  `assets`. It cannot name a file of the project. A name that the document gives to one of its macros is the document's.
+- `fonts/`, `grammars/`, `hyphenation/` and `words/` in it are looked in as those of the project are.
+- It names the packages it needs in `packages` of its own manifest. The document uses only those that its own manifest names, and
+  the packages that come with texish. What the manifest of the project says of a name holds for all.
+- `texish` in the section `package` is the least version of texish that it needs.
+
+An entry with a version, or with `git`, is checked and no more yet, and texish says so in a warning: `\use` takes the package that
+is installed with texish, whatever version the manifest names.
 
 ```hocon
 packages {
   book = "1.2.0"
   signs { git = "github.com/ann/signs", version = "0.1.0" }
 }
-assets = ["images", "data"]
 ```
 
 ## Messages
 
-Each names the manifest and the line.
+Each names the manifest and the line, or the document and the line.
 
 | Message | What to do |
 |---|---|
@@ -107,4 +160,11 @@ Each names the manifest and the line.
 | `title is a text, such as "The Harbor Lines", and not a list` | write the value as the example shows |
 | `main is 'mian.texish', and there is no such file in …` | correct the name |
 | `output: '../a.pdf' is outside the project, which is …` | name a file in the project, or use `-o` |
+| `\image: 'plan.png' is in images/ and in data/: write images/plan.png` | write the path |
+| `\image: there is no 'Harbor.jpg'; there is harbor.jpg` | write the name as the file has it |
+| `\include: '../../notes.texish' is outside the project, which is …` | move or copy the file into the project |
+| `\image: '/Users/ann/a.png' is an absolute path, …` | write the path from the root |
+| `\image: cannot read file 'plan.png' (looked for …)` | write `./plan.png` for a file beside the chapter |
+| `\use: 'theorem' is here only because solutions needs it: …` | name `theorem` in `packages` too |
+| `packages.signs.path: there is no texish.hocon in …, so it is no package` | give the folder a manifest with a section `package` |
 | `document is what texish.hocon says and cannot be set; \title changes the title` | choose another name for the variable |

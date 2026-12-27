@@ -1,7 +1,7 @@
 # Projects
 
 How a texish document of more than one file is put together: its manifest, packages, typefaces, files and data. A
-design, decided on 2026-12-26. **Built: piece 1 of [the order of work](#the-order-of-work)**, which
+design, decided on 2026-12-26. **Built: pieces 1 and 2 of [the order of work](#the-order-of-work)**, which
 [the reference](reference/projects.md) describes; nothing else is. [packages.md](packages.md) holds for versions, the cache and the commands,
 except where section 2 changes it. What the language or the engine has not got is marked **new**.
 
@@ -155,7 +155,7 @@ With a manifest, a name is looked for so, for every command that reads a file:
 - **This changes one habit**: a bare name is no longer looked for beside the chapter that says it. That is `./`.
 - **A package has a root of its own**, and these rules within it. It cannot name a file of the project. A name that the
   document hands it, `\basemap{coast.png}`, is one of the document's, as today: what counts is where the argument was
-  written. That must hold for a name kept in a variable too (**new**: such a text keeps its place). A path in a data file
+  written. That holds for a name kept in a variable too, for a text keeps the folder of the file it was written in. A path in a data file
   counts from the root. In Typst a package could not open a file it was told of until paths became a type of their own.
 - **Letter case must be exact.** `Harbor.jpg` for `harbor.jpg` works on a Mac and fails on Linux, so it is an error on both.
 - **`texish pack`**, an idea for later: one archive of the files that were read in setting the project, with its packages
@@ -266,7 +266,7 @@ Each names the file and line, in the manifest or the source.
   would serve texish too, and shorten pieces 3 and 4.
 
 **In the macro language.** A value that cannot be set; dates, with `<` and `-` on them; options that take a list of
-names; `->` with a bound name; a text that keeps the place it was written; `\tablerows`.
+names; `->` with a bound name; `\tablerows`.
 
 ## The order of work
 
@@ -275,7 +275,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | | First release |
 |---|---|
 | 1, built | The manifest: finding and checking it, `document`, `main`, `output`, `\title` over it |
-| 2 | Files: root, `./`, `assets`, letter case, nothing outside; packages with a root of their own, `path` |
+| 2, built | Files: root, `./`, `assets`, letter case, nothing outside; packages with a root of their own, `path` |
 | 3 | Fetching: cache, versions, `texish.sum`, offline, a hostile project as a test |
 | 4 | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |
 | 5 | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |

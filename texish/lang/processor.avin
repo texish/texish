@@ -2,7 +2,7 @@ module texish.lang
 
 import avin.collections.mutable
 import avin.io.IoError
-import texish.assets.{Asset, AssetKind, AssetSource, DirectoryAssets, whyUnread}
+import texish.assets.{Asset, AssetKind, AssetSource, DirectoryAssets, unreadable}
 
 // How deep sources of tokens may be stacked, a macro's expansion upon its caller's rest.
 val stackLimit: int = 1_000_000
@@ -139,6 +139,12 @@ class Processor(
   // text of it.
   private var keeping = false
 
+  // The folder of the project that the document is in, where it is in one.
+  private val projectFolder: Option[string] = assets.rootOf(".")
+
+  // The folder of the file that the first of the text was written in which is being evaluated, once there is some.
+  private var textFolder: Option[string] = None
+
   // Whether what is being run is read for its text alone, so that a command which sets nothing that has a text
   // need do nothing.
   var readingText: bool = false
@@ -229,7 +235,11 @@ class Processor(
 
   // Processes a document, or a part of one.
   process(input: string) -> Outcome =
-    processTokenizer(Tokenizer(Source(input, sourceName), active, reportsPosition = true))
+    processTokenizer(Tokenizer(
+      Source(input, sourceName, Some(currentDir)),
+      active,
+      reportsPosition = true,
+    ))
 
   // Processes what a tokenizer reads. A group left open is an error at the end of the outermost input only,
   // since a text read in the middle of a group is inside that group. After an error the groups it left open
@@ -291,7 +301,11 @@ class Processor(
   // file it was first written in, which `sourceDir` answers while it is read; without one the text belongs
   // to the file that is being read now.
   processContent(content: string, dir: Option[string] = None) -> Outcome =
-    processSource(TextSource(Tokenizer(Source(content), active), lines, dir))
+    processSource(TextSource(
+      Tokenizer(Source(content, folder = dir.orElse(Some(sourceDir))), active),
+      lines,
+      dir,
+    ))
 
   // Processes everything `source` holds and expands to.
   private processSource(source: TokenSource, start: (int) -> Outcome = _ -> Ok(())) -> Outcome
@@ -441,7 +455,8 @@ class Processor(
   // does not end a paragraph. A closing brace does not: a line of only `}` still ends it, since a group
   // that changes the font or direction is closed on its own line before the next one changes it back.
   private perform(token: Token) -> Outcome = token match
-    Text(s, _) ->
+    Text(s, at) ->
+      notePlace(at)
       handler.lineContent()
       hasPrinted()
       handler.text(s)
@@ -681,9 +696,12 @@ class Processor(
 
   // Writes a value in the document: a formula or a box that it holds is set, and all else is the text it shows as.
   showValue(value: Value) -> Outcome = value match
-    Material(text, content) -> handler.material(self, text, content)
+    Material(text, content, _) ->
+      noteFolder(value)
+      handler.material(self, text, content)
     Native(host) -> showObject(host)
     _ ->
+      noteFolder(value)
       val shown = value.toString
       if shown.isEmpty then Ok(()) else handler.valueText(shown)
 
@@ -870,7 +888,8 @@ class Processor(
   // Finds a file that the document names: in the directories `from`, and then wherever else files of its kind are.
   // Every command that reads a file finds it with this. It takes `from` from `searchDirs` before it reads its arguments,
   // as the file they are in may end with them. Where there is no such file the error is `NotFound`, and its subject is
-  // the places looked at.
+  // the places looked at. In a project the folder that the name was written in alone is asked from, which is the first of
+  // `from`.
   findFile(kind: AssetKind, name: string, from: Vector[string]) -> Result[Asset, IoError] =
     assets.find(kind, name, from)
 
@@ -898,7 +917,7 @@ class Processor(
       inModuleLoad = outerModule
       codeSyntax = outerSyntax
       directories.remove(directories.length - 1)
-    val text = Source(content, name)
+    val text = Source(content, name, Some(dir))
     val source = TextSource(Tokenizer(text, active), lines, Some(dir))
     asPackage(() -> processSource(source))?
     finishedModules += text
@@ -926,6 +945,11 @@ private isName(s: string) -> bool = s.headOption.exists(_.isLetter) and s.forall
 // Whether the name of a command is spelled with letters, and is not a single sign.
 private spelledOut(name: string) -> bool = name.headOption.exists(_.isLetter)
 
+// The folders that a file is looked for in which a document calls `name`: that where the name was written, if it says so, and
+// else `from`.
+foldersFor(name: Value, from: Vector[string]) -> Vector[string] =
+  name.folder.fold(from, own -> [own])
+
 // The error of `\command` for a file called `name` that is not found, with the places it was looked for in, or that
 // cannot be read.
 unreadableFile(
@@ -934,7 +958,7 @@ unreadableFile(
     error: IoError,
     place: Option[Position],
 ) -> TexishError =
-  TexishError(s"\\$command: cannot read file '$name'${whyUnread(error)}", place)
+  TexishError(s"\\$command: ${unreadable(name, error)}", place)
 
 // The error `message` at `place`.
 failure(message: string, place: Option[Position]) -> Result[Nothing, TexishError] =

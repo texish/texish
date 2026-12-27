@@ -13,7 +13,7 @@ module texish
 import avin.collections.mutable
 import avin.fs
 import avin.time.{Date, Zoned, localZone, now, utc}
-import texish.assets.{AssetSource, DiskStore, NotingStore, StoredAssets}
+import texish.assets.{AssetSource, ConfinedStore, DiskStore, NotingStore, StoredAssets}
 import texish.font.{DocumentFonts, FontFiles}
 import texish.hyphenation.{Hyphenator, PatternLibrary, PatternSource}
 import texish.lang.Position
@@ -88,7 +88,8 @@ val noPages = "the document has no pages"
 // of those that are not there; `file` itself is not among them. `time` is when the document is set, in the zone whose
 // day it is: `\today` gives that day from the beginning to the end, and the PDF that time. `startOf(date)` fixes it.
 // `project` is the one it is in, as `projectOf(file)` finds it, and its warnings are among those of the document. The day
-// that the project gives is for the caller to take or not.
+// that the project gives is for the caller to take or not. In a project each name is one of a file in it; without one, a
+// document names what files it likes, but with `within` only those in that folder, for a document that is not one's own.
 //
 // It works in the thread that calls it. To stop it, cancel the scope of that thread.
 setDocument[A](
@@ -101,12 +102,20 @@ setDocument[A](
     reading: string -> unit = _ -> (),
     time: Zoned = currentTime(),
     project: Option[Project] = None,
+    within: Option[string] = None,
 ) -> A = FontLibrary.make() match
   Err(e) -> use(Report([], [], Err(e.message)))
   Ok(library) ->
     defer library.close()
-    val directory = folderOf(file)
-    val assets = StoredAssets(NotingStore(DiskStore(), reading), installed = installed)
+    val folder = folderOf(file)
+    if within is Some(top) and not isWithin(folder, top)
+      return use(Report([], [], Err(s"${file.getOrElse("the working directory")} is outside $top")))
+    val store = NotingStore(DiskStore(), reading)
+    val (assets, directory) = (project, within) match
+      (Some(own), _) -> (own.files(store, installed), fs.canonicalize(folder).getOrElse(folder))
+      (None, Some(top)) ->
+        (StoredAssets(ConfinedStore(store, top, installed), installed = installed), folder)
+      (None, None) -> (StoredAssets(store, installed = installed), folder)
     val fonts = FontFiles(assets, library)
     defer fonts.close()
     val warnings = Buffer[string]()
@@ -138,9 +147,20 @@ setDocument[A](
     ))
 
 // The project that the document `file` is in, or without a file the folder `directory`: that of the nearest `texish.hocon`
-// there or above. `None` where there is none, and an error where that file is not as it should be.
-projectOf(file: Option[string], directory: string = ".") -> Result[Option[Project], string] =
-  findProject(if file.isDefined then folderOf(file) else directory, version)
+// there or above, though not above the folder `within`. `None` where there is none, and an error where that file is not as
+// it should be.
+projectOf(
+    file: Option[string],
+    directory: string = ".",
+    within: Option[string] = None,
+) -> Result[Option[Project], string] =
+  findProject(if file.isDefined then folderOf(file) else directory, version, within)
+
+// Whether `folder` is `top` or in it, also where links lead.
+private isWithin(folder: string, top: string) -> bool =
+  (fs.canonicalize(folder), fs.canonicalize(top)) match
+    (Ok(here), Ok(place)) -> fs.startsWith(here, place)
+    _ -> false
 
 // The folder of the document `file`, from which it names others.
 private folderOf(file: Option[string]) -> string =

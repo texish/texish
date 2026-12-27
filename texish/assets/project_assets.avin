@@ -1,0 +1,242 @@
+module texish.assets
+
+import avin.fs
+import avin.io.{IoError, NotFound}
+
+// A folder whose files name one another by their paths from it: a project, or a package.
+data FileRoot(
+    // Where it is: an absolute path without links.
+    folder: string,
+
+    // The name of the package; `None` for the project.
+    name: Option[string] = None,
+
+    // The folders in it that a name without a folder is looked for in too: paths from `folder`.
+    assets: Vector[string] = [],
+
+    // The packages that its manifest names.
+    packages: Vector[string] = [],
+)
+
+impl FileRoot
+  // What a message calls it.
+  private title -> string = name.fold("the project", package -> s"the package $package")
+
+// A path below a folder as it is there: the `names` on the way, and whether each is what was asked for, letter for letter.
+data FoundPath(names: Vector[string], isExact: bool)
+
+// What there is at the path `names` below `folder`. The names are compared with those that the directories list, since some
+// file systems answer to `Harbor.jpg` where there is `harbor.jpg`, and others do not. An accented letter may be written as
+// one character or as two: both are the same name on every system. Where only the case of letters is another, that path
+// is the answer, and is not exact.
+pathBelow(store: FileStore, folder: string, names: Vector[string]) -> Option[FoundPath]
+  var (here, isExact) = (folder, true)
+  val met = Vector.newBuilder[string]()
+  for name in names
+    val entries = store.entriesIn(here)
+    val plain = name.normalize(Nfc)
+    val same = entries.find(_ == name).orElse(entries.find(_.normalize(Nfc) == plain))
+    if same.isEmpty then isExact = false
+    same.orElse(entries.find(_.normalize(Nfc).toLower == plain.toLower)) match
+      Some(entry) ->
+        met.addOne(entry)
+        here = fs.join(here, entry)
+      None -> return None
+  Some(FoundPath(met.result(), isExact))
+
+// The files of a project, in `store`: those of the first of `roots`, which is the project, of the others, which are the
+// packages it uses from folders, and of the `installed` trees, for whatever comes with texish.
+//
+// A file is asked for from the directory of the file that names it, the first of those given. What that is in, the
+// project or a package, is where the name leads, and never out of it, links included:
+//
+// - `images/harbor.jpg` is a path from the root;
+// - `./plan.png` and `../plan.png` are paths from the directory;
+// - `harbor.jpg` is in the root, or in one of the folders of `assets`; to be in two of them is an error;
+// - an absolute path is an error, and so is one that differs from the file's in the case of a letter.
+//
+// A package, a font, a grammar, patterns and words may come from the packages and the installed trees too. The name of a
+// package is that of a file in the folder of one that the manifest names, or of an installed one, or of a file in the root.
+class ProjectAssets(
+    store: FileStore,
+    roots: Vector[FileRoot],
+    installed: Vector[string] = [],
+): AssetSource
+  private val project = roots.head
+
+  override rootOf(directory: string) -> Option[string] = Some(whereIs(directory).0.folder)
+
+  override find(kind: AssetKind, name: string, from: Vector[string]) -> Result[Asset, IoError]
+    val (root, directory) = whereIs(from.headOption.getOrElse(project.folder))
+    kind match
+      Document | Listing | Bibliography | DataFile | Image ->
+        val sought = seek(name, name, root, directory)?
+        sought.asset.okOr(sought.error(name))
+      Package if not name.contains("/") -> findPackage(name, root, directory)
+      Package ->
+        val sought = seek(name, Package.fileName(name), root, directory)?
+        sought.asset.okOr(sought.error(name))
+      Font | Patterns | Words | Grammar -> findShipped(kind, name, root, directory)
+
+  override names(kind: AssetKind, from: Vector[string]) -> Vector[string]
+    val (root, directory) = whereIs(from.headOption.getOrElse(project.folder))
+    val own = directory +: root.folder +: root.assets.map(folder -> fs.join(root.folder, folder))
+    val shipped = (root.folder +: installed) ++ roots.tail.map(_.folder)
+    val dirs = own ++ shipped.map(tree -> fs.join(tree, kind.folder))
+      ++ (if kind is Package then roots.tail.map(_.folder) else [])
+    dirs.distinct.flatMap(store.filesIn).flatMap(kind.nameOf).distinct.sorted
+
+  // The root that `directory` is in, the innermost where one is in another, and its path. One that is in none, as those of
+  // the installed trees, counts as the project's folder.
+  private whereIs(directory: string) -> (FileRoot, string)
+    val full = fs.normalize(fs.join(project.folder, directory))
+    val around = roots.filter(root -> fs.startsWith(full, root.folder))
+    around.maxByOption(root -> fs.components(root.folder).length) match
+      Some(root) -> (root, full)
+      None -> (project, project.folder)
+
+  // Looks for `file`, which a document calls `name`, by the rules for all files.
+  private seek(
+      name: string,
+      file: string,
+      root: FileRoot,
+      directory: string,
+  ) -> Result[Sought, IoError]
+    val written = namesTo(name, file, root, directory)?
+    val folders = if file.contains("/") then [""] else "" +: root.assets
+    val places = folders.map(folder -> fs.components(folder) ++ written).distinct
+    // a file that is not there is asked for too, so that whoever watches the files hears of the place
+    val looked = places.map(names -> fs.join(root.folder +: names))
+    for path in looked do _ = store.hasFile(path)
+    val met = places.flatMap(names -> pathBelow(store, root.folder, names)).filter(found ->
+      store.hasFile(fs.join(root.folder +: found.names)))
+    val exact = met.filter(_.isExact).map(_.names).distinctBy(names ->
+      store.realPath(fs.join(root.folder +: names)))
+    exact match
+      [] ->
+        val near = met.headOption.map(found -> asWritten(found.names, file, root, directory))
+        Ok(Sought(None, looked, near))
+      [names] ->
+        val path = fs.join(root.folder +: names)
+        if not fs.startsWith(store.realPath(path), root.folder) then Err(outside(name, root))
+        else Ok(Sought(Some(Asset(store, path)), looked, None))
+      [first, second, _*] ->
+        val advice = if first.length > 1 then first else second
+        Err(refusal(s"'$name' is in ${folderName(first, root)} and in ${folderName(second, root)}: write ${fs.join(advice)}"))
+
+  // The names on the way from the folder of `root` to `file`, which is written in `directory`.
+  private namesTo(
+      name: string,
+      file: string,
+      root: FileRoot,
+      directory: string,
+  ) -> Result[Vector[string], IoError]
+    if file.startsWith("/") or file == "~" or file.startsWith("~/")
+      return Err(refusal(s"'$name' is an absolute path, which is another on every machine: write the path from the folder of ${root.title}, which is ${root.folder}"))
+    val steps = fs.components(file)
+    val isRelative = steps.headOption.exists(step -> step == "." or step == "..")
+    val start =
+      if isRelative then fs.components(directory).drop(fs.components(root.folder).length) else []
+    var names = start
+    for step in steps
+      step match
+        "." -> ()
+        ".." ->
+          if names.isEmpty then return Err(outside(name, root))
+          names = names.init
+        _ -> names = names :+ step
+    Ok(names)
+
+  private outside(name: string, root: FileRoot) -> IoError =
+    refusal(s"'$name' is outside ${root.title}, which is ${root.folder}")
+
+  // The folder of the file at `names`, for a message.
+  private folderName(names: Vector[string], root: FileRoot) -> string =
+    if names.length == 1 then s"the folder of ${root.title}" else fs.join(names.init) + "/"
+
+  // The path `names` in the way that `file` is written: from `directory`, or only the last of them, or from the root.
+  private asWritten(
+      names: Vector[string],
+      file: string,
+      root: FileRoot,
+      directory: string,
+  ) -> string =
+    if file.startsWith("./") or file.startsWith("../")
+      val path = fs.relativeTo(fs.join(root.folder +: names), directory).getOrElse(fs.join(names))
+      if path.startsWith("../") then path else s"./$path"
+    elif file.contains("/") then fs.join(names)
+    else names.last
+
+  // The file at `file` in the package `root`, if it is there and does not lead out.
+  private inPackage(root: FileRoot, file: string) -> Option[Asset]
+    val path = fs.join(root.folder, file)
+    Option.when(
+      store.hasFile(path) and fs.startsWith(store.realPath(path), root.folder),
+      Asset(store, path),
+    )
+
+  // The file at `file` in the first of the installed trees that has it.
+  private inInstallation(file: string) -> Option[Asset] =
+    installed.map(tree -> fs.join(tree, file)).find(store.hasFile).map(path -> Asset(store, path))
+
+  // Finds a file of a kind that also comes with packages and with texish.
+  private findShipped(
+      kind: AssetKind,
+      name: string,
+      root: FileRoot,
+      directory: string,
+  ) -> Result[Asset, IoError]
+    val file = kind.fileName(name)
+    val inFolder = fs.join(kind.folder, file)
+    val sought = [file, inFolder].distinct.traverse(place -> seek(name, place, root, directory))?
+    if sought.flatMap(_.asset) is [own, _*] then return Ok(own)
+    // the way out of a tree is none into it
+    if not fs.components(file).contains("..")
+      val found = roots.tail.flatMap(other -> inPackage(other, inFolder)).headOption
+      if found.orElse(inInstallation(inFolder)) is Some(shipped) then return Ok(shipped)
+    val trees = roots.tail.map(_.folder) ++ installed
+    val looked = sought.flatMap(_.looked) ++ trees.map(tree -> fs.join(tree, inFolder))
+    Err(Sought(None, looked, sought.flatMap(_.near).headOption).error(name))
+
+  private findPackage(name: string, root: FileRoot, directory: string) -> Result[Asset, IoError]
+    val file = Package.fileName(name)
+    // the files of a package are what its own names mean before all others
+    val own = seek(name, file, root, directory)?
+    if root.name.isDefined and own.asset is Some(found) then return Ok(found)
+    val holders = roots
+      .tail
+      .filter(other -> other.folder != root.folder and inPackage(other, file).isDefined)
+      .distinctBy(_.folder)
+    val (named, unnamed) = holders.partition(_.name.exists(root.packages.contains))
+    named match
+      [holder] -> return inPackage(holder, file).okOr(own.error(name))
+      [
+        first,
+        second,
+        _*,
+      ] -> return Err(refusal(s"'$name' is in the package ${first.name.getOrElse("")} and in the package ${second.name.getOrElse("")}"))
+      [] -> ()
+    val shipped = fs.join(Package.folder, file)
+    if inInstallation(shipped) is Some(found) then return Ok(found)
+    if own.asset is Some(found) then return Ok(found)
+    if unnamed.headOption.flatMap(_.name) is Some(holder)
+      return Err(refusal(broughtBy(name, holder)))
+    val trees = installed.map(tree -> fs.join(tree, shipped))
+    Err(Sought(None, trees ++ own.looked, own.near).error(name))
+
+  // Why `name`, a file of the package `holder`, is not for a document whose manifest does not name that package.
+  private broughtBy(name: string, holder: string) -> string
+    val user = roots.tail.find(_.packages contains holder).flatMap(_.name).getOrElse("a package")
+    if name == holder then
+      s"'$name' is here only because $user needs it: name it in packages of texish.hocon"
+    else
+      s"'$name' is here only because $user needs the package $holder: name that in packages of texish.hocon"
+
+// What came of looking for a file: the file, or else the places looked at and `near`, the name of one that differs only in
+// the case of its letters.
+private data Sought(asset: Option[Asset], looked: Vector[string], near: Option[string])
+
+impl Sought
+  private error(name: string) -> IoError = near match
+    Some(there) -> refusal(s"there is no '$name'; there is $there")
+    None -> IoError(NotFound, "read", looked.distinct.mkString(", "))

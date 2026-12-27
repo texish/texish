@@ -3,6 +3,11 @@ module texish.project
 
 import avin.fs
 import avin.time.Date
+
+import texish.assets.{
+  AssetSource, DiskStore, FileRoot, FileStore, ProjectAssets, pathBelow
+}
+
 import texish.lang.{Position, Value}
 
 // The name of a manifest.
@@ -34,7 +39,20 @@ data Project(
 
     // What is to be warned of in the manifest.
     warnings: Vector[string] = [],
+
+    // The folders in it that a name without a folder is looked for in too, as paths from the root.
+    assets: Vector[string] = [],
+
+    // The names of the packages it uses, and those of them that are in a folder.
+    packages: Vector[string] = [],
+    packageFolders: Vector[PackageFolder] = [],
+
+    // The packages in folders with all that they use themselves in turn, as far as that is in folders too.
+    packageRoots: Vector[FileRoot] = [],
 )
+
+// A package in the folder `folder`, which a manifest names as `path`. `place` is what a message about it begins with.
+data PackageFolder(name: string, path: string, folder: string, place: string)
 
 impl Project
   // What the PDF is to say of itself, by the names that `\pdfinfo` has.
@@ -46,15 +64,26 @@ impl Project
       said += ("keywords", value.elements.map(_.toString).mkString(", "))
     said.toVector.toMap
 
+  // The files that the document can name: its own and those of its packages, in `store`, and those of the `installed` trees.
+  files(store: FileStore, installed: Vector[string]) -> AssetSource = ProjectAssets(
+    store,
+    FileRoot(root, assets = assets, packages = packages) +: packageRoots,
+    installed,
+  )
+
   // The path of the main file, or why there is none to set.
   mainFile -> Result[string, string] = main match
     None ->
       Err(s"$name names no file to set: write main = \"main.texish\" in its section document, or name a file")
     Some(written) ->
       val file = fs.normalize(fs.join(root, written.text))
-      if fs.exists(file) then Ok(file)
-      else
-        Err(s"$name:${written.place.line}: main is '${written.text}', and there is no such file in $root")
+      val found =
+        pathBelow(DiskStore(), root, fs.components(fs.relativeTo(file, root).getOrElse("")))
+      found match
+        Some(there) if there.isExact -> Ok(fs.join(root +: there.names))
+        _ ->
+          val advice = found.fold("", there -> s"; there is ${fs.join(there.names)}")
+          Err(s"$name:${written.place.line}: main is '${written.text}', and there is no such file in $root$advice")
 
   // Whether `file` is the main file, whatever path it is named by.
   isMain(file: string) -> bool =
@@ -65,13 +94,23 @@ impl Project
     output.map(written -> fs.normalize(fs.join(root, written.text)))
 
 // The project that a document in the folder `directory` is in, which is that of the nearest manifest there or above;
-// `None` where there is no manifest, and an error where it is not as it should be. `engine` is the version of texish.
-findProject(directory: string, engine: string) -> Result[Option[Project], string]
-  var here = fs.canonicalize(directory).ok
+// `None` where there is no manifest, and an error where it is not as it should be. `engine` is the version of texish. With
+// `within`, nothing outside that folder is read: no manifest above it, and no package.
+findProject(
+    directory: string,
+    engine: string,
+    within: Option[string] = None,
+) -> Result[Option[Project], string]
+  val limit = within.map(folder -> fs.canonicalize(folder).getOrElse(folder))
+  isAllowed(folder: string) -> bool = limit.forall(top -> fs.startsWith(folder, top))
+  var here = fs.canonicalize(directory).ok.filter(isAllowed)
   while here is Some(folder)
     val file = fs.join(folder, manifestName)
-    if fs.isFile(file) then return readProject(file, folder, engine).map(Some)
-    here = fs.parent(folder)
+    if fs.isFile(file)
+      return readProject(file, folder, engine)
+        .flatMap(project -> withPackages(project, engine, limit))
+        .map(Some)
+    here = fs.parent(folder).filter(isAllowed)
   Ok(None)
 
 private readProject(file: string, folder: string, engine: string) -> Result[Project, string]

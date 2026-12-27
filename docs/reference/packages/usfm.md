@@ -180,7 +180,7 @@ For a script that Latin Modern Roman does not have, set `\docfont` before `\use{
 \usfm: ruth.usfm: there is no chapter 9 in the file, which has 1 to 2 (line 1, column 1):
 ```
 
-**`cannot read file '…'`**. The message says where it was looked for. A file stands beside the document.
+**`cannot read file '…'`**. The message says where it was looked for. A file stands beside the document. In a [project](../projects.md#naming-files) its name is a path from the root.
 
 ## What it does not do
 

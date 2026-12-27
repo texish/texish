@@ -1,0 +1,313 @@
+module tests.cli
+
+// The files that a document in a project names, on disk, as the program sets it.
+import avin.fs
+
+private val plain = "document { title = T }\nassets = [images, data]\n"
+
+private val red = fs.readBytes("tests/images/rgb.jpg").ok.get
+
+// What setting main.texish in a project with these files comes to, `D` in a message being its folder.
+private setting(
+    main: string,
+    files: Vector[(string, string)] = [],
+    manifest: string = plain,
+    prepare: string -> unit = _ -> (),
+) -> Ran
+  var ran = Ran(0, "", "")
+  inProject([("texish.hocon", manifest), ("main.texish", main)] ++ files, dir ->
+    for folder in ["images", "data"] do assert(fs.createDirAll(s"$dir/$folder").isOk)
+    prepare(dir)
+    val done = texish([s"$dir/main.texish"])
+    ran = done with {err = done.err.replace(dir, "D")})
+  ran
+
+// The first line of what is said.
+private says(
+    main: string,
+    files: Vector[(string, string)] = [],
+    manifest: string = plain,
+    prepare: string -> unit = _ -> (),
+) -> string = setting(main, files, manifest, prepare).err.lines.headOption.getOrElse("")
+
+private picture(names: string*) -> string -> unit = dir ->
+  for name in names do assert(fs.writeBytes(s"$dir/$name", red, createParents = true).isOk)
+
+@test("each command that reads a file takes a plain name from the root and ./ from the chapter")
+everyCommand()
+  val commands = [
+    (raw"\include{%}", "a.texish", "x"),
+    (raw"\codefile{%}", "a.txt", "x"),
+    (raw"\verbatimfile{%}", "a.txt", "x"),
+    (raw"\usfm{%}", "a.usfm", "\\id GEN\n\\c 1\n\\p\n\\v 1 In"),
+    (raw"\set r {\readdata{%}}", "a.csv", "a,b\n1,2\n"),
+    (
+      raw"\set r {\readgeojson west:0 south:0 east:1 north:1 width:9 {%}}",
+      "a.json",
+      "{\"type\":\"Point\",\"coordinates\":[0,0]}",
+    ),
+    (raw"\set r {\readbibtex{%}}", "a.bib", "@book{a, title={T}}"),
+    (raw"\use{%}", "./a.texish", raw"\def x {y}"),
+    (raw"\loadhyphenation{own}{%}", "a.tex", raw"\patterns{a1b}"),
+  ]
+  for (command, name, text) in commands
+    val file = name.stripPrefix("./")
+    write(called: string) -> string = raw"\use{usfm}" + command.replace("%", called) + " x"
+    // beside the chapter only
+    val beside = [("ch/c.texish", write(file)), (s"ch/$file", text)]
+    val missed = setting(raw"\include{ch/c.texish}", beside)
+    assertEq(missed.status, 1, command)
+    val here = [("ch/c.texish", write(s"./$file")), (s"ch/$file", text)]
+    val found = setting(raw"\include{ch/c.texish}", here)
+    assertEq((found.status, found.err), (0, ""), command)
+    val rooted = [("ch/c.texish", write(file)), (file, text)]
+    val taken = setting(raw"\include{ch/c.texish}", rooted)
+    assertEq((taken.status, taken.err), (0, ""), command)
+    // the rules hold for each of them
+    val out = setting(raw"\include{ch/c.texish}", [("ch/c.texish", write(s"../../$file"))])
+    assert(out.err contains s"'../../$file' is outside the project, which is D", out.err)
+    val miswritten = setting(write(s"./${file.toUpper}"), [(file, text)])
+    assertEq(miswritten.status, 1, command)
+    if not command.startsWith(raw"\use")
+      assert(miswritten.err contains s"there is ./$file", miswritten.err)
+
+@test("images and fonts are looked for as every file is")
+imagesAndFonts()
+  for command in [raw"\image", raw"\includegraphics"]
+    assertEq(setting(s"$command{plan.png}", prepare = picture("images/plan.png")).err, "")
+    assertEq(
+      says(s"$command{Plan.png}", prepare = picture("images/plan.png")),
+      s"texish: D/main.texish: $command: there is no 'Plan.png'; there is plan.png (line 1, column 1):",
+    )
+  assertEq(
+    says(raw"\image{plan.png}", prepare = picture("images/plan.png", "data/plan.png")),
+    raw"texish: D/main.texish: \image: 'plan.png' is in images/ and in data/: write images/plan.png (line 1, column 1):",
+  )
+  val font = fs.readBytes("tests/fonts/lmroman10-regular.otf").ok.get
+  val own = (dir: string) -> assert(fs
+    .writeBytes(s"$dir/fonts/Own.otf", font, createParents = true)
+    .isOk)
+  assertEq(setting(raw"\loadfont{own}{fonts/Own.otf}x", prepare = own).err, "")
+  assert(says(raw"\loadfont{own}{fonts/own.otf}x", prepare = own) contains "there is fonts/Own.otf")
+  // an installed one is found by its place
+  assertEq(
+    setting(raw"\loadfont{own}{fonts/LatinModernRoman/lmroman10-regular.otf}x").err,
+    "",
+  )
+
+@test("the errors say what the design has them say")
+messages()
+  assertEq(
+    says(raw"\include{../../notes.texish}"),
+    raw"texish: D/main.texish: \include: '../../notes.texish' is outside the project, which is D (line 1, column 1):",
+  )
+  assertEq(
+    says(raw"\include{/etc/passwd}"),
+    raw"texish: D/main.texish: \include: '/etc/passwd' is an absolute path, which is another on every machine: write the path from the folder of the project, which is D (line 1, column 1):",
+  )
+  assert(says(raw"\include{~/x.texish}") contains "'~/x.texish' is an absolute path")
+  assertEq(
+    says(raw"\use{nothere}"),
+    raw"texish: D/main.texish: \use: module 'nothere' not found (looked for "
+      + s"$tree/packages/nothere.texish, D/nothere.texish, D/images/nothere.texish, D/data/nothere.texish) (line 1, column 1):",
+  )
+
+@test("a link that leads out is refused, that of a file and that of a folder, and one within is followed")
+links()
+  inDirectory(outside ->
+    _ = file(outside, "secret.texish", "secret")
+    val link = (target: string, name: string) -> (dir: string) ->
+      assert(fs.symlink(target, s"$dir/$name").isOk)
+    val away = "is outside the project, which is D"
+    val linked = says(
+      raw"\include{a.texish}",
+      prepare = link(s"$outside/secret.texish", "a.texish"),
+    )
+    assert(linked contains away, linked)
+    val below = says(raw"\include{sub/secret.texish}", prepare = link(outside, "sub"))
+    assert(below contains away, below)
+    // the way back up is that of the names, and not of where the link leads
+    assertEq(setting(raw"\include{sub/../b.texish}", [("b.texish", "x")], prepare = link(outside, "sub")).err, ""))
+  assertEq(
+    setting(raw"\include{a.texish}", [("ch/b.texish", "x")], prepare = dir ->
+      assert(fs.symlink("ch/b.texish", s"$dir/a.texish").isOk)).err,
+    "",
+  )
+
+private val signs = raw"""
+\def ownsign {\include{marks/own.texish}}
+\def sign file {\include{\file}}
+\def kept {\include{\signfile}}
+\def joined name {\include{marks/\name.texish}}
+\def trimmed name {\include{\trim{\name}}}
+\set ownfile {marks/own.texish}
+\set ownfolder {marks}
+\def fromvariable {\include{\ownfile}}
+\def fromfolder {\include{\ownfolder/own.texish}}
+"""
+
+private val withSigns = "packages { signs { path = lib/signs } }"
+
+private inPackage(main: string, chapter: string = "") -> Ran = setting(
+  raw"\use{signs}" + main,
+  [
+    ("lib/signs/texish.hocon", "package { name = signs, version = 1.0.0 }"),
+    ("lib/signs/signs.texish", signs),
+    ("lib/signs/marks/own.texish", raw"\message{package}"),
+    ("mark.texish", raw"\message{document}"),
+    ("ch/mark.texish", raw"\message{beside}"),
+    ("ch/c.texish", chapter),
+  ],
+  withSigns,
+)
+
+@test("a name counts from where it was written: in the package, in the document, or in the chapter")
+whereWritten()
+  for (source, said) in [
+    (raw"\ownsign", "package"),
+    (raw"\fromvariable", "package"),
+    (raw"\fromfolder", "package"),
+    (raw"\joined{own}", "package"),
+    (raw"\sign{mark.texish}", "document"),
+    (raw"\set signfile {mark.texish}\kept", "document"),
+    (raw"\set n {mark}\sign{\n.texish}", "document"),
+    (raw"\trimmed{ mark.texish }", "document"),
+    (raw"\def n {mark.texish}\sign{\n}", "document"),
+    (raw"\for\f{{mark.texish}}{\sign{\f}}", "document"),
+    (raw"\set r {\map{file {mark.texish}}}\sign{\r.file}", "document"),
+    (raw"\set r {\seq{{mark.texish}}}\sign{\head{\r}}", "document"),
+    (raw"\set r {{mark.texish} {a b}}\sign{\head{\seq{\r}}}", "document"),
+    (raw"\set a {mark.texish}\set b {\a}\sign{\b}", "document"),
+    (raw"\sign{\ownfile}", "package"),
+  ]
+    assertEq(inPackage(source).err, s"$said\n", source)
+  for (chapter, main) in [
+    (raw"\sign{./mark.texish}", ""),
+    (raw"\set signfile {./mark.texish}", raw"\kept"),
+    (raw"\set signfile {\cat{./}{mark.texish}}", raw"\kept"),
+    ("\\set signfile = {if(1 > 0, \"./mark.texish\", \"\")}", raw"\kept"),
+    (raw"\set signfiles {./mark.texish {./a b}}", raw"\sign{\head{\seq{\signfiles}}}"),
+    (raw"\set signfiles {\seq{./mark.texish}}", raw"\for\f{\signfiles}{\sign{\f}}"),
+    (raw"\global\def late {\include{./mark.texish}}", raw"\late"),
+  ]
+    assertEq(inPackage(raw"\include{ch/c.texish}" + main, chapter).err, "beside\n", chapter)
+  // a package cannot name a file of the project, nor the document one of the package by its name alone
+  assert(inPackage(raw"\include{own.texish}").err contains "cannot read file 'own.texish'")
+
+@test("a path in a data file counts from the root")
+inData()
+  val ran = setting(
+    raw"\include{ch/c.texish}\for\r{\rows}{\include{\r.file}}",
+    [
+      ("ch/c.texish", raw"\set rows {\readdata{./files.csv}}"),
+      ("ch/files.csv", "file\nm/a.texish\n./m/a.texish\n"),
+      ("m/a.texish", raw"\message{root}"),
+    ],
+  )
+  assertEq(ran.err, "root\nroot\n")
+
+@test("a heading with a picture beside its chapter is the same in the table of contents")
+pictureInHeading()
+  val ran = setting(
+    raw"\use{document}\tableofcontents\include{ch/c.texish}",
+    [("ch/c.texish", raw"\section{A \image width:9 {./p.png} b}")],
+    prepare = picture("ch/p.png"),
+  )
+  assertEq((ran.status, ran.err), (0, ""))
+
+@test("packages in folders: what is wrong with one is said with its line")
+packageFolders()
+  val main = raw"\use{signs}x"
+  problem(path: string, files: Vector[(string, string)] = []) -> string =
+    says(main, files, s"packages {\n  signs { path = \"$path\" }\n}")
+  val at = "texish: D/texish.hocon:2: packages.signs.path: "
+  assertEq(problem("../nowhere/signs"), at + "there is no folder '../nowhere/signs'")
+  assertEq(problem("lib"), at + "there is no folder 'lib'")
+  assertEq(problem("main.texish"), at + "'main.texish' is no folder")
+  assertEq(problem("."), at + "'.' is the folder of the project itself")
+  assertEq(
+    problem("lib", [("lib/signs.texish", "")]),
+    at + "there is no texish.hocon in D/lib, so it is no package",
+  )
+  assertEq(
+    problem("lib", [("lib/texish.hocon", "document {}")]),
+    "texish: D/lib/texish.hocon has no section package, so its folder is no package",
+  )
+  assertEq(
+    problem("lib", [("lib/texish.hocon", "package {\n texish = 99.0.0 }")]).split(" and this").head,
+    "texish: D/lib/texish.hocon:2: texish.hocon asks for texish 99.0.0,",
+  )
+
+@test("a package outside the project uses others in turn, in a circle too, and two folders of one name are an error")
+packagesInTurn()
+  inDirectory(made ->
+    val base = fs.canonicalize(made).ok.get
+    for (name, others) in [("a", "b { path = ../b }"), ("b", "a { path = ../a }")]
+      _ = file(base, s"$name/texish.hocon", s"package { name = $name }\npackages { $others }")
+    _ = file(base, "a/a.texish", raw"\use{b}\def hello {\message{\fromb}}")
+    _ = file(base, "b/b.texish", raw"\use{a}\def fromb {b}")
+    _ = file(base, "p/texish.hocon", "packages { a { path = ../a } }")
+    val main = file(base, "p/main.texish", raw"\use{a}\hello x")
+    assertEq(texish([main]).err, "b\n")
+    _ = file(base, "p/main.texish", raw"\use{b}")
+    assert(texish([main]).err contains raw"\use: 'b' is here only because a needs it: name it in packages of texish.hocon")
+    _ = file(base, "c/texish.hocon", "package { name = c }\npackages { b { path = ../other } }")
+    _ = file(base, "other/texish.hocon", "package { name = b }")
+    _ = file(base, "p/texish.hocon", "packages { a { path = ../a }, c { path = ../c } }")
+    val clash = texish([main]).err
+    assert(clash contains "c and a name two folders for b", clash)
+    // what the project says holds for all
+    _ = file(
+      base,
+      "p/texish.hocon",
+      "packages { a { path = ../a }, c { path = ../c }, b { path = ../b } }",
+    )
+    _ = file(base, "p/main.texish", raw"\use{a}\hello x")
+    assertEq(texish([main]).err, "b\n"))
+
+@test(
+  "without a manifest names are looked for beside the file and the document, and may lead anywhere"
+)
+withoutManifest()
+  inDirectory(made ->
+    val base = fs.canonicalize(made).ok.get
+    val main = file(
+      base,
+      "doc/main.texish",
+      s"\\include{ch/c.texish}\\include{$base/away.texish}\\include{../away.texish}",
+    )
+    _ = file(base, "doc/ch/c.texish", raw"\include{d.texish}\include{e.texish}")
+    _ = file(base, "doc/ch/d.texish", raw"\message{beside}")
+    _ = file(base, "doc/e.texish", raw"\message{document}")
+    _ = file(base, "away.texish", raw"\message{away}")
+    assertEq(texish([main]).err, "beside\ndocument\naway\naway\n")
+    // with --root the same, but for what is outside
+    val confined = texish(["--root", s"$base/doc", main])
+    assertEq(confined.status, 1)
+    assert(confined.err contains s"'$base/away.texish' is outside $base/doc", confined.err)
+    assertEq(texish(["--root", base, main]).err, "beside\ndocument\naway\naway\n")
+    _ = file(base, "doc/main.texish", raw"\use{document}\include{ch/c.texish}x")
+    assertEq(texish(["--root", s"$base/doc", main]).err, "beside\ndocument\n")
+    assert(fs.symlink(s"$base/away.texish", s"$base/doc/link.texish").isOk)
+    _ = file(base, "doc/main.texish", raw"\include{link.texish}")
+    assert(texish(["--root", s"$base/doc", main]).err contains s"'link.texish' is outside $base/doc"))
+
+@test("--root is a folder with the document in it, and nothing above it is read")
+rootFolder()
+  inDirectory(made ->
+    val base = fs.canonicalize(made).ok.get
+    val main = file(base, "p/doc/main.texish", raw"\include{a.texish}x")
+    _ = file(base, "p/doc/a.texish", raw"\message{a}")
+    assert(texish(["--root", s"$base/none", main]).err contains "--root takes a folder")
+    _ = file(base, "other/x", "")
+    assertEq(
+      texish(["--root", s"$base/other", main]).err,
+      s"texish: $main is outside $base/other\n",
+    )
+    // the manifest above the folder is not that of the document
+    _ = file(base, "p/texish.hocon", "document { title = T }")
+    assertEq(texish(["--root", s"$base/p/doc", main]).err, "a\n")
+    assert(texish([main]).err contains "cannot read file 'a.texish'")
+    // a package outside it is not read
+    _ = file(base, "p/texish.hocon", "packages { signs { path = ../other } }")
+    assert(texish(["--root", s"$base/p", main]).err contains s"'../other' is outside $base/p"))

@@ -56,7 +56,7 @@ What is written first lies underneath. So land comes first, then lakes, rivers a
 ```
 
 Each draws a file of GeoJSON, the format in which maps are given on the web. Natural Earth (naturalearthdata.com) has the
-whole earth in three scales, free for every use. A file is looked for beside the document. It may have far more than the map
+whole earth in three scales, free for every use. A file is looked for beside the document. In a [project](../projects.md#naming-files) its name is a path from the root. It may have far more than the map
 shows: what is outside the window is cut off, and what is finer than a printer can show is left out.
 
 | Command | What it draws | Options |

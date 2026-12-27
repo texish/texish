@@ -3,6 +3,7 @@ module texish.project
 import avin.fs
 import avin.time.{Date, OutOfRange, parseDate}
 import dev.avinlang.hocon
+import texish.assets.{DiskStore, pathBelow}
 import texish.lang.{Position, Source, Value, nearestTo}
 
 // Reads the manifest `bytes` of the project in the folder `root`, which messages call `name`. `engine` is the version of
@@ -24,6 +25,27 @@ readDay(what: string, value: string) -> Result[Date, string] = parseDate(value) 
   Err(OutOfRange(_, _)) if value.charCount == 10 -> Err(s"$what: there is no day $value")
   _ -> Err(s"$what takes a day as YYYY-MM-DD, such as 2027-05-04, and not '$value'")
 
+// Reads the manifest `bytes` of the package `name` in the folder `folder`, which messages call `file`.
+private readPackageManifest(
+    bytes: Array[byte],
+    file: string,
+    name: string,
+    folder: string,
+    engine: string,
+) -> Result[PackageManifest, string]
+  val whole = hocon.parse(bytes, file).mapErr(_.toString)?
+  ManifestReader(file, folder, engine, Source(string.fromUtf8Lossy(bytes), Some(file)))
+    .readPackage(whole, name)
+
+// What the manifest of a package says of the files it uses. `packages` are all that it names, and `folders` those of them
+// that are in a folder.
+private data PackageManifest(
+    assets: Vector[string],
+    packages: Vector[string],
+    folders: Vector[PackageFolder],
+    warnings: Vector[string],
+)
+
 // The fields of `document` that texish acts on. Any other is the author's own.
 private val knownFields =
   ["main", "output", "title", "subtitle", "author", "language", "date", "keywords", "texish"]
@@ -36,6 +58,20 @@ private val packageFields = ["version", "git", "commit", "path"]
 
 private class ManifestReader(name: string, root: string, engine: string, source: Source)
   private val warnings = Buffer[string]()
+  private val packages = Buffer[string]()
+  private val folders = Buffer[PackageFolder]()
+  private val assets = Buffer[string]()
+
+  readPackage(whole: hocon.Value, package: string) -> Result[PackageManifest, string]
+    val sections = fieldsOf("a manifest", whole)?
+    val fields = sections.find(_.key == "package") match
+      Some(section) -> fieldsOf("package", section.value)?
+      None -> return Err(s"$name has no section package, so its folder is no package")
+    if fields.find(_.key == "texish") is Some(field) then checkEngine(field)?
+    // what else is there is for whoever works on the package
+    for section in sections if section.key == "packages" or section.key == "assets"
+      checkSection(section)?
+    Ok(PackageManifest(assets.toVector, packages.toVector, folders.toVector, warnings.toVector))
 
   read(whole: hocon.Value) -> Result[Project, string]
     val sections = fieldsOf("a manifest", whole)?
@@ -63,6 +99,9 @@ private class ManifestReader(name: string, root: string, engine: string, source:
       written("language"),
       date,
       warnings.toVector,
+      assets.toVector,
+      packages.toVector,
+      folders.toVector,
     ))
 
   private wrong[A](place: hocon.Place, message: string) -> Result[A, string] =
@@ -111,21 +150,16 @@ private class ManifestReader(name: string, root: string, engine: string, source:
       "document" -> Ok(())
       "package" | "typeface" -> fieldsOf(section.key, value).map(_ -> ())
       "packages" ->
-        val packages = fieldsOf("packages", value)?
-        for entry in packages do checkPackage(entry)?
-        if packages.nonEmpty
+        val entries = fieldsOf("packages", value)?
+        for entry in entries do checkPackage(entry)?
+        if packages.length > folders.length
           warn(
             section.keyPlace,
-            s"texish $engine fetches no packages: \\use takes what is installed with it, whatever version is named here",
+            s"texish $engine fetches no packages: but for those with a path, \\use takes what is installed with it, whatever version is named here",
           )
         Ok(())
       "assets" ->
-        val folders = textsOf("assets", value, "images")?
-        if folders.nonEmpty
-          warn(
-            section.keyPlace,
-            s"texish $engine does not look in the folders of assets: name a file by its path from the document",
-          )
+        for folder in textsOf("assets", value, "images")? do addAssets(folder, value.place)?
         Ok(())
       key ->
         val advice = nearestTo(key, knownSections)
@@ -133,9 +167,23 @@ private class ManifestReader(name: string, root: string, engine: string, source:
         warn(section.keyPlace, s"'$key' is no section texish knows; $advice")
         Ok(())
 
+  // Adds `folder` to those that a name without a folder is looked for in. One that is not there is warned of, since an empty
+  // folder is easily lost where a project is copied.
+  private addAssets(folder: string, place: hocon.Place) -> Result[unit, string]
+    val full = fs.normalize(fs.join(root, folder))
+    if not isInside(full) then return wrong(place, outside("assets", folder))
+    val names = fs.components(fs.relativeTo(full, root).getOrElse(".")).filter(_ != ".")
+    pathBelow(DiskStore(), root, names) match
+      Some(found) if not found.isExact ->
+        return wrong(place, s"assets: there is no '$folder'; there is ${fs.join(found.names)}")
+      Some(found) if fs.isDir(fs.join(root +: found.names)) -> assets += fs.join(found.names)
+      _ -> warn(place, s"assets: there is no folder '$folder' in $root")
+    Ok(())
+
   // An entry of `packages`: a version, or a section that says where the package is and which one of it is meant.
   private checkPackage(entry: hocon.Field) -> Result[unit, string]
     val what = s"packages.${entry.key}"
+    packages += entry.key
     if entry.value.asFields.isEmpty then return checkVersion(what, entry.value)
     val fields = fieldsOf(what, entry.value)?
     for field in fields
@@ -146,7 +194,15 @@ private class ManifestReader(name: string, root: string, engine: string, source:
           s"$what has version, git, commit and path, and no '${field.key}'$advice",
         )
       if field.key == "version" then checkVersion(s"$what.version", field.value)?
-      else textOf(s"$what.${field.key}", field.value, "…")?
+      else
+        val text = textOf(s"$what.${field.key}", field.value, "…")?
+        if field.key == "path"
+          folders += PackageFolder(
+            entry.key,
+            text,
+            fs.join(root, text),
+            s"$name:${field.value.place.line}: $what.path",
+          )
     if fields.exists(field -> field.key != "git") then Ok(())
     else wrong(entry.keyPlace, s"$what needs a version, a commit or a path")
 
@@ -169,13 +225,14 @@ private class ManifestReader(name: string, root: string, engine: string, source:
     val value = field.value
     text(example: string) -> Result[string, string] = textOf(field.key, value, example)
     field.key match
-      "title" -> text("The Harbor Lines").map(Value.Text)
-      "subtitle" -> text("Three stations, one summer").map(Value.Text)
-      "author" -> text("Ann Lee").map(Value.Text)
-      "date" -> text("2027-05-04").map(Value.Text)
-      "texish" -> text("0.1.0").map(Value.Text)
+      "title" -> text("The Harbor Lines").map(Value.Text(_))
+      "subtitle" -> text("Three stations, one summer").map(Value.Text(_))
+      "author" -> text("Ann Lee").map(Value.Text(_))
+      "date" -> text("2027-05-04").map(Value.Text(_))
+      "texish" -> text("0.1.0").map(Value.Text(_))
       "keywords" ->
-        textsOf("keywords", value, "railways").map(words -> Value.Sequence(words.map(Value.Text)))
+        textsOf("keywords", value, "railways")
+          .map(words -> Value.Sequence(words.map(Value.Text(_))))
       "language" ->
         val tag = text("en-US")?
         if tag.trim.isEmpty then return wrong(value.place, "language is a tag, such as \"en-US\"")
@@ -199,9 +256,14 @@ private class ManifestReader(name: string, root: string, engine: string, source:
   private checkInside(what: string, file: string, place: hocon.Place) -> Result[unit, string]
     val full = fs.normalize(fs.join(root, file))
     if full == root then wrong(place, s"$what names a file, and '$file' is none")
-    elif fs.startsWith(full, root) and realPlace(full).exists(place -> fs.startsWith(place, root))
-      Ok(())
-    else wrong(place, s"$what: '$file' is outside the project, which is $root")
+    elif isInside(full) then Ok(())
+    else wrong(place, outside(what, file))
+
+  private isInside(full: string) -> bool =
+    fs.startsWith(full, root) and realPlace(full).exists(place -> fs.startsWith(place, root))
+
+  private outside(what: string, file: string) -> string =
+    s"$what: '$file' is outside the project, which is $root"
 
 // Where `file` is when the links in its path are followed, or for one that is not there the nearest folder above it that
 // is. `None` where a link leads to nothing.

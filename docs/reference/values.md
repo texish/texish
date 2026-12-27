@@ -104,7 +104,7 @@ a text, which counts as the list of its characters. In an expression a variable 
 
 | Command | What it does |
 |---|---|
-| `\use{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document. `\use{./box}` looks beside the document first |
+| `\use{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document. `\use{./box}` looks beside the document first. A [project](projects.md#packages-in-a-folder) can have packages in folders |
 | `\include{chapter1.texish}` | reads a file as if it stood here |
 | `\whenused{box}{…}` | runs code when that package has been loaded, or never |
 | `\readdata{stations.csv}` | the rows of a table in a file; see [data from a file](language.md#data-from-a-file) |
