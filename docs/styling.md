@@ -228,7 +228,7 @@ every anchor, point of a border and loop: `\at anchor:above-right`, `(a.below 24
 Old names are not kept: nothing is released, and two names for one thing are two to learn. The names LaTeX has too are kept
 where they fit the pattern (`marginparsep`, `marginparwidth`, `\chaptername`, `\partname`, `\proofname`), and not otherwise.
 
-**Done: `base`, `document`, `book`, `box`, `theorem`, `glossary`, `solutions`, `bibliography` and `usfm`, the drawing
+**Done: `base`, `document`, `book`, `box`, `math`, `glossary`, `exercises`, `bibliography` and `usfm`, the drawing
 packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 
 | Now | Becomes |
@@ -320,14 +320,14 @@ the head on each page after the first, `\continuedlayout name num`, `\continueds
 | | `\boxkindtitle heading num title` | `\boxtitlelayout name num title`, for every title: a framed box gives it no name or number |
 | | `boxabove`, `boxbelow`, `boxrule`, `boxrulecolor`, `boxpad`, `boxradius`, `boxframe` | the same |
 | | `\boxopen`, `\boxclose` (its own) | `\beginbox`, `\finishbox`; `\boxopen` and `\boxclose` are what is set over the text and under it |
-| `theorem` | `theorempreskip`, `theorempostskip` | `theoremabove`, `theorembelow`, and `proofabove`, `proofbelow` that follow them |
+| `math` | `theorempreskip`, `theorempostskip` | `theoremabove`, `theorembelow`, and `proofabove`, `proofbelow` that follow them |
 | | `\theoremstyle{remark}` | an option, `\newtheorem style:remark …`, freeing `\theoremstyle` for the text; a kind has `\lemmastyle` |
 | | the heading written into it | `\theoremheadstyle`, `\theoremopen name num note`, `\theoremclose`; `\proofstyle`, `\proofheadstyle`, `\proofopen note`, `\proofclose`, `\qedsymbol` |
 | `glossary` | `\glsformat w`, `\glsfirstformat w` | `\termstyle`, `\termfirststyle` |
 | | `\gls`, `\glspl`, `\Gls`, `\Glspl`; `\acrshort`, `\acrlong`, `\acrfull` and `…pl`; `\glsresetall`; the label `gls:key` | `\term`, `\terms`, `\Term`, `\Terms`; the same with `form:short`, `long`, `full`; `\resetterms`; `term:key` |
 | | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout word text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep`, and for headings `glossarygroups`, which is `on` or `off`, `glossarygroupabove`, `\glossarygroupstyle`, `\glossarygrouplayout letter` |
 | | the words `First used on page`, `Page`, `Pages`; `\glossarypagenote key pages` | `\glossaryfirstusename`, `\glossarypagename`, `\glossarypagesname`; `\glossarypagenote pages` |
-| `solutions` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
+| `exercises` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
 | | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout name num label`, `\solutionmarkerlayout label`; new `solutionabove`, `solutionlabelsep`, `\solutionstyle`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
 | | the words `Exercise`, `page`, `Solution on page` | `\solutionexercisename` (what the exercise is called, else `\exercisename`), `\solutionpagename`, `\solutionmarkername` |
 | `bibliography` | `\bibitemskip`, `bibhang` | `bibliographyentryabove`, `bibliographyentryhang`; new `\bibliographyentrystyle`, `bibliographyentryindent`, `\bibliographyentrynumberstyle`, `bibliographyentrynumbersep` |
@@ -425,4 +425,4 @@ the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep 
 | | the map `timingFill`; `timingunknown`, `timingunknownfill`, `timinghatchcolor`, `timinghatchgap` | `timingtints`, a list; the same |
 | | | new `timingarrowrule`, `timingheadsize` |
 
-`float` and `typefaces` have no names to change.
+`typefaces` has no names to change.
