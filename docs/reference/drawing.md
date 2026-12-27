@@ -169,7 +169,7 @@ These change where everything after them is drawn, to the end of the group:
 |---|---|
 | `\translate{20 10}` | moves |
 | `\rotate{30}` | turns, counter-clockwise; `about:{50 50}` around a point |
-| `\scale{2 1}` | larger, across and up; `about:` a point |
+| `\scale{2}` `\scale{2 1}` | larger, both ways alike or across and up; `about:` a point |
 | `\skew{10 0}` | leans, by degrees across and up; `about:` a point |
 | `\reflect{x1 y1 x2 y2}` | mirrors at a line |
 | `\transformby{a b c d e f}` | any of these by its six numbers: (x, y) goes to (ax + cy + e, bx + dy + f) |

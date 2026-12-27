@@ -60,7 +60,6 @@ there are no sections and no lists.
 | `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}` | `\bold{x}` `\italic{x}` `\mono{x}` `\smallcaps{x}` `\sans{x}`; `\emph{x}` is the same |
 | `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}`, `\mono{x}` |
 | `\vspace{6pt}` `\hspace{6pt}` | `\vskip 6pt` or `\vskip {6pt}`, `\hskip 6pt` |
-| `\textwidth` `0.5\textwidth` | `hsize`, `{hsize / 2}` where a length is asked for; `width=0.5\linewidth` in `\includegraphics` |
 | `\ifnum\n>2 … \fi` | `\if {n > 2} … \else … \fi` |
 | `\advance` `\numexpr` `\pgfmathsetmacro` | `\set n = {n + 1}` |
 | `\foreach \x in {1,2,3} {…}` | `\for\x{1 2 3}{…}`: spaces, no commas |
@@ -75,7 +74,6 @@ there are no sections and no lists.
 | `\begin{figure}[htbp]` `[H]` | `\begin{figure}[ht]` `[h]`; the places are `h`, `t` and `b` |
 | `\clearpage` `\pagestyle{empty}` | `\newpage`, `\def footline {}` |
 | `\definecolor{ink}{HTML}{14213d}` `red!50` | `\set ink {#14213d}` and `\textcolor{\ink}{…}`, `\mixcolor{red}{white}{0.5}` |
-| `\begin{itemize}[noitemsep]` | `\set itemsep {0pt}` before the list |
 | `\rule{60pt}{1pt}` | `\vrule width:60pt height:1pt` |
 
 `#`, `&`, `_`, `^` and `%` are printed as they are in the text, though `\#`, `\&`, `\_` and `\%` do no harm. Only `\ { } $ ~` have a meaning
@@ -191,7 +189,7 @@ other.
 |---|---|---|
 | `document` | articles and reports | `\section{Beats} Four.` |
 | `book` | books: `\frontmatter`, `\mainmatter`, `\part`, `\chapter`, `\backmatter` | `\chapter{The Bell} It rings.` |
-| `letter` | letters | `\sender{Ann Lee \\ 4 Harbor Street} \begin{letter} to:{The Harbor Office \\ Quay 2} date:{May 4, 2027} greeting:{Dear Mr. Hale,} closing:{Yours sincerely,} The gate does not close. \end{letter}`; the date is that of the day without `date:`, and `\date` is not read |
+| `letter` | letters | `\sender{Ann Lee \\ 4 Harbor Street} \begin{letter} to:{The Harbor Office \\ Quay 2} date:{May 4, 2027} greeting:{Dear Mr. Hale,} closing:{Yours sincerely,} The gate does not close. \end{letter}`; without `date:` it has the date of `\date`, or else that of the day |
 | `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry} place:{Harbor Office} dates:{2021–2027} [Engineer] Rebuilt the bells. \end{entry}` |
 | `slides` | a talk | `\title{Bells} \author{Ann Lee} \titleslide \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
 | `bibliography` | citations from BibTeX, | `\bibliographydata{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
@@ -251,4 +249,3 @@ These give **no message**, and a page that is wrong. Look for them before you ha
 | `\framebox[60pt]{x}` | `[60pt]` in a frame |
 | `\set sum = {…}` in a table, used after it | the value from before the table; write `\global\set` |
 | `word// note` and a word on the next line | the two words joined: a comment takes the end of its line. Leave a space before it |
-| `\begin{itemize}[noitemsep]` | `[noitemsep]` printed |
