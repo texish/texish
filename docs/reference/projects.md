@@ -52,7 +52,7 @@ All are optional.
 | `main` | the file that `texish` sets, a path from the folder of the manifest |
 | `output` | the file that it is written to, a path that ends in `.pdf` or `.png` |
 | `title`, `subtitle`, `author` | stand in the title block of [`document`](packages/document.md#the-title) and `book` until the document gives them itself; the PDF has the title and the author among its properties |
-| `date` | the day of the document, `YYYY-MM-DD`. [`\today`](text.md) gives it, the title block prints it, and the PDF names it as the day it was made, so that the same source gives the same file on any day |
+| `date` | the day of the document, `YYYY-MM-DD`. [`\today`](fonts.md#languages) gives it, the title block prints it, and the PDF names it as the day it was made, so that the same source gives the same file on any day |
 | `language` | the language the text begins in, as with [`\language`](fonts.md#languages) |
 | `keywords` | a list of texts for the properties of the PDF |
 | `texish` | the least version of texish that the document needs. An older one stops, and says so |
