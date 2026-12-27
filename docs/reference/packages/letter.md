@@ -45,7 +45,7 @@ Every option can be left out. What is written with several lines has them parted
 | Option | What it is |
 |---|---|
 | `to:` | the address. Its first line is also at the head of the later pages |
-| `date:` | the date, as it is to be printed. Without it the letter has the day it is set, as `\today` writes it; `date:{}` prints none |
+| `date:` | the date, as it is to be printed; `date:{}` prints none. Without it the letter has the date that `\date{…}` before the letters gives, and without that the day it is set, as `\today` writes it |
 | `subject:` | a line in bold over the greeting |
 | `greeting:` | the first line, with the comma or colon that belongs after it |
 | `closing:` | the last line, with its comma |

@@ -32,7 +32,7 @@ A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a s
 | `hangindent` | an indent of its other lines; it ends with the paragraph | 0pt |
 | `hangafter` | after how many lines that begins; for a negative number, for how many it holds | 1 |
 | `runoverindent` | how much further in a line begins that the text ran on to, for poetry | 0pt |
-| `hsize` | the width of the lines, also `\hsize` in a length, and `\linewidth` or `\textwidth` in an option | that of the page's text |
+| `hsize` | the width of the lines, also `\hsize` in a length. `\textwidth`, `\linewidth` and `\columnwidth` are the same length wherever one is read, as in `0.5\textwidth` | that of the page's text |
 
 ```texish
 \set parindent {0pt}

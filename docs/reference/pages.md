@@ -30,7 +30,7 @@ A small page.
 An option is written `name:value`, with no comma. Without any of this the paper is letter with margins of one inch.
 
 The same as settings, which a macro may read: `paperwidth` 612pt, `paperheight` 792pt, `hoffset` and `voffset` (the left and the
-upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
+upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text, in a length also `\textwidth` and `\textheight`), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
 `topskip` (from the top of the text to its first line, 10pt).
 
 ## Ending a page
