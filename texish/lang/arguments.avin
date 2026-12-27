@@ -239,8 +239,87 @@ impl Processor
           s"there is no option '$name:' here$nearest It is read as an argument; one that is meant stands in braces",
           at,
         )
+    elif left.nonEmpty and not top.isInArgument and bareOption(optionNames(params)) is Some(name)
+      val at = peekToken().position.orElse(place)
+      if isBareBefore(left)? then return failure(withoutColon(command, name, formNext([])?), at)
     putBack(skipped)
     Ok(())
+
+  // The option among `names` whose name comes next by itself or with an equals sign for its colon, `landscape` or
+  // `width=3cm`.
+  private bareOption(names: Vector[string]) -> Option[string] = peekToken() match
+    Text(s, _) -> Some(s.splitOnce("=").fold(s, _.0)).filter(names.contains(_))
+    _ -> None
+
+  // Whether the word that comes next, the name of an option, stands before an argument in braces for each of the
+  // parameters `left`, with nothing between but an amount and other options. It is then one too many to be an argument.
+  private isBareBefore(left: Vector[MacroParam]) -> Result[bool, TexishError]
+    if left.length > 1 and left.exists(_.kind is Raw) then return Ok(false)
+    if not formNext([])?.isMeant then return Ok(false)
+    lookingAhead(passed ->
+      while peekToken() is not BeginGroup(_) do passed += takeSpan()
+      passArguments(passed, left.length))
+
+  // How the option whose name comes next without its colon is written, `landscape:on`. Its value is what follows it, where
+  // that is an amount or stands before an argument in braces, and for one of `switches` it is on.
+  private formNext(switches: Vector[string]) -> Result[OptionForm, TexishError] =
+    lookingAhead(passed ->
+      val (name, given) = peekToken() match
+        Text(s, _) -> s.splitOnce("=").getOrElse((s, ""))
+        _ -> ("", "")
+      passed += takeSpan()
+      passSpaces(passed)
+      val from = passed.length
+      if given.isEmpty
+        val isNumberNext = peekToken() is Text(s, _) and isFactor(s)
+        if passValueWord(passed) and isNumberNext and peekToken() is ControlSeq(_, _) | Text(_, _)
+          passValueWord(passed)
+      val after = passed.toVector.drop(from).flatMap(_.tokens)
+      val value = if given.nonEmpty then given else sourceText(after).trim
+      passSpaces(passed)
+      val isBraced = peekToken() is BeginGroup(_)
+      val quantity = parseQuantity(value, handler.fontUnit)
+      val isMeasured = after.nonEmpty and meaningOf(after.last).asPoints.isDefined
+      val isAmount = isMeasured or value.nonEmpty and quantity is not Text(_)
+      val shown =
+        if switches.contains(name) then if value == "off" then "off" else "on"
+        elif value.nonEmpty and (given.nonEmpty or isAmount or isBraced) then value
+        else "…"
+      Ok(OptionForm(
+          s"$name:$shown",
+          isMeant = isBraced and (after.isEmpty or isAmount),
+          isLength = isMeasured or quantity is Dimen(_),
+      )))
+
+  // Takes the word or the command that comes next, and answers whether there is one.
+  private passValueWord(passed: Buffer[Span]) -> bool = peekToken() match
+    Text(_, _) | ControlSeq(_, _) | Held(_, _) ->
+      passed += takeSpan()
+      true
+    _ -> false
+
+  private passSpaces(passed: Buffer[Span]) =
+    while peekToken() is Space(_, _) do passed += takeSpan()
+
+  // Fails where the name of an option comes next that is written without its colon, after the options of `command` have
+  // been read. `before` says what comes after them, and so where such a word can be nothing else.
+  private checkBareOption(
+      command: string,
+      known: Vector[string],
+      switches: Vector[string],
+      before: AfterOptions,
+      place: Option[Position],
+  ) -> Outcome
+    if bareOption(known) is not Some(name) then return Ok(())
+    // a word that a macro was given may be any
+    if before is not SettingsFollow and top.isInArgument then return Ok(())
+    val at = peekToken().position.orElse(place)
+    val form = formNext(switches)?
+    val isMeant = before match
+      SettingsFollow -> true
+      ContentFollows -> form.isMeant
+      TextFollows -> form.isLength
+    if isMeant then failure(withoutColon(command, name, form), at) else Ok(())
 
   private putBack(passed: Buffer[Span])
     for span in passed.toVector.reverse do pushBack(span, [])
@@ -259,14 +338,20 @@ impl Processor
   ) -> Result[bool, TexishError]
     // a group for a verbatim argument cannot be read before it is one
     if left.length > 1 and left.exists(_.kind is Raw) then return Ok(false)
+    lookingAhead(passed -> passOption(passed, mayBeSpaced).flatMap(isOption ->
+      if isOption then passArguments(passed, left.length) else Ok(false)))
+
+  // Runs `look`, which takes what comes next and adds it to what it is given, and puts that back.
+  private lookingAhead[A](
+      look: Buffer[Span] -> Result[A, TexishError],
+  ) -> Result[A, TexishError]
     // nothing is read past the source that the word is in, which for the body of a macro would end the macro
     var source = sources.length - 1
     while source > 0 and sources(source).isPutBack do source -= 1
     val outerWall = wall
     if source >= wall then wall = source + 1
     val passed = Buffer[Span]()
-    val outcome = passOption(passed, mayBeSpaced).flatMap(isOption ->
-      if isOption then passArguments(passed, left.length) else Ok(false))
+    val outcome = look(passed)
     putBack(passed)
     wall = outerWall
     outcome
@@ -952,6 +1037,23 @@ private optionWord(token: Token) -> Option[(string, string)]
   if token is not Text(s, _) then return None
   val (name, rest) = s.splitOnce(":")?
   Option.when(isName(name) and not rest.startsWith("//") and not rest.startsWith(":"), (name, rest))
+
+// What stands after the options of a command, which says where a word there that is the name of an option can be text.
+data AfterOptions
+  // Nothing, or arguments that are no word such as an option's name is.
+  SettingsFollow
+  // An argument that may be one word without braces, as the content of a box is.
+  ContentFollows
+  // The text of the document.
+  TextFollows
+
+// How an option is written whose name comes next without its colon. It `isMeant` where an argument in braces comes after the
+// name, or after the name and an amount, on the same line. `isLength` says that a length comes after the name.
+private data OptionForm(shown: string, isMeant: bool, isLength: bool)
+
+// The error of the option `name` of `command`, written without its colon.
+private withoutColon(command: string, name: string, form: OptionForm) -> string =
+  s"\\$command: the option '$name' is written with a colon and its value, ${form.shown}"
 
 // The error of an option `name:` that is written where `command` takes none of that name.
 private misplaced(command: string, name: string, params: Vector[MacroParam]) -> string

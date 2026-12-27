@@ -117,7 +117,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 | Command | What it does |
 |---|---|
 | `\begin{name}…\end{name}` | sets what stands between in an environment, which is a group |
-| `\newenvironment name a [b:3] {begin} {end}` | makes one; `endinpar:1` before the parameters lets the end code run in the last paragraph |
+| `\newenvironment name a [b:3] {begin} {end}` | makes one; `endinpar:on` before the parameters lets the end code run in the last paragraph |
 | `\renewenvironment` | changes one there is |
 | `\newrawenvironment name {code}` | one whose body is not run: the code finds it as text in `rawbody`, and the directory of its file in `rawdir` |
 | `\renewrawenvironment` | changes such a one |
