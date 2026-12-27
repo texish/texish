@@ -70,8 +70,8 @@ A package that uses others names them in `packages`, as a document does.
 
 ## Which version
 
-**The highest that any manifest asks for, and never a newer one that nobody named.** If the document asks for `theorem`
-1.0.0 and `solutions` asks for 1.2.0, both get 1.2.0. There is one copy of a package in a document, because macros share one
+**The highest that any manifest asks for, and never a newer one that nobody named.** If the document asks for `math`
+1.0.0 and `exercises` asks for 1.2.0, both get 1.2.0. There is one copy of a package in a document, because macros share one
 set of names. The versions follow from the manifests alone, so a new release changes nobody's pages until they ask.
 
 `texish.sum`, beside the manifest and kept in git with it, has the SHA-256 of each package fetched. One that later comes
@@ -103,7 +103,7 @@ The rest go to repositories of their own:
 
 | Repository | `\use` names |
 |---|---|
-| one each | `barcode`, `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `circuit`, `diagram`, `float`, `glossary`, `map`, `music`, `plot`, `railroad`, `solutions`, `theorem`, `timing`, `units`, `usfm` |
+| one each | `barcode`, `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `circuit`, `diagram`, `exercises`, `glossary`, `map`, `math`, `music`, `plot`, `railroad`, `timing`, `units`, `usfm` |
 
 A family is one repository because its members are built on one another and are released together.
 

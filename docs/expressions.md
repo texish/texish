@@ -307,8 +307,8 @@ the value, and those that a reading of every macro that sets a variable added.
 | plot | `plotReadPoints plotEndsOf plotPutColor plotSums`, which hand back working values |
 | document | `title subtitle author date appendix item listbegin itemmarki` to `itemmarkiv`, `enummarki` to `enummarkiv`, `enumeratenumbers beginnumberless beginfigure begintable longtableopen headingset headnote bibitem dropcapcloser` |
 | book | `frontmatter mainmatter backmatter appendix` |
-| base, currentlabel, theorem | `beginblock beginquoted beginsubequations`; `keeplabel`; the code of a theorem environment |
-| box, solutions | `boxstyled beginbox boxmeasure`, the code of a kind of box; `solutionrecordgroup` |
+| base, currentlabel, math | `beginblock beginquoted beginsubequations`; `keeplabel`; the code of a theorem environment |
+| box, exercises | `boxstyled beginbox boxmeasure`, the code of a kind of box; `solutionrecordgroup` |
 | bibliography | `bibauthorsof bibnameone bibputface` |
 | chess | `ckboardsize ckcastlemen ckcastleblack ckflipxy ckhintfile ckhintrank ckapplypromo` |
 | music | `musicReadTime musicReadFraction musicReadKey musicDynLaneNext musicFlag` |
