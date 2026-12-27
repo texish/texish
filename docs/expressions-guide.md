@@ -182,6 +182,9 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
 | `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
 
+A macro of your own says what is wrong with `\error{…}`. One that reads a text as it is written, `<text>`, can show the
+place in it: `\errorat{\text}{5}{…}` is an error at its fifth character.
+
 ## Now and becomes
 
 The forms on the left still work, and are going away. Write those on the right.

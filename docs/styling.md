@@ -371,8 +371,13 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | | `musicfont`, `musiccolor` | the same: `musicfont` is what the notes are drawn from |
 | `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | into `\plottickstyle`, `\plotlabelstyle`, `\plottitlestyle`; new `\plotvaluestyle`, `\plotannotationstyle`, `\plotlegendstyle` that follow `\plottickstyle` |
 | | `plotgridcolorminor`, `plotreflcolor` | `plotminorgridcolor`, `plotreferencecolor` |
-| `railroad` | `rrface`, `rrfont`; `rrtitlefont`; `rrbase` | `\rrlabelstyle`; `\rrtitlestyle`; `rrfill`. New `\rrterminalstyle`, the label's in bold, and `\rrclassstyle` that follows it |
-| `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
-| | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
+| `railroad` | `rrlabelstyle`, `rrterminalstyle`, `rrclassstyle`, `rrtitlestyle` | `\railroadnamestyle`, `\railroadterminalstyle`, `\railroadclassstyle`, `\railroadtitlestyle`, each by itself. Terminals and classes are in the typewriter of the document |
+| | `rrlinecolor`, `rrfill`; `rrtermdark`, `rrccdark`; `rrtintl`, `rrtintc`, `rrtinth` | `railroadcolor`, `railroadfill`, which follow those of all drawings; `railroadterminalfill`, `railroadclassfill`; gone |
+| | `rrboxh`, `rrpadx`, `rrhgap`, `rrvgap`, `rrcr`, `rrah`; `rrahw`, `rrfork`, `rrloop`, `rrloopx`, `rrmargin`, `rrccpt` | `railroadboxheight`, `railroadpad`, `railroadgap`, `railroadrowgap`, `railroadradius`, `railroadheadsize`; gone, as they follow from these |
+| | | new `railroadrule`, `railroadcolumn`, `railroadtitlesep`, `railroadabove`, `railroadbelow`, `railroadbetween` |
+| `timing` | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` | the same, but `\timingperiodstyle` for the last |
+| | `timingcolor`, `timingbusfill`, `timinglinewidth`, `timingrowh`, `timinglabelw`, `timingpad` | `timingcolor`, `timingfill` and `timingrule`, which follow those of all drawings; `timingrowheight`, `timinglabelwidth`, `timinglabelsep` |
+| | the map `timingFill`; `timingunknown`, `timingunknownfill`, `timinghatchcolor`, `timinghatchgap` | `timingtints`, a list; the same |
+| | | new `timingarrowrule`, `timingheadsize` |
 
 `chemistry`, `barcode`, `float` and `typefaces` have no names to change.
