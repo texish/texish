@@ -344,7 +344,7 @@ the head on each page after the first, `\continuedlayout name num`, `\continueds
 | | no label for chapters, no range of verses | `\usfmcllayout label num`, `\usfmclstyle`, `usfmclalign`, `usfmclabove`, `usfmclbelow`; `\usfmrangelayout chapter verse tochapter toverse`; `\usfmcalayout num`, `\usfmvalayout num` |
 
 **Packages of drawings.** A size goes into the style beside it, an ink ends in `color` and an area in `fill`. Measures of
-the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and may keep their names.
+the drawing itself (`dgminw`, `chordcw`) are no part of this and may keep their names.
 
 | Package | Now | Becomes |
 |---|---|---|
@@ -369,8 +369,12 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | | `\maplabelfont t`, `\mapfurniturefont t`; `\mapwaterfont t` | the styles; new `\mapwater{lon}{lat}{name}`, as `\maplabel` |
 | `music` | `\musiclyricfont`, `musiclyricsize`; `\musicchordfont`, `musicchordsize`, `musicchordweight` | `\musiclyricstyle`; `\musicchordstyle`; new `\musicchordsignstyle` for the flats and sharps in chord names |
 | | `musicfont`, `musiccolor` | the same: `musicfont` is what the notes are drawn from |
-| `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | into `\plottickstyle`, `\plotlabelstyle`, `\plottitlestyle`; new `\plotvaluestyle`, `\plotannotationstyle`, `\plotlegendstyle` that follow `\plottickstyle` |
-| | `plotgridcolorminor`, `plotreflcolor` | `plotminorgridcolor`, `plotreferencecolor` |
+| `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | `\plottickstyle`, which follows `\drawinglabelstyle`; `\plotlabelstyle`, `\plotvaluestyle`, `\plotannotationstyle`, `\plotlegendstyle` and `\plotletterstyle`, which follow it; `\plottitlestyle` |
+| | `plotareaw`, `plotareah`, `plotml`, `plotmr`, `plotmt`, `plotmb` | `plotwidth`, `plotheight`, of the whole; the margins are measured |
+| | `plotPalette`, `plotPaletteLen`; no setting for the ink and the thickness of curves | `plotcolors`; `plotcolor`, `plotfill`, `plotrule`, which follow those of `drawing` |
+| | `plotgridcolorminor`, `plotreflcolor`; `plotaxiscolor` | `plotminorgridcolor`, `plotreferencecolor`; the same, with `plotaxisrule` |
+| | `plotticklen`, `plotmarkr`, `plotmarkshape`, `plotbarfrac`, `ploterrcap`, `plotbubblemin`, `plotbubblemax` | `plotticksize`, `plotmarksize`, `plotmarks`, `plotbarwidth`, `ploterrorsize`, `plotbubblesmallest`, `plotbubblelargest` |
+| | `plotgrid`, `plotclip` of 1 or 0; `plotvalues`, `plotxminor`, `plotzeroaxis`, `plothistbins`, `plottickdec` | `on` or `off`; `\bars values:on`, `\xaxis minor:5 zero:on`, `\histogram bins:9`; the last is not needed |
 | `railroad` | `rrface`, `rrfont`; `rrtitlefont`; `rrbase` | `\rrlabelstyle`; `\rrtitlestyle`; `rrfill`. New `\rrterminalstyle`, the label's in bold, and `\rrclassstyle` that follows it |
 | `timing` | `\timinglabelfont`, `timinglabelsize`, and the same for value, arrow and state | `\timinglabelstyle`, `\timingvaluestyle`, `\timingarrowstyle`, `\timingstatestyle` |
 | | `timingxstyle`, `timingshade`, `timingbusfill` | `timingunknown` (hatch or shade), `timingunknownfill`, `timingbusfill` |
