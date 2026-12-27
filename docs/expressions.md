@@ -442,7 +442,7 @@ says what to write.
 - A macro called as a function has a scope of its own already. Its mandatory parameters take the arguments in order,
   its options go only by name. In a clash of names a macro comes before a function of numbers.
 - An option in brackets is a value without a name; `\f[pad=3pt]` is an error that shows `pad:`.
-- `linewidth` and `textwidth` are no names; the message points to `hsize`.
+- `textwidth`, `linewidth` and `columnwidth` are the length `hsize`, and `textheight` is `vsize`, unless the document gives the name a meaning of its own.
 - A word that names a parameter keeps its value where a command takes the text of the body along, `\hbox{\the{gap + 1}}`,
   `\message{…}` and a `\def` inside of the macro: the word's place in the source carries the call. A `\x` there is
   replaced by its argument, as ever, so a plain parameter given `1 + 2` in `\hbox{\the{\x * 2}}` is put in as words,

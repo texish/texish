@@ -296,6 +296,22 @@ Redefine a macro to change a level. `\itemlabelstyle` is how all of them look:
 \end{enumerate}
 ```
 
+A single list takes options in brackets, with commas between them. They do not hold for the lists in it:
+
+| Option | What it does |
+|---|---|
+| `noitemsep` | no space between the items |
+| `nosep` | nor any around the list |
+| `label=` | the mark of the items, of `itemize` and `enumerate`. In an `enumerate` the number is `\arabic*`, `\alph*`, `\Alph*`, `\roman*` or `\Roman*`; a label with a comma stands in braces |
+| `start=` | the number of the first item of an `enumerate` |
+
+```texish
+\begin{enumerate}[label=(\alph*), start=3, noitemsep]
+\item Third
+\item Fourth
+\end{enumerate}
+```
+
 A list in the middle of a paragraph is written with no blank line around it, and the text after it goes on without an indent. After a
 blank line a new paragraph begins, with one.
 

@@ -87,7 +87,7 @@ for the space around it.
 | `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` | a matrix in parentheses; also `\pmatrix{a & b \\ c & d}` |
 | `matrix` `bmatrix` `Bmatrix` `vmatrix` `Vmatrix` | with no fence, with brackets, braces, bars, double bars; as commands `\matrix`, `\bmatrix`, `\Bmatrix`, `\vmatrix`, `\Vmatrix` |
 | `smallmatrix` | one for a line of text |
-| `\begin{array}{c\|c}` | with its columns said, `\hline` between rows |
+| `\begin{array}{c\|c}` | with its columns said, `\hline` between rows; `\begin{array}[t]{c}` stands on the line of its first row, and `[b]` on that of its last |
 | `\begin{cases} 1 & \text{if } n > 0 \\ 0 & \text{else} \end{cases}` | a brace over cases |
 | `\cases{1 & if $n > 0$ \\ 0 & else}` | the same, with words in the second place |
 | `\hdotsfor{3}` | dots over three columns |

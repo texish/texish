@@ -30,7 +30,7 @@ A small page.
 An option is written `name:value`, with no comma. Without any of this the paper is letter with margins of one inch.
 
 The same as settings, which a macro may read: `paperwidth` 612pt, `paperheight` 792pt, `hoffset` and `voffset` (the left and the
-upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
+upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text, in a length also `\textwidth` and `\textheight`), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
 `topskip` (from the top of the text to its first line, 10pt).
 
 ## Ending a page
@@ -140,7 +140,7 @@ A figure with a number and a caption is an environment of [`document`](packages/
 | Command | What it does |
 |---|---|
 | `\wrapbox{right}{120pt}{…}` | content in a box so wide at a margin, `left` or `right`, and the text that follows flows around it |
-| `\wrapshape{circle}{right}{120pt}{…}` | the text follows an outline |
+| `\wrapshape{circle}{right}{120pt}{…}` | the text follows an outline: `rectangle`, `ellipse`, `circle`, `triangleup`, `triangledown` or `diamond` |
 | `\beginwrap{circle}{right}{120pt}` … `\endwrap` | the same, for an environment |
 | `\clearwrap` | goes down past the figure |
 | `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down |
