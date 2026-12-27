@@ -216,7 +216,7 @@ A package draws with `\drawingInk{\circuitcolor}` and `\drawingPaint{\circuitfil
 
 **Sides** are `above`, `below`, `left` and `right`, and the corners `above-left`, `above-right`, `below-left` and `below-right`, for
 every anchor, point of a border and loop: `\at anchor:above-right`, `(a.below 24)`, `loop:left`. The baseline has `baseline`,
-`baseline-center` and `baseline-right`. Only the package `map` has the compass, `\place[north]`, where it is a direction.
+`baseline-center` and `baseline-right`. The compass is left to the package `map`, where it is a direction: the window of `\drawmap west: south: east: north:`.
 
 ## Every name, and what it becomes
 
@@ -366,9 +366,12 @@ the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and ma
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
 | | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
 | | `mapink` | `mapfurniturecolor`: it is the ink of the scale bar, the north arrow and the neatline, and of nothing else |
-| | `\maplabelfont t`, `\mapfurniturefont t`; `\mapwaterfont t` | the styles; new `\mapwater{lon}{lat}{name}`, as `\maplabel` |
+| | `\maplabelfont t`, `\mapfurniturefont t`; `\mapwaterfont t` | the styles; new `\mapwater{lon lat}{name}`, as `\maplabel` |
+| | `\mapbounds{w}{s}{e}{n}` before the map; `mapMaxW`, `mapMaxH`; `mapdrawsea`; `mapdotr` | `\drawmap west: south: east: north: width: height: scale: {…}`; `mapwidth`, `mapheight`; `mapsea`, on or off; `mapdotsize` |
+| | `\place[east]{lon}{lat}{name}`, `\marker{lon}{lat}`, `\graticule{1}`, `\scalebar{x}{y}`, `\northarrow{x}{y}` | `\place side:right {lon lat}{name}`, `\marker color: {lon lat}`, `\graticule step:1`, `\scalebar km: at:(x,y)`, `\northarrow at:(x,y)`; new `\route color: rule: line:`, `\region fill:`, `maprouterule`, `mapgraticulerule`, `mapframerule`, `mapregionopacity` |
 | `music` | `\musiclyricfont`, `musiclyricsize`; `\musicchordfont`, `musicchordsize`, `musicchordweight` | `\musiclyricstyle`; `\musicchordstyle`; new `\musicchordsignstyle` for the flats and sharps in chord names |
 | | `musicfont`, `musiccolor` | the same: `musicfont` is what the notes are drawn from |
+| | `musickey`, `musictime`, `musicclef`, `\lyrics{…}` before the score | `\score key: time: clef: lyrics: width: scale: {…}` |
 | `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | into `\plottickstyle`, `\plotlabelstyle`, `\plottitlestyle`; new `\plotvaluestyle`, `\plotannotationstyle`, `\plotlegendstyle` that follow `\plottickstyle` |
 | | `plotgridcolorminor`, `plotreflcolor` | `plotminorgridcolor`, `plotreferencecolor` |
 | `railroad` | `rrface`, `rrfont`; `rrtitlefont`; `rrbase` | `\rrlabelstyle`; `\rrtitlestyle`; `rrfill`. New `\rrterminalstyle`, the label's in bold, and `\rrclassstyle` that follows it |
