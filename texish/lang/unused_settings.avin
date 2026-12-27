@@ -4,17 +4,20 @@ import avin.collections.mutable
 import avin.regex.Regex
 import texish.text.nearName
 
-// A variable that the author has set and that nothing has used: where it was set first, and the name that was probably
-// meant.
-data UnusedSetting(name: string, place: Position, meant: string)
+// A variable that the author has set and that nothing has used: where it was set first, and what was probably meant, as a
+// warning says it.
+data UnusedSetting(name: string, place: Position, advice: string)
 
-// What has been set in a document, by its author and by its packages, for finding a name that is misspelt. Any name may
-// be set, so one that nothing uses is no mistake by itself.
+// What has been set in a document, by its author and by its packages, for finding a name that is misspelt or means
+// something else than it was taken for. Any name may be set, so one that nothing uses is no mistake by itself.
 private class SettingLog
   // The author's files, those that are included among them, and where in them each name was set first.
   private val texts = Buffer[Source]()
   private val places = Buffer[(string, Position)]()
   private val set = mutable.Set[string]()
+
+  // The names that the author has set or defined, a macro without parameters.
+  private val chosen = mutable.Set[string]()
 
   // The names that the packages give a value, or a macro without parameters, which a document may give another.
   private val offered = mutable.Set[string]()
@@ -26,40 +29,134 @@ private class SettingLog
   isAuthors(place: Position) -> bool = texts.exists(_ === place.source)
 
   note(name: string, place: Position)
+    chosen.add(name)
     if set.add(name) then places += (name, place)
+
+  // Notes that the author has defined `name`.
+  choose(name: string) = chosen.add(name)
+
+  // Whether the author has set `name`, and whether that or defined it.
+  isSet(name: string) -> bool = set.contains(name)
+  isChosen(name: string) -> bool = chosen.contains(name)
 
   offer(name: string) = offered.add(name)
 
-  // The settings that nothing has used and whose name is near to one of `known` or of those that packages set. One whose
-  // name stands anywhere in `packages` or else in a text of the author's is no mistake: what would use it was only not
-  // run this time.
-  unused(variables: Scopes, known: Set[string], packages: Seq[Source]) -> Vector[UnusedSetting]
+  // The settings that nothing has used and that were probably meant for something. `elsewhere` says of a name what it is,
+  // if it is no variable but something else that a document chooses; a name that `isCommand` is that of a command, which
+  // is run whatever the variable holds; and any other may be near to one of `known` or of those that packages set.
+  //
+  // One that a text of the author's names besides is no mistake: what would use it was only not run this time.
+  unused(
+      variables: Scopes,
+      known: Set[string],
+      packages: Seq[Source],
+      elsewhere: string -> Option[string],
+      isCommand: string -> bool,
+  ) -> Vector[UnusedSetting]
     val names = known ++ offered
     places.toVector.flatMap((name, place) ->
       if names.contains(name) or variables.isRead(name) then None
+      elif isCommand(name)
+        if isNamedInCode(name, asCommand = false) then None
+        else
+          val advice = elsewhere(name)
+            .getOrElse(s"\\$name is a command, and a variable does not take its place; give the variable another name, or write \\def $name {…} to change the command")
+          Some(UnusedSetting(name, place, advice))
+      elif elsewhere(name) is Some(advice)
+        if isNamedInCode(name, asCommand = true) then None
+        else Some(UnusedSetting(name, place, advice))
       else nearName(name, names)
         .filter(_ -> not isMentioned(name, packages))
-        .map(meant -> UnusedSetting(name, place, meant)))
+        .map(meant -> UnusedSetting(name, place, s"did you mean \"$meant\"?")))
 
   private isMentioned(name: string, packages: Seq[Source]) -> bool
     val word = Regex(raw"(?<![\p{L}\p{N}_])" + name + raw"(?![\p{L}\p{N}_])")
-    val setting = Regex(raw"\\set(?:length)?\s*\{?\s*\\?" + name + raw"(?![\p{L}\p{N}_])")
     count(pattern: Regex, text: Source) -> int = pattern.findAllMatchIn(text.text).toVector.length
     (packages.exists(text -> count(word, text) > 0)
-      or texts.exists(text -> count(word, text) > count(setting, text)))
+      or texts.exists(text -> count(word, text) > count(settingOf(name), text)))
+
+  // Whether the author names the variable in braces, `\the{gap + 1}`, or `asCommand`, `\gap`. The words of the text do not
+  // count, since such a name is often a word of them, as `margin` is.
+  private isNamedInCode(name: string, asCommand: bool) -> bool
+    val end = raw"(?![\p{L}\p{N}_])"
+    val inBraces = Regex(raw"\{[^{}]*(?<![\p{L}\p{N}_\\])" + name + end)
+    val command = Regex(raw"\\" + name + end)
+    texts.exists(text ->
+      val rest = settingOf(name).replaceAllIn(text.text, _ -> " ")
+      inBraces.findFirstIn(rest).isDefined or (asCommand and command.findFirstIn(rest).isDefined))
+
+// What sets the variable `name` in a text.
+private settingOf(name: string) -> Regex =
+  Regex(raw"\\(?:set(?:length)?|addtolength)\s*\{?\s*\\?" + name + raw"(?![\p{L}\p{N}_])")
 
 impl Processor
-  // Notes that a command at `place` has given the variable `name` a value.
-  noteSetting(name: string, place: Option[Position])
+  // Notes that a command at `place` is about to give the variable `name` the value `value`.
+  noteSetting(name: string, value: Value, place: Option[Position])
     if place is Some(at) and log.isAuthors(at) then log.note(name, at)
-    else noteOffered(name, place)
+    else noteOffered(name, value, place)
 
-  // Notes that `name` was defined at `place`, for those a package defines.
-  private noteOffered(name: string, place: Option[Position])
+  // Notes that the author has a loop at `place` with the variable `name`, where that is the name of a command: the body has
+  // the command by `\name`, and the variable in an expression alone.
+  private noteLoop(name: string, place: Option[Position])
+    if place is Some(at) and log.isAuthors(at) and primitives.get(name).exists(not _.yields)
+      log.note(name, at)
+
+  // Notes that `name` is about to be defined at `place`, for what the author defines.
+  private noteDefinition(name: string, place: Option[Position])
+    if place.exists(log.isAuthors) then log.choose(name)
+
+  // Notes that `name` is about to be given `value` at `place`, for what a package gives it. Where the author has given it
+  // another before the package is loaded, that is lost, and there is a warning.
+  private noteOffered(name: string, value: Value, place: Option[Position])
     if inModuleLoad or place.exists(at -> finishedModules.exists(_ === at.source))
       log.offer(name)
+      if inModuleLoad and log.isChosen(name)
+        val held = handler.variables.look(name)
+        val package =
+          place.flatMap(_.source.name).fold("the package", file -> s"\\use{${packageName(file)}}")
+        if held is not Undefined and held != value
+          warnOnce(
+            s"$package sets \"$name\", and what the document gave it before is lost; write that after the \\use",
+            place,
+          )
 
-  // The settings of the author's that nothing has used up to now, where the name is probably misspelt. `known` are the
-  // names that the handler uses.
-  unusedSettings(known: Set[string]) -> Vector[UnusedSetting] =
-    log.unused(handler.variables, known, finishedModules)
+  // Warns where the author sets a variable by the name of a macro with parameters that a package has defined, which is
+  // then lost.
+  private checkReplaced(name: string, place: Option[Position])
+    if place.exists(log.isAuthors) and handler.variables.look(name) is Macro([_, _*], _, Some(home))
+        and finishedModules.exists(_ === home.source)
+      val package = home.source.name.fold("a package", file -> s"the package ${packageName(file)}")
+      warnOnce(
+        s"\\set $name takes the place of the command \\$name of $package; give the variable another name, or write \\def $name to change the command",
+        place,
+      )
+
+  // Warns where `\name` is read in a formula and could be the sign or the variable of the author's that is used, which has
+  // its name.
+  private checkSign(name: string, place: Option[Position])
+    if handler.isSignHere(name) and log.isSet(name) and place.exists(log.isAuthors)
+      warnOnce(
+        s"\\$name is the variable here that \\set $name has made, and not the sign; give the variable another name, or write \\the\\$name for its value",
+        place,
+      )
+
+  // Warns of something at `place`, once, however often what is written there is run.
+  private warnOnce(message: string, place: Option[Position])
+    val warning = Warning(message, place.map(at -> at with {call = None}))
+    if not warnedOnce.contains(warning)
+      warnedOnce += warning
+      handler.warnHere(message, place)
+
+  // The settings of the author's that nothing has used up to now, where something else was probably meant. `known` are
+  // the names that the handler uses, and `elsewhere` says what a name is that is no variable.
+  unusedSettings(
+      known: Set[string],
+      elsewhere: string -> Option[string] = _ -> None,
+  ) -> Vector[UnusedSetting] =
+    log.unused(
+      handler.variables,
+      known,
+      finishedModules,
+      elsewhere,
+      name -> primitives.get(name).exists(not _.yields),
+    )

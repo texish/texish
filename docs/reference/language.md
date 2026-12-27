@@ -26,6 +26,11 @@ There are \the{n + 1} songs.       // There are 4 songs.
 
 A variable is printed by its name, `\title`, and its name ends where the letters do: `\title{}s` puts an s after it.
 
+A variable may have any name, but a name that is something else does nothing as a variable. `\set margin {1in}` is an option of
+`\geometry`, `\set color {red}` the name of a command, and `\set parindnet {0pt}` a slip: where nothing uses the variable there is a
+warning at its place. The name of a sign, as `sum`, is the variable from then on, in formulas too, and a formula that has it is warned of. A
+setting of a package stands after its `\use`; one that is written before it is lost where the package sets it too, with a warning.
+
 ## Conditions
 
 ```texish
@@ -96,15 +101,18 @@ The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that
 \sortby\x{xs}{-x}                  // 3, 2, 1
 \for\i{\range{1}{4}}{\the{i * i} } // 1 4 9 16
 
-\set big = {\filter\x{xs}{x > 1}}  // a command that gives a list may stand in an expression
+\set many = {\filter\x{xs}{x > 1}}  // a command that gives a list may stand in an expression
 \the{size(\filter\x{xs}{x > 1})}   // 2
 ```
 
 A command of these that stands in the text by itself keeps its list and prints nothing; `\join{…}{, }` prints one, or a loop.
 
 `\for`, `\filter`, `\transform`, `\sortby`, `\sortwords`, `\tablerows` and the other commands that go through items take one word that
-names a list or a map, `{xs}` or `{row.parts}`, for that list, as `{\xs}` is. Any other word is a text. The commands that take a value,
-as `\nth{\xs}{2}` and `\join{\xs}{, }`, need the backslash: `xs` is to them a text of two letters.
+names a list or a map, `{xs}` or `{row.parts}`, for that list, as `{\xs}` is. So do the functions of lists and maps, `\nth{xs}{2}`
+and `\join{xs}{, }`. Any other word is a text, and `\nth{word}{2}` is its second letter.
+
+Spaces part the items of a list, and nothing else does. `\for\x{1,2,3}{…}` has one turn, with a warning, for a comma is a part of the
+item it stands in; so does `\for\x{1..3}{…}`. Write `{1 2 3}` or `{\range{1}{3}}`. An item that is to have a comma stands in braces.
 
 A key written after a point has to be there: `row.nme` is an error, `'row.nme' is not set; did you mean row.name?`.
 `given(row.name)` asks for it, and so does `row.name = none`. A key in brackets may be missing, `row["name"]`, and is `none`
