@@ -453,7 +453,8 @@ To change the look of all captions, use `\captionstyle` and `\captionnumberstyle
 \end{wrapfigure}
 ```
 
-`wrapfigure` and `wraptable` stand at a margin where they are written, and the text goes around them.
+`wrapfigure` and `wraptable` stand at a margin where they are written, and the text goes around them. The top of the figure is level
+with the capitals of the first line beside it.
 
 - **width:** the width of the figure and its caption. It has to be given.
 - **side:** `left` or `right`. The default is `right`.

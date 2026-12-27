@@ -145,11 +145,12 @@ Warning: \term: 'compilre' is not in the glossary; did you mean 'compiler'? (lin
 **`no term is marked in the text with \term, so there is no list`**. No term has been used.
 
 ```texish error
+\use{document}
 \printglossary
 ```
 
 ```text
-Warning: \printglossary: no term is marked in the text with \term, so there is no list (line 1, column 1):
+Warning: \printglossary: no term is marked in the text with \term, so there is no list (line 2, column 1):
 ```
 
 **`'…' is described twice; the later is used`**. Two entries have the same key and different texts.
