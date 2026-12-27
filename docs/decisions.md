@@ -864,3 +864,4 @@ ewtheorem*` has the same | new |
 | 2026-12-26 | In `timing` a signal has a name and a label, `\signal{strobe}{/AS}{hl.h}`, and an end of an arrow is `strobe@1.25` | package-style.md, sections 3 and 4: a thing is `{name}{words}`; the label was the name where no key was given | yes |
 | 2026-12-26 | `\timing` leaves room under its last row only where an arrow runs there, and none at its sides | a drawing is as large as what is in it, so that a caption stands at its usual distance | yes |
 | 2026-12-26 | `\timing` warns of values and places for them that differ in number, of waves that end at different times, and of a value that is wider than its place | each is most often a letter too many or too few | new |
+| 2026-12-26 | `\beginblock`, `\blockspace` and `newparagraphskip` are in a package of their own, `blocks`, which `base` loads | `railroad` sets blocks, and may be used without `base`, whose typeface and sizes it should not bring | no |
