@@ -120,7 +120,7 @@ These settings may also be written the short way, `\hsize=150pt`, for one plain 
 
 Space at the top of a page falls away. An empty box before it, `\hbox{}`, keeps it: `\hbox{}\vskip 60pt`.
 
-`\smallskip`, `\medskip`, `\bigskip`, `\centerline` and the environments that center are in [the package `base`](packages/base.md).
+`\smallskip`, `\medskip`, `\bigskip`, `\centerline` and the environments that center are in [the package `base`](packages/document.md#type-sizes-and-spaces).
 
 ## Space in a line
 

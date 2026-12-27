@@ -47,7 +47,7 @@ fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
 
 The styles are `regular`, `bold`, `italic`, `slanted` (or `oblique`), `smallcaps`, `allsmallcaps`, `sans` and `mono`, and the
 weights `thin`, `extralight`, `light`, `medium`, `semibold` (or `demibold`), `extrabold` and `black`, where the typeface has them. The
-sizes by name, `\small`, `\large` and the rest, are those of [the package `base`](packages/base.md).
+sizes by name, `\small`, `\large` and the rest, are those of [the package `base`](packages/document.md#type-sizes-and-spaces).
 
 ```texish
 \font newcm 11 regular
