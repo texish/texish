@@ -289,9 +289,12 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 days). Of the first release, 7 to 10 could follow it if time is short; the others could not, for they change where a
 document finds things.
 
-## For you to decide
+## Decided
 
-| Question | I recommend |
+By the user, 2026-12-26, all as recommended. The first release of texish goes out without projects, but already with the small
+installation and the formula `texish-fonts`; projects follow in the next version.
+
+| Question | Decision |
 |---|---|
 | Small installation, though documents without a manifest use all typefaces? | Small, with `texish-fonts` beside it: both promises are then kept |
 | Typefaces in `packages`, or in a section `fonts`? | `packages`: one list and one set of rules, and a package may bring a typeface |
@@ -302,6 +305,6 @@ document finds things.
 | Text sorted by language, or by characters as now? | By language: a reader looks for Évans under E |
 | A comparison in `\sort`? | No: fields and a key say it all, faster and without contradictions |
 | Exact decimals in the first release? | No: a text that keeps its digits is enough until someone needs more |
-| `\today`? | No: the same source would give other pages tomorrow, and `document.date` says it |
+| `	oday`? | Yes: the day the document is set, unless `document.date` or `--date` fixes it, so a finished book is the same every time |
 | Confine a document without a manifest? | No, only with `--root`: it is your own file, and works as it does today |
 | `commit` or avin's `rev`? | `commit`: a whole word, in a file that authors write |
