@@ -62,7 +62,7 @@ The options stand before the title.
 
 Makes a slide of `\title`, `\subtitle`, `\author` and `\date`. `\maketitle` does the same.
 
-`\accent{words}` sets words in the accent color. `\footnote` puts its note at the foot of the slide.
+`\alert{words}` sets words in the accent color. `\footnote` puts its note at the foot of the slide.
 
 ## Parts of a talk
 
@@ -199,7 +199,7 @@ For slides that are not as wide, `\set slidewidth {120mm}` gives the form 4:3.
 | `slidefootbelow` | under the foot | 6mm |
 | `slidefill` | the color of the slide | white |
 | `slidecolor` | the text | #22303c |
-| `slideaccentcolor` | bullets, bars and `\accent` | #1f6f8b |
+| `slideaccentcolor` | bullets, bars and `\alert` | #1f6f8b |
 | `slidequietcolor` | the foot, captions and dates; `auto` is a fainter color of the text | `auto` |
 | `slidepicturecolor` | the words on a picture | white |
 | `slidepicturefill` | what the picture fades to under them | black |
