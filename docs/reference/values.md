@@ -12,7 +12,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 
 | Command | What it does |
 |---|---|
-| `\set name {…}` `\set name = {…}` | keeps a text as it is written, or what an expression gives |
+| `\set name {…}` `\set name = {…}` | keeps a text as it is written, or what an expression gives; there need be no space around the `=` |
 | `\the{…}` | prints what an expression gives |
 | `\def name a b= [c:3] {…}` | a macro; see [macros](language.md#macros) |
 | `\keep` `\global` | before a `\set`, `\def`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
@@ -59,7 +59,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\range{1}{5}` | the numbers from one to the other |
 | `\words{Ash and Birch}` | the words of a text |
 | `\size{\xs}` | how many |
-| `\nth{\xs}{2}` `\head{\xs}` `\last{\xs}` `\tail{\xs}` | an item, the first, the last, all but the first |
+| `\nth{\xs}{2}` `\head{\xs}` `\last{\xs}` `\tail{\xs}` | an item, the first, the last, all but the first; an item past the end is nothing |
 | `\slice{\xs}{2}{3}` | from the second, three |
 | `\append{\xs}{\x}` `\prepend{\xs}{\x}` `\put{\xs}{2}{\x}` | with one more at the end, at the beginning, or with the second replaced |
 | `\concat{\xs}{\ys}` `\reverse{\xs}` `\chunk{\xs}{2}` | two joined, backward, in groups of two |
@@ -81,7 +81,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 
 | Command | What it does |
 |---|---|
-| `\map{Ash 4 Birch 5}` | gives a map of keys and values; `days["Ash"]` and `days.Ash` are an entry |
+| `\map{Ash 4 Birch 5}` | gives a map of keys and values; `days["Ash"]` and `days.Ash` are an entry, and `\days.Ash` prints it |
 | `\mapset days {Cedar} {6}` | adds or changes one |
 | `\mapdel days {Ash}` | takes one out |
 | `\keys{\days}` `\values{\days}` | the keys, and the values, as lists |

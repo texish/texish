@@ -117,7 +117,8 @@ and `\join{rows.name}{, }`, which takes a column. Any other word is a text, and 
 nearly the name of a list is warned of, `cots is a text here, since no list has that name; did you mean costs?`, and in braces
 of its own, `{{cots}}`, it is not.
 
-With its backslash a name has to be there. `\for\c{\cots}{…}` and `\total{\cots}` are errors, `'cots' is not set; did you mean costs?`,
+With its backslash a name has to be there, wherever a value is read. `\upcase{\cots}`, `\set x {\cots}`, `\for\c{\cots}{…}` and
+`\total{\cots}` are errors, `'cots' is not set; did you mean costs?`,
 and so are `\join{\row.prts}{, }` and an item of a list that is not set. A list that is set and empty, and an argument that is, have no
 items.
 
@@ -126,7 +127,7 @@ item it stands in; so does `\for\x{1..3}{…}`. Write `{1 2 3}` or `{\range{1}{3
 
 A key written after a point has to be there: `row.nme` is an error, `'row.nme' is not set; did you mean row.name?`.
 `given(row.name)` asks for it, and so does `row.name = none`. A key in brackets may be missing, `row["name"]`, and is `none`
-then. The value of a counter that has not been declared is an error too.
+then. The same holds on the page, `\row.nme`, at any depth, `\row.price.net`. The value of a counter that has not been declared is an error too.
 
 Whole numbers are exact up to 9007199254740991. A result beyond that is an error, and never a wrong number.
 
@@ -388,6 +389,9 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
 | `\def f x= {\the{x * 2}}\f{"red"}` | `\f: x is the text "red", not a number`, at the argument |
 | `\the{costs.Boat}` | `'costs.Boat' is not set; did you mean costs.Boats?` |
+| `\costs.Boat` | the same |
+| `\upcase{\titel}`, `\set x {\titel}` | `'titel' is not set; did you mean title?` |
+| `\def m a = {…}` | `the = of a parameter stands straight after its name, with no space: a=` |
 | `\for\c{\cots}{…}` | `'cots' is not set; did you mean costs?` |
 | `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, sold` |
 | `\def step-two {x}` | `\def: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |

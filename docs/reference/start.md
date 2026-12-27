@@ -91,7 +91,8 @@ Without an input file it reads what is piped to it, and writes `out.pdf`.
   `crown-quarto`. Any other is written as width and height: `6x9` in inches, or `148x210mm`. A document can say it itself,
   with [`\geometry`](pages.md#paper-and-margins), and that goes before the option.
 - With `--date` the same source gives the same file, byte for byte. The variable `SOURCE_DATE_EPOCH` of the environment, a
-  number of seconds since the beginning of 1970, does the same; `--date` goes before it.
+  number of seconds since the beginning of 1970, does the same; `--date` goes before it. A PDF of `--date` says that it was made at noon of that day in UTC, so that a reader nearly
+  anywhere shows that day, and one of `SOURCE_DATE_EPOCH` at that second.
 
 `texish --view bell.texish` is the usual way to work: set, and look.
 
