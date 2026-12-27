@@ -72,7 +72,7 @@ private spanOf(glue: Glue) -> Span
 private spanOf(item: Item) -> Span = item match
   Solid(box) -> Span(box.width)
   Gap(_, glue) -> spanOf(glue)
-  Cost | Parted -> Span()
+  Cost | Parted | Inside -> Span()
   Choice(_, _, noBreak, _) -> Span(widthOf(noBreak))
 
 // The best way to come to a break: the item broken at, how many lines that makes, what they cost, how uneven they
@@ -112,6 +112,7 @@ private val atEnd = Ending(Span(), real(forceBreak), true, 0.0)
 private endingAt(item: Item) -> Ending = item match
   Cost(penalty, hyphen, width, _, short) -> Ending(Span(width, short), penalty, hyphen, 0.0)
   Parted(opening) -> Ending(Span(), 0.0, false, opening)
+  Inside(_, _, width, _, _, opening, penalty) -> Ending(Span(width), penalty, true, opening)
   Choice(pre, post, _, penalty) -> Ending(Span(widthOf(pre)), penalty, true, widthOf(post))
   _ -> Ending(Span(), 0.0, false, 0.0)
 
@@ -149,6 +150,13 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
   private val resume = Array.fill(count + 1, count)
   for i in (0..<count).reverse
     resume(i) = if items(i).isDiscardable then resume(i + 1) else i
+
+  // The item that the line after one ended at the item `at` begins with. After a place inside a ligature that is the very
+  // next, for the rest of the ligature is before it, but for other places in the same ligature.
+  private startAfter(at: int) -> int =
+    if at >= count then count
+    else if items(at) is Inside then afterInside(items, at)
+    else resume(at + 1)
 
   // The first line from which every line has the same room. Breaks at one place that are both past it
   // have the same future, whatever lines they end.
@@ -246,7 +254,7 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
     from.unevenness + unevenness,
     fitness,
     ending.hyphenated,
-    if at == count then count else resume(at + 1),
+    startAfter(at),
     ending.opening,
     Some(from),
   )
@@ -330,7 +338,7 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
     Gap(_, glue) -> not glue.noBreak and i > 0 and not items(i - 1).isDiscardable
     Cost(penalty, _, _, _, _) -> penalty < real(inhibitBreak)
     Choice(_, _, _, penalty) -> penalty < real(inhibitBreak)
-    Parted -> true
+    Inside | Parted -> true
     Solid -> false
 
   private cost(badness: real, penalty: real) -> real
@@ -369,6 +377,12 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
     val i = breaks.indexWhere(b -> b.fitness == to.fitness and math.min(b.lines, settled) == lines)
     if i < 0 then breaks += to
     else if to isAsGoodAs breaks(i) then breaks(i) = to
+
+// The first item after the one at `at` that is no place inside a ligature.
+private afterInside(items: Vector[Item], at: int) -> int
+  var next = at + 1
+  while next < items.length and items(next) is Inside do next += 1
+  next
 
 impl LineBreaker
   // `boxes` broken into the lines of least cost, or `None` where no breaking keeps every line within
@@ -410,19 +424,24 @@ impl LineBreaker
     val lines = Buffer[TextLine]()
     var line = Buffer[Box]()
     var start = 0
+    // the next box of a word whose last line ended inside a ligature, with the rest of that before it
+    var joined: Option[Box] = None
     for end in breaks
       // whether the last of the line is a part of a ruby that goes on
       var goesOn = false
       for i in start..<end
         items(i) match
           Solid(box) ->
-            if goesOn then line(line.length - 1) = joinedRuby(line.last, box)
+            if joined is Some(whole) then line(line.length - 1) = whole
+            else if goesOn then line(line.length - 1) = joinedRuby(line.last, box)
             else line += asItIs(box)
             goesOn = false
+            joined = None
           Parted -> goesOn = true
           Gap(box, _) -> line += box
           Choice(_, _, noBreak, _) -> addUnbroken(line, noBreak)
-          Cost -> ()
+          Cost | Inside -> ()
+      joined = None
       val next = Buffer[Box]()
       if end < items.length
         items(end) match
@@ -431,12 +450,18 @@ impl LineBreaker
           Choice(pre, post, _, _) ->
             addPre(line, pre)
             next ++= post
+          Inside(replaced, ending, _, post, whole, _, _) ->
+            endInside(line, replaced, ending)
+            next += post
+            joined = whole
           Gap -> if line.lastOption.exists(_.isSpace) then line.trimEnd(1)
           Cost | Solid | Parted -> ()
       lines += TextLine(line.toVector, ended = end < items.length and endsLine(items(end)))
       line = next
-      start = end + 1
-      while start < items.length and items(start).isDiscardable do start += 1
+      if items.lift(end).exists(_ is Inside) then start = afterInside(items, end)
+      else
+        start = end + 1
+        while start < items.length and items(start).isDiscardable do start += 1
     lines.toVector
 
   // `box` as wide as it is by itself, where it is a part of a ruby that was as wide as its share of the whole.
@@ -447,6 +472,13 @@ impl LineBreaker
   // End `line` with a hyphen, set in one run with the letters before it.
   private addHyphen(line: Buffer[Box]) = line.last.content match
     Glyphs(run) -> line(line.length - 1) = like(run, run.text + "-")
+    _ -> ()
+
+  // End `line` with the text `ending` in place of its last `replaced` characters, which are a ligature.
+  private endInside(line: Buffer[Box], replaced: int, ending: string) = line.last.content match
+    Glyphs(run) ->
+      line(line.length - 1) =
+        like(run, run.text.chars.dropRight(replaced).mkString("") + ending)
     _ -> ()
 
   // End `line` with `pre`, a single text joining the run before it where the two are set alike.

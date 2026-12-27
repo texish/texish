@@ -2,6 +2,7 @@ module texish.layout
 
 import avin.math
 import texish.hyphenation.Hyphenator
+import texish.shaping.{SyllabicScript, areJoined}
 import texish.words.{WordFinder, noWords}
 
 // How a text is set in a font and colour, by the text beside it: the box of its shaped run, which carries the text.
@@ -164,6 +165,7 @@ class LineBreaker(
           size += glue.natural
         Cost(penalty, _, wider, _, _) ->
           if isSet and penalty < real(inhibitBreak) then return size + wider
+        Inside(_, _, wider, _, _, _, _) -> if isSet then return size + wider
         Parted -> if isSet then return size
         Choice(pre, _, noBreak, penalty) ->
           if isSet and penalty < real(inhibitBreak) then return size + widthOf(pre)
@@ -264,14 +266,14 @@ class LineBreaker(
     val text = cs.slice(from, until).mkString("") + added
     run.again(text, run.surroundingsIn(cs, from, until), setText)
 
-  // The places in the text of `run` where a hyphen may be put, as counts of the characters before
-  // them. A hyphen goes only between two letters, the first with the marks on it: never beside a digit, a
-  // space or punctuation, nor beside a hyphen the word has, where it would be doubled; and never inside a
-  // ligature or a syllable that is drawn as one. A monospaced word takes none, nor does any where the
+  // The places in the text of `run` where a hyphen may be put. A hyphen goes only between two letters, the first with the marks on it: never beside a digit, a
+  // space or punctuation, nor beside a hyphen the word has, where it would be doubled; and never inside
+  // a syllable that is drawn as one, nor between joined letters that are. A ligature of other letters may be parted, and
+  // is then set as its parts. A monospaced word takes none, nor does any where the
   // price of a hyphen forbids it, nor an address, in which a hyphen would be read as part of it. A word typed with its accents
   // apart from its letters is hyphenated as one typed with both together, and one with a ligature that is a
   // character of its own, `ﬁ`, as one typed with the letters of it.
-  private hyphenPoints(run: GlyphRun) -> Vector[int]
+  private hyphenPoints(run: GlyphRun) -> Vector[WordPoint]
     if style.hyphenPenalty >= real(inhibitBreak) then return []
     if run.font.monospace or not mayHyphenate(run.text) then return []
     val find = hyphenator
@@ -280,15 +282,33 @@ class LineBreaker(
       None -> return []
     val cs = run.text.chars
     val points = spelledOut(cs) match
-      None -> pointsIn(h, run.text)
-      Some((word, starts)) -> pointsIn(h, word).map(starts).filter(_ >= 0)
-    if points.isEmpty or run.parts.isEmpty and cs.length == run.glyphs.length then points
+      None -> pointsIn(h, run.text).map(at -> WordPoint(at))
+      Some((word, places)) -> pointsIn(h, word).flatMap(places)
+    if points.isEmpty
+        or run.parts.isEmpty and cs.length == run.glyphs.length and points.forall(_.into == 0)
+    then points
     else
-      val cuts = run.cuts.getOrElse([]).map(_.chars).toSet
-      points.filter(cuts.contains)
+      val cuts = run.cuts.getOrElse([]).map(_.chars)
+      points.flatMap(point ->
+        if point.into == 0 and cuts.contains(point.at) then Some(point)
+        else if partsLigature(cs, point) then
+          cuts.find(_ > point.at).map(end -> point with {end = Some(end)})
+        else None)
 
   private mayHyphenate(word: string) -> bool =
     style.hyphenateCapitals or not word.headOption.exists(_.isUpper)
+
+// A place in a word where a hyphen may be put: before the character `at`, or after the first `into` letters of that, which
+// is a ligature. Where the place is inside a ligature, `end` is where in the text that ends.
+private data WordPoint(at: int, into: int = 0, end: Option[int] = None)
+
+// Whether a ligature of the letters on both sides of `point` in `cs` can be set as two parts: not a syllable of an Indian
+// script or one like them, nor letters that join.
+private partsLigature(cs: Vector[char], point: WordPoint) -> bool
+  val next = cs(point.at)
+  if point.into > 0 then return true
+  val before = cs.lastIndexWhere(c -> not isMark(c), point.at - 1)
+  before >= 0 and SyllabicScript.of(next).isEmpty and not areJoined(cs(before), next)
 
 // What ends a line that ends inside a word after `start`: a hyphen, or nothing in the Ethiopic script, whose words are
 // parted at any letter without a sign (ELREQ 3.2; the locale of Amharic in LaTeX's babel has no hyphen either).
@@ -307,12 +327,27 @@ private pointsIn(h: Hyphenator, word: string) -> Vector[int]
     .map(_ + 1)
     .filter(at -> 0 < at < cs.length and endsLetter(cs, at) and cs(at).isLetter)
 
+// The ligatures that are characters, and their letters.
+private val ligatures: Map[char, string] =
+  Map(('ﬀ', "ff"), ('ﬁ', "fi"), ('ﬂ', "fl"), ('ﬃ', "ffi"), ('ﬄ', "ffl"), ('ﬅ', "ſt"), ('ﬆ', "st"))
+
 private isLigature(c: char) -> bool = '\u{fb00}' <= c <= '\u{fb06}'
 
+// The first `count` letters of `c`, which is a ligature, and the rest of them, each part a ligature again where `font`
+// has one of its letters. Of a character that is parted nowhere, where `count` is 0, both are empty.
+private dividedLigature(c: char, count: int, font: Font) -> (string, string)
+  if count == 0 then return ("", "")
+  formed(letters: string) -> string =
+    ligatures
+      .find((c, made) -> made == letters and font.glyphIndex(c) != 0)
+      .fold(letters, _.0.toString)
+  val letters = ligatures(c)
+  (formed(letters.take(count)), formed(letters.drop(count)))
+
 // The word `cs` with each letter and the marks on it made one character where there is one, and each ligature made the
-// letters of it; and for each character of that the place in `cs` where its letter begins, -1 for one that begins
-// none. `None` where that is `cs` itself.
-private spelledOut(cs: Vector[char]) -> Option[(string, Vector[int])]
+// letters of it; and for each character of that the place in `cs` before it, `None` for a mark that has no character with its
+// letter. `None` where that is `cs` itself.
+private spelledOut(cs: Vector[char]) -> Option[(string, Vector[Option[WordPoint]])]
   if not cs.exists(c -> isMark(c) or isLigature(c)) then return None
   val begins = cs.indices.filter(i -> i == 0 or not isMark(cs(i))).toVector
   val letters = begins.zip(begins.drop(1) :+ cs.length).map((from, until) ->
@@ -321,4 +356,6 @@ private spelledOut(cs: Vector[char]) -> Option[(string, Vector[int])]
   if word == cs.mkString("") then None
   else
     Some((word, letters.zip(begins).flatMap((letter, from) ->
-      from +: Vector.fill(letter.charCount - 1, -1))))
+      val count = if isLigature(cs(from)) then ligatures(cs(from)).charCount else 1
+      (0..<letter.charCount).map(i ->
+        if i < count then Some(WordPoint(from, i)) else None))))

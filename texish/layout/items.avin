@@ -22,6 +22,20 @@ private data Item
       short: real = 0.0,
   )
 
+  // A place inside a ligature, which comes right after the box that ends with it. Where a line ends there, the last
+  // `replaced` characters of that box are the text `ending`, which makes it `width` wider, and the next line begins with
+  // `post`, the rest of the ligature. That is one text with the box after it, `joined`, where the word goes on, and
+  // makes that `opening` wider.
+  Inside(
+      replaced: int,
+      ending: string,
+      width: real,
+      post: Box,
+      joined: Option[Box],
+      opening: real,
+      penalty: real,
+  )
+
   // A place between two parts of a ruby. Where a line ends there, the next begins with `opening` more than the parts have
   // here; where none does, the parts are one.
   Parted(opening: real)
@@ -33,7 +47,7 @@ impl Item
   // Whether this vanishes after a break, so that no line begins with it.
   private isDiscardable -> bool = self match
     Gap | Cost | Parted -> true
-    Solid | Choice -> false
+    Solid | Choice | Inside -> false
 
   // Whether this goes to the vertical list after its line.
   private migrates -> bool = self match
@@ -140,20 +154,57 @@ impl LineBreaker
 
   // The word `run`, which `box` holds, cut at its hyphenation points between `from` and `until`. The pieces are those of the word as it is set
   // whole, each as wide as from its start to that of the next, so an unbroken word is the same as an uncut one. A
-  // piece that ends a line is set again with its hyphen.
+  // piece that ends a line is set again with its hyphen. A ligature with a point inside ends a piece, and is parted only
+  // where a line ends in it.
   private addWord(items: Buffer[Item], box: Box, run: GlyphRun, from: int, until: int)
-    val points = hyphenPoints(run).filter(at -> from <= at <= until)
+    val points = hyphenPoints(run).filter(point -> from <= point.at <= until)
     if points.isEmpty then items += Solid(box)
     else
       val cuts = run.cuts.getOrElse([])
-      val inner = cuts.filter(cut -> points contains cut.chars)
+      val between = points.filter(_.end == None).map(_.at).toSet
+      val ends = between ++ points.flatMap(_.end)
+      val inner = cuts.filter(cut -> 0 < cut.chars < cuts.last.chars and ends.contains(cut.chars))
       val pieces = piecesOf(box, run, (cuts.head +: inner) :+ cuts.last)
+      var end = 0
       for ((part, piece), i) in pieces.zipWithIndex
         items += Solid(piece)
-        if i < pieces.length - 1 then
+        val start = end
+        end += part.text.charCount
+        for point in points
+          if point.end == Some(end) then
+            items += insideOf(part, piece, point with {at = point.at - start}, pieces.lift(i + 1))
+        if between.contains(end) then
           val mark = hyphenAfter(part.text)
           val wider = like(part, part.text + mark).width - piece.width
           items += Cost(style.hyphenPenalty, mark.nonEmpty, wider)
+
+  // The place `point` in the ligature that ends `part`, a piece of a word with the box `piece`, which `next` comes after in
+  // the word.
+  private insideOf(
+      part: GlyphRun,
+      piece: Box,
+      point: WordPoint,
+      next: Option[(GlyphRun, Box)],
+  ) -> Item
+    // `text` set as `model` is, the piece in `box`, with the room there is after that
+    begun(text: string, model: GlyphRun, box: Box) -> Box =
+      widened(like(model, text), box.width - like(model, model.text).width)
+    val cs = part.text.chars
+    val (first, rest) = dividedLigature(cs(point.at), point.into, part.font)
+    val before = cs.take(point.at).mkString("") + first
+    val after = rest + cs.drop(point.at + (if point.into > 0 then 1 else 0)).mkString("")
+    val mark = hyphenAfter(before)
+    val post = begun(after, part, piece)
+    val joined = next.map((run, box) -> begun(after + run.text, run, box))
+    Inside(
+      replaced = cs.length - point.at,
+      ending = first + mark,
+      width = like(part, before + mark).width - piece.width,
+      post = post,
+      joined = joined,
+      opening = joined.fold(post.width, _.width - next.get.1.width),
+      penalty = style.hyphenPenalty,
+    )
 
   // The address `run`, which `box` holds, cut where a line may end in it, with no hyphen: at the places
   // [addressBreaks] gives, and in a piece wider than a line between any two characters, as a last resort.
