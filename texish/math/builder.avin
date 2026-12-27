@@ -44,16 +44,17 @@ class MathBuilder(
   // The style in force.
   style -> MathStyle = current
 
-  // Whether nothing has been added.
-  isEmpty -> bool = nodes.isEmpty and split.isEmpty
+  // Whether nothing has been added, though a style may have been declared.
+  isEmpty -> bool = nodes.forall(_ is Style) and split.isEmpty
 
   // The font of the style in force.
   font -> MathFont = family.at(current)
 
-  // Set what is added from here on in `style`. What has been added keeps its size, and the space between
-  // atoms is that of the style in force at the end of the list.
+  // Set what is added from here on in `style`, to the end of the list, or of the part of a fraction that is being added.
+  // What has been added stays in the style it was added in.
   setStyle(style: MathStyle)
     current = style
+    add(Style(style))
 
   // A builder for a part of this formula, set in `style`.
   nested(style: MathStyle) -> MathBuilder = MathBuilder(family, style, ink, Command)
@@ -180,8 +181,8 @@ class MathBuilder(
       if side == Over then word else Box(word.metrics with {descent = deep}, word.content)
     add(mark.fold(bar(barrable, side), c -> spanned(word, c, side)), Op)
 
-  // The atom that is all of the list, where it is one.
-  onlyAtom -> Option[MathAtom] = nodes.toVector match
+  // The atom that is all of the list, where it is one, whatever style is declared before it.
+  onlyAtom -> Option[MathAtom] = nodes.toVector.filterNot(_ is Style) match
     [Atom(atom)] if split.isEmpty -> Some(atom)
     _ -> None
 
@@ -228,17 +229,19 @@ class MathBuilder(
     _ -> Err("limit controls must follow a math operator")
 
   // Make what has been added the numerator of a fraction and what is added next the denominator, with a rule
-  // between them or, for `\atop`, none.
+  // between them or, for `\atop`, none. A style declared in the one part does not reach into the other, nor is it that of the
+  // fraction, which has the style the list began in.
   startFraction(bar: bool) -> Result[unit, string]
     if split.isDefined then
       return Err("ambiguous fraction: more than one \\over or \\atop in the same group")
     split = Some((bar, nodes.toVector))
     nodes.clear()
+    current = opening
     Ok(())
 
   // Number the display.
   setEquationNumber(box: Box, onLeft: bool) -> Result[unit, string]
-    if not current.isDisplay then
+    if not opening.isDisplay then
       val name = if onLeft then "leqno" else "eqno"
       return Err(s"\\$name is only allowed in display math")
     number = Some(EquationNumber(box, onLeft))
@@ -511,10 +514,13 @@ class MathBuilder(
     fenced(left, inner.result, right, c -> font.fence(c, height, ink))
 
   // Add a fence between two parts of what `\left` and `\right` go around, or the room of one that is not there. What
-  // comes before it is spaced as before an opening fence, and what comes after as after one.
-  addMiddle(c: Option[char]) = c match
-    Some(_) -> add(Atom(MathAtom(Open, hbox([]), middle = c)))
-    None -> add(hspace(nullFenceSpace), Open)
+  // comes before it is spaced as before an opening fence, and what comes after as after one. A style declared before it ends
+  // at it, as at the other two.
+  addMiddle(c: Option[char])
+    if current != opening then setStyle(opening)
+    c match
+      Some(_) -> add(Atom(MathAtom(Open, hbox([]), middle = c)))
+      None -> add(hspace(nullFenceSpace), Open)
 
   private setMiddles(make: char -> Box)
     set(node: MathNode) -> MathNode = node match
@@ -563,11 +569,11 @@ class MathBuilder(
       only with {cls = cls}
     _ -> MathAtom(cls, result)
 
-  // The atom of a list of one, where it is ordinary, has no script, and is in the style the list began in.
+  // The atom of a list of one, where it is ordinary and has no script. A list that declares a style is not one.
   private lone -> Option[MathAtom]
     bare(atom: MathAtom) -> bool =
       atom.cls == Ordinary and atom.sup.isEmpty and atom.sub.isEmpty
-    if nodes.length != 1 or split.isDefined or current != opening then None
+    if nodes.length != 1 or split.isDefined then None
     else nodes.head match
       Atom(only) if bare(only) -> Some(only)
       _ -> None
@@ -575,15 +581,15 @@ class MathBuilder(
   // The list set in one box: a row of its atoms with their scripts and the space between them, or, where the
   // list is a fraction, that.
   result -> Box = split match
-    None -> hbox(setList(nodes.toVector, current))
+    None -> hbox(setList(nodes.toVector, opening))
     Some((bar, numerator)) ->
-      val num = hbox(setList(resized(numerator, current.num), current.num))
-      val denom = hbox(setList(resized(nodes.toVector, current.denom), current.denom))
-      fraction(num, denom, current, if bar then None else Some(0.0))
+      val num = hbox(setList(resized(numerator, opening.num), opening.num))
+      val denom = hbox(setList(resized(nodes.toVector, opening.denom), opening.denom))
+      fraction(num, denom, opening, if bar then None else Some(0.0))
 
   // How much wider the list is for the atom it begins with.
   widthOfFirst -> real =
-    result.width - hbox(setList(nodes.toVector.drop(1), current)).width
+    result.width - hbox(setList(nodes.toVector.drop(1), opening)).width
 
   // The list as the boxes of a line of text, with the glue and the penalties of the formula between them, so that the
   // line stretches its spaces and, with `breaks`, may end in it. No line ends at its glue. A list that is a fraction is
@@ -596,7 +602,7 @@ class MathBuilder(
     gather()
       if solid.nonEmpty then parts.addOne(hbox(solid.toVector))
       solid.clear()
-    for box in setList(nodes.toVector, current, breaks)
+    for box in setList(nodes.toVector, opening, breaks)
       box.content match
         Flex(glue) ->
           gather()
@@ -608,17 +614,21 @@ class MathBuilder(
     gather()
     parts.result()
 
-  // `items` set as a row in `style`.
+  // `items` set as a row that begins in `style`.
   private setList(
       items: Vector[MathNode],
       style: MathStyle,
       breaks: Option[MathBreaks] = None,
-  ) -> Vector[Box]
-    val font = family.at(style)
-    translate(items, font.size, style.isScript, atom -> setAtom(atom, font, style), breaks)
+  ) -> Vector[Box] = translate(
+    items,
+    style,
+    inForce -> family.at(inForce).size,
+    (atom, inForce) -> setAtom(atom, family.at(inForce), inForce),
+    breaks,
+  )
 
-  // `items` in the size of `style`. An atom that is one symbol with no script but primes, and no accent, is set again;
-  // any other keeps the size it was made at.
+  // `items` in the size of `style`, up to where they declare a style of their own. An atom that is one symbol with no script
+  // but primes, and no accent, is set again; any other keeps the size it was made at.
   private resized(items: Vector[MathNode], style: MathStyle) -> Vector[MathNode]
     val font = family.at(style)
     isBare(atom: MathAtom) -> bool =
@@ -636,10 +646,11 @@ class MathBuilder(
         }
         if atom.primes > 0 then primed(resized, atom.primes, style, color) else resized
       _ -> atom
-    items.map(node -> node match
+    val (before, after) = items.span(node -> node is not Style)
+    before.map(node -> node match
       Atom(atom) -> Atom(again(atom))
-      Space | Inert -> node
-    )
+      Space | Inert | Style -> node
+    ) ++ after
 
   // The box of an atom with its scripts and its accent.
   private setAtom(atom: MathAtom, font: MathFont, style: MathStyle) -> Box
