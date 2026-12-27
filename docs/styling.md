@@ -244,15 +244,15 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 | `\paragraphstyle`, `\subparagraphstyle` | the same |
 | `\headingmeta` | `\headinglabel`, `\headingset`, `\headingend` |
 
-**`document`, the rest.** `lot…` follows `lof…`, as `quotation…` follows `quote…`.
+**`document`, the rest.** `tablelist…` follows `figurelist…`, as `quotation…` follows `quote…`.
 
 | Now | Becomes |
 |---|---|
 | `\titlestyle`, `\subtitlestyle`, `\authorstyle`, `\datestyle` | the same; new `titlesep`, `subtitlesep`, `authorsep`, `titleblockabove`, `titleblockbelow`, `\titleblocklayout title subtitle author date`. `subtitlesep` is the space before the author, with a subtitle or without |
 | `\abstractheadingstyle`, `\abstractstyle` | the same; new `\abstractname`, `abstractindent`, `abstractabove`, `abstractbelow`, `abstractheadingsep`, `\abstractopen name`, `\abstractclose` |
 | `\footlinestyle` | the same; `\footline` and `\headline` are the layouts |
-| `\tocformat`, `\tocindent` | the elements `tocpart`, `tocchapter`, `tocsection`, `tocsubsection`, `tocsubsubsection`, each with `…style`, `…above`, `…indent`, `…numbersep` and `…layout num title page`. `\tocformat` goes on choosing among them. New `tocpagesep` and `tocpagemargin`, for all of them |
-| `\lofformat`, `\lotformat` | `\loflayout`, `\lotlayout`, `num title page`, each with `…style`, `…above`, `…indent` and `…numbersep`. `\lofformat` and `\lotformat` stay as what the engine calls |
+| `\tocformat`, `\tocindent` | the elements `contentspart`, `contentschapter`, `contentssection`, `contentssubsection`, `contentssubsubsection`, each with `…style`, `…above`, `…indent`, `…numbersep` and `…layout num title page`. `\contentsformat` chooses among them. New `contentspagesep` and `contentspagemargin`, for all of them. `\tocentry` is `\contentsentry`, and `\chapter* toc:on` is `\chapter* contents:on` |
+| `\lofformat`, `\lotformat` | `\figurelistlayout`, `\tablelistlayout`, `num title page`, each with `…style`, `…above`, `…indent` and `…numbersep`. `\figurelistformat` and `\tablelistformat` are what the engine calls. A list has this one name everywhere: `\addcontentsline{figurelist}…`, `\listentries{figurelist}` |
 | `\tableofcontentstitle`, `\listoffigurestitle`, `\listoftablestitle` | `\contentsname`, `\listoffiguresname`, `\listoftablesname` |
 | `\indextitle`, `\glossarytitle`, `\bibname` | `\indexname`, `\glossaryname`, `\bibliographyname` |
 | the words `Section`, `Figure`, `Table`; `see`, `see also` | `\sectionname`, `\subsectionname`, `\subsubsectionname`, new `\appendixname`, `\itemname` and `\footnotename`, `\figurename`, `\tablename`; `\seename`, `\seealsoname` |
@@ -273,14 +273,14 @@ packages named in this table, `music`, `chords`, `chess` and `calendar`.**
 
 | Now | Becomes |
 |---|---|
-| `\halftitlestyle`, `\halftitlesubtitlestyle`, `\copyrightpagestyle`, `\headlinestyle`, `\tocpartstyle` | the same; new `\halftitlelayout title subtitle`, `halftitleabove`, `halftitlebelow`, `halftitlesep`; the copyright page's indent and paragraph space go into its style |
+| `\halftitlestyle`, `\halftitlesubtitlestyle`, `\copyrightpagestyle`, `\headlinestyle`, `\tocpartstyle` | the same, the last as `\contentspartstyle`; new `\halftitlelayout title subtitle`, `halftitleabove`, `halftitlebelow`, `halftitlesep`; the copyright page's indent and paragraph space go into its style |
 | `\foliostyle n` | `\folionumber n`: it says which numerals, and not how they look |
 | `\dedicationfont t`, `dedicationdrop` | `\dedicationstyle`, `dedicationabove`, which is a length and no fraction |
 | `\epigraphfont t`, `\epigraphsourcefont s` | `\epigraphstyle`, `\epigraphsourcestyle` |
 | `epigraphskip`, `epigraphwidth` | `epigraphbelow`, `epigraphwidth`; new `epigraphtextsep`, `\epigraphlayout text source` |
 | the head of a page written into `\headline` | `\runninghead`, the layout of the head on every page but the one a chapter or a part opens on, which has none; `\headline` chooses |
 | rectos for every chapter and part | `chapterside`, `partside`: `right` or `any`, the next page |
-| the space of a part above the back matter in the contents | `tocendmatterabove`, above the first appendix or chapter of the back matter in a book with parts |
+| the space of a part above the back matter in the contents | `contentsendmatterabove`, above the first appendix or chapter of the back matter in a book with parts |
 | `\frontcover[background][bleed]{…}` | `\frontcover[background]{…}`; the bleed is `\geometry bleed:`, and the drawing reads `coverbleed`, `coverwidth`, `coverheight` |
 | | new `\coversheet`, `\spine[background]{…}`, which reads `spinelength` and `spinewidth`; `\barcodearea content` with `barcodewidth`, `barcodeheight`, `barcodesep`, `barcodefill` |
 
@@ -289,7 +289,7 @@ same. `book` makes it 0 in a chapter without a number. `\def sectionsnumbered {0
 
 **Listings.** New: `\codenumberstyle`, `codenumbers` (`none`, `inside`, `outside`), `codenumberfirst`, `codenumberstep`,
 `codenumbersep`, `codemarkfill`, and the same with `verbatim`; `\codelinename`; `\listingname`, `listingabove`, `listingbelow`,
-`listingcaptionabove`, `listingcaptionbelow`; for the list, `\lolstyle`, `lolabove` and so on, which follow those of `lof`.
+`listingcaptionabove`, `listingcaptionbelow`; for the list, `\listingliststyle`, `listinglistabove` and so on, which follow those of `figurelist`.
 
 **Tables over pages.** New: `longtableabove`, `longtablebelow`; its caption has the space of any table's, `tablecaptionabove` and `tablecaptionbelow`; the line over
 the head on each page after the first, `\continuedlayout name num`, `\continuedstyle`, `continuedbelow` and the word
@@ -320,20 +320,23 @@ the head on each page after the first, `\continuedlayout name num`, `\continueds
 | `theorem` | `theorempreskip`, `theorempostskip` | `theoremabove`, `theorembelow`, and `proofabove`, `proofbelow` that follow them |
 | | `\theoremstyle{remark}` | an option, `\newtheorem style:remark …`, freeing `\theoremstyle` for the text; a kind has `\lemmastyle` |
 | | the heading written into it | `\theoremheadstyle`, `\theoremopen name num note`, `\theoremclose`; `\proofstyle`, `\proofheadstyle`, `\proofopen note`, `\proofclose`, `\qedsymbol` |
-| `glossary` | `\glsformat w`, `\glsfirstformat w` | `\glsstyle`, `\glsfirststyle` |
-| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout term text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep`, and for headings `glossarygroups`, `glossarygroupabove`, `\glossarygroupstyle`, `\glossarygrouplayout letter` |
+| `glossary` | `\glsformat w`, `\glsfirstformat w` | `\termstyle`, `\termfirststyle` |
+| | `\gls`, `\glspl`, `\Gls`, `\Glspl`; `\acrshort`, `\acrlong`, `\acrfull` and `…pl`; `\glsresetall`; the label `gls:key` | `\term`, `\terms`, `\Term`, `\Terms`; the same with `form:short`, `long`, `full`; `\resetterms`; `term:key` |
+| | `glossaryskip`, `glossaryhang`, `\glossaryformat` | `glossaryentryabove`, `glossaryentryhang`, `\glossaryentrylayout word text pages`; new `\glossaryentrystyle`, `\glossarytermstyle`, `glossarytermsep`, and for headings `glossarygroups`, which is `on` or `off`, `glossarygroupabove`, `\glossarygroupstyle`, `\glossarygrouplayout letter` |
 | | the words `First used on page`, `Page`, `Pages`; `\glossarypagenote key pages` | `\glossaryfirstusename`, `\glossarypagename`, `\glossarypagesname`; `\glossarypagenote pages` |
 | `solutions` | `\solutionsgroupformat name num title` | `\solutiongrouplayout name num title`; new `\solutiongroupstyle`, `solutiongroupabove`, `solutiongroupbelow` |
 | | `\solutionformat num lbl`, `\solutionmarker lbl` | `\solutionlayout name num label`, `\solutionmarkerlayout label`; new `solutionabove`, `solutionlabelsep`, `\solutionstyle`, `\solutionnumberstyle`, `\solutionmarkerstyle` |
 | | the words `Exercise`, `page`, `Solution on page` | `\solutionexercisename` (what the exercise is called, else `\exercisename`), `\solutionpagename`, `\solutionmarkername` |
-| `bibliography` | `\bibitemskip`, `bibhang` | `bibentryabove`, `bibentryhang`; new `\bibentrystyle`, `bibentryindent`, `\bibentrynumberstyle`, `bibentrynumbersep` |
-| | `\bibannotationskip`, `bibannotationindent`, `\bibannotationstyle` | `bibannotationabove`, and the others the same |
+| `bibliography` | `\bibitemskip`, `bibhang` | `bibliographyentryabove`, `bibliographyentryhang`; new `\bibliographyentrystyle`, `bibliographyentryindent`, `\bibliographyentrynumberstyle`, `bibliographyentrynumbersep` |
+| | `\bibannotationskip`, `bibannotationindent`, `\bibannotationstyle` | `bibliographyannotationabove`, and the others the same |
 | | `\bibliographystyle` | `\citationscheme`: it chooses how works are cited, and is no style |
 | | the brackets written into the citations | `\citationopen`, `\citationclose`; new `\citationstyle` |
-| | `\bibformatauthors`, `…title`, `…year`, `…backref pages`, `…annotation a` | `\bibauthorslayout names`, `\bibtitlelayout title`, `\bibyearlayout year`, `\bibbackreflayout pages`, `\bibannotationlayout text`; new `\bibentrylayout num`, `\bibentrynumberlayout num` |
-| | `\bibformatarticle`, `…book`, `…incollection`, `…thesis`, `…publisher`, `…links` | `\bibarticlelayout`, `\bibbooklayout` and so on, which read the entry from `bibE`; new `\bibinbooklayout`, `\bibreportlayout`, `\bibweblayout`, `\bibmisclayout`, `\bibpeoplelayout`, `\bibvolumelayout`, and for notes `\bibnotelayout`, `\bibshortnotelayout` |
-| | the stops, the quotation marks and the words written into them | `\bibadd{sep}{text}`, `\bibunit{text}`, `\bibquoted{sep}{text}`, which set what is before a piece; `\bibquoteopen`, `\bibquoteclose`; `\bibeditedbyname`, `\bibinname` and so on; `\citationsep`, `\citationyearsep`, `\citationnotesep` |
-| | the faces written into them | `\bibauthorsstyle`, `\bibtitlestyle`, `\bibparttitlestyle`, `\biblinkstyle` |
+| | `\bibformatauthors`, `…title`, `…year`, `…backref pages`, `…annotation a` | `\bibliographyauthorslayout names`, `\bibliographytitlelayout title`, `\bibliographyyearlayout year`, `\bibliographybackreferencelayout pages`, `\bibliographyannotationlayout text`; new `\bibliographyentrylayout num`, `\bibliographyentrynumberlayout num` |
+| | `\bibformatarticle`, `…book`, `…incollection`, `…thesis`, `…publisher`, `…links` | `\bibliographyarticlelayout`, `\bibliographybooklayout` and so on, which read the entry from `bibliographywork`; new `\bibliographyinbooklayout`, `\bibliographyreportlayout`, `\bibliographyweblayout`, `\bibliographymisclayout`, `\bibliographypeoplelayout`, `\bibliographyvolumelayout`, and for notes `\bibliographynotelayout`, `\bibliographyshortnotelayout` |
+| | the stops, the quotation marks and the words written into them | `\bibliographyadd{sep}{text}`, `\bibliographyunit{text}`, `\bibliographyquoted{sep}{text}`, which set what is before a piece; `\bibliographyquoteopen`, `\bibliographyquoteclose`; `\bibliographyeditedbyname`, `\bibliographyinname` and so on; `\citationsep`, `\citationyearsep`, `\citationnotesep` |
+| | `\printbibliography[all annotations backrefs][Title]`, `\citationscheme[citation]{numeric}` | `\printbibliography works:all annotations:on backreferences:on [Title]`, `\citationscheme order:citation {numeric}` |
+| | the prefix `bib` of settings, layouts and words, as in `bibmaxnames`, `\bibandname` | `bibliography`; `bibcitenames` is `citationnames`. Yes and no are `on` and `off`; the label `bib:key` is `work:key` |
+| | the faces written into them | `\bibliographyauthorsstyle`, `\bibliographytitlestyle`, `\bibliographyparttitlestyle`, `\bibliographylinkstyle` |
 | `usfm` | fonts written into `\usfms`, `\usfmmt` and the others; `\usfmversestyle` | `\usfmsstyle`, `\usfmmtstyle` and so on, by the marker, those of words and notes too; `\usfmversestyle` the same |
 | | the spaces written into them | `usfmsabove`, `usfmsbelow` and so on; `usfmsubmt…` for the subtitles, `\mt2` and the rest |
 | | `\usfmfamily`, `usfmqbase`, `usfmqstep` | `\docfont`, and `\headingfont` for titles and headings; `usfmqindent`, `usfmqlevelindent` |
