@@ -1,6 +1,11 @@
 module texish.typeset
 
-import texish.lang.{Outcome, Position, Processor, TexishError, Token, failure, stripOuterBraces}
+import avin.collections.mutable
+
+import texish.lang.{
+  Outcome, Position, Processor, TexishError, Token, Value, failure, stripOuterBraces
+}
+
 import texish.layout.{Box, hbox}
 
 import texish.math.{
@@ -61,13 +66,13 @@ private registerMathArrays(t: Typesetting)
   // A matrix is a command, `\pmatrix{…}`, and an environment.
   for kind in matrices
     t.formulaCommand(kind.name, (formula, place) ->
-      addArray(t, formula, kind, t.processor.readBareArgument(place)?))
+      addArray(t, formula, kind, t.processor.readBareArgument(place)?, place))
   for kind in matrices ++ blocks
     mathEnvironment(t, kind.name, (formula, place) ->
       val row = if placedBlocks contains kind.name then readPlace(t) else None
       // `\begin{alignedat}{2}` says how many equations a line has, which the rows show
       if kind.name == "alignedat" then t.processor.readBareArgument(place)?
-      addArray(t, formula, kind, t.processor.collectEnvBody(kind.name, place)?, row))
+      addArray(t, formula, kind, t.processor.collectEnvBody(kind.name, place)?, place, row))
   mathEnvironment(t, "array", (formula, place) -> columnArray(t, formula, place))
 
   // `\hdotsfor` is taken from the cells of an array before those are read.
@@ -81,7 +86,7 @@ private registerMathArrays(t: Typesetting)
 
   // `\cases{…}`: a brace over rows of a value and, in words, when it holds. Formulas in the words are in `$…$`.
   t.formulaCommand("cases", (formula, place) ->
-    val rows = splitRows(t, t.processor.readBareArgument(place)?)
+    val rows = splitRows(t, writtenOut(t, t.processor.readBareArgument(place)?, place)?)
     val cells = eachCell(t, formula, rows, (cell, column, isLast) ->
       (if column == 0 then formula.part(MathStyle.Text, cell, closed = not isLast)
         else textCell(t, cell))
@@ -96,6 +101,7 @@ private registerMathArrays(t: Typesetting)
       formula,
       ArrayKind("substack", ScriptLines),
       t.processor.readBareArgument(place)?,
+      place,
     ))
 
   // `\begin{subarray}{l}`: the same, the lines flush left with `l` and centred with `c`.
@@ -106,7 +112,7 @@ private registerMathArrays(t: Typesetting)
       "c" -> ScriptLines
       _ -> return failure(raw"\begin{subarray} takes {l} or {c}, not " + s"{$column}", place)
     val body = t.processor.collectEnvBody("subarray", place)?
-    addArray(t, formula, ArrayKind("subarray", pattern), body))
+    addArray(t, formula, ArrayKind("subarray", pattern), body, place))
 
 // Makes `name` an environment of formulas. Outside one it is the document's, if it has one of the name.
 private mathEnvironment(
@@ -130,9 +136,10 @@ private addArray(
     formula: FormulaMode,
     kind: ArrayKind,
     body: Vector[Token],
+    place: Option[Position],
     onRow: Option[RowChoice] = None,
 ) -> Outcome
-  val rows = splitRows(t, body)
+  val rows = splitRows(t, writtenOut(t, body, place)?)
   for row in rows do checkSole(kind.pattern, row.tokens)?
   val cells = eachCell(t, formula, rows, (cell, column, isLast) ->
     arrayCells(formula, kind.pattern, cell, column, closed = not isLast))?
@@ -173,7 +180,7 @@ arrayCells(
 private columnArray(t: Typesetting, formula: FormulaMode, place: Option[Position]) -> Outcome
   val columns = sourceText(t.processor.readBareArgument(place)?)
   val spec = ColumnSpec.parse(columns).mapErr(message -> TexishError(message, place))?
-  val body = t.processor.collectEnvBody("array", place)?
+  val body = writtenOut(t, t.processor.collectEnvBody("array", place)?, place)?
   val (rows, hrules) = takeRules(everyRow(t, body))?
   val cells = eachCell(t, formula, rows, (cell, column, isLast) ->
     formula.cellParts(
@@ -250,6 +257,68 @@ private dotsAcross(
     _ -> failure(s"\\hdotsfor takes the number of columns its dots stand for, not '$count'", place)
 
 private isRowEnd(token: Token) -> bool = token is Token.ControlSeq("cr" | "\\", _)
+
+// The body of an array as it is parted into rows and cells. Where a loop, a conditional or a macro in it makes any of these,
+// the whole is run, as a formula that a value holds is: what it makes is written out, with what the variables were there in
+// the place of each. Any other body is as it is written.
+writtenOut(
+    t: Typesetting,
+    body: Vector[Token],
+    place: Option[Position],
+) -> Result[Vector[Token], TexishError] =
+  if RowMakers(t.processor).areIn(body) then t.processor.settledFormula(body, place) else Ok(body)
+
+// Looks for what makes cells or rows of an array without a sign of them that is written in it.
+private class RowMakers(processor: Processor)
+  // The macros that have been looked into.
+  private val seen = mutable.Set[string]()
+
+  areIn(body: Vector[Token]) -> bool = makes(body, inSight = true)
+
+  // Whether `tokens`, outside every group and environment, make a cell or a row, not counting what is written there
+  // `inSight` and in no conditional.
+  private makes(tokens: Vector[Token], inSight: bool) -> bool
+    var depth = 0
+    var conditionals = 0
+    for (token, i) in tokens.zipWithIndex
+      depth += token.nesting
+      if depth == 0
+        if (not inSight or conditionals > 0) and parts(token) then return true
+        processor.meaningOf(token) match
+          Value.Macro(_, body, _) ->
+            // what is given to it may be what makes them, `\when{n > 1}{a & b \\}`
+            if seen.add(token.writtenName) and makes(body.tokens, inSight = false) then return true
+            if groupsAfter(tokens, i).exists(group -> makes(group, inSight = false))
+              return true
+          _ -> token match
+            Token.ControlSeq("for" | "while", _) ->
+              if groupsAfter(tokens, i).exists(group -> makes(group, inSight = false))
+                return true
+            Token.ControlSeq("if" | "ifx", _) -> conditionals += 1
+            Token.ControlSeq("fi", _) -> conditionals -= 1
+            _ -> ()
+    false
+
+  private parts(token: Token) -> bool =
+    isRowEnd(token) or token is Token.Active('&', _) or token is Token.ControlSeq("hline", _)
+
+  // What is in the groups that come after the token at `i`, up to the next command, but for the variable of a loop.
+  private groupsAfter(tokens: Vector[Token], i: int) -> Vector[Vector[Token]]
+    var groups: Vector[Vector[Token]] = []
+    var from = -1
+    var depth = 0
+    for j in i + 1..<tokens.length
+      tokens(j) match
+        Token.BeginGroup(_) ->
+          if depth == 0 then from = j + 1
+          depth += 1
+        Token.EndGroup(_) ->
+          depth -= 1
+          if depth == 0 then groups = groups :+ tokens.slice(from, j)
+        Token.ControlSeq(_, _) if depth == 0 and groups.nonEmpty -> return groups
+        Token.Active('&', _) if depth == 0 -> return groups
+        _ -> ()
+    groups
 
 // A row of an array as it is written: its cells, the space asked for after it, and whether `\\*` ends it, so that no
 // page ends there.

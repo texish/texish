@@ -48,6 +48,14 @@ class Processor(
   // The entry of a table being read, if one is.
   private var openEntry: Option[OpenEntry] = None
 
+  // The table whose rows are being read, as [Processor.processTable] has it: how many sources lie under its text, or -1
+  // where there is none or something in it is run by itself; and what `running` was where it began.
+  private var tableFloor = -1
+  private var tableRunning = -1
+
+  // Whether a loop of that table was being run at some time since the open cell began.
+  private var cellHasLoop = false
+
   // Whether tokens are read only to pass over them.
   private var isPassingOver = false
 
@@ -254,8 +262,16 @@ class Processor(
   // it. The table may stand in an entry of another, which goes on after it.
   processTable(tokens: Vector[Token], start: (int) -> Outcome) -> Outcome
     val outer = openEntry
+    val outerTable = (tableFloor, tableRunning, cellHasLoop)
     openEntry = None
-    defer openEntry = outer
+    tableFloor = sources.length
+    tableRunning = handler.variables.running
+    cellHasLoop = false
+    defer
+      openEntry = outer
+      tableFloor = outerTable.0
+      tableRunning = outerTable.1
+      cellHasLoop = outerTable.2
     val end = EndOfInput(tokens.lastOption.flatMap(_.position))
     processSource(BoundedSource(tokens, end), start)
 
@@ -276,7 +292,7 @@ class Processor(
 
   // Processes everything `source` holds and expands to.
   private processSource(source: TokenSource, start: (int) -> Outcome = _ -> Ok(())) -> Outcome
-    checkNesting()?
+    checkNesting(source.all)?
     val outerFloor = floor
     val outerExpansions = expansions
     val outerPlace = lines.place
@@ -307,14 +323,16 @@ class Processor(
     start(below)?
     while hasMoreTokensAbove(below)
       closeEnded()
-      if top === source then expansions = 0
-      val token = take()
-      command = tokensTaken
-      if top.authorText.isDefined
-        lines.begin(token)
+      if top is turns: TurnSource then takeTurn(turns)?
       else
-        lines.locate(token, top.home, top.origin)
-      dispatch(token)?
+        if top === source then expansions = 0
+        val token = take()
+        command = tokensTaken
+        if top.authorText.isDefined
+          lines.begin(token)
+        else
+          lines.locate(token, top.home, top.origin)
+        dispatch(token)?
     Ok(())
 
   // Closes the scope of the macro that ended with the last command.
@@ -374,11 +392,34 @@ class Processor(
       dropSourcesAbove(below)
     body()
 
-  private checkNesting() -> Outcome =
-    if nesting < nestingLimit
-      Ok(())
-    else
-      failure(s"values are computed more than $nestingLimit deep inside one another", None)
+  // Fails where values are computed too deep inside one another to begin with `next`.
+  private checkNesting(next: Vector[Token] = []) -> Outcome
+    if nesting < nestingLimit then return Ok(())
+    val said = s"values are computed more than $nestingLimit deep inside one another"
+    failure(
+      callingItself(next).fold(said, name ->
+        s"\\$name: $said — the macro calls itself and never comes to an end"),
+      None,
+    )
+
+  // The macro that calls itself, by way of others or not, among those named in `next` and in what is being read: one of the
+  // document's where there is one, and otherwise one of a package.
+  private callingItself(next: Vector[Token]) -> Option[string]
+    var names: Vector[string] = []
+    for tokens in next +: sources.toVector.reverse.map(_.all)
+      for token in tokens do if token is ControlSeq(name, _) then names = names :+ name
+    val circular = names.distinct.filter(name -> isReached(name, name, mutable.Set[string]()))
+    circular.find(name -> handler.get(name) match
+      Macro(_, _, Some(place)) -> not finishedModules.exists(_ === place.source)
+      _ -> false).orElse(circular.headOption)
+
+  // Whether running the macro `from` may run `name`.
+  private isReached(name: string, from: string, seen: mutable.Set[string]) -> bool =
+    handler.get(from) match
+      Macro(_, body, _) -> body.tokens.exists(token ->
+        (token is ControlSeq(called, _)
+          and (called == name or seen.add(called) and isReached(name, called, seen))))
+      _ -> false
 
   // Deals with a token: takes it for the formula that is being collected, if one is, or else sets it. An error
   // without a position gets the token's, and one in the body of a package's macro is the mistake of whoever used the
@@ -688,7 +729,7 @@ class Processor(
 
   // Where the next token ends the entry of a table being read, puts what comes after the entry in front of it.
   private meetEntryEnd()
-    if isPassingOver then return ()
+    if isPassingOver or top is TurnSource then return ()
     if openEntry is Some(open) and open.endedBy(top.peek()) is Some(after)
       val token = top.next()
       countTaken(top, false)
