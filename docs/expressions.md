@@ -460,8 +460,8 @@ says what to write.
 - `\filter`, `\transform`, `\sortby`, `\sortwords` and `\sortedgroups` have turns without a scope, as `\for` has.
 - `p.x` is for maps; the parts of a point are `xof(p)` and `yof(p)`.
 
-**A name in a coordinate is a text**, since it may be put together, `(n\i.east)`; the angle and distance after it, as in
-`(a.south 20)`, are read from that text each time.
+**A name in a coordinate is a text**, since it may be put together, `(n\i.right)`; the angle and distance after it, as in
+`(a.below 20)`, are read from that text each time.
 
 **A tool converts.** A trial of 100 lines of Python, on the 1,628 `\calc`, 1,087 `\if` and 8 `\while` of packages/
 outside comments, put all but 8 into the new form by itself, in 14% fewer characters. What it wrote has been read in
