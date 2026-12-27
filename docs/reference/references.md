@@ -108,7 +108,7 @@ A document makes its table of contents with `\tableofcontents` and its index wit
 | Command | What it does |
 |---|---|
 | `\pdfbookmark level:2 {…}` | an item in the outline that a reader shows beside the pages. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
-| `\pdfinfo{title}{The Harbor Bell}` | the title that the file has; also `author`, `subject`, `keywords` and `creator` |
+| `\pdfinfo{title}{The Harbor Bell}` | the title that the file has; also `author`, `subject`, `keywords` and `creator`. In a [project](projects.md) the manifest gives the first two and the keywords |
 
 The language that the PDF says it is in is that of most of its text, by [`\language`](fonts.md#languages).
 

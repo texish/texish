@@ -1,7 +1,8 @@
 # Projects
 
 How a texish document of more than one file is put together: its manifest, packages, typefaces, files and data. A
-proposal, for decision; nothing here is built. [packages.md](packages.md) holds for versions, the cache and the commands,
+design, decided on 2026-12-26. **Built: piece 1 of [the order of work](#the-order-of-work)**, which
+[the reference](reference/projects.md) describes; nothing else is. [packages.md](packages.md) holds for versions, the cache and the commands,
 except where section 2 changes it. What the language or the engine has not got is marked **new**.
 
 ## A whole project
@@ -273,7 +274,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 
 | | First release |
 |---|---|
-| 1 | The manifest: finding and checking it, `document`, `main`, `output`, `\title` over it |
+| 1, built | The manifest: finding and checking it, `document`, `main`, `output`, `\title` over it |
 | 2 | Files: root, `./`, `assets`, letter case, nothing outside; packages with a root of their own, `path` |
 | 3 | Fetching: cache, versions, `texish.sum`, offline, a hostile project as a test |
 | 4 | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |

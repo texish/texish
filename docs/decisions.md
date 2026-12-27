@@ -1121,3 +1121,17 @@ ewtheorem*` has the same | new |
 | 2026-12-27 | `pos:`, `height:` and `inner:` name the brackets of `\parbox` and `minipage` | names can be read, three brackets cannot | none |
 | 2026-12-27 | Text before the first item of a list is warned of, and a list directly in a list is not | LaTeX complains of both; the second is set as meant | a new warning |
 | 2026-12-27 | What is before an `\over` or `\atop` is set in the style of a numerator, whatever is in it, and what is after in that of a denominator: scripts, fractions, roots, fences, operators, spaces, words. The tokens are read once; words that change size are set again as a rehearsal | rule 15 of appendix G of the TeXbook. To read the tokens again would step a counter twice | where a part of an `\over` has more than plain signs |
+| 2026-12-27 | `texish main.texish` writes the `output` of the manifest, as `texish` alone does; any other file goes beside itself | it is the same document, whichever way it is named | new |
+| 2026-12-27 | In a project with a `main`, `texish` without a file sets that also where something is piped to it; `-` is standard input | a build has no terminal, and would else read nothing and stop | `-` was a file of that name |
+| 2026-12-27 | The folder of the manifest's `output` is made if it is not there; that of `-o` is not | a fresh copy of a project has no `build/`; a wrong `-o` is more likely a slip | new |
+| 2026-12-27 | `-t` against the ending of the manifest's `output` changes the ending | the command line goes before the manifest | new |
+| 2026-12-27 | The `date` of a manifest is a day, `YYYY-MM-DD`, and goes before `SOURCE_DATE_EPOCH`; the title block prints it as `\today` does | it fixes the day a document is set, and is then written in its language | new |
+| 2026-12-27 | The texts of a manifest may be written as numbers, `title = 1984`, and `keywords` only as a list | a title may be a number; a text of keywords would have to be taken apart | new |
+| 2026-12-27 | A number in a manifest that would lose digits is a text in `document`, `4.50` | it is printed as written, and still counts as a number | new |
+| 2026-12-27 | A field `null` in a manifest is one that is not there | as HOCON has it for a value taken back | new |
+| 2026-12-27 | No warning of a near name where the manifest has the known field too | `title` and `titles` are then both meant, and there is a way to silence the warning | new |
+| 2026-12-27 | Only the letters and digits of two titles are compared, without regard to capitals | quotes, dashes and capitals differ between a plain text and a typeset one | new |
+| 2026-12-27 | The PDF of a `letter` or a `resume` has the title and the author of the manifest before the subject, the sender and the name | those are what the package takes for want of better; `\title` is what the author says | new |
+| 2026-12-27 | A manifest with `packages` or `assets` is warned of once for each: nothing is fetched or looked up | a version that is named and not honored must not pass in silence | new |
+| 2026-12-27 | `texish` in a manifest is checked before the rest of it | a manifest for a later engine may hold what this one takes for a mistake | new |
+| 2026-12-27 | A manifest is called `texish.hocon` in messages where it is in the working directory, and else by its whole path | short where it is clear, and a path that can be opened where it is not | new |

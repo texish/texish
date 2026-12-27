@@ -72,7 +72,8 @@ What is in it:
 texish [options] [<input file>]
 ```
 
-Without an input file it reads what is piped to it, and writes `out.pdf`.
+Without an input file it sets the main file of the [project](projects.md) that the working directory is in. Outside of a project,
+and with `-` for the file, it reads what is piped to it and writes `out.pdf`.
 
 | Option | What it does | Default |
 |---|---|---|
@@ -80,7 +81,7 @@ Without an input file it reads what is piped to it, and writes `out.pdf`.
 | `-t`, `--type <pdf\|png>` | what is written, where `-o` does not say | `pdf` |
 | `-p`, `--paper <name\|WxH>` | the size of the paper | `letter` |
 | `-r`, `--resolution <sd\|hd\|fhd\|number>` | the resolution of images: 96, 150 or 300 pixels to the inch, or a number of them | `hd` |
-| `--date <YYYY-MM-DD>` | the day that `\today` gives, and that the PDF names as the day it was made | the day it is |
+| `--date <YYYY-MM-DD>` | the day that `\today` gives, and that the PDF names as the day it was made | the date of the project, or the day it is |
 | `--view` | opens what has been written in the program that the system shows such files in | |
 | `--write-labels <file>` | writes the labels of the document to a file as well, for [another document](references.md#labels-in-another-document) to refer to | |
 | `--help`, `--version` | say what they are called | |
@@ -91,7 +92,7 @@ Without an input file it reads what is piped to it, and writes `out.pdf`.
   `crown-quarto`. Any other is written as width and height: `6x9` in inches, or `148x210mm`. A document can say it itself,
   with [`\geometry`](pages.md#paper-and-margins), and that goes before the option.
 - With `--date` the same source gives the same file, byte for byte. The variable `SOURCE_DATE_EPOCH` of the environment, a
-  number of seconds since the beginning of 1970, does the same; `--date` goes before it.
+  number of seconds since the beginning of 1970, does the same; `--date` and the date of a [project](projects.md) go before it.
 
 `texish --view bell.texish` is the usual way to work: set, and look.
 
@@ -140,6 +141,7 @@ The ones met most often:
 
 ## Where to go next
 
+- [Projects](projects.md): a document of several files, and one place for its title, author and date.
 - [The language](language.md): macros, variables, conditions, loops, and data from files.
 - [The package `document`](packages/document.md) has headings, lists, figures, tables and the table of contents, and
   [`book`](packages/book.md) what a book has besides.

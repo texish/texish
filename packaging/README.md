@@ -25,7 +25,7 @@ A font goes in only with the text of its license beside it, and never one under 
 
 ## The steps
 
-1. Set the version in `avin.hocon` and in `texish/cli/arguments.avin`.
+1. Set the version in `avin.hocon` and in `texish/version.avin`.
 2. `avin build . -O2 -o <file>`
 3. `packaging/archives.py --engine <file> --fonts <directory of the repositories> --out <directory>`
 4. `packaging/smoke-test.zsh <directory>/texish-*-macos-arm64.tar.xz <directory>/texish-fonts-*.tar.xz <directory of the repositories>`

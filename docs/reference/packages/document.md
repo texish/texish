@@ -90,6 +90,8 @@ properties of the PDF.
 
 The date is what you write, or `\today` for the day on which the document is set. Without `\date` none is printed.
 
+In a [project](../projects.md) the manifest gives the four, and what the document says itself goes before it.
+
 `\thetitle`, `\thesubtitle`, `\theauthor` and `\thedate` give the recorded texts back, for a running head or a last page.
 
 ```texish
