@@ -214,6 +214,10 @@ Each has settings of its own beside these, `\def circuitcolor {\drawingcolor}`, 
 
 A package draws with `\drawingInk{\circuitcolor}` and `\drawingPaint{\circuitfill}`, which give the colors that `auto` stands for.
 
+`\levelwords at:above align:left {x}{y}{\drawinglabelstyle}{words}` sets words in a drawing on a baseline that does not
+depend on their letters, so that those in a row stand on one line. `at:` says what of them is at y, `align:` what is at x, and
+`\\` parts their lines.
+
 **Sides** are `above`, `below`, `left` and `right`, and the corners `above-left`, `above-right`, `below-left` and `below-right`, for
 every anchor, point of a border and loop: `\at anchor:above-right`, `(a.below 24)`, `loop:left`. The baseline has `baseline`,
 `baseline-center` and `baseline-right`. Only the package `map` has the compass, `\place[north]`, where it is a direction.
@@ -354,14 +358,17 @@ the drawing itself (`plotareaw`, `diagramwidth`, `chordcw`) are no part of this 
 | `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesscoordstyle`; `\chessfigurinestyle`, a part of the size of the text; new `\chessmovestyle` for the whole of a printed move |
 | | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chesshighlightfill`, `chessbordercolor`, `chesspiececolor`; new `chessborderrule` |
 | `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordgridrule`, `chordnutrule` |
-| `circuit`, `logic` | `ckstyle` | `ckstandard`: it is ansi or iec |
-| | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
 | `diagram`, `flowchart`, `automaton`, `er` | four packages | `\use{diagram}`, with `\diagram`, `\flowchart`, `\automaton` and `\entitydiagram` |
 | | `dgface`, `dgfont`; `dglabelface`, `dglabelfont`; `dglabelgap` | `\diagramstyle`; `\diagramlabelstyle`; `diagramlabelsep` |
 | | `dgfill`, `dglinecolor`; the numbers written into the package | `diagramfill`, `diagramcolor`; `diagramrule`, `diagramgap`, `diagrampad`, which follow those of all drawings |
 | | `dgminw`, `dgminh`, `dgradius` | `diagramwidth`, `diagramheight`, `diagramradius`; new `diagramdoublegap`, `diagramloopheight`, `diagramhead`, `diagramheadsize` |
 | | `dgsubbar`; the distance between states and between entities, and the arrow of the first state | `flowchartbarsep`; `stategap`, `entitygap`, `statestartsize` |
 | | `dgslant`, `dgdiamondsx`, `dgdiamondsy`, `dghexcut`, `dgbend` | gone, as the engine has the borders |
+| `circuit`, `logic` (now one, `circuit`) | `ckstyle`; `ckcolor`, `cklinewidth` | `circuitstandard`: it is ansi or iec; `circuitcolor`, `circuitrule`, which follow those of `drawing` |
+| | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\circuitlabelstyle`, `\circuitsignstyle` for the letter in a meter and the signs of IEC; `\circuitpinstyle`; `circuitlabelsep` |
+| | `ckresistor`, `ckinductor`, `ckdiode`, `ckfuse`, `ckswitch`; `ckheight`, `ckplate`, `cksource`, `ckdot`, `ckterminal`, halves | `circuitresistorwidth` and so on; `circuitpartheight`, `circuitplateheight`, `circuitcirclesize`, `circuitjunctionsize`, `circuitterminalsize`, wholes; all in `em` |
+| | `ckcapgap`, `ckpitch`, `ckpinlength`; `ckenvelope` | `circuitplategap`, `circuitpingap`, `circuitpinwidth`; `circuitenvelope`, `on` or `off`; new `circuitgap` |
+| | `lgwidth`, `lgpitch`, `lglead`, `lgbubble` | `gatewidth`, `gateinputgap`, `gateleadwidth`, `gatebubblesize` |
 | `isbn`, `qrcode`, `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcolor`, `dmcolor`; `isbnfill`, `qrfill`, `dmfill` |
 | | `\isbndigitstyle`, `\isbnlinestyle` | the same |
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
