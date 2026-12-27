@@ -344,15 +344,19 @@ the head on each page after the first, `\continuedlayout name num`, `\continueds
 | | no label for chapters, no range of verses | `\usfmcllayout label num`, `\usfmclstyle`, `usfmclalign`, `usfmclabove`, `usfmclbelow`; `\usfmrangelayout chapter verse tochapter toverse`; `\usfmcalayout num`, `\usfmvalayout num` |
 
 **Packages of drawings.** A size goes into the style beside it, an ink ends in `color` and an area in `fill`. Measures of
-the drawing itself (`plotareaw`, `dgminw`, `chordcw`) are no part of this and may keep their names.
+the drawing itself (`plotareaw`, `dgminw`) are no part of this and may keep their names.
 
 | Package | Now | Becomes |
 |---|---|---|
-| `calendar` | `caltitlesize`, `calheadsize`, `caldaysize`, `caltitleink`, `calheadink`, `caltext` | into `\caltitlestyle`, `\calheadstyle`, `\caldaystyle` |
-| | `calweekendink`, `caltitlebg`, `calheadbg`, `calgrid`, `caltodayfill` | `\calweekendstyle`, `caltitlefill`, `calheadfill`, `calgridcolor`, `caltodayfill` |
-| `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesscoordstyle`; `\chessfigurinestyle`, a part of the size of the text; new `\chessmovestyle` for the whole of a printed move |
-| | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chesshighlightfill`, `chessbordercolor`, `chesspiececolor`; new `chessborderrule` |
-| `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordgridrule`, `chordnutrule` |
+| `calendar` | `caltitlesize`, `calheadsize`, `caldaysize`, `caltitleink`, `calheadink`, `caltext` | into `\calendartitlestyle`, `\calendarheadstyle`, `\calendardaystyle`, with `\calendarweekendstyle` and `\calendartodaystyle` over it, and `\calendaryearstyle` |
+| | `calweekendink`, `caltitlebg`, `calheadbg`, `calgrid`, `caltodayfill`, `calmarkedfill` | `calendarweekendfill`, `calendartitlefill`, `calendarheadfill`, `calendarrulecolor`, `calendartodayfill`, `calendarmarkfill`; new `calendarrule` |
+| | `calcw`, `calch`, `caltitleh`, `calheadh`, `calpad` | `calendarcellwidth`, `calendarcellheight`, `calendartitleheight`, `calendarheadheight`, `calendarpad`, in `em`; new `calendarcompactwidth`, `calendarcompactheight`, `calendargap` |
+| | `calweekstart`, `calweekend`, `caltoday`, `calmarked` | `calendarweekstart` and `calendarweekend`, with the days by their names; the options `today:` and `mark:` |
+| `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesslabelstyle`; `\chessfigurinestyle`, a part of the size of the text; `\chessmovestyle` for the whole of a printed move, `\chessvariationstyle` for one of a variation |
+| | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chessmarkfill`, `chessrulecolor`, `chesspiececolor`; new `chessrule` |
+| | `chesssquare`; `chesscoords`, `chessflip`, `chesshighlight`; `chessfigurines` 1 or 0 | `chesssquaresize`, in `em`; `chesslabels` and `chessview`, options of `\board` too, and its `mark:`; `outline`, `sides` or `letters` |
+| `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordrule`, `chordnutrule`, `chordmarkrule` |
+| | `chordcw`, `chordch`; the radii of dots and rings | `chordstringgap`, `chordfretgap`, `chorddotsize`, `chordmarksize`, `chordmarksep`, in `em`; new `chordstrings`, `chordfrets` |
 | `circuit`, `logic` | `ckstyle` | `ckstandard`: it is ansi or iec |
 | | `\ckface`, `ckfont`, `\cklabelfont`; `ckpinfont`; `cklabelgap` | `\cklabelstyle`; `\ckpinstyle`; `cklabelsep` |
 | `diagram` and its family | `\dgface`, `dgfont`; `\dglabelface`, `dglabelfont`; `dglabelgap` | `\dgnodestyle`; `\dglabelstyle`; `dglabelsep` |
