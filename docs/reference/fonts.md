@@ -65,9 +65,10 @@ These typefaces come with texish:
 | `newcm` | New Computer Modern, which has Greek and Cyrillic too |
 | `noto` | Noto Serif and Noto Sans |
 | `jetbrains` | JetBrains Mono, for code |
+| `alegreyasans` | Alegreya Sans, in which slides are set |
 
 `lmmath`, `bravura`, `chess` and `emoji` have only signs, and are used by the engine and the packages. With `texish-fonts`
-[installed](start.md#installing) there are also, for Latin letters, `ebgaramond`, `alegreya`, `alegreyasans`, `gentium`, `gentiumbook`,
+[installed](start.md#installing) there are also, for Latin letters, `ebgaramond`, `alegreya`, `gentium`, `gentiumbook`,
 `cinzel`, `pt`, `nosifer` and `rubik-wet-paint`; for other scripts `hebrew`, `ezra`, `arabic`, `amiri`, `devanagari`, `bengali`, `gujarati`,
 `gurmukhi`, `kannada`, `telugu`, `tamil`, `ethiopic`, `thai`, `cjksc` (Chinese, simplified), `cjktc` (Chinese, traditional), `cjkjp` (Japanese)
 and `cjkkr` (Korean); and `petaluma`, for music that looks handwritten. A character that the typeface of the text does not have

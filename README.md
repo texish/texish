@@ -10,7 +10,7 @@ language model that is to write texish reads [one page](docs/for-ai-models.md). 
     brew install edadma/tap/texish
 
 It comes with Latin Modern and its math, New Computer Modern, JetBrains Mono, Noto Serif and Noto Sans, the signs and emoji of
-Noto, and Bravura for music. The other typefaces are in a formula of their own:
+Noto, Bravura for music, and Alegreya Sans for slides. The other typefaces are in a formula of their own:
 
     brew install edadma/tap/texish-fonts
 

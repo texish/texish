@@ -11,7 +11,7 @@ brew install edadma/tap/texish
 ```
 
 This brings the program `texish`, all the packages, and the typefaces that a document starts with: Latin Modern with its
-mathematics, New Computer Modern, JetBrains Mono, Noto Serif, Noto Sans, signs, emoji, and a font for music. More typefaces,
+mathematics, New Computer Modern, JetBrains Mono, Noto Serif, Noto Sans, Alegreya Sans, signs, emoji, and a font for music. More typefaces,
 among them EB Garamond, Alegreya, Gentium, Cinzel and those for Hebrew, Arabic, Chinese, Japanese, Korean and the scripts of
 India, are in a formula of their own:
 
