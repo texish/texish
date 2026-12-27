@@ -86,9 +86,14 @@ private registerMathArrays(t: Typesetting)
 
   // `\cases{…}`: a brace over rows of a value and, in words, when it holds. Formulas in the words are in `$…$`.
   t.formulaCommand("cases", (formula, place) ->
-    val rows = splitRows(t, writtenOut(t, t.processor.readBareArgument(place)?, place)?)
+    val rows = splitRows(
+      t,
+      writtenOut(t, t.processor.readBareArgument(place)?, place, hasWords = true)?,
+    )
     val cells = eachCell(t, formula, rows, (cell, column, isLast) ->
-      if column == 0 then formula.part(MathStyle.Text, cell, closed = not isLast) else textCell(t, cell))?
+      (if column == 0 then formula.part(MathStyle.Text, cell, closed = not isLast)
+        else textCell(t, cell))
+        .map(box -> [box]))?
     val array = cells.lines(formula, AllLeft, equationSep).box
     Ok(formula.put(formula.builder.delimited(Some('{'), array, None), MathClass.Inner)))
 
@@ -140,7 +145,7 @@ private addArray(
   val rows = splitRows(t, writtenOut(t, body, place)?)
   for row in rows do checkSole(kind.pattern, row.tokens)?
   val cells = eachCell(t, formula, rows, (cell, column, isLast) ->
-    arrayCell(formula, kind.pattern, cell, column, closed = not isLast))?
+    arrayCells(formula, kind.pattern, cell, column, closed = not isLast))?
   val lines = cells.lines(formula, kind.pattern, kind.pairSep)
   val array = onRow match
     Some(First) if cells.rows.nonEmpty -> lines.onRow(0).box
@@ -150,22 +155,27 @@ private addArray(
   else formula.put(formula.builder.delimited(kind.left, array, kind.right), MathClass.Inner)
   Ok(())
 
-// The cell in a column of an array. The right side of an equation begins with an empty atom, from which its relation
-// has the space it would have from the left side. With `closed` another cell comes after it, which closes this one but in
-// equations, whose two sides are one formula.
-arrayCell(
+// What a cell of an array sets from the column `column` on: a box, and one more for each `&` that a macro in it stands for. The
+// right side of an equation begins with an empty atom, from which its relation has the space it would have from the left side.
+// With `closed` another cell comes after it, which closes this one but in equations, whose two sides are one formula.
+arrayCells(
     formula: FormulaMode,
     pattern: ArrayPattern,
     cell: Vector[Token],
     column: int,
     closed: bool = false,
-) -> Result[Box, TexishError]
+) -> Result[Vector[Box], TexishError]
   val isEquation = pattern == Alternating
-  formula.part(
+  // a row of formulas that are centred has no columns
+  if pattern == Gathered
+    return formula.part(pattern.cellStyle, cell, closed = closed).map(box -> [box])
+  formula.cellParts(
     pattern.cellStyle,
     cell,
-    begun = isEquation and column rem 2 == 1,
+    column,
+    isBegun = at -> isEquation and at rem 2 == 1,
     closed = closed and not isEquation,
+    areClosed = not isEquation,
   )
 
 // `\begin{array}{l|cr}`: an array with its columns said, and rules between them with `|` and between the rows
@@ -175,8 +185,15 @@ private columnArray(t: Typesetting, formula: FormulaMode, place: Option[Position
   val spec = ColumnSpec.parse(columns).mapErr(message -> TexishError(message, place))?
   val body = writtenOut(t, t.processor.collectEnvBody("array", place)?, place)?
   val (rows, hrules) = takeRules(everyRow(t, body))?
-  val cells = eachCell(t, formula, rows, (cell, _, isLast) ->
-    formula.part(MathStyle.Text, cell, closed = not isLast))?
+  val cells = eachCell(t, formula, rows, (cell, column, isLast) ->
+    formula.cellParts(
+      MathStyle.Text,
+      cell,
+      column,
+      isBegun = _ -> false,
+      closed = not isLast,
+      areClosed = true,
+    ))?
   val array = formula.builder
     .columnArray(cells.rows, spec, hrules, cells.extras, cells.spans)
     .mapErr(message -> TexishError(message, place))?
@@ -194,7 +211,8 @@ impl CellRows
   private lines(formula: FormulaMode, pattern: ArrayPattern, pairSep: real) -> ArrayBox =
     formula.builder.lines(rows, pattern, pairSep, extras = extras, spans = spans)
 
-// The boxes `set` makes of the cells of `rows`, each given with its column and whether it is the last of its row.
+// The boxes `set` makes of the cells of `rows`, each given with its column and whether it is the last of its row. Of one cell
+// it makes several where a macro in it stands for an `&`.
 //
 // `\hdotsfor[stretch]{count}` in the place of a cell is dots across so many columns, further apart than usual by
 // `stretch` times.
@@ -202,7 +220,7 @@ private eachCell(
     t: Typesetting,
     formula: FormulaMode,
     rows: Vector[SourceRow],
-    set: (Vector[Token], int, bool) -> Result[Box, TexishError],
+    set: (Vector[Token], int, bool) -> Result[Vector[Box], TexishError],
 ) -> Result[CellRows, TexishError]
   val built = Vector.newBuilder[Vector[Box]]()
   val spans = Vector.newBuilder[ArraySpan]()
@@ -216,7 +234,7 @@ private eachCell(
         val builder = formula.builder
         spans.addOne(ArraySpan(i, boxes.length, count, width -> builder.dotsAcross(width, stretch)))
         for _ in 0..<count do boxes += hbox([])
-      else boxes += set(cell, boxes.length, at == cells.length - 1)?
+      else boxes ++= set(cell, boxes.length, at == cells.length - 1)?
     built.addOne(boxes.toVector)
   Ok(CellRows(built.result(), rows.map(_.extra), spans.result()))
 
@@ -245,47 +263,66 @@ private isRowEnd(token: Token) -> bool = token is Token.ControlSeq("cr" | "\\", 
 
 // The body of an array as it is parted into rows and cells. Where a loop, a conditional or a macro in it makes any of these,
 // the whole is run, as a formula that a value holds is: what it makes is written out, with what the variables were there in
-// the place of each. Any other body is as it is written.
+// the place of each. Any other body is as it is written, one too in which macros make cells and no rows: an `&` of theirs
+// parts the cell where it is read, but for one in the words of `\cases`, which `hasWords` says there are.
 writtenOut(
     t: Typesetting,
     body: Vector[Token],
     place: Option[Position],
+    hasWords: bool = false,
 ) -> Result[Vector[Token], TexishError] =
-  if RowMakers(t.processor).areIn(body) then t.processor.settledFormula(body, place) else Ok(body)
+  if RowMakers(t.processor, hasWords).areIn(body)
+    t.processor.settledFormula(body, place)
+  else
+    Ok(body)
 
-// Looks for what makes cells or rows of an array without a sign of them that is written in it.
-private class RowMakers(processor: Processor)
+// Looks for what makes cells or rows of an array without a sign of them that is written in it: cells that a macro makes only
+// `withCells`.
+private class RowMakers(processor: Processor, withCells: bool)
   // The macros that have been looked into.
   private val seen = mutable.Set[string]()
 
-  areIn(body: Vector[Token]) -> bool = makes(body, inSight = true)
+  areIn(body: Vector[Token]) -> bool = makes(body, inSight = true, cells = true)
 
   // Whether `tokens`, outside every group and environment, make a cell or a row, not counting what is written there
-  // `inSight` and in no conditional.
-  private makes(tokens: Vector[Token], inSight: bool) -> bool
+  // `inSight` and in no conditional. An `&` counts only with `cells`.
+  private makes(tokens: Vector[Token], inSight: bool, cells: bool) -> bool
     var depth = 0
     var conditionals = 0
     for (token, i) in tokens.zipWithIndex
       depth += token.nesting
       if depth == 0
-        if (not inSight or conditionals > 0) and parts(token) then return true
+        if (not inSight or conditionals > 0) and parts(token, cells) then return true
         processor.meaningOf(token) match
           Value.Macro(_, body, _) ->
             // what is given to it may be what makes them, `\when{n > 1}{a & b \\}`
-            if seen.add(token.writtenName) and makes(body.tokens, inSight = false) then return true
-            if groupsAfter(tokens, i).exists(group -> makes(group, inSight = false))
+            if (seen.add(token.writtenName)
+                and makes(body.tokens, inSight = false, cells = withCells))
+              return true
+            if groupsAfter(tokens, i).exists(group -> makes(
+              group,
+              inSight = false,
+              cells = withCells,
+            ))
               return true
           _ -> token match
             Token.ControlSeq("for" | "while", _) ->
-              if groupsAfter(tokens, i).exists(group -> makes(group, inSight = false))
+              if groupsAfter(tokens, i).exists(group -> makes(
+                group,
+                inSight = false,
+                cells = cells,
+              ))
                 return true
             Token.ControlSeq("if" | "ifx", _) -> conditionals += 1
             Token.ControlSeq("fi", _) -> conditionals -= 1
             _ -> ()
     false
 
-  private parts(token: Token) -> bool =
-    isRowEnd(token) or token is Token.Active('&', _) or token is Token.ControlSeq("hline", _)
+  private parts(token: Token, cells: bool) -> bool =
+    isRowEnd(token) or cells and token is Token.Active('&', _) or token is Token.ControlSeq(
+      "hline",
+      _,
+    )
 
   // What is in the groups that come after the token at `i`, up to the next command, but for the variable of a loop.
   private groupsAfter(tokens: Vector[Token], i: int) -> Vector[Vector[Token]]
