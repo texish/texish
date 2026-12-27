@@ -1,0 +1,141 @@
+# Values, lists and files
+
+The commands that compute and that handle data. How they are used in macros, conditions and loops is told on
+[the page of the language](language.md); this one lists them all.
+
+Every command of this page that gives a value may be written as a command, `\nth{\xs}{2}`, and as a function in an expression,
+`nth(xs, 2)`. Items are counted from 1. In a
+command a variable is written with its backslash, `{\xs}`: `\nth{xs}{2}` is the second letter of the word xs, as a text counts as
+the list of its characters. In an expression it is the bare name.
+
+## Variables and macros
+
+| Command | What it does |
+|---|---|
+| `\set name {…}` `\set name = {…}` | keeps a text as it is written, or what an expression gives |
+| `\the{…}` | prints what an expression gives |
+| `\def name a b= [c:3] {…}` | a macro; see [macros](language.md#macros) |
+| `\keep` `\global` | before a `\set`, `\def`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
+| `\gdef` | is `\global\def` |
+| `\let new old` | another name for a command |
+| `\addto name {…}` | puts code at the end of a macro |
+| `\usename{name}` | runs the command whose name is worked out |
+| `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it |
+| `\newlength{gap}` `\setlength{gap}{6pt}` `\addtolength{gap}{2pt}` | a length, set and added to; `\set gap = {gap + 2pt}` does the same |
+| `\detokenize{…}` | its argument as it is written, nothing in it run |
+| `\scantokens{…}` | the reverse: reads a text as source. `dir:` is where the files in it are looked for |
+
+## Conditions and loops
+
+| Command | What it does |
+|---|---|
+| `\if {condition} … \else … \fi` | one of two; `\else` may be left out |
+| `\ifx\a\b … \fi` | whether two names mean the same |
+| `\for\x{items}{…}` | the body for each item. `\forloop` says where the loop is: `forloop.index`, `.first`, `.last`, `.length`, and `.rindex` from the end |
+| `\while {condition} {…}` | for as long as it holds |
+
+`\done` does nothing, and may close a loop for the eye.
+
+## Numbers
+
+| Command | What it gives |
+|---|---|
+| `\fixed{3.14159}{2}` | exactly so many places: 3.14 |
+| `\minimum{\xs}` `\maximum{\xs}` `\total{\xs}` | of a list |
+| `\isnumber{\x}` | whether it is a number, or a text that writes one |
+| `\randomint{1}{6}` `\randomreal{0}{1}` | a whole number at random, both ends among them, and any number from the one to just below the other |
+| `\randomitem{\xs}` `\shuffle{\xs}` | an item at random, and all of them in an order at random |
+| `\randomseed{7}` | begins a series that is the same every time |
+
+`\arabic`, `\roman` and the others that print a number in another way are with [the counters](references.md#counters), `\numeral` with
+[the languages](fonts.md#languages). The functions that only an expression has, as `round` and `sqrt`, are listed in
+[the language](language.md#numbers-and-lengths).
+
+## Lists
+
+| Command | What it gives |
+|---|---|
+| `\seq{3 1 2}` | a list of these; an item with spaces stands in braces |
+| `\range{1}{5}` | the numbers from one to the other |
+| `\words{Ash and Birch}` | the words of a text |
+| `\size{\xs}` | how many |
+| `\nth{\xs}{2}` `\head{\xs}` `\last{\xs}` `\tail{\xs}` | an item, the first, the last, all but the first |
+| `\slice{\xs}{2}{3}` | from the second, three |
+| `\append{\xs}{\x}` `\prepend{\xs}{\x}` `\put{\xs}{2}{\x}` | with one more at the end, at the beginning, or with the second replaced |
+| `\concat{\xs}{\ys}` `\reverse{\xs}` `\chunk{\xs}{2}` | two joined, backward, in groups of two |
+| `\contains{\xs}{\x}` `\indexof{\xs}{\x}` | whether it is there, and where; 0 is nowhere |
+| `\sort{\xs}` | in order, numbers as numbers |
+| `\sortby\x{xs}{key}` | by what an expression gives for each |
+| `\sortwords\x{xs}{key}` | in the order that words have in the language of the document |
+| `\sortedgroups\x{xs}{text}` | the same, in groups with a letter: a list of maps with `label`, `kind` and `items` |
+| `\filter\x{xs}{condition}` | those for which it holds |
+| `\transform\x{xs}{expression}` | what the expression gives for each |
+| `\join{\xs}{, }` | one text, with something between |
+
+```texish
+\set xs {\seq{3 1 2}}
+\join{\sort{\xs}}{, }; \the{size(xs)} of them, \the{total(xs)} in all; \for\x{\reverse{\xs}}{\x\if {not forloop.last}--\fi}.
+```
+
+## Maps
+
+| Command | What it does |
+|---|---|
+| `\map{Ash 4 Birch 5}` | gives a map of keys and values; `days["Ash"]` and `days.Ash` are an entry |
+| `\mapset days {Cedar} {6}` | adds or changes one |
+| `\mapdel days {Ash}` | takes one out |
+| `\keys{\days}` `\values{\days}` | the keys, and the values, as lists |
+
+## Texts
+
+| Command | What it gives |
+|---|---|
+| `\cat{a}{b}` | two joined; in an expression any number, `cat("a", b, "c")` |
+| `\upcase{…}` `\downcase{…}` `\trim{…}` | in capitals, in small letters, without spaces at its ends |
+| `\split{a,b}{,}` | the parts between a sign |
+| `\replace{text}{from}{to}` | every place where a text occurs |
+| `\startswith{text}{part}` `\endswith{text}{part}` | whether it does |
+| `\repeat{ab}{3}` | ababab |
+| `\characters{…}` | its characters as a reader sees them, an accent with its letter |
+| `\ord{A}` `\chr{65}` | the number of a character in Unicode, and the character |
+| `\nearname{written}{\names}` | the name that somebody may have meant, for a message |
+
+## Files and packages
+
+| Command | What it does |
+|---|---|
+| `\use{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document. `\use{./box}` looks beside the document first |
+| `\include{chapter1.texish}` | reads a file as if it stood here |
+| `\whenused{box}{…}` | runs code when that package has been loaded, or never |
+| `\readdata{stations.csv}` | the rows of a table in a file; see [data from a file](language.md#data-from-a-file) |
+| `\datarows{\names}{fields}` | the same written in the document |
+| `\readbibtex{refs.bib}` | the works in a file of BibTeX, as a map, for the package [`bibliography`](packages/bibliography.md) |
+| `\usfm{john.usfm}` | sets a book of Scripture; it needs the package [`usfm`](packages/usfm.md). With `usfmintro` 0 its introduction is left out |
+
+## Environments
+
+| Command | What it does |
+|---|---|
+| `\begin{name}…\end{name}` | sets what stands between in an environment, which is a group |
+| `\newenvironment name a [b:3] {begin} {end}` | makes one; `endinpar:1` before the parameters lets the end code run in the last paragraph |
+| `\renewenvironment` | changes one there is |
+| `\newrawenvironment name {code}` | one whose body is not run: the code finds it as text in `rawbody`, and the directory of its file in `rawdir` |
+| `\renewrawenvironment` | changes such a one |
+
+```texish
+\newenvironment remark who {\par\bold{Note by \who.} } {\par}
+\begin{remark}{Ann}
+The gate does not close.
+\end{remark}
+```
+
+## Hooks and messages
+
+| Command | What it does |
+|---|---|
+| `\addtohook name {…}` `\usehook name` | adds code to a list, and runs all of it, for packages that leave a place for others |
+| `\message{…}` | prints a line where texish runs |
+| `\warning{…}` | prints a warning with the place |
+| `\error{…}` | stops with a message |
+| `\errorat{\text}{5}{…}` | the same, at the fifth character of what a parameter `<text>` was given |
+| `\codesyntax` | in a package: spaces and line ends in what follows are only layout |

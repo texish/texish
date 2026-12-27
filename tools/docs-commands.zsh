@@ -73,7 +73,7 @@ rows, missing = [], []
 for name in sorted(set(commands) | symbols, key=lambda n: (n[0].isalpha(), n.lower(), n)):
     page = page_of(name, True)
     if page: rows.append((f"`\\{name}`" if name != "`" else "`` \\` ``", page))
-    else: missing.append(f"\\{name}")
+    elif name not in settings: missing.append(f"\\{name}")
 settled = []
 for name in sorted(settings):
     page = page_of(name, False)

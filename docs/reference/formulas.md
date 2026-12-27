@@ -47,9 +47,9 @@ over any number of variables.
 
 | Command | What it does |
 |---|---|
-| `\left( … \right)` | fences as high as what is between them; `.` is none |
+| `\left( … \right)` | fences as high as what is between them; `.` is none, and `\\|` a double bar |
 | `\middle\|` | one between them, as high |
-| `\big(` `\Big(` `\bigg(` `\Bigg(` | larger by steps. With `l`, `r` or `m`, `\bigl(` and `\bigr)`, they open, close or stand between |
+| `\big(` `\Big(` `\bigg(` `\Bigg(` | larger by steps. They open with an `l`, `\bigl(`, `\Bigl(`, `\biggl(`, `\Biggl(`, close with an `r`, `\bigr)`, `\Bigr)`, `\biggr)`, `\Biggr)`, and stand between with an `m`, `\bigm`, `\Bigm`, `\biggm`, `\Biggm` |
 | `\fence size:2 class:open {(}` | the same by a number; the class is `open`, `close` or left out |
 
 ## Marks and arrows over letters
@@ -85,7 +85,7 @@ for the space around it.
 | Written | What it is |
 |---|---|
 | `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` | a matrix in parentheses; also `\pmatrix{a & b \\ c & d}` |
-| `matrix` `bmatrix` `Bmatrix` `vmatrix` `Vmatrix` | with no fence, with brackets, braces, bars, double bars |
+| `matrix` `bmatrix` `Bmatrix` `vmatrix` `Vmatrix` | with no fence, with brackets, braces, bars, double bars; as commands `\matrix`, `\bmatrix`, `\Bmatrix`, `\vmatrix`, `\Vmatrix` |
 | `smallmatrix` | one for a line of text |
 | `\begin{array}{c\|c}` | with its columns said, `\hline` between rows |
 | `\begin{cases} 1 & \text{if } n > 0 \\ 0 & \text{else} \end{cases}` | a brace over cases |

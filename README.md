@@ -2,7 +2,8 @@
 
 A TeX-class typesetting engine with its own macro language, written in Avin.
 
-The design is in [docs/design.md](docs/design.md).
+How to use it is in [the reference](docs/reference/README.md), which begins with [a first document](docs/reference/start.md). A
+language model that is to write texish reads [one page](docs/for-ai-models.md). The design is in [docs/design.md](docs/design.md).
 
 ## Installing
 

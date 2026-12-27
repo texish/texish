@@ -205,7 +205,7 @@ These work anywhere, also in an expression with variables that hold points, `\se
 | `\includegraphics[width=0.5\linewidth]{bell.png}` | an image, PNG or JPEG, in a width; also `height=` and `scale=` |
 | `\image{bell.png}` | one at its own size, a pixel being `imageScaling` points, 1 |
 | `\defbitmap{mark}{8}{8}{1}{…}` | a small black image written in the document: its name, width and height in pixels, bits for each, and those in base64 |
-| `\usebitmap width:10pt {mark}` | sets it. `imagessupported` is 0 where no image can be shown |
+| `\usebitmap width:10pt {mark}` | sets it. `\imagessupported` is 0 where no image can be shown |
 
 A file is looked for beside the document.
 

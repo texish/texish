@@ -22,6 +22,7 @@ These change all that comes after them in the group:
 |---|---|
 | `\bfseries` `\mdseries` | bold, and the usual weight again |
 | `\itshape` `\slshape` `\upshape` | italic, slanted, upright |
+| `\emshape` | as `\emph`: italic, or upright where the text is italic |
 | `\scshape` `\allscshape` | small capitals |
 | `\rmfamily` `\sffamily` `\ttfamily` | the serif, the sans-serif and the monospaced letters |
 | `\normalfont` | all of these back to the usual |

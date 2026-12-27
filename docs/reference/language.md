@@ -1,7 +1,10 @@
-# Computing in texish
+# The language
 
-How a document computes: numbers, lengths, conditions, lists. For people and for AI models who write texish. The
-reasons are in [expressions.md](expressions.md).
+How a document has variables and macros of its own, how it computes, decides and repeats, and how it reads data. All the
+commands for this, one by one, are on [the page of values](values.md).
+
+A command is a backslash and letters, and small and large letters are different. What it takes stands after it in braces. An option stands
+before that, by its name, with a colon and no space after it: `\columns gap:18pt {2}{…}`. A value with a space in it stands in braces, `gap:{2 * edge}`.
 
 ## Two rules
 
@@ -21,14 +24,17 @@ reasons are in [expressions.md](expressions.md).
 There are \the{n + 1} songs.       // There are 4 songs.
 ```
 
+A variable is printed by its name, `\title`, and its name ends where the letters do: `\title{}s` puts an s after it.
+
 ## Conditions
 
 ```texish
+\set n = {3} \set title {Psalms} \set xs {\seq{1 3 5}}
 \if {n > 2 and n < 5}a few\else many\fi
-\if {2 < n < 5}…\fi                               // the same
-\if {title = "Psalms" or not given(title)}…\fi
-\if {n in xs}…\fi                                 // an item of a sequence, a key of a map, a piece of a text
-\if {n not in xs}…\fi
+\if {2 < n < 5}the same\fi
+\if {title = "Psalms" or not given(title)}yes\fi
+\if {n in xs}an item of a list, a key of a map, or a piece of a text\fi
+\if {n not in xs}none\fi
 ```
 
 Equality is one `=`. A condition is `true` or `false`, or a number, of which 0 is false. A text is neither, and an
@@ -36,7 +42,7 @@ error: `given(title)` asks whether there is one. `given` is also the only way to
 
 The branches of an `\if` are text, also in an expression, so a value in one is written with `\the`:
 
-```texish
+```text
 \set a = {\if {given(gap)}\the{gap}\else 28\fi}   // with a bare gap, a would be the word "gap"
 ```
 
@@ -47,9 +53,10 @@ The branches of an `\if` are text, also in an expression, so a value in one is w
 bare 145.
 
 ```texish
-\hbox to:{hsize / 2 - gap} {…}
+\set gap = {12pt} \set edge = {4pt} \set n = {2} \set x = {20} \set y = {15}
+\hbox to:{hsize / 2 - gap} {half a line\hfil less a gap}
 \vskip {n * 6pt}
-\picture width:{w + 2 * edge} height:40pt {
+\picture width:{100pt + 2 * edge} height:40pt {
   \line{(x - 8, y) (x + 8, y)}                    // points in parentheses
   \line{x y {x + 8} y}                            // or bare numbers: a sum with spaces in it stands in braces
 }
@@ -58,9 +65,20 @@ bare 145.
 A length that stretches is no expression: `\set skip {12pt plus 2pt}` keeps one, and `\vskip {n * 6pt} plus 2pt` takes
 one.
 
-Functions: `min max abs floor ceil round(x, places) trunc mod sqrt exp ln sin cos tan` (with `sind cosd tand` for
-degrees), `size(xs)`, `cat("a", b)`, `bitand bitor bitxor bitnot shl shr`; constants `pi` and `tau`. Every command that
-gives a value is a function too: `nth(xs, 2)`, `head(xs)`, `wd("box")`.
+| Functions | |
+|---|---|
+| `min` `max` `abs` `sign` | of any number of arguments the first two; `sign` is -1, 0 or 1 |
+| `floor` `ceil` `trunc` `round(x)` `round(x, 2)` | down, up, toward 0, to the nearest, to so many places |
+| `mod(a, b)` | the remainder, as `%` |
+| `sqrt` `cbrt` `pow(x, y)` `hypot(x, y)` | roots and powers |
+| `exp` `ln` `log` `log2` `logb(b, x)` | `log` is to the base 10 |
+| `sin` `cos` `tan` `asin` `acos` `atan` `atan2(y, x)` | in radians; `sind`, `cosd`, `tand`, `asind`, `acosd`, `atand` and `atan2d` in degrees, and `deg` and `rad` turn one into the other |
+| `sinh` `cosh` `tanh` | |
+| `bitand` `bitor` `bitxor` `bitnot` `shl` `shr` | of the bits of whole numbers |
+| `cat("a", b)` `size(xs)` `given(x)` `attempt(…)` | texts joined, a count, whether there is something, and [a calculation that may fail](#calculations-without-a-result) |
+
+The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that gives a value is a function too: `nth(xs, 2)`, `head(xs)`,
+`wd("box")`.
 
 ## Lists and maps
 
@@ -69,20 +87,24 @@ gives a value is a function too: `nth(xs, 2)`, `head(xs)`, `wd("box")`.
 \set days {\map{1 31 2 28 3 31}}
 \the{xs[1]}                        // 3: items are counted from 1
 \the{days[2]}                      // 28: the entry with the key 2
-\the{row.name}                     // the entry "name" of a map
-\if {days[13] = none}…\fi          // what is not there is none
+\if {days[13] = none}no such month\fi
+\set row {\map{name Ash beats 4}}
+\the{row.name}                     // Ash: the entry "name" of a map
 
 \filter\x{xs}{x > 1}               // 3, 2
 \transform\x{xs}{x * x}            // 9, 1, 4
 \sortby\x{xs}{-x}                  // 3, 2, 1
-\for\i{\range{1}{n - 1}}{\the{i * i} }
+\for\i{\range{1}{4}}{\the{i * i} } // 1 4 9 16
 
 \set big = {\filter\x{xs}{x > 1}}  // a command that gives a list may stand in an expression
 \the{size(\filter\x{xs}{x > 1})}   // 2
 ```
 
-Where a command asks for items, one word that names a list or a map, `{xs}` or `{row.parts}`, is that list, as `{\xs}` is.
-Any other word is a text.
+A command of these that stands in the text by itself keeps its list and prints nothing; `\join{…}{, }` prints one, or a loop.
+
+`\for`, `\filter`, `\transform`, `\sortby`, `\sortwords`, `\tablerows` and the other commands that go through items take one word that
+names a list or a map, `{xs}` or `{row.parts}`, for that list, as `{\xs}` is. Any other word is a text. The commands that take a value,
+as `\nth{\xs}{2}` and `\join{\xs}{, }`, need the backslash: `xs` is to them a text of two letters.
 
 A key written after a point has to be there: `row.nme` is an error, `'row.nme' is not set; did you mean row.name?`.
 `given(row.name)` asks for it, and so does `row.name = none`. A key in brackets may be missing, `row["name"]`, and is `none`
@@ -96,6 +118,7 @@ A loop, an `\if` and a macro may make the rows of a table, with `&`, `\\` and `\
 row. So they may in an `align`, a `cases` and a matrix:
 
 ```texish
+\set costs {\seq{{\map{key Boat value 12.5}} {\map{key Rope value 3.25}}}}
 \set sum = {0}
 \tabular{l r}{
   \for\c{costs}{\set sum = {sum + c.value}\c.key & \the{fixed(c.value, 2)} \\}
@@ -114,19 +137,28 @@ A list may stand in a variable as it is written. Its items in braces stay items,
 
 ```texish
 \set pairs {{1 2} {3 4}}
-\for\p{\pairs}{…}                                     // twice: 1 2, and 3 4
+\for\p{\pairs}{(\p) }                                // twice: (1 2) and (3 4)
 ```
 
 ## Data from a file
 
 `readdata` reads a file whose name ends in `.csv` or `.tsv`. The value is a sequence of maps, one for each row, by the names
-in the first row of the file. `\datarows{names}{fields}` makes the same of what is written in the document.
+in the first row of the file. `stations.csv`, below, is the file of the examples after it. `\datarows{names}{fields}` makes the same of what is written in the document.
+
+```text
+name,line,opened,sold,Unit price
+Harbor,Coast,1994,310.5,4.50
+Lighthouse,Coast,2001,122,4.50
+Summit,Hill,1988,87.25,6.00
+Quarry,Hill,2010,45,6.00
+```
 
 ```texish
+\use{document}
 \set stations = {readdata("stations.csv")}
 \set readings {\datarows{temperature kiloohms}{-20 96.36  -10 55.05  0 32.55}}
 
-\datatable{stations}                          // a table of all of it, with `document`
+\datatable{stations}                          // a table of all of it, a command of `document`
 \datatable columns:{name sold} headings:{Station {Sold a day}} places:{sold 2} {stations}
 \datatable long:on {readdata("stations.csv")} // over as many pages as it needs
 
@@ -140,6 +172,8 @@ in the first row of the file. `\datarows{names}{fields}` makes the same of what 
 In a `\plot` the options of a series name the columns, and a loop draws one series for each value of a column:
 
 ```texish
+\use{plot}
+\set stations = {readdata("stations.csv")}
 \plot{\bars x:name y:sold {\stations}}
 \plot{
   \for\l{Coast Hill}{\points x:opened y:sold [\l]{\filter\s{\stations}{s.line = l}}}
@@ -150,6 +184,7 @@ A table with a layout of its own is a `tabular` or a `longtable` in which `\tabl
 the start of a row, and ends each row that it sets:
 
 ```texish
+\set stations = {readdata("stations.csv")}
 \begin{tabular}{l S}
 \toprule Station & Sold \\ \midrule
 \tablerows\s{\stations}{\s.name & \fixed{\s.sold}{1}}
@@ -172,7 +207,7 @@ warning. In an expression the day has parts, which are numbers, so that a macro 
 ```texish
 \today                                     // December 26, 2026
 \the{today.day}.\the{today.month}.\the{today.year}    // 26.12.2026
-\if {today.weekday > 5}…\fi                // the days of a week are counted from Monday, 1, to Sunday, 7
+\if {today.weekday > 5}the weekend\fi                // the days of a week are counted from Monday, 1, to Sunday, 7
 
 \set mois {janvier février mars avril mai juin juillet août septembre octobre novembre décembre}
 \def ledate d= {\the{d.day} \the{nth(words(mois), d.month)} \the{d.year}}
@@ -182,31 +217,32 @@ warning. In an expression the day has parts, which are numbers, so that a macro 
 A part that a day does not have is an error. `\set d = {today}` keeps the day, with its parts. A macro, a variable or an option
 of yours that is called `today` goes before the command. `texish --date 2027-05-04` fixes the day.
 
-## Macros that compute
+## Macros
 
 ```texish
+\set n = {3} \set gap = {6pt}
 \def sq x= {\the{x * x}}           // x= takes a value: its argument is an expression
 \sq{n + 1}                         // 16
 \the{sq(n + 1) / 2}                // 8: the same macro, called as a function
 
-\def box [pad=3pt] w= {…}          // an option, with what it is when it is not given
-\box pad:{2 * gap} {hsize}
-\the{box(hsize, pad: 2 * gap)}
+\def room [pad=3pt] w= {\the{w - 2 * pad}} // an option, with what it is when it is not given
+\room pad:{2 * gap} {hsize}
+\the{room(hsize, pad: 2 * gap)}
 
-\def heading t {\bfseries \t}      // a plain parameter takes text
+\def heading t {{\bfseries\t}}     // a plain parameter takes text
+\heading{Four beats}
 ```
 
 An option goes before the arguments, by its name. One that the macro does not have is an error at that place:
-`\box: unknown option 'pda:' (it takes pad:)`.
+`\room: unknown option 'pda:' (it takes pad:)`.
 
 Options may stand in brackets as well, with a colon or an equals sign, and a comma or a space between two of them:
 
 ```texish
-\def recipe [serves:4] [time:30] name {…}
+\def recipe [serves:4] [time:30] name {\bold{\name}, for \serves, \time{} minutes. }
 \recipe[serves:8]{Bread}
 \recipe[serves=8, time=20]{Bread}
 \recipe[8]{Bread}                  // without a name, it is the first
-\recipe[serve:8]{Bread}            // an error: unknown option 'serve:'
 ```
 
 What does not begin with the name of an option, `[see: below]`, is a text and the value of the first.
@@ -216,17 +252,16 @@ and straight after that a value, and behind it there is an argument in braces fo
 not fit this is an argument or text, as it always was:
 
 ```texish
-\def shout words {…}
-\shout loud:on {Stop!}     // an error: {Stop!} is the argument, so loud:on is one too many
+\def shout words {<\words> }
 \shout note: words         // the argument is `note`, as a space comes after the colon
 \shout 12:30 {x}           // the argument is `12:30`, which begins with no name
 \shout a:b                 // the argument is `a:b`, as no other comes after it
 
-\def pair a b {…}
+\def pair a b {<\a, \b>}
 \pair a:b {c}              // two arguments
 ```
 
-Where the word may be an argument and is nearly the name of an option, `\box pda:4`, there is a warning. An argument in
+Where the word may be an argument and is nearly the name of an option, `\room pda:4`, there is a warning. An argument in
 braces, `\shout{a:b} {x}`, is never taken for an option.
 
 **An option with the name of a command.** In a body `\name` is the parameter `name`, whatever else has that name, so new
@@ -235,7 +270,7 @@ call and that for the body:
 
 ```texish
 \def label [at place:{0 0}] [color ink:black] words {\at{\place}{\color{\ink}\words}}
-\label at:{30 40} color:red {here}
+\picture width:80pt height:60pt {\label at:{30 40} color:red {here}}
 ```
 
 In an expression it is the second as well, `{size(place)}`. With one name, `[color:black]`, the body `{\color{\color}…}` would
@@ -266,8 +301,7 @@ what is in its parentheses, and nothing, which is `none`, where a calculation in
 a value that is no finite number, as `ln(0)` and `sqrt(-1)`. This may be deep in a macro that it calls.
 
 ```texish
-\set y = {attempt(1 / x)}
-\if {given(y)} \lineto{(x, y)} \else … \fi
+\for\x{0 1 2}{\set y = {attempt(1 / x)}\if {given(y)}\y\else nothing\fi{} }
 ```
 
 Any other mistake, a name that is not set or a text where a number is needed, is reported in an attempt as anywhere.
@@ -278,6 +312,7 @@ A macro is a scope of its own: what it sets and defines is gone when it ends. So
 an environment. A loop is none, and neither is a branch of an `\if`:
 
 ```texish
+\set xs {\seq{3 1 2}}
 \set i = {1}
 \while {i <= 3} {\the{i} \set i = {i + 1}}         // 1 2 3
 \set total = {0}
@@ -288,7 +323,7 @@ A macro reads the variables of the macro that calls it, and changes none of them
 
 ```texish
 \def tax price= {\set rate = {0.2}\the{price * rate}}    // rate is the macro's own
-\set due = {tax(50)}
+\set due = {tax(50)}\due
 ```
 
 | Written | Holds until |

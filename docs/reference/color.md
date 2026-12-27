@@ -5,7 +5,7 @@ A color is written as
 - a name of the web: `navy`, `firebrick`, `lightblue`, `whitesmoke`, and the others that CSS has, or `transparent`;
 - a code, `#4682b4`, with two more digits for the opacity where that is not full, `#4682b480`;
 - what a command gives: `{\rgb{0.2}{0.4}{0.8}}`, `{\mixcolor{navy}{white}{0.8}}`;
-- a variable that holds any of these: `\set accent {steelblue}` and then `\color{\accent}`.
+- a variable that holds any of these: `\set ink {steelblue}` and then `\color{\ink}`.
 
 | Command | What it does |
 |---|---|
@@ -16,8 +16,8 @@ A color is written as
 | `\thecolor` `\thepagecolor` | the two as they are now, as codes |
 
 ```texish
-\set accent {steelblue}
-{\color{\accent}Four beats} ask, and \textcolor{firebrick}{four} answer.
+\set ink {steelblue}
+{\color{\ink}Four beats} ask, and \textcolor{firebrick}{four} answer.
 ```
 
 ## Colors from numbers

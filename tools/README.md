@@ -10,6 +10,15 @@ Sets each block of the pages in `docs/reference`, and of `docs/styling.md` and `
 `texish`, and says which give an error or a warning. A block marked `texish error` has to give one, the one that is printed
 in the `text` block after it. `--out DIR` keeps the pages as images. The head of the script has the rules.
 
+## Find what the documentation leaves out
+
+```
+tools/docs-commands.zsh [--write] <engine>
+```
+
+Asks the engine for its commands, and prints each that is on no page of `docs/reference`, and each setting. `--write` makes
+`docs/reference/commands.md` anew, the list of all of them; run it after a command was added or a page was changed.
+
 # Judging pages against the reference engine
 
 The corpus is `scripts/*.script`, with `packages/` and `grammars/`. The two that render and
