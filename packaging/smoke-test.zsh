@@ -46,6 +46,7 @@ alone=($work/alone/texish-*/bin/texish)
 [[ -x $alone[1] ]] || { print -u2 "there is no program in $archive"; exit 1 }
 try "text, formulas and listings" $alone[1] page 0 ""
 try "bar code, music, chess and chords" $alone[1] packages 0 ""
+try "QR code" $alone[1] qrcode 0 ""
 try "EB Garamond without texish-fonts" $alone[1] garamond 1 "*there is no typeface 'ebgaramond' here: $cure*"
 try "scripts without texish-fonts" $alone[1] scripts 0 "*made for Hebrew is not here: $cure*typeface for Chinese here: $cure*"
 
