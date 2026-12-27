@@ -76,7 +76,8 @@ These arrows are as long as the words over them, and under them in brackets, `\x
 `\ ` as in the text; `\mspace{18mu}` is so many eighteenths of the size. `\phantom` and `\smash` are with [the boxes](boxes.md#moving-a-box).
 `\mathstrut` has the height of a parenthesis and is not seen.
 
-`\displaystyle`, `\textstyle`, `\scriptstyle` and `\scriptscriptstyle` choose the size of what comes after them. `\mathord`, `\mathop`,
+`\displaystyle`, `\textstyle`, `\scriptstyle` and `\scriptscriptstyle` choose the size of what comes after them, to the end of the group,
+of the cell, or of the part of a fraction at an `\over`; what stands before them stays as it is. `\mathord`, `\mathop`,
 `\mathbin`, `\mathrel`, `\mathopen`, `\mathclose`, `\mathpunct` and `\mathinner`, each with an argument in braces, say what a sign counts as
 for the space around it.
 
@@ -137,6 +138,7 @@ By \eqref{f} it is never less than 0.
 | `abovedisplayskip` `belowdisplayskip` | the space around a display; may stretch | 8.3pt plus 1.7pt minus 1.7pt |
 | `interdisplaylinepenalty` | against ending a page between two rows | 10000 |
 | `mathsurround` | room at each side of a formula in a line | 0pt |
+| `scriptscale` `scriptscriptscale` | the size of scripts, and of the scripts of scripts, as parts of that of the text; at most 1, and the second no more than the first. For the formulas that begin after it is set | 0: what the font says, 0.7 and 0.5 |
 | `relpenalty` `binoppenalty` | against ending a line after a relation, and after an operator | 500, 700 |
 
 `\theequation` is the macro that prints the number, `\def theequation {\value{section}.\value{equation}}` for instance, and

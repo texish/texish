@@ -91,7 +91,7 @@ These are variables, given a value with `\set name {…}`.
 
 **R** [`raggedbottom`](pages.md) · [`raggedfallback`](paragraphs.md) · [`raggedstretch`](paragraphs.md) · [`relpenalty`](formulas.md) · [`rightfill`](paragraphs.md) · [`rightskip`](paragraphs.md) · [`rubystyle`](text.md) · [`runoverindent`](paragraphs.md)
 
-**S** [`shapebreaklimit`](fonts.md) · [`sortlanguage`](fonts.md) · [`spaceskip`](paragraphs.md)
+**S** [`scriptscale`](formulas.md) · [`scriptscriptscale`](formulas.md) · [`shapebreaklimit`](fonts.md) · [`sortlanguage`](fonts.md) · [`spaceskip`](paragraphs.md)
 
 **T** [`tabcolsep`](tables.md) · [`tabskip`](tables.md) · [`tabulardecimal`](tables.md) · [`textfloatsep`](pages.md) · [`textfraction`](pages.md) · [`thepage`](pages.md) · [`tolerance`](paragraphs.md) · [`topskip`](pages.md) · [`turnpages`](pages.md) · [`twoside`](pages.md)
 
