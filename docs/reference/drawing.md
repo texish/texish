@@ -28,7 +28,7 @@ end of the `\group`. What is drawn later lies over what is drawn before.
 ## Points
 
 A point is two numbers, bare, `{30 40}`, or in parentheses, `{(30, 40)}`. In parentheses each may be a calculation, `(x + 8, 2 * y)`;
-bare, a calculation stands in braces of its own, `{{x + 8} y}`. A command that takes several points takes them one after another:
+bare, a calculation stands in braces of its own, `{{x + 8} y}` or `{{(x + 8) * 2} y}`. A command that takes several points takes them one after another:
 `\line{(0, 0) (50, 20)}`.
 
 `\coordinate{top}{(0, 100)}` names a point, which is `(top)` from then on, to the end of the group.

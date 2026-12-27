@@ -63,7 +63,11 @@ bare 145.
 ```
 
 A length that stretches is no expression: `\set skip {12pt plus 2pt}` keeps one, and `\vskip {n * 6pt} plus 2pt` takes
-one.
+one. In a calculation, and where only a length fits, as in `\kern{parskip}`, it is its natural size.
+
+The parameters of the page and the paragraph (`hsize`, `parindent`, `leftskip`, …) and the settings `fboxsep`, `fboxrule`,
+`cancelrule`, `tabskip` and `outlinedepth` have their usual values before a document sets them, so `\kern{2 * fboxsep}` always
+works.
 
 | Functions | |
 |---|---|
@@ -244,6 +248,11 @@ Options may stand in brackets as well, with a colon or an equals sign, and a com
 \recipe[serves=8, time=20]{Bread}
 \recipe[8]{Bread}                  // without a name, it is the first
 ```
+
+An option that is a number or a length takes a calculation in braces, those of the packages and those of the engine alike:
+`\timing width:{hsize / 2} {…}`, `\hbox to:{hsize / 2} {…}`. One without spaces needs no braces, `width:hsize`, nor does a
+part of a length, `width:0.5\hsize`. A macro of your own gets this with the `=`, as `pad` above. Where its default is a
+word in quotes, `[width="auto"]`, that word may be written in a call as it is, `width:auto`.
 
 What does not begin with the name of an option, `[see: below]`, is a text and the value of the first.
 
