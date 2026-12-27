@@ -58,16 +58,16 @@ private isOwnField(name: string) -> bool = name match
   _ -> false
 
 impl BibEntry
-  // Every field that is not a list of names, decoded as [fields] does, by the names BibTeX has where it has one:
+  // Every field that is not a list of names, decoded as [fields] does with the `commands` of the document, by the names BibTeX has where it has one:
   // - `year`, `month` and `day` from a `date`, the month as a number where it is one; `origyear`; and of an
   //   `urldate`, `urlyear`, `urlmonth` and `urlday`, or the field itself where it is no date;
   // - `journal`, `address`, `annotation`, `school`, `eprinttype` and `eprintclass`;
   // - a title with its subtitle, and as `shorttitle` the title without it;
   // - an `edition` as a number where it is one, and otherwise in words;
-  // - ranges of pages, volumes, numbers and years with an en dash;
+  // - ranges of pages, volumes, numbers, chapters and years with an en dash;
   // - a `doi` without the address of its register, and no `url` that is the same.
-  described() -> OrderedMap[string, string]
-    val given = fields().filter((_, value) -> value.nonEmpty)
+  described(commands: BibCommands = noCommands) -> OrderedMap[string, string]
+    val given = fields(commands).filter((_, value) -> value.nonEmpty)
     var out = given
     for (name, other) in renamed
       if given.get(name) is Some(value)
@@ -82,8 +82,8 @@ impl BibEntry
         val main = out.getOrElse(title, "")
         out = out.updated(title, if main.isEmpty then more else withSubtitle(main, more))
     out = dated(out)
-    for name in ["pages", "volume", "number", "volumes", "year", "origyear", "chapter"]
-      if out.get(name) is Some(value) then out = out.updated(name, enRanges(value))
+    for (name, isRange) in rangesOf(entryType)
+      if out.get(name) is Some(value) then out = out.updated(name, enRanges(value, isRange))
     if out.get("edition") is Some(edition) then out = out.updated("edition", editionOf(edition))
     located(out)
 
@@ -187,16 +187,53 @@ private dated(fields: OrderedMap[string, string]) -> OrderedMap[string, string]
 
 // ---- Numbers
 
-// A range written with a hyphen, `12-15` or `S2 - S9`, with an en dash. In a list each part is looked at by itself, and
-// one with several hyphens, `A-12-A-15`, is left as it is, since which of them is the range is not known.
-private enRanges(text: string) -> string
+// The fields that may hold a range, and what its two ends are there. A `--` is an en dash in any field; a single hyphen
+// is one only between two such ends, since it is also part of the names that volumes and reports have, `SE-5` and
+// `TR2003-1901`. The number of a report or a standard is always such a name, `800-53`.
+private rangesOf(entryType: string) -> Vector[(string, (string, string) -> bool)] =
+  val numbered = [("volume", ascends), ("volumes", ascends), ("chapter", ascends)]
+  val isNamed = bibKind(entryType) == "report"
+    or ["manual", "misc", "standard", "patent", "software", "dataset"].contains(entryType)
+  [("pages", arePages), ("year", areYears), ("origyear", areYears)]
+    ++ numbered
+    ++ (if isNamed then [] else [("number", ascends)])
+
+private val pageForm =
+  Regex(raw"^(?:[A-Za-z]{0,3}\d+[A-Za-z]{0,2})(?:[.:][A-Za-z]{0,3}\d+[A-Za-z]{0,2})*$$")
+
+private val romanForm =
+  Regex(raw"^(?=[a-z])m*(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$$")
+
+private isNumeral(text: string) -> bool =
+  (text == text.toLower or text == text.toUpper)
+    and romanForm.findFirstMatchIn(text.toLower).nonEmpty
+
+// Two pages: numbers, with letters at them or in parts, `S2`, `123a`, `12:20`, or roman numerals.
+private arePages(from: string, until: string) -> bool =
+  [from, until].forall(page -> pageForm.findFirstMatchIn(page).nonEmpty or isNumeral(page))
+
+private areYears(from: string, until: string) -> bool =
+  from.last.isDigit and until.head.isDigit
+
+// Two whole numbers, or two roman ones, of which the second is the greater.
+private ascends(from: string, until: string) -> bool =
+  if [from, until].forall(_.forall(_.isDigit)) then
+    val (a, b) = (from.stripPrefix("0"), until.stripPrefix("0"))
+    a.charCount < b.charCount or a.charCount == b.charCount and a < b
+  else isNumeral(from) and isNumeral(until) and romanValue(from) < romanValue(until)
+
+// A range written with a hyphen, `12-15` or `S2 - S9`, with an en dash, where `isRange` holds of what is on its two
+// sides. In a list each part is looked at by itself, and one with several hyphens, `A-12-A-15`, is left as it is, since
+// which of them is the range is not known.
+private enRanges(text: string, isRange: (string, string) -> bool) -> string
   if text.indexOf('-') < 0 or text.indexOf(formulaStart) >= 0 then return text
   text.split(",").map(part ->
     if part.count(_ == '-') != 1 or part.indexOf('–') >= 0 then part
     else
       val (from, until) = part.splitOnce("-").get
-      if from.trim.isEmpty or until.trim.isEmpty then part
-      elif not (from.trim.last.isLetterOrDigit and until.trim.head.isLetterOrDigit) then part
+      // words may stand around it, `pp. 12-15`
+      val (first, last) = (from.trim.split(" ").last, until.trim.split(" ").head)
+      if first.isEmpty or last.isEmpty or not isRange(first, last) then part
       else s"${from.stripTrailing}–${until.trim}").mkString(",")
 
 private val ordinals = [
@@ -243,8 +280,9 @@ private located(fields: OrderedMap[string, string]) -> OrderedMap[string, string
 
 // ---- Names
 
-// The first letters of first names, `C. R.` for Charles Robert and `J.-P.` for Jean-Paul.
-bibInitials(first: string) -> string = first.replace(".", ". ").split(" ").filter(_.nonEmpty).map(word ->
+// The first letters of first names, `C. R.` for Charles Robert and `J.-P.` for Jean-Paul. Names with a command in them
+// are not shortened.
+bibInitials(first: string) -> string = if first contains formulaStart then first else first.replace(".", ". ").split(" ").filter(_.nonEmpty).map(word ->
   word
     .split("-")
     .filter(_.nonEmpty)

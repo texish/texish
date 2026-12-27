@@ -27,6 +27,7 @@ a reader of PDF shows. The headings, captions and citations that use these are i
 | `\pageref{beats}` `\autopageref{beats}` | its page, and with the word: page 84 |
 | `\nameref{beats}` | its title |
 | `\haslabel{beats}` | whether there is one, for a condition |
+| `\hasnumber{beats}` | whether there is one with a number; that of `\section*` has none |
 
 A reference may stand before the label: the document is set several times until all are right. One that is nowhere prints `??`, with a
 warning:
@@ -39,6 +40,12 @@ See Section~\ref{baets}.
 Warning: harbor.texish: \ref: there is no label 'baets' (line 1, column 13):
 See Section~\ref{baets}.
             ^
+```
+
+`\haslabel` and `\hasnumber` give no warning, so a macro may ask before it refers:
+
+```texish
+\def seen name {\if {hasnumber(name)}\autoref{\name}\else\if {haslabel(name)}\nameref{\name}\else elsewhere\fi\fi}
 ```
 
 What a `\label` names is held by three variables, which a macro may set itself: `currentlabel`, the number, `currentlabeltype`, the word

@@ -1,7 +1,12 @@
 module texish.lang
 
+import avin.collections.mutable
 import texish.assets.Bibliography
-import texish.text.{BibEntry, BibName, bibInitials, bibKind, bibRoles, inheritBib, parseBib}
+
+import texish.text.{
+  BibCommand, BibCommands, BibEntry, BibName, BibScope, bibInitials, bibKind, bibRoles, inheritBib,
+  parseBib
+}
 
 // The reading of bibliography databases. How works are cited and listed is for a package.
 private registerBibliography(processor: Processor)
@@ -12,6 +17,9 @@ private registerBibliography(processor: Processor)
 //
 // A mistake in the database is reported at its line there, and a file that cannot be read where its name is written,
 // which is in the document though a macro of a package reads it.
+//
+// A command in a field that the document has, a primitive or a macro defined by now, is kept, to be carried out where the
+// field is set. One that it does not have is left out, and warned of once, at the first entry with it.
 private readBibtex(processor: Processor, place: Option[Position]) -> Outcome
   val from = processor.searchDirs
   val argument = processor.readBareArgument(place)?
@@ -28,16 +36,44 @@ private readBibtex(processor: Processor, place: Option[Position]) -> Outcome
   val entries = parseBib(source.text, message ->
     processor.handler.warning(s"$name: $message", written)).mapErr(error ->
       TexishError(error.reason, Some(source.lineStart(error.line))))?
-  val works = inheritBib(entries).map(e -> (e.key, entryValue(e, name)))
+  val missing = mutable.Set[string]()
+  val works = inheritBib(entries).map(e ->
+    val commands: BibCommands = command ->
+      val known = bibCommand(processor, command)
+      if known.isEmpty and not missing.contains(command)
+        missing += command
+        processor.handler.warning(
+          s"there is no command \\$command, so it is left out of the entry '${e.key}' and its argument is kept",
+          Some(source.lineStart(e.line)),
+        )
+      known
+    (e.key, entryValue(e, name, commands)))
   processor.setResult(Mapping(SeqMap(works*)))
   Ok(())
+
+// What the command `name` of the document does, for a field to keep it.
+private bibCommand(processor: Processor, name: string) -> Option[BibCommand] =
+  processor.handler.get(name) match
+    Value.Macro(_, _, _) -> Some(BibCommand(0, BibScope.Unsure))
+    _ -> processor.lookupPrimitive(name) match
+      Some(primitive) ->
+        val typed = primitive.recording.fold(0, _.arguments.takeWhile(_ is AsTyped).length)
+        Some(BibCommand(
+          typed,
+          if primitive.effect is Changes then BibScope.Following else BibScope.Itself,
+        ))
+      None ->
+        Option.when(
+          processor.handler.get(name) is not Undefined,
+          BibCommand(0, BibScope.Itself),
+        )
 
 // A work as a document sees it: its `key`; its `kind`, one name for each family of types, and the
 // `entrytype` as written; its `place` in the database, for a message; each of its fields as text, as `described`
 // has them, `keywords` as a sequence; and its lists of names, `authors`, `editors`, `translators` and so on, as
 // sequences, with `authorsothers` where the list ends in "and others". A thesis has its `thesistype`.
-private entryValue(entry: BibEntry, database: string) -> Value
-  val fields = entry.described()
+private entryValue(entry: BibEntry, database: string, commands: BibCommands) -> Value
+  val fields = entry.described(commands)
   var out: SeqMap[string, Value] = {
     "key": Text(entry.key),
     "kind": Text(bibKind(entry.entryType)),
@@ -53,7 +89,7 @@ private entryValue(entry: BibEntry, database: string) -> Value
     elif name != "key" then out = out.updated(name, Text(value))
   for role in bibRoles
     if entry.raw.contains(role) or role == "author" or role == "editor"
-      val names = entry.names(role)
+      val names = entry.names(role, commands)
       val others = names.lastOption == Some(BibName("", "", "others", ""))
       val listed = if others then names.init else names
       out = out.updated(s"${role}s", Sequence(listed.map(nameValue)))
