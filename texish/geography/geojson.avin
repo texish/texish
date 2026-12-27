@@ -1,0 +1,236 @@
+module texish.geography
+
+import dev.avinlang.json.{EndArray, EndObject, JsonError, JsonReader, NullValue, StartArray}
+
+// A place on the earth: its longitude in degrees east of Greenwich, and its latitude in degrees north of the equator.
+type Place = (real, real)
+
+// The boundary of an area, whose last place is its first.
+type Ring = Vector[Place]
+
+// What a file of geography has: its `areas`, each an outline and then the holes in it; its `lines`; and its `points`.
+data Geography(
+    areas: Vector[Vector[Ring]] = [],
+    lines: Vector[Vector[Place]] = [],
+    points: Vector[Place] = [],
+)
+
+// What is wrong with a file, and where: the line and the column, both counted from 1.
+data GeographyFault(message: string, line: long, column: long)
+
+// Reads GeoJSON as RFC 7946 has it, from its UTF-8 bytes: a geometry, a feature or a collection of either. The parts of a
+// collection are given one after another, whatever features they were in. What a file says besides, as the properties of a
+// feature, is passed over. A geometry that is `null` or has no positions adds nothing.
+//
+// A line from one position to the next is a straight one in degrees, so one from longitude 179 to -179 goes round the
+// earth: what crosses the antimeridian is in two parts in such a file, cut along it.
+readGeoJson(bytes: Array[byte]) -> Result[Geography, GeographyFault]
+  val reader = JsonReader.fromBytes(withoutMark(bytes))
+  read() -> Result[Geography, JsonError]
+    val found = GeoJsonReader(reader).readObject(AnyObject)?
+    reader.finish()?
+    Ok(found)
+  read().mapErr(e -> GeographyFault(e.message, e.line, e.column))
+
+// The bytes after the byte order mark that some programs put before a text.
+private withoutMark(bytes: Array[byte]) -> Array[byte] =
+  if bytes.length >= 3 and [0xEF, 0xBB, 0xBF].zipWithIndex.forall((b, i) -> int(bytes(i)) == b)
+    bytes.slice(3, bytes.length)
+  else bytes
+
+// Which objects may stand where one is read.
+private data Wanted
+  AnyObject
+  AFeature
+  AGeometry
+
+private val geometryTypes = [
+  "Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon",
+  "GeometryCollection",
+]
+
+impl Wanted
+  private types -> Vector[string] = self match
+    AnyObject -> geometryTypes ++ ["Feature", "FeatureCollection"]
+    AFeature -> ["Feature"]
+    AGeometry -> geometryTypes
+
+// What stands under `coordinates`, by how deep its lists are. Each has the place where it begins as an error that has no
+// message yet.
+private data Coordinates
+  Position(at: Place, begins: JsonError)
+  // A list of positions.
+  Line(places: Vector[Place], begins: JsonError)
+  // A list of lists.
+  Group(parts: Vector[Coordinates], begins: JsonError)
+  // A list with nothing in it, which may be any.
+  Nothing(begins: JsonError)
+
+private wrong[A](at: JsonError, message: string) -> Result[A, JsonError] =
+  Err(at with {message = message})
+
+private class GeoJsonReader(json: JsonReader)
+  // Reads an object, whose members may come in any order.
+  readObject(wanted: Wanted) -> Result[Geography, JsonError]
+    json.peek()?
+    val begins = json.error("")
+    json.beginObject()?
+    var kind: Option[string] = None
+    var coordinates: Option[Coordinates] = None
+    // what its geometry, its geometries or its features come to, by the name of the member
+    var inside = Map[string, Geography]()
+    loop
+      if json.nextKey()? is not Some(key) then break
+      // where the type is known already, a member that has no meaning in it may hold anything
+      if kind.exists(k -> memberOf(k) != key) and key != "type" then json.skipValue()?
+      else
+        key match
+          "type" ->
+            val name = json.readString()?
+            if not wanted.types.contains(name)
+              return Err(json.error(notWanted(wanted, name)))
+            kind = Some(name)
+          "coordinates" -> coordinates = Some(readCoordinates()?)
+          "geometry" ->
+            val found = if json.takeNull() then Geography() else readObject(AGeometry)?
+            inside = inside.updated(key, found)
+          "geometries" -> inside = inside.updated(key, readObjects(AGeometry)?)
+          "features" -> inside = inside.updated(key, readObjects(AFeature)?)
+          _ -> json.skipValue()?
+    if kind is not Some(name)
+      return wrong(begins, "an object of GeoJSON has a \"type\", and this has none")
+    val member = memberOf(name)
+    val lacks = s"a $name has \"$member\", and this has none"
+    if member != "coordinates" then return inside.get(member).okOr(begins with {message = lacks})
+    coordinates match
+      Some(written) -> geometry(name, written)
+      None -> wrong(begins, lacks)
+
+  // Reads a list of objects, and answers all that they have together.
+  private readObjects(wanted: Wanted) -> Result[Geography, JsonError]
+    val areas = Vector.newBuilder[Vector[Ring]]()
+    val lines = Vector.newBuilder[Vector[Place]]()
+    val points = Vector.newBuilder[Place]()
+    json.beginArray()?
+    while json.nextElement()?
+      val found = readObject(wanted)?
+      areas.addAll(found.areas)
+      lines.addAll(found.lines)
+      points.addAll(found.points)
+    Ok(Geography(areas.result(), lines.result(), points.result()))
+
+  // Reads a position, or lists of them however deep.
+  private readCoordinates() -> Result[Coordinates, JsonError]
+    json.beginArray()?
+    val begins = json.error("")
+    json.peek()? match
+      EndArray ->
+        json.next()?
+        Ok(Nothing(begins))
+      StartArray -> readList(begins)
+      _ -> Ok(Position(readPlace()?, begins))
+
+  // Reads the rest of a list of lists, or of positions, which stand all equally deep in it.
+  private readList(begins: JsonError) -> Result[Coordinates, JsonError]
+    val places = Vector.newBuilder[Place]()
+    val parts = Vector.newBuilder[Coordinates]()
+    var (hasPlaces, hasParts) = (false, false)
+    while json.nextElement()?
+      val part = readCoordinates()?
+      part match
+        Position(at, _) ->
+          hasPlaces = true
+          places.addOne(at)
+        _ ->
+          hasParts = true
+          parts.addOne(part)
+      if hasPlaces and hasParts
+        return wrong(part.begins, "a list has positions in it or lists of them, and this has both")
+    Ok(if hasPlaces then Line(places.result(), begins) else Group(parts.result(), begins))
+
+  // Reads the numbers of a position, whose list has begun, and the end of it. Those after the first two, as a height, are
+  // passed over.
+  private readPlace() -> Result[Place, JsonError]
+    val lon = json.readReal()?
+    if not (-360.0 <= lon <= 360.0)
+      return Err(
+        json.error(s"$lon is no longitude in degrees; a position is [longitude, latitude]")
+      )
+    if json.peek()? is EndArray
+      return Err(json.error("a position is [longitude, latitude], and this is one number"))
+    val lat = json.readReal()?
+    if not (-90.0 <= lat <= 90.0)
+      return Err(json.error(
+        s"$lat is no latitude, which is from -90 to 90; a position is [longitude, latitude]"
+      ))
+    while json.nextElement()? do json.readReal()?
+    Ok((lon, lat))
+
+// The member that has the geography of an object of the type `name`.
+private memberOf(name: string) -> string
+memberOf("Feature") = "geometry"
+memberOf("FeatureCollection") = "features"
+memberOf("GeometryCollection") = "geometries"
+memberOf(_) = "coordinates"
+
+private notWanted(wanted: Wanted, name: string) -> string = wanted match
+  AnyObject ->
+    s"'$name' is no type of GeoJSON; there are ${wanted.types.mkString(", ")}"
+  AFeature -> s"each of the \"features\" is a Feature, and this is a $name"
+  AGeometry -> s"a geometry is one of ${wanted.types.mkString(", ")}, and this is a $name"
+
+// What a geometry of the type `name` has.
+private geometry(name: string, written: Coordinates) -> Result[Geography, JsonError]
+  if written is Nothing(_) then return Ok(Geography())
+  (name, written) match
+    ("Point", Position(at, _)) -> Ok(Geography(points = [at]))
+    ("MultiPoint", Line(places, _)) -> Ok(Geography(points = places))
+    ("LineString", _) -> Ok(Geography(lines = lineIn(name, written)?))
+    ("MultiLineString", Group(parts, _)) ->
+      val lines = Vector.newBuilder[Vector[Place]]()
+      for part in parts do lines.addAll(lineIn(name, part)?)
+      Ok(Geography(lines = lines.result()))
+    ("Polygon", _) -> Ok(Geography(areas = areaIn(name, written)?))
+    ("MultiPolygon", Group(parts, _)) ->
+      val areas = Vector.newBuilder[Vector[Ring]]()
+      for part in parts do areas.addAll(areaIn(name, part)?)
+      Ok(Geography(areas = areas.result()))
+    _ -> misshapen(name, written)
+
+private misshapen[A](name: string, written: Coordinates) -> Result[A, JsonError]
+  val shape = name match
+    "Point" -> "one position, [longitude, latitude]"
+    "MultiPoint" | "LineString" -> "a list of positions"
+    "MultiLineString" -> "a list of lines, each a list of positions"
+    "Polygon" -> "a list of rings, each a list of positions"
+    _ -> "a list of polygons, each a list of rings"
+  wrong(written.begins, s"the coordinates of a $name are $shape")
+
+// The line that `written` is, none where it is empty, in a geometry of the type `name`.
+private lineIn(name: string, written: Coordinates) -> Result[Vector[Vector[Place]], JsonError] =
+  written match
+    Nothing(_) -> Ok([])
+    Line(places, _) if places.length >= 2 -> Ok([places])
+    Line(_, begins) -> wrong(begins, "a line has 2 positions or more, and this has 1")
+    _ -> misshapen(name, written)
+
+// The area that `written` is, none where it is empty, in a geometry of the type `name`.
+private areaIn(name: string, written: Coordinates) -> Result[Vector[Vector[Ring]], JsonError]
+  if written is Nothing(_) then return Ok([])
+  if written is not Group(parts, _) then return misshapen(name, written)
+  val rings = Vector.newBuilder[Ring]()
+  for part in parts
+    part match
+      Nothing(_) -> ()
+      Line(places, begins) ->
+        if places.length < 4
+          return wrong(
+            begins,
+            s"a ring has 4 positions or more, the last the same as the first, and this has ${places.length}",
+          )
+        if places.head != places.last
+          return wrong(begins, "the last position of a ring is its first again, and here it is not")
+        rings.addOne(places)
+      _ -> return misshapen(name, written)
+  val found = rings.result()
+  Ok(if found.isEmpty then [] else [found])

@@ -1,0 +1,226 @@
+module texish.geography
+
+import avin.math
+
+// A part of the earth on a map in the Web Mercator projection, `width` points wide, from the longitude `west` to `east`
+// and the latitude `south` to `north`.
+data Window(west: real, south: real, east: real, north: real, width: real)
+
+// A line on a map: x and y of each of its points in turn, counted from the lower left corner of the window.
+type Track = Vector[real]
+
+// What is seen of a [Geography] in a window.
+//
+// - `areas`: each an outline and then its holes, whose first point is not given again at the end. An outline goes round
+//   to the left and a hole to the right, so that the holes are empty where all are filled as one path.
+// - `edges`: the lines that the areas end at, where they do. A line that is there only because the area was cut, at the edge
+//   of the window or at the antimeridian, is none. An edge that comes back to where it began has that point twice.
+// - `lines` and `points`, the points in turn as those of a line.
+data View(
+    areas: Vector[Vector[Track]],
+    edges: Vector[Track],
+    lines: Vector[Track],
+    points: Track,
+)
+
+// How far beyond the window things go on, in points. The ends of the lines that are cut there are so far outside it that
+// nothing of a cap or of a corner is seen, and a thick line comes to the edge of the map in its whole breadth.
+val beyond: real = 12.0
+
+// The projection has the poles endlessly far away. What is nearer to them than this is drawn as if it were here, which is
+// outside every map that ends at 85 degrees.
+private val farthest = 89.0
+
+// Whether the longitude is that of the antimeridian. Files that were computed miss it by the last digits.
+private isAntimeridian(lon: real) -> bool = math.abs(math.abs(lon) - 180.0) < 0.000001
+
+// A line in the window before it is cut, and for each point whether the way on from there runs along the antimeridian.
+private data Projected(points: Vector[(real, real)], cuts: Vector[bool])
+
+impl Window
+  // What is seen of `geography`, which is cut off [beyond] points outside the window. A point nearer than `detail` points
+  // to the one before it is left out, so that no line is farther than that from its true place, and an area smaller than that
+  // is left out with its edges. What is on the other side of the antimeridian is found there: longitude -170 is 190 too.
+  view(geography: Geography, detail: real) -> View
+    val areas = Vector.newBuilder[Vector[Track]]()
+    val edges = Vector.newBuilder[Track]()
+    for area in geography.areas
+      for turn in turns(area.head)
+        val filled = Vector.newBuilder[Track]()
+        for (ring, i) in area.zipWithIndex
+          val projected = project(ring, turn, detail)
+          // without its last point, which is the first
+          if projected.points.length > 3
+            val inside = filling(projected.points.init)
+            if inside.nonEmpty then filled.addOne(turned(inside, toLeft = i == 0))
+            edges.addAll(pieces(projected))
+        val seen = filled.result()
+        if seen.nonEmpty then areas.addOne(seen)
+    val lines = Vector.newBuilder[Track]()
+    for line in geography.lines
+      for turn in turns(line)
+        val projected = project(line, turn, detail)
+        // the line itself may run along the antimeridian
+        lines.addAll(pieces(projected with {cuts = projected.cuts.map(_ -> false)}))
+    val points = Vector.newBuilder[real]()
+    for place in geography.points
+      for turn in turns([place])
+        val (x, y) = position(place, turn)
+        if 0.0 <= x <= width and 0.0 <= y <= height then points.addAll([x, y])
+    View(areas.result(), edges.result(), lines.result(), points.result())
+
+  // The points to a radian.
+  private scale -> real = width / math.toRadians(east - west)
+
+  private height -> real = (stretched(north) - stretched(south)) * scale
+
+  // Where a place is on the map, `turn` times round the earth from where it is written.
+  private position(place: Place, turn: real) -> (real, real)
+    val lat = math.max(-farthest, math.min(farthest, place.1))
+    (
+      math.toRadians(place.0 + turn * 360.0 - west) * scale,
+      (stretched(lat) - stretched(south)) * scale,
+    )
+
+  // How many times round the earth `places` are to be moved to be in the window: none where they are not in it at all, and
+  // more than one where it is so wide that they are in it twice.
+  private turns(places: Vector[Place]) -> Vector[real]
+    var (low, high) = (places.head.0, places.head.0)
+    var (bottom, top) = (places.head.1, places.head.1)
+    for (lon, lat) in places
+      low = math.min(low, lon)
+      high = math.max(high, lon)
+      bottom = math.min(bottom, lat)
+      top = math.max(top, lat)
+    if top < south or bottom > north then return []
+    // what only touches the edge of the window from outside is not in it
+    sees(turn: real) -> bool =
+      val (from, to) = (low + turn * 360.0, high + turn * 360.0)
+      from < east and to > west or from == to and west <= from <= east
+    [-2.0, -1.0, 0.0, 1.0, 2.0].filter(sees)
+
+  private project(places: Vector[Place], turn: real, detail: real) -> Projected
+    val points = Vector.newBuilder[(real, real)]()
+    val cuts = Vector.newBuilder[bool]()
+    var (lastX, lastY) = position(places.head, turn)
+    // whether the way that comes to a place runs along the antimeridian
+    var cutBefore = false
+    for i in 0..<places.length
+      val (x, y) = position(places(i), turn)
+      val cutAfter = (i + 1 < places.length
+        and isAntimeridian(places(i).0)
+        and math.abs(places(i).0 - places(i + 1).0) < 0.000001)
+      val isEnd = i == 0 or i == places.length - 1
+      if isEnd or cutBefore or cutAfter or math.hypot(x - lastX, y - lastY) >= detail
+        points.addOne((x, y))
+        cuts.addOne(cutAfter)
+        lastX = x
+        lastY = y
+      cutBefore = cutAfter
+    Projected(points.result(), cuts.result())
+
+  private bounds -> (real, real, real, real) = (-beyond, -beyond, width + beyond, height + beyond)
+
+  // The part of the area within `corners` that is inside the bounds. It is cut by one side of them after another (Sutherland
+  // and Hodgman). Where that leaves several parts they are joined along the bounds, which are not seen.
+  private filling(corners: Vector[(real, real)]) -> Vector[(real, real)]
+    val (left, low, right, high) = bounds
+    if corners.forall((x, y) -> left <= x <= right and low <= y <= high) then return corners
+    val byLeft = cutBy(corners, (x, _) -> x - left)
+    val byRight = cutBy(byLeft, (x, _) -> right - x)
+    val byLow = cutBy(byRight, (_, y) -> y - low)
+    val byHigh = cutBy(byLow, (_, y) -> high - y)
+    if byHigh.length < 3 then [] else byHigh
+
+  // The pieces of a line that are inside the bounds, where it does not run along the antimeridian.
+  private pieces(line: Projected) -> Vector[Track]
+    val found = Buffer[Track]()
+    var piece = Vector.newBuilder[real]()
+    var isOpen = false
+    // whether a piece has begun at the first point of the line, and whether the last goes to its last
+    var beginsAtFirst = false
+    var goesToLast = false
+    val last = line.points.length - 1
+    for i in 0..<last
+      val (from, to) = (line.points(i), line.points(i + 1))
+      val within = if line.cuts(i) then None else clipped(from, to)
+      within match
+        None ->
+          if isOpen
+            found += piece.result()
+            isOpen = false
+        Some((begin, end)) ->
+          if isOpen and begin != from
+            found += piece.result()
+            isOpen = false
+          if not isOpen
+            piece = Vector.newBuilder[real]()
+            piece.addAll([begin.0, begin.1])
+            isOpen = true
+            if i == 0 and begin == from then beginsAtFirst = true
+          piece.addAll([end.0, end.1])
+          if end != to
+            found += piece.result()
+            isOpen = false
+          elif i == last - 1 then goesToLast = true
+    if isOpen then found += piece.result()
+    // a ring that begins in the middle of a piece is one line there
+    if found.length > 1 and beginsAtFirst and goesToLast and line.points(0) == line.points(last)
+      val tail = found.remove(found.length - 1)
+      found(0) = tail ++ found(0).drop(2)
+    found.toVector
+
+  // The part of a straight line that is inside the bounds, if any is (Liang and Barsky).
+  private clipped(from: (real, real), to: (real, real)) -> Option[((real, real), (real, real))]
+    val (left, low, right, high) = bounds
+    inside(x: real, y: real) -> bool = left <= x <= right and low <= y <= high
+    if inside(from.0, from.1) and inside(to.0, to.1) then return Some((from, to))
+    val (dx, dy) = (to.0 - from.0, to.1 - from.1)
+    var (begin, end) = (0.0, 1.0)
+    // for each side, how fast the line comes towards it from inside, and how far inside it begins
+    for (speed, room) in [
+      (-dx, from.0 - left),
+      (dx, right - from.0),
+      (-dy, from.1 - low),
+      (dy, high - from.1),
+    ]
+      if speed == 0.0
+        if room < 0.0 then return None
+      elif speed < 0.0 then begin = math.max(begin, room / speed)
+      else end = math.min(end, room / speed)
+    if begin >= end then return None
+    at(part: real) -> (real, real) = (from.0 + part * dx, from.1 + part * dy)
+    Some((if begin == 0.0 then from else at(begin), if end == 1.0 then to else at(end)))
+
+// How far a latitude is from the equator in the projection, on a sphere with the radius 1.
+private stretched(lat: real) -> real =
+  math.log(math.tan(math.Pi / 4.0 + math.toRadians(lat) / 2.0))
+
+// The part of the area within `corners` where `room` is not below zero.
+private cutBy(
+    corners: Vector[(real, real)],
+    room: (real, real) -> real,
+) -> Vector[(real, real)]
+  if corners.isEmpty then return corners
+  val kept = Vector.newBuilder[(real, real)]()
+  var from = corners.last
+  var before = room(from.0, from.1)
+  for to in corners
+    val after = room(to.0, to.1)
+    if (before < 0.0) != (after < 0.0)
+      val part = before / (before - after)
+      kept.addOne((from.0 + part * (to.0 - from.0), from.1 + part * (to.1 - from.1)))
+    if after >= 0.0 then kept.addOne(to)
+    from = to
+    before = after
+  kept.result()
+
+// The points of a ring as a track that goes round to the left, or to the right.
+private turned(ring: Vector[(real, real)], toLeft: bool) -> Track
+  var doubled = 0.0
+  var from = ring.last
+  for to in ring
+    doubled += from.0 * to.1 - to.0 * from.1
+    from = to
+  val points = if (doubled > 0.0) == toLeft then ring else ring.reverse
+  points.flatMap((x, y) -> [x, y])

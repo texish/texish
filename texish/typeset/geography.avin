@@ -1,0 +1,77 @@
+module texish.typeset
+
+import texish.assets.DataFile
+import texish.geography.{Geography, readGeoJson, Track, View, Window}
+
+import texish.lang.{
+  failure, GivenOptions, Outcome, Position, readFileName, TexishError, unreadableFile, Value
+}
+
+// The finest that a map is drawn where nothing is said, in points: a dot of a printer that sets 1200 to the inch.
+private val printedDot = 72.0 / 1200.0
+
+private registerGeography(t: Typesetting) =
+  t.processor.registerValue("readgeojson", (_, place) -> readGeography(t, place))
+
+// `\readgeojson west: south: east: north: width: detail: {file}`: what a file of GeoJSON has in a window, in degrees, on a map
+// that is so wide. The map is in the Web Mercator projection. It gives a map of
+//
+// - `areas`: a sequence of them, each a sequence of rings, its outline and then its holes;
+// - `edges`: the coasts and borders that the areas end at, without what is there only because they were cut;
+// - `lines`, and `points`.
+//
+// A ring, an edge or a line is a sequence of numbers, x and y of its points in turn from the lower left corner of the map, as
+// `\polyline`, `\polygon` and `\spline` read it. All go on for some points outside the window, for a `\clip` to cut off there.
+// What is finer than `detail:` is left out.
+private readGeography(t: Typesetting, place: Option[Position]) -> Outcome
+  val p = t.processor
+  val from = p.searchDirs
+  val known = ["west", "south", "east", "north", "width", "detail"]
+  val given = t.optionsOf("readgeojson", known, place)?
+  val window = windowIn(t, given, place)?
+  val detail = t.positiveOption("readgeojson", given, "detail", place)?.getOrElse(printedDot)
+  val written = p.peekToken().position.orElse(place)
+  val name = readFileName(p, place)?
+  if name.isEmpty then return failure("\\readgeojson expects a file path", written)
+  val bytes = p
+    .findFile(DataFile, name, from)
+    .flatMap(_.bytes())
+    .mapErr(unreadableFile("readgeojson", name, _, written))?
+  // such a file is often one line, so the place in it is said and not shown
+  val geography = readGeoJson(bytes).mapErr(fault ->
+    TexishError(
+      s"\\readgeojson: $name, line ${fault.line}, column ${fault.column}: ${fault.message}",
+      written,
+    ))?
+  p.setResult(viewValue(window.view(geography, detail)))
+  Ok(())
+
+private windowIn(
+    t: Typesetting,
+    given: GivenOptions,
+    place: Option[Position],
+) -> Result[Window, TexishError]
+  needed(name: string) -> Result[real, TexishError] =
+    t.amountOption("readgeojson", given, name, place, "a number")?.okOrElse(() ->
+      TexishError(
+        s"\\readgeojson: there is no $name:, and it needs west:, south:, east:, north: and width:",
+        place,
+      ))
+  val (west, south) = (needed("west")?, needed("south")?)
+  val (east, north) = (needed("east")?, needed("north")?)
+  val width = needed("width")?
+  if not (west < east and -90.0 < south < north < 90.0 and width > 0.0)
+    return failure(
+      raw"\readgeojson: west: is less than east:, south: less than north:, both between -90 and 90, and width: more than 0",
+      place,
+    )
+  Ok(Window(west, south, east, north, width))
+
+private viewValue(view: View) -> Value
+  track(numbers: Track) -> Value = Value.Sequence(numbers.map(Value.Num))
+  Value.Mapping({
+    "areas": Value.Sequence(view.areas.map(rings -> Value.Sequence(rings.map(track)))),
+    "edges": Value.Sequence(view.edges.map(track)),
+    "lines": Value.Sequence(view.lines.map(track)),
+    "points": track(view.points),
+  })

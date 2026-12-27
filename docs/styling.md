@@ -209,6 +209,7 @@ Each has settings of its own beside these, `\def circuitcolor {\drawingcolor}`, 
 | `drawingrule` | the thickness of lines, `1pt` |
 | `drawinggap` | the distance from thing to thing, `2.5em` |
 | `drawingpad` | the room between words and the border around them, `0.8em` |
+| `drawinghalosize` | how far the halo around a word that stands on lines reaches out from its letters, `1.2pt` |
 | `\drawingstyle` | the words in a drawing; empty, so they are as the text around it |
 | `\drawinglabelstyle` | the labels of lines and axes, 0.85 of that size |
 
@@ -220,7 +221,7 @@ depend on their letters, so that those in a row stand on one line. `at:` says wh
 
 **Sides** are `above`, `below`, `left` and `right`, and the corners `above-left`, `above-right`, `below-left` and `below-right`, for
 every anchor, point of a border and loop: `\at anchor:above-right`, `(a.below 24)`, `loop:left`. The baseline has `baseline`,
-`baseline-center` and `baseline-right`. Only the package `map` has the compass, `\place[north]`, where it is a direction.
+`baseline-center` and `baseline-right`. The compass is left to the package `map`, where it is a direction: the window of `\drawmap west: south: east: north:`.
 
 ## Every name, and what it becomes
 
@@ -395,9 +396,13 @@ the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep 
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
 | | `mapsea`, `mapland`; `mapcoast`, `mapriver`, `mapborder`, `maproute`, `mapmarker` | `mapseafill`, `maplandfill`; the others with `color` |
 | | `mapink` | `mapfurniturecolor`: it is the ink of the scale bar, the north arrow and the neatline, and of nothing else |
-| | `\maplabelfont t`, `\mapfurniturefont t`; `\mapwaterfont t` | the styles; new `\mapwater{lon}{lat}{name}`, as `\maplabel` |
+| | `\maplabelfont t`, `\mapfurniturefont t`; `\mapwaterfont t` | the styles; new `\mapwater{lon lat}{name}`, as `\maplabel` |
+| | `\mapbounds{w}{s}{e}{n}` before the map; `mapMaxW`, `mapMaxH`; `mapdrawsea`; `mapdotr` | `\drawmap west: south: east: north: width: height: scale: {…}`; `mapwidth`, `mapheight`; `mapsea`, on or off; `mapdotsize` |
+| | `\place[east]{lon}{lat}{name}`, `\marker{lon}{lat}`, `\graticule{1}`, `\scalebar{x}{y}`, `\northarrow{x}{y}` | `\place side:right {lon lat}{name}`, `\marker color: {lon lat}`, `\graticule step:1`, `\scalebar km: at:(x,y)`, `\northarrow at:(x,y)`; new `\route color: rule: line:`, `\region fill:`, `maprouterule`, `mapgraticulerule`, `mapframerule`, `mapregionopacity` |
+| | `\basemap`, a macro of a coast that was projected beforehand | `\land{coast.geojson}`, `\lakes`, `\rivers`, `\borders` with `fill: color: rule: line:`; new `mapcoastrule`, `mapriverrule`, `mapborderrule`, and `maphalocolor` and `mapwaterhalocolor` for the halos of names, or `halo:` for one |
 | `music` | `\musiclyricfont`, `musiclyricsize`; `\musicchordfont`, `musicchordsize`, `musicchordweight` | `\musiclyricstyle`; `\musicchordstyle`; new `\musicchordsignstyle` for the flats and sharps in chord names |
 | | `musicfont`, `musiccolor` | the same: `musicfont` is what the notes are drawn from |
+| | `musickey`, `musictime`, `musicclef`, `\lyrics{…}` before the score | `\score key: time: clef: lyrics: width: scale: {…}` |
 | `plot` | `plottickfontsize`, `plotlabelfontsize`, `plottitlefontsize` | `\plottickstyle`, which follows `\drawinglabelstyle`; `\plotlabelstyle`, `\plotvaluestyle`, `\plotannotationstyle`, `\plotlegendstyle` and `\plotletterstyle`, which follow it; `\plottitlestyle` |
 | | `plotareaw`, `plotareah`, `plotml`, `plotmr`, `plotmt`, `plotmb` | `plotwidth`, `plotheight`, of the whole; the margins are measured |
 | | `plotPalette`, `plotPaletteLen`; no setting for the ink and the thickness of curves | `plotcolors`; `plotcolor`, `plotfill`, `plotrule`, which follow those of `drawing` |
