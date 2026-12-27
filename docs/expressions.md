@@ -31,9 +31,9 @@ There are \the{n + 1} songs.         // a computed value in running text
 \for\i{\range{1}{n}}{row \the{i}, }
 
 \def box w= {\set half = {w / 2} …}  // half is gone when \box ends
-\def xrange a= b= {                  // says that it sets things for its caller
-  \keep\set plotXmin = {a}
-  \keep\set plotXmax = {b}
+\def span a= b= {                    // says that it sets things for its caller
+  \keep\set low = {min(a, b)}
+  \keep\set high = {max(a, b)}
 }
 ```
 
@@ -304,7 +304,7 @@ the value, and those that a reading of every macro that sets a variable added.
 
 | Package | Macros |
 |---|---|
-| plot | `xrange yrange xstep ystep xlabel ylabel plottitle xtickformat ytickformat`, and `plotReadPoints plotResolveColor plotReflColor plotHistBins plotTrendSums`, which hand back working values. `xcategories autorange histrange` reach the document through `xrange` and `yrange` |
+| plot | `plotReadPoints plotEndsOf plotPutColor plotSums`, which hand back working values |
 | document | `title subtitle author date appendix item listbegin itemmarki` to `itemmarkiv`, `enummarki` to `enummarkiv`, `enumeratenumbers beginnumberless beginfigure begintable longtableopen headingset headnote bibitem dropcapcloser` |
 | book | `frontmatter mainmatter backmatter appendix` |
 | base, currentlabel, theorem | `beginblock beginquoted beginsubequations`; `keeplabel`; the code of a theorem environment |
@@ -315,7 +315,7 @@ the value, and those that a reading of every macro that sets a variable added.
 | circuit, diagram, map, qrcode | `ckresistorbody ckdiodebody`; `diagramSet diagramFind diagramTake` and the words of each drawing; `mapPickColor`; `qzrawadj` |
 | usfm | `usfmc usfmcl usfmclown usfmchapmaybe usfmchapfirst` |
 
-A missing `\keep` can be silent: an `\xrange` without it leaves the plot with the range the package starts with. In the
+A missing `\keep` can be silent: an `\itemmarki` without it leaves the list with the marks it starts with. In the
 other direction, 151 macros have a second pair of braces round their whole body, mostly to keep their variables in, and
 many can drop it.
 
@@ -400,7 +400,7 @@ every other operand is evaluated once, from the left. What sets something on the
 text, as today.
 
 A macro whose whole body is `\the{…}` is evaluated as a tree inside the tree that calls it, with no output to collect:
-`px(v)` in `plot` costs a few nodes. A built-in function is written once, as avin code on values; its command form reads
+`plotx(v)` in `plot` costs a few nodes. A built-in function is written once, as avin code on values; its command form reads
 its arguments and calls the same code.
 
 Nesting is limited to 500, as today, for calls and for parentheses. The message names the macro.
@@ -450,7 +450,7 @@ says what to write.
 - A branch of an `\if` is text also in an expression: `\set a = {\if {given(gap)}\the{gap}\else 28\fi}`.
 - `\setlength{\parindent}{0pt}` and its kin take the length itself for its name, as in LaTeX. A variable or a macro that is
   worth a name stands for that name. A counter goes by its word alone, and `\setcounter{\gap}{1}` is an error that says so.
-- An argument that is an expression to be worked out again and again, as that of `\fnplot`, becomes a macro first:
+- An argument that is an expression to be worked out again and again, as that of `\function` in `plot`, becomes a macro first:
   `\def plotfn {\the{\expr}}`, and `plotfn` is then its value for the `x` of the moment.
 - A macro called in an expression, `f(x)`, runs in a group, and not only in a scope of its own: what it keeps, and a font
   it changes, end with the call. An expression gives a value and changes nothing.
