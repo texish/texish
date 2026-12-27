@@ -7,7 +7,7 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
 
 - One space, several, and a single line end are all one space between words.
 - A blank line ends the paragraph, and so does `\par`.
-- `//` begins a comment that runs to the end of the line and takes that end with it: a word right before the slashes is joined to
+- `//` begins a comment that runs to the end of the line and takes that end with it, and the spaces at the start of the next line: a word right before the slashes is joined to
   the first of the next line, so leave a space, `High water. // note`. The slashes of an address, `https://…`, are text, and so is a `//`
   in braces that close on the same line. There is no comment that ends within a line.
 - After a command that is a word, a space is there to end its name. After one that sets something, as `\TeX` does, it is also

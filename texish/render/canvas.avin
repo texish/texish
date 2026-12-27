@@ -1,5 +1,6 @@
 module texish.render
 
+import avin.math
 import dev.avinlang.cairo
 
 import texish.layout.{
@@ -274,8 +275,56 @@ class CairoCanvas private (
       context.glyphPath(glyphs)
       context.fill()
     // said to stand for no characters, since a reader would else find some by the shapes of the glyphs
+    // glyphs with colours of their own are no mask for that of the text
+    elif marks.isEmpty and not hasColoredGlyphs(run)
+      showAsMask(run, glyphs)
     elif isUnread then context.showTextGlyphs("", glyphs, [cairo.TextCluster(0, glyphs.length)])
     else showWithText(run, glyphs)
+
+  // The glyphs of `run` as one mask, each added to it by itself, that the colour of the text is painted through.
+  //
+  // Cairo makes such a mask of its own in an image, for glyphs that overlap and inside a clip that is no upright rectangle.
+  // It is of the size of their boxes at whole pixels, though each is drawn to a quarter of one and fitted to the pixels: the
+  // rows and columns of the glyphs that are outside are lost. Here there is neither, and the room is wider than they can
+  // need.
+  private showAsMask(run: GlyphRun, glyphs: Array[cairo.Glyph])
+    if inkOf(run, glyphs) is not Some(ink) then return ()
+    val room = onDevice(ink)
+    context.save()
+    defer context.restore()
+    val placing = context.matrix()
+    context.identityMatrix()
+    context.newPath()
+    context.rectangle(room.minX, room.minY, room.width, room.height)
+    context.clip()
+    context.pushGroupWithContent(cairo.Content.Alpha)
+    context.resetClip()
+    context.setMatrix(placing)
+    context.setOperator(cairo.Operator.Add)
+    setColor(Color.black)
+    for glyph in glyphs do context.showGlyphs([glyph])
+    context.popGroup() match
+      Err(e) -> failure = failure.orElse(Some(e))
+      Ok(mask) ->
+        defer mask.close()
+        setColor(run.color)
+        context.mask(mask)
+
+  // The upright rectangle of whole pixels around `ink`, with a margin.
+  private onDevice(ink: Bounds) -> Bounds
+    val corners = [
+      context.userToDevice(ink.minX, ink.minY),
+      context.userToDevice(ink.maxX, ink.minY),
+      context.userToDevice(ink.minX, ink.maxY),
+      context.userToDevice(ink.maxX, ink.maxY),
+    ]
+    val (xs, ys) = (corners.map(_.0), corners.map(_.1))
+    Bounds(
+      math.floor(xs.min) - maskMargin,
+      math.floor(ys.min) - maskMargin,
+      math.ceil(xs.max) + maskMargin,
+      math.ceil(ys.max) + maskMargin,
+    )
 
   private showWithText(run: GlyphRun, glyphs: Array[cairo.Glyph]) = forC(run.text) match
     Some(kept) if not kept.isEmpty ->
@@ -293,6 +342,27 @@ class CairoCanvas private (
     context.setLineJoin(cairo.LineJoin.Round)
     context.setDash([])
     context.stroke()
+
+// By how many pixels the mask of a run is wider on each side than the ink of its glyphs. Placing a glyph moves it by less
+// than one, and fitting it to the pixels does too.
+private val maskMargin = 2.0
+
+private hasColoredGlyphs(run: GlyphRun) -> bool = run.font match
+  font: CairoFont -> font.face.isColored
+  _ -> false
+
+// The rectangle around the ink of `glyphs`, which are those of `run` in their places, if they have any.
+private inkOf(run: GlyphRun, glyphs: Array[cairo.Glyph]) -> Option[Bounds]
+  val boxes = run.glyphs.zip(glyphs).flatMap((glyph, placed) ->
+    val ink = run.font.glyphExtents(glyph.glyph)
+    if not ink.hasInk then None
+    else Some(Bounds(
+        placed.x + ink.inkLeft,
+        placed.y - ink.ascent,
+        placed.x + ink.inkRight,
+        placed.y + ink.descent,
+    )))
+  boxes.reduceOption((a, b) -> a join b)
 
 object CairoCanvas
   // A canvas on `surface` with its origin at the top left corner, a point being `scale` of the
