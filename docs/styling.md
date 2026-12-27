@@ -353,11 +353,6 @@ the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep 
 
 | Package | Now | Becomes |
 |---|---|---|
-| `calendar` | `caltitlesize`, `calheadsize`, `caldaysize`, `caltitleink`, `calheadink`, `caltext` | into `\caltitlestyle`, `\calheadstyle`, `\caldaystyle` |
-| | `calweekendink`, `caltitlebg`, `calheadbg`, `calgrid`, `caltodayfill` | `\calweekendstyle`, `caltitlefill`, `calheadfill`, `calgridcolor`, `caltodayfill` |
-| `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesscoordstyle`; `\chessfigurinestyle`, a part of the size of the text; new `\chessmovestyle` for the whole of a printed move |
-| | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chesshighlightfill`, `chessbordercolor`, `chesspiececolor`; new `chessborderrule` |
-| `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordgridrule`, `chordnutrule` |
 | `diagram`, `flowchart`, `automaton`, `er` | four packages | `\use{diagram}`, with `\diagram`, `\flowchart`, `\automaton` and `\entitydiagram` |
 | | `dgface`, `dgfont`; `dglabelface`, `dglabelfont`; `dglabelgap` | `\diagramstyle`; `\diagramlabelstyle`; `diagramlabelsep` |
 | | `dgfill`, `dglinecolor`; the numbers written into the package | `diagramfill`, `diagramcolor`; `diagramrule`, `diagramgap`, `diagrampad`, which follow those of all drawings |
@@ -369,6 +364,15 @@ the drawing itself (`diagramwidth`, `chordcw`) are no part of this and may keep 
 | | `ckresistor`, `ckinductor`, `ckdiode`, `ckfuse`, `ckswitch`; `ckheight`, `ckplate`, `cksource`, `ckdot`, `ckterminal`, halves | `circuitresistorwidth` and so on; `circuitpartheight`, `circuitplateheight`, `circuitcirclesize`, `circuitjunctionsize`, `circuitterminalsize`, wholes; all in `em` |
 | | `ckcapgap`, `ckpitch`, `ckpinlength`; `ckenvelope` | `circuitplategap`, `circuitpingap`, `circuitpinwidth`; `circuitenvelope`, `on` or `off`; new `circuitgap` |
 | | `lgwidth`, `lgpitch`, `lglead`, `lgbubble` | `gatewidth`, `gateinputgap`, `gateleadwidth`, `gatebubblesize` |
+| `calendar` | `caltitlesize`, `calheadsize`, `caldaysize`, `caltitleink`, `calheadink`, `caltext` | into `\calendartitlestyle`, `\calendarheadstyle`, `\calendardaystyle`, with `\calendarweekendstyle` and `\calendartodaystyle` over it, and `\calendaryearstyle` |
+| | `calweekendink`, `caltitlebg`, `calheadbg`, `calgrid`, `caltodayfill`, `calmarkedfill` | `calendarweekendfill`, `calendartitlefill`, `calendarheadfill`, `calendarrulecolor`, `calendartodayfill`, `calendarmarkfill`; new `calendarrule` |
+| | `calcw`, `calch`, `caltitleh`, `calheadh`, `calpad` | `calendarcellwidth`, `calendarcellheight`, `calendartitleheight`, `calendarheadheight`, `calendarpad`, in `em`; new `calendarcompactwidth`, `calendarcompactheight`, `calendargap` |
+| | `calweekstart`, `calweekend`, `caltoday`, `calmarked` | `calendarweekstart` and `calendarweekend`, with the days by their names; the options `today:` and `mark:` |
+| `chess` | `chesscoordsize`, `\chesscoordfont`; `chessmovesize` | `\chesslabelstyle`; `\chessfigurinestyle`, a part of the size of the text; `\chessmovestyle` for the whole of a printed move, `\chessvariationstyle` for one of a variation |
+| | `chesslight`, `chessdark`, `chesshighlightink`, `chessborder`, `chesspieceink` | `chesslightfill`, `chessdarkfill`, `chessmarkfill`, `chessrulecolor`, `chesspiececolor`; new `chessrule` |
+| | `chesssquare`; `chesscoords`, `chessflip`, `chesshighlight`; `chessfigurines` 1 or 0 | `chesssquaresize`, in `em`; `chesslabels` and `chessview`, options of `\board` too, and its `mark:`; `outline`, `sides` or `letters` |
+| `chords` | `chordnamesize`, `chordlabelsize`, `chordfingersize`; `chordnamegap` | into `\chordnamestyle`, `\chordlabelstyle`, `\chordfingerstyle`; `chordnamesep`; new `chordlabelsep`, `chordrule`, `chordnutrule`, `chordmarkrule` |
+| | `chordcw`, `chordch`; the radii of dots and rings | `chordstringgap`, `chordfretgap`, `chorddotsize`, `chordmarksize`, `chordmarksep`, in `em`; new `chordstrings`, `chordfrets` |
 | `isbn`, `qrcode`, `datamatrix` | `isbndark`, `qrdark`, `dmdark`; `isbnlight`, `qrlight`, `dmlight` | `isbncolor`, `qrcolor`, `dmcolor`; `isbnfill`, `qrfill`, `dmfill` |
 | | `\isbndigitstyle`, `\isbnlinestyle` | the same |
 | `map` | `\maplabelfamily`, `maplabelsize`, `maplabelshape`; `mapwatershape`; `mapfurnituresize`; `maplabelgap` | `\maplabelstyle`; `\mapwaterstyle`; `\mapfurniturestyle`; `maplabelsep` |
