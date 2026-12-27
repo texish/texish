@@ -1,0 +1,194 @@
+module tests.font
+
+// What the math font lacks: every sign that has a name is set by it or by the font that stands in for it, and what no
+// font has is told of.
+import avin.math
+import tests.math.{GrownFont, TableMetrics}
+import tests.typeset.{Run, runsIn, start}
+import texish.assets.DirectoryAssets
+import texish.font.{DocumentFonts, FontFiles}
+import texish.lang.Value
+import texish.layout.{Box, Color}
+
+import texish.math.{
+  MathAlphabet, MathBuilder, MathFamily, MathFont, MathStyle, Symbol, alphabetChar, mathCommand,
+  signNames
+}
+
+// The math font that stands in for the other is kept with the tests, and the rest of the fonts with the full tree.
+private withDocument(body: Run -> unit, trees: Vector[string] = ["tests"]) =
+  withFontTree(tree ->
+    val files = FontFiles(DirectoryAssets(tree, trees), library)
+    defer files.close()
+    body(start(DirectoryAssets(tree, trees), fonts = DocumentFonts(files))))
+
+// The typefaces formulas may be set in, each as the first.
+private val orders: Vector[Vector[string]] = [["lmmath", "newcmmath"], ["newcmmath", "lmmath"]]
+
+private val styles =
+  [MathStyle.Display, MathStyle.Text, MathStyle.Text.sup, MathStyle.Text.sup.sup]
+
+private family(run: Run, typefaces: Vector[string]) -> MathFamily =
+  run.typesetting.mathFamily(typefaces) match
+    Ok(family) -> family
+    Err(e) -> fail(e.message)
+
+// Whether `box` has glyphs, each one that its font has and that has ink.
+private isSeen(box: Box) -> bool
+  val glyphs = runsIn(box).flatMap(_.byFont).flatMap(run ->
+    run.glyphs.map(g -> g.glyph != 0 and run.font.glyphExtents(g.glyph).hasInk))
+  glyphs.nonEmpty and glyphs.forall(seen -> seen)
+
+private typefacesOf(box: Box) -> Vector[string] =
+  runsIn(box).flatMap(_.byFont).map(_.font.typeface).distinct
+
+private document(source: string, trees: Vector[string] = ["tests"], use: Run -> unit) =
+  withDocument(run ->
+    run.read(source)
+    use(run.sound), trees)
+
+@test("every sign that has a name is seen in a formula, in every style and with each math typeface first")
+everyName() =
+  withDocument(run ->
+    assert(signNames.length > 450, s"${signNames.length}")
+    for typefaces in orders
+      val fonts = family(run, typefaces)
+      for style in styles
+        val unseen = signNames.filterNot(name ->
+          val list = MathBuilder(fonts, style)
+          list.addCommand(name).isOk and isSeen(list.result))
+        assertEq(unseen, [], s"$typefaces $style")
+    assertEq(run.warnings, []))
+
+@test("every letter and figure of every alphabet is seen, the small calligraphic ones too")
+everyAlphabet() =
+  withDocument(run ->
+    val typed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789αβγδεζηθικλμνξοπρςστυφχψωΓΔΘΛΞΠΣΦΨΩ".chars
+    for typefaces in orders
+      val fonts = family(run, typefaces)
+      for alphabet in [
+        MathAlphabet.Bold,
+        MathAlphabet.BoldVariable,
+        MathAlphabet.Italic,
+        MathAlphabet.Roman,
+        MathAlphabet.SansSerif,
+        MathAlphabet.Typewriter,
+        MathAlphabet.BlackboardBold,
+        MathAlphabet.Fraktur,
+        MathAlphabet.Script,
+      ]
+        val unseen = typed.flatMap(alphabetChar(alphabet, _)).filterNot(c ->
+          isSeen(fonts.text.glyphBox(c, Color.black)))
+        assertEq(unseen, [], s"$typefaces $alphabet")
+    assertEq(run.warnings, []))
+
+@test("what stands in for the math font sets only what that lacks, at the size at which their axes agree")
+onlyWhatIsLacking() =
+  withDocument(run ->
+    for font in [family(run, orders(0)).text, family(run, orders(0)).script]
+      for c in "≤=∑".chars do assertEq(font.setting(c).font.typeface, "lmmath")
+      for c in "★⪶⎰\u{1d4b6}".chars
+        val other = font setting c
+        assertEq(other.font.typeface, "newcmmath")
+        assertNear(other.metrics.axisHeight, font.metrics.axisHeight)
+        assertNear(other.size, font.size))
+
+@test("a font whose axis is lower for its size is set larger by as much")
+axesAgree()
+  val first = tableAt(0.25, 10.0)
+  assertNear(tableAt(0.2, 10.0).sizeBeside(first), 12.5)
+  assertNear(tableAt(0.5, 7.0).sizeBeside(first), 5.0)
+  assertNear(tableAt(0.0, 7.0).sizeBeside(first), 10.0)
+  assertNear(tableAt(0.25, 7.0).sizeBeside(first), 10.0)
+
+private tableAt(axis: real, size: real) -> MathFont =
+  MathFont(GrownFont(size), TableMetrics(size, axis = axis))
+
+@test("a relation of the other font has the spaces of a relation")
+spacesOfRelations() =
+  withDocument(run ->
+    val fonts = family(run, orders(0))
+    width(name: string) -> real
+      val list = MathBuilder(fonts, MathStyle.Text)
+      list.addChar('a')
+      list.addCommand(name).ok.get
+      list.addChar('b')
+      list.result.width - fonts.text.glyphBox(mathCode(name), Color.black).width
+    for name in ["succneqq", "subsetneqq", "pitchfork"] do assertNear(width(name), width("le")))
+
+private mathCode(name: string) -> char = mathCommand(name) match
+  Some(Symbol(symbol)) -> symbol.code
+  _ -> fail(name)
+
+@test("a moustache is as high as what \\left has it beside, on the axis, and is copied as one")
+moustaches() =
+  withDocument(run ->
+    val fonts = family(run, orders(0))
+    val axis = fonts.text.metrics.axisHeight
+    for (c, upper, lower) in [('⎰', '⎧', '⎭'), ('⎱', '⎫', '⎩')]
+      var last = 0.0
+      for height in [5.0, 12.0, 20.0, 40.0, 100.0]
+        val box = fonts.text.fence(c, height, Color.black)
+        assert(box.height >= height - 0.001, s"$c $height ${box.height}")
+        assert(box.height <= math.max(height, 11.5) + 0.01, s"$c $height ${box.height}")
+        assert(box.height >= last)
+        last = box.height
+        assertNear((box.ascent - box.descent) / 2.0, axis)
+        assert(isSeen(box))
+      val run = runsIn(fonts.text.fence(c, 40.0, Color.black)).head
+      assertEq(run.text, c.toString)
+      assertEq(run.glyphs.head.glyph, run.font.glyphIndex(lower))
+      assertEq(run.glyphs.last.glyph, run.font.glyphIndex(upper)))
+
+@test("signs and letters that the math font lacks are set from the other in a document, without a warning")
+inDocuments() =
+  document(
+    raw"\setbox probe \hbox{$$a\bigstar b ★ \mathcal{abc}_{\Diamond_\Diamond} \left\lmoustache x\right\rmoustache \hat{\digamma}$$}x",
+    use = run ->
+      assertEq(run.warnings, [])
+      run.value("probe") match
+        Value.Native(box: Box) ->
+          assert(isSeen(box))
+          assertEq(typefacesOf(box).toSet, {"lmmath", "newcmmath"})
+        _ -> fail("no box"),
+  )
+
+@test("a character that no math font has is warned of once, with its number and its line")
+warned() =
+  document(
+    "a\n$x ж ж_ж$ and $ж$\n$ю$",
+    use = run -> assertEq(
+      run.warnings,
+      [
+        "Missing character: There is no ж (U+0436) in the math fonts lmmath and newcmmath at line 2",
+        "Missing character: There is no ю (U+044E) in the math fonts lmmath and newcmmath at line 3",
+      ],
+    ),
+  )
+
+@test("the command that asks for a missing character is named: that of a sign, of a fence and of either of two names")
+warnedByName() =
+  document(
+    "$\\succneqq$\n$\\left\\lmoustache x\\right.$\n$\\dashrightarrow\\bigstar$ $★$",
+    [],
+    run -> assertEq(
+      run.warnings,
+      [
+        raw"Missing character: There is no ⪶ (U+2AB6) for \succneqq in the math font lmmath at line 1",
+        raw"Missing character: There is no ⎰ (U+23B0) for \lmoustache in the math font lmmath at line 2",
+        raw"Missing character: There is no ⇢ (U+21E2) for \dashrightarrow in the math font lmmath at line 3",
+        raw"Missing character: There is no ★ (U+2605) for \bigstar in the math font lmmath at line 3",
+      ],
+    ),
+  )
+
+@test("a missing character is warned of where it is only measured, and where it is measured before it is set")
+warnedWhereMeasured()
+  document(
+    "\\set w {\\widthof{$ж$}}x",
+    use = run -> assertEq(run.warnings.length, 1),
+  )
+  document(
+    "\\set w {\\widthof{$ж$}}\n$ж$",
+    use = run -> assertEq(run.warnings.length, 1),
+  )

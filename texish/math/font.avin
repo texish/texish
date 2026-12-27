@@ -3,7 +3,7 @@ module texish.math
 import avin.math
 
 import texish.layout.{
-  Box, Color, Font, Glue, GlyphRun, PlacedGlyph, characterRun, flex, glyph, glyphRun, hbox, hspace
+  Box, Color, Font, Glue, GlyphRun, PlacedGlyph, flex, glyph, glyphRun, hbox, hspace
 }
 
 import texish.opentype.{
@@ -28,9 +28,23 @@ impl ScriptForms
     val forms = substitution.forms(glyph, "ssty")
     forms.lift(math.min(level, forms.length) - 1).getOrElse(glyph)
 
+// What sets the characters that a math font lacks.
+trait MathStandIns
+  // The font that sets `c`, as large as goes with the font that lacks it. Where none has it either, that is told of, with the
+  // `command` that asks for it if one does, and there is none.
+  fontFor(c: char, command: Option[string]) -> Option[MathFont]
+
+  // The fonts that have been needed so far.
+  inUse -> Vector[MathFont]
+
 // A font at a size, with the metrics for math it has at that size, and its `forms` for scripts where it is one that
-// scripts are set in.
-data MathFont(font: Font, metrics: MathMetrics, forms: Option[ScriptForms] = None)
+// scripts are set in. A character that it lacks is set by its `standIns`, by the metrics of the font that has it.
+data MathFont(
+    font: Font,
+    metrics: MathMetrics,
+    forms: Option[ScriptForms] = None,
+    standIns: Option[MathStandIns] = None,
+)
 
 object MathFont
   // A font with no metrics of its own for math, as [PlainMathMetrics] gives them.
@@ -45,13 +59,27 @@ object MathFont
 impl MathFont
   size -> real = font.size
 
-  // The glyph of a character, in the form for the script this font is for.
+  // The size at which this font's axis is as high as that of `other`, so that relations, operators and fences of both are
+  // centred on one line. It is that of `other` where one of them has no axis.
+  sizeBeside(other: MathFont) -> real
+    val (wanted, own) = (other.metrics.axisHeight, metrics.axisHeight)
+    if wanted > 0.0 and own > 0.0 then size * wanted / own else other.size
+
+  // The font that sets `c`: this one where it has the character, and else the one that stands in for it. A character
+  // that none has is left to this one, and told of. `command` is the command that asks for it, where one does.
+  setting(c: char, command: Option[string] = None) -> MathFont =
+    if font.glyphIndex(c) != 0 then self
+    else standIns.flatMap(_.fontFor(c, command)).getOrElse(self)
+
+  // The glyph this font has for a character, in the form for the script this font is for.
   glyphOf(c: char) -> int
     val usual = font glyphIndex c
     forms.fold(usual, _ formOf usual)
 
   // The box of that glyph.
-  glyphBox(c: char, color: Color) -> Box
+  glyphBox(c: char, color: Color) -> Box = setting(c).ownGlyphBox(c, color)
+
+  private ownGlyphBox(c: char, color: Color) -> Box
     val index = glyphOf(c)
     glyph(font, index, color, if index == font.glyphIndex(c) then "" else c.toString)
 
@@ -62,29 +90,79 @@ impl MathFont
     val parts = Vector.newBuilder[Box]()
     for (word, i) in text.split("\u{2009}").zipWithIndex
       if i > 0 then parts.addOne(flex(Glue(mu(3.0, size))))
-      parts.addOne(characterRun(font, word, color, glyphOf))
+      parts.addOne(letters(word, color))
       val lean = word.lastOption.fold(0.0, c -> italicCorrection(c))
       if lean != 0.0 then parts.addOne(hspace(lean))
     hbox(parts.result())
 
-  italicCorrection(c: char) -> real = metrics.italicCorrection(glyphOf(c))
+  // The characters of `word` in a row, each in the font that sets it.
+  private letters(word: string, color: Color) -> Box
+    val glyphs = Vector.newBuilder[PlacedGlyph]()
+    var pen = 0.0
+    for c in word.chars
+      val from = setting(c)
+      val index = from glyphOf c
+      glyphs.addOne(PlacedGlyph(index, pen, font = Option.when(from.font != font, from.font)))
+      pen += from.font.glyphExtents(index).advance
+    glyphRun(GlyphRun(font, glyphs.result(), color, word), pen)
+
+  italicCorrection(c: char) -> real
+    val from = setting(c)
+    from.metrics.italicCorrection(from glyphOf c)
 
   // Where over the glyph of a character the middle of an accent goes, from its left edge.
-  topAccentAttachment(c: char) -> Option[real] = metrics.topAccentAttachment(glyphOf(c))
+  topAccentAttachment(c: char) -> Option[real]
+    val from = setting(c)
+    from.metrics.topAccentAttachment(from glyphOf c)
 
-  // The kern at a corner of `box`, at a height above its baseline, where it is one glyph of this font.
+  // Where in `mark`, which is the accent `c`, its attachment point is, where it is one glyph that has one.
+  attachmentIn(mark: Box, c: char) -> Option[real]
+    val from = setting(c)
+    soleGlyph(mark, from.font).flatMap(from.metrics.topAccentAttachment)
+
+  // The kern at a corner of `box`, at a height above its baseline, where it is one glyph of this font or of one that
+  // stands in for it.
   private cornerKern(box: Box, corner: GlyphCorner, height: real) -> real =
-    soleGlyph(box, font).fold(0.0, glyph -> metrics.cornerKern(glyph, corner, height))
+    (self +: standIns.fold([], _.inUse))
+      .flatMap(from ->
+        soleGlyph(box, from.font).map(glyph -> from.metrics.cornerKern(glyph, corner, height)))
+      .headOption
+      .getOrElse(0.0)
 
   // The glyph of `c` grown at least `height` high: the first of its forms whose own height and depth reach it, or past
   // the largest one the glyph built from its pieces, or else the largest form there is. So TeX chooses the sign of a
   // root and the fences around a formula.
-  verticalVariant(c: char, height: real, color: Color) -> Box =
-    boxOf(c, formReaching(c, height), height, color)
+  verticalVariant(c: char, height: real, color: Color) -> Box
+    val from = setting(c)
+    from.boxOf(c, from.formReaching(c, height), height, color)
+
+  // How the glyph of `c` grows in height. A moustache that the font has no larger forms of is built of the pieces of its
+  // braces, as in the font cmex10 of TeX: the left one of the top of `{`, the extender, and the bottom of `}`.
+  private growthOf(c: char) -> GlyphGrowth
+    val own = metrics.verticalGrowth(font glyphIndex c)
+    if own.variants.nonEmpty or own.assembly.isDefined then own
+    else c match
+      '\u{23B0}' -> bracesJoined(c, '{', '}').getOrElse(own)
+      '\u{23B1}' -> bracesJoined(c, '}', '{').getOrElse(own)
+      _ -> own
+
+  // The growth of `c`, which is like the upper end of the brace `upper` on the lower end of the brace `lower`.
+  private bracesJoined(c: char, upper: char, lower: char) -> Option[GlyphGrowth]
+    pieces(brace: char) -> Vector[GlyphPart] =
+      metrics.verticalGrowth(font glyphIndex brace).assembly.fold([], _.parts)
+    val top = pieces(upper).lastOption?
+    val between = pieces(upper).find(_.extender)?
+    val bottom = pieces(lower).headOption?
+    val whole = font glyphIndex c
+    val extents = font glyphExtents whole
+    Some(GlyphGrowth(
+      [GlyphVariant(whole, extents.ascent + extents.descent)],
+      Some(GlyphAssembly([bottom, between, top])),
+    ))
 
   private formReaching(c: char, height: real) -> GrownForm
     val base = font glyphIndex c
-    val growth = metrics verticalGrowth base
+    val growth = growthOf(c)
     val wanted = scaledPoints(height)
     growth.variants.find(form -> heightOf(form.glyph) >= wanted) match
       Some(form) -> Whole(form.glyph)
@@ -109,9 +187,11 @@ impl MathFont
 
   // The glyph of `c` as the font has it with `step` 0, and at each step up the next larger form, as far
   // as the largest.
-  variantAt(c: char, step: int, color: Color) -> Box
+  variantAt(c: char, step: int, color: Color) -> Box = setting(c).ownVariantAt(c, step, color)
+
+  private ownVariantAt(c: char, step: int, color: Color) -> Box
     val base = font glyphIndex c
-    val variants = metrics.verticalGrowth(base).variants
+    val variants = growthOf(c).variants
     val index =
       if step <= 0 or variants.isEmpty then base
       else variants(math.min(step, variants.length - 1)).glyph
@@ -120,7 +200,9 @@ impl MathFont
   // The accent or brace `c` for something `width` wide: the widest of its forms that is no wider, by rule 12 of
   // appendix G of the TeXbook, or, where that is past the widest, the glyph built from its pieces to that width, if it
   // has any. The box is as wide as the glyph and its italic correction.
-  wideAccent(c: char, width: real, color: Color) -> Box
+  wideAccent(c: char, width: real, color: Color) -> Box = setting(c).ownWideAccent(c, width, color)
+
+  private ownWideAccent(c: char, width: real, color: Color) -> Box
     val base = font glyphIndex c
     val growth = metrics horizontalGrowth base
     val wanted = scaledPoints(width)
@@ -137,7 +219,10 @@ impl MathFont
 
   // The arrow `c` for something `width` wide: the first of its forms that is as wide, or past the widest the glyph built
   // from its pieces, or else the widest.
-  arrowAcross(c: char, width: real, color: Color) -> Box
+  arrowAcross(c: char, width: real, color: Color) -> Box =
+    setting(c).ownArrowAcross(c, width, color)
+
+  private ownArrowAcross(c: char, width: real, color: Color) -> Box
     val base = font glyphIndex c
     val growth = metrics horizontalGrowth base
     val wanted = scaledPoints(width)
@@ -154,8 +239,12 @@ impl MathFont
   // A fence at least `height` high, centred on the axis. Its width takes in its italic correction, as that of TeX's
   // `char_box` does.
   fence(c: char, height: real, color: Color) -> Box
-    val form = formReaching(c, height)
-    axisCentered(leaning(boxOf(c, form, height, color), leanOf(form)), metrics.axisHeight)
+    val from = setting(c)
+    val form = from.formReaching(c, height)
+    axisCentered(
+      leaning(from.boxOf(c, form, height, color), from.leanOf(form)),
+      metrics.axisHeight,
+    )
 
   // A large operator, centred on the axis: the glyph as the font has it, or with `grown` the form for a display.
   largeOperator(c: char, grown: bool, color: Color) -> Box
@@ -165,8 +254,10 @@ impl MathFont
     operatorCentered(sign, metrics.axisHeight)
 
   // How far the glyph of [largeOperator] leans, which a larger form does by more than the glyph it is a form of.
-  operatorCorrection(c: char, grown: bool) -> real =
-    if grown then leanOf(formReaching(c, metrics.displayOperatorMinHeight)) else italicCorrection(c)
+  operatorCorrection(c: char, grown: bool) -> real
+    val from = setting(c)
+    if grown then from.leanOf(from.formReaching(c, metrics.displayOperatorMinHeight))
+    else italicCorrection(c)
 
 // A glyph grown to a height: one of its larger forms, or what it is built of.
 private data GrownForm
