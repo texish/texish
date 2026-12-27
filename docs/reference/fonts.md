@@ -105,6 +105,9 @@ The language says where words are parted at the end of a line, how `\today` and 
 | `\loadhyphenation{elvish}{elvish.tex}` | patterns from a file, for a language of that name |
 | `\rtl` `\ltr` | the text is read from the right, or from the left. Before anything else in the document, `\rtl` is said of the pages too, which are then bound at the right |
 
+A word is parted between two letters that the font draws as one, too: `dif-ferent` with an ff, `dif-fi-cult` with an ffi. In the
+languages of India at least two letters stay on either side of the hyphen, a letter being a consonant, or several joined, with the signs on it.
+
 ```texish
 \language{fr}
 Il était une fois un gardien. \foreign{en-us}{Nobody speaks.} Il écoutait.

@@ -66,6 +66,8 @@ A package that uses others names them in `packages`, as a document does.
   with `\use{chart}` to change a part of it.
 - **A package finds its own files and those of the packages its manifest names**, and no others, so one that forgot to
   name something fails for its author and not for its users.
+- **A name with a capital in it is the package's own**: it begins with the name of the package, or a short form of it, as
+  `\bookOpening` does. The others are for documents, to use, to set or to define anew.
 - A package is macros. It is read by the engine, and like any document it has no command that runs a program.
 
 ## Which version
@@ -146,7 +148,7 @@ entry that has subentries, and `ranges:marked` leaves pages one after another ap
 
 A list with nothing in it sets nothing, not even its heading, and is warned of, as an empty glossary is.
 
-A command that prints a list takes `note:`, text to stand between the heading and the list, and gives it to `\headnote{\note}`
+A command that prints a list takes `note:`, text to stand between the heading and the list, and gives it to `\documentHeadNote{\note}`
 of `document` after the heading, so that the notes of all lists look alike: `\printindex note:{…}`, `\printglossary note:{…}`,
 `\printacronyms note:{…}` and `\printbibliography note:{…}` do.
 
