@@ -221,7 +221,7 @@ Set them after `\use{diagram}`: a word or a color with `\set`, a length in `em` 
 | `diagramstyle` | style of the words in things | `drawingstyle` |
 | `diagramlabelstyle` | style of the labels of arrows and links | `drawinglabelstyle` |
 | `diagramcolor` | the ink of borders and lines | `drawingcolor` |
-| `diagramfill` | the color inside; `none` for no color | `drawingfill` |
+| `diagramfill` | the color inside; `\thepagecolor` for that of the page | `drawingfill` |
 | `diagramrule` | the thickness of borders and lines | `drawingrule` |
 | `diagramgap` | the distance from border to border | `drawinggap` |
 | `diagrampad` | the room between the words and the border | `drawingpad` |
