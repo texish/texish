@@ -45,7 +45,7 @@ The sizes are not here. Each piece has a style in its package, `\sectionstyle` o
 
 ## Messages
 
-**`font for typeface '…' not found`**. The name is not that of a typeface that comes with texish or was loaded with `\loadfont`. `\docfont` and `\headingfont` are looked at when something is set in
+**`font for typeface '…' not found`**. The name is not that of a typeface that comes with texish, that the project names, or that was loaded with `\loadfont`. `\docfont` and `\headingfont` are looked at when something is set in
 them, a heading or the end of a page, and the message points at the line with the `\def`.
 
 ```texish error
@@ -55,7 +55,7 @@ them, a heading or the end of a page, and the message points at the line with th
 ```
 
 ```text
-font for typeface 'cinzell' not found (did you mean 'cinzel'?) (line 2, column 1):
+font for typeface 'cinzell' not found (did you mean 'cinzel'?); if it is a family of Google Fonts: texish add google:Cinzell (line 2, column 1):
 ```
 
 ## What it does not do
