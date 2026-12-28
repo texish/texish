@@ -113,7 +113,7 @@ braces: `size(\m width:{2})`.
 
 \filter\x{xs}{x > 1}               // 3, 2
 \transform\x{xs}{x * x}            // 9, 1, 4
-\sortby\x{xs}{-x}                  // 3, 2, 1
+\sort by:{x -> -x} {\xs}           // 3, 2, 1: by what each item gives, which has the name x in it
 \for\i{\range{1}{4}}{\the{i * i} } // 1 4 9 16
 
 \set many = {\filter\x{xs}{x > 1}}  // a command that gives a list may stand in an expression
@@ -123,7 +123,7 @@ braces: `size(\m width:{2})`.
 A command that gives a value prints it where it stands in the text, `\contains{\xs}{3}` and `\padd{1 2}{3 4}` as well. One that gives a
 list or a map keeps it and prints nothing; `\join{…}{, }` prints one, or a loop.
 
-`\for`, `\filter`, `\transform`, `\sortby`, `\sortwords`, `\tablerows` and the other commands that go through items take one word that
+`\for`, `\filter`, `\transform`, `\sort`, `\groupby`, `\tablerows` and the other commands that go through items take one word that
 names a list or a map, `{xs}` or `{row.parts}`, for that list, as `{\xs}` is. So do the functions of lists and maps, `\nth{xs}{2}`
 and `\join{rows.name}{, }`, which takes a column. Any other word is a text, and `\nth{word}{2}` is its second letter. One that is
 nearly the name of a list is warned of, `cots is a text here, since no list has that name; did you mean costs?`, and in braces
@@ -213,7 +213,8 @@ Quarry,Hill,2010,45,6.00
 \the{total(stations.sold)}                    // a column is a sequence: total, maximum, size, a loop
 \the{total(stations["Unit price"])}           // a name with a space
 \set coast {\filter\s{\stations}{s.line = "Coast"}}
-\for\s{\sortby\s{\coast}{-s.sold}}{\s.name, \s.sold }
+\for\s{\sort by:sold order:descending {\coast}}{\s.name, \s.sold }
+\for\g{\groupby by:line {\stations}}{\g.key: \total by:sold {\g.items}. }
 ```
 
 In a `\plot` the options of a series name the columns, and a loop draws one series for each value of a column:

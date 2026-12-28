@@ -69,10 +69,10 @@ loop holds is whole.
 | `\append{\xs}{\x}` `\prepend{\xs}{\x}` `\put{\xs}{2}{\x}` | with one more at the end, at the beginning, or with the second replaced |
 | `\concat{\xs}{\ys}` `\reverse{\xs}` `\chunk{\xs}{2}` | two joined, backward, in groups of two |
 | `\contains{\xs}{\x}` `\indexof{\xs}{\x}` | whether it is there, and where; 0 is nowhere |
-| `\sort{\xs}` | in order, numbers as numbers |
-| `\sortby\x{xs}{key}` | by what an expression gives for each |
-| `\sortwords\x{xs}{key}` | in the order that words have in the language of the document |
-| `\sortedgroups\x{xs}{text}` | the same, in groups with a letter: a list of maps with `label`, `kind` and `items` |
+| `\sort{\xs}` | in order: numbers as numbers, words as the language of the document has them |
+| `\sort by:sold order:descending {\rows}` | in the order of a field, or of a key: [order and groups](#order-and-groups) |
+| `\groupby by:line {\rows}` | in groups that have the same there: a list of maps with `key` and `items` |
+| `\sortedgroups\x{xs}{text}` | in the order of words, in groups with a letter: a list of maps with `label`, `kind` and `items` |
 | `\filter\x{xs}{condition}` | those for which it holds |
 | `\transform\x{xs}{expression}` | what the expression gives for each |
 | `\join{\xs}{, }` | one text, with something between |
@@ -86,6 +86,44 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 ```texish
 \set xs {\seq{3 1 2}}
 \join{\sort{\xs}}{, }; \the{size(xs)} of them, \the{total(xs)} in all; \for\x{\reverse{\xs}}{\x\if {not forloop.last}--\fi}.
+```
+
+### Order and groups
+
+`by:` says what `\sort`, `\minimum`, `\maximum`, `\total` and `\groupby` go by. Without it that is the item itself.
+
+| Written | Goes by |
+|---|---|
+| `by:sold` | the field `sold` of each item, which is a map such as a row of a table |
+| `by:{line sold}` | the first field, and the second where the first is the same; a name with a space stands in braces, `by:{{Unit price}}` |
+| `by:{r -> r.sold / r.days}` | what the expression gives for each item, which has the name `r` in it |
+
+```texish
+\set stations = {readdata("stations.csv")}
+\for\s{\sort by:{line sold} order:{ascending descending} {\stations}}{\s.name, \s.line: \s.sold \\ }
+\set best {\maximum by:{s -> s.sold * s.price} {\stations}}
+\best.name\ takes the most. All sell \total by:sold {\stations}.
+\for\g{\groupby by:line {\sort by:name {\stations}}}{\the{g.key}: \join{\g.items.name}{, }. }
+```
+
+- `order:` of `\sort` is `ascending` or `descending`, one for all or one for each field. Equal items keep the order they had in
+  either, and those with nothing there come last.
+- What is compared are numbers if all are, a text of digits too; else truth values if all are; else texts. So 9 is before 10, and
+  in a list with `1a` in it all three are texts. Texts go in the order of the language of the document, Évans beside Evans, or
+  of the one that `sortlanguage` names; `order:characters`, alone or beside a direction, takes them by their characters.
+- `\minimum` and `\maximum` give the item, the first of equals, and nothing of an empty list; `\the{best.sold}` is its field.
+- `\groupby` has its groups in the order in which their keys first come. The key of several fields is a list.
+- In an expression a field stands in quotes, `sort(rows, by: "sold")`, and a key as it is, `sort(rows, by: r -> r.sold)`.
+
+A field that no item has is an error that names those there are:
+
+```texish error
+\set stations = {readdata("stations.csv")}
+\set best {\maximum by:sould {\stations}}
+```
+
+```text
+\maximum: no item has a field 'sould'; there are
 ```
 
 ## Maps

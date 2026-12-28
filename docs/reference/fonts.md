@@ -153,7 +153,7 @@ Il était une fois un gardien. \foreign{en-us}{Nobody speaks.} Il écoutait.
 | Setting | What it is | Default |
 |---|---|---|
 | `numerals` | the numerals of the document | `arabic` |
-| `sortlanguage` | the language whose order an index and `\sortwords` go by, as `de-u-co-phonebk` | that of the text |
+| `sortlanguage` | the language whose order an index, `\sort` and `\sortedgroups` go by, as `de-u-co-phonebk` | that of the text |
 | `cjklatinspace` | the space between a Chinese or Japanese character and a Latin letter, as a part of the width of the former | 0.25 |
 | `hangulpenalty` | what it costs to end a line inside a Korean word: 0 is after any syllable, 10000 only at a space | 5000 |
 | `pardir` | 1 where the paragraph is read from the right; what `\rtl` sets | 0 |

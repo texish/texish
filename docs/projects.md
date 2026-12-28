@@ -192,7 +192,7 @@ With a manifest, a name is looked for so, for every command that reads a file:
 - **Data is never read as source.** `\bfseries` or `$` in a field prints as it stands.
 
 **Rows into pages.** `\groupby by:line {\stations}` gives a sequence of maps with `key` and `items`, in the order in
-which the keys first come. `\total by:sold {\rows}` adds a field. `\tablerows\r{rows}{cells}` writes one row of a table
+which the keys first come; items without the field are a group whose key is nothing. `\total by:sold {\rows}` adds a field. `\tablerows\r{rows}{cells}` writes one row of a table
 for each item and ends it (**new**). In a plot, `x:` and `y:` name fields.
 
 **Dates** are a new kind of value. `date("2027-05-04")` or `types:` makes one; only `YYYY-MM-DD` is read, for
@@ -210,16 +210,17 @@ written and counts as a number.
 | `\sort{\names}` | the items themselves |
 | `\sort by:sold {\stations}` | a field |
 | `\sort by:{line sold} order:{ascending descending} {\stations}` | the second field where the first is the same |
-| `\sort by:{r -> r.sold / r.days} {\stations}` | a key, computed once for each item (**new**: `->` with a bound name) |
+| `\sort by:{r -> r.sold / r.days} {\stations}` | a key, computed once for each item |
 
-- **Bare words are fields, `->` begins an expression.** In a function the field stands in quotes: `sort(stations, by: "sold")`.
+- **Bare words are fields, `->` begins an expression.** In a function the field stands in quotes, and a key as it is:
+  `sort(stations, by: "sold")`, `sort(stations, by: r -> r.sold)`.
 - `order:` is one word for all fields, or one for each. In both directions equal items keep their order, and items
   without the field come last.
-- **What a column is, is decided once for the whole column**: numbers if all are, else dates if all are, else texts.
-  Today each pair decides for itself, and 9, 10 and `1a` go in a circle: 9 before 10 as numbers, `10` before `1a` and
-  `1a` before `9` as texts.
-- **Texts go in the order of the document's language**, so Évans is beside Evans; `order:characters` is today's order.
-  `\sortby` and `\sortwords` go; `\sortedgroups` stays for lists with letters as headings.
+- **What a column is, is decided once for the whole column**: numbers if all are, else truth values if all are, else texts;
+  dates will come before texts (piece 9). If each pair decided for itself, 9, 10 and `1a` would go in a circle: 9 before 10
+  as numbers, `10` before `1a` and `1a` before `9` as texts.
+- **Texts go in the order of the document's language**, so Évans is beside Evans; `order:characters` is the order of the
+  code points. `\sortby` and `\sortwords` are gone; `\sortedgroups` stays for lists with letters as headings.
 - `\minimum by:` and `\maximum by:` give the item and not the field; `\groupby` takes the same `by:`.
 - **A comparison, `a, b -> …`, is a mistake, I think.** For a thousand items it runs some ten thousand times, a key a
   thousand; one that contradicts itself gives an order that means nothing; and fields and a key say all I could find a
@@ -276,8 +277,7 @@ Each names the file and line, in the manifest or the source.
 - Its code for coordinates, versions, checksums and `vendor/` is inside the compiler, in sysl. As an avin library it
   would serve texish too, and shorten pieces 3 and 4.
 
-**In the macro language.** A value that cannot be set; dates, with `<` and `-` on them; options that take a list of
-names; `->` with a bound name; `\tablerows`.
+**In the macro language.** A value that cannot be set; dates, with `<` and `-` on them; `\tablerows`.
 
 ## The order of work
 
@@ -292,12 +292,12 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 5, built | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |
 | 6 | The typeface repositories, the small installation, `texish-fonts` |
 | 7, built | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |
-| 8 | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field; the old commands converted |
+| 8, built | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field or a key; the old commands converted |
 | 9 | Dates, with numbers and English names; SIFT |
 | 10 | `\tablerows`, fields in plots |
 | 11–13 | `chess` moved to its repository from end to end, then the other packages |
 
-**Later**, about a day each: YAML and HOCON as data; a key with `->`; month names; `texish pack`; exact decimals (two
+**Later**, about a day each: YAML and HOCON as data; month names; `texish pack`; exact decimals (two
 days). Of the first release, 7 to 10 could follow it if time is short; the others could not, for they change where a
 document finds things.
 
