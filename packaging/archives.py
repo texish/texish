@@ -217,13 +217,15 @@ def main():
         archives[archive].update(typeface(folder, license, text, patterns, places, wrong))
     own = {name: os.path.join(ROOT, name) for name in shared() if not os.path.islink(os.path.join(ROOT, name))}
     unpacked = tempfile.TemporaryDirectory()
-    for name, version in released().items():
-        for path, file in package(name, version, os.path.join(given.packages, name), os.path.join(unpacked.name, name), wrong).items():
+    apart = released()
+    for name, release in apart.items():
+        for path, file in package(name, release, os.path.join(given.packages, name), os.path.join(unpacked.name, name), wrong).items():
             if path in own:
                 wrong.append(f"{name}: {path} is in another package or in texish too")
             own[path] = file
-    links = {name for name in shared() if os.path.islink(os.path.join(ROOT, name))}
-    wrong += [f"{name} is a link, and packages/texish.hocon names no package that has it" for name in sorted(links - own.keys())]
+    links = {name for name in shared() if os.path.islink(os.path.join(ROOT, name))
+             and os.path.basename(os.path.dirname(os.path.realpath(os.path.join(ROOT, name)))) not in apart}
+    wrong += [f"{name} is a link, and packages/texish.hocon does not name its package" for name in sorted(links)]
     if wrong:
         sys.exit("archives: nothing is made:\n  " + "\n  ".join(wrong))
 
