@@ -2,47 +2,86 @@ module texish.data
 
 import dev.avinlang.csv.{CsvError, CsvReader}
 
-// Tables as files hold them. A reader for each format takes the bytes of a file and gives the names of the columns and
-// the rows, or what is wrong with the file and where. What the fields are worth in a document is not known here.
+// The rows of a file and the names of its columns, which are none where its first row does not name them. A row has a
+// field for each column, in their order. `firstRow` is the first one of the file, whichever it is.
+data Table(columns: Vector[string], rows: Vector[Vector[Datum]], firstRow: Vector[string] = [])
 
-// The rows of a file under the names of their columns. Every row has a field for each name, in their order.
-data Table(columns: Vector[string], rows: Vector[Vector[string]])
-
-// What is wrong with the text of a file, and the line and the column it is at, both counted from 1.
-data TableFault(message: string, line: int, column: int = 1)
+impl Table
+  // The rows, each with its fields under the names of the columns, or in their order where these have no names.
+  datum -> Datum =
+    if columns.isEmpty then Elements(rows.map(Elements(_)))
+    else Elements(rows.map(row -> Members(columns.zip(row))))
 
 // Reads the fields that `separator` parts, by RFC 4180: a comma in a CSV file, a tab in a TSV file. A field that holds the
 // separator, a quote or the end of a line stands in double quotes, with each quote in it doubled. A byte order mark at
 // the start is no part of the text, a line may end in any of the three ways there are, and one with nothing on it is no
 // row.
 //
-// The first row names the columns. Spaces around a name are dropped, and a column without one is called by its number.
-readSeparated(bytes: Array[byte], separator: char) -> Result[Table, TableFault]
+// With `hasHeader` the first row names the columns. Spaces around a name are dropped, and a column without one is called by
+// its number. Without it a type goes by the number of its column.
+//
+// A field is the characters it has, unless one of `types` is for it. The end of a line in it is one character, however the
+// file ends its lines.
+readSeparated(
+    bytes: Array[byte],
+    separator: char,
+    hasHeader: bool = true,
+    types: FieldTypes = [],
+) -> Result[Table, DataFault]
   val reader = CsvReader.fromBytes(bytes, separator)
   val first = reader.next().mapErr(faultOf)?
-  if first is not Some(header)
-    return Err(TableFault("the file is empty; its first row names the columns", 1))
-  val columns = header.zipWithIndex.map((name, i) ->
-    if name.trim.isEmpty then (i + 1).toString else name.trim)
-  for (name, i) in columns.zipWithIndex
-    val before = columns.indexOf(name)
+  if first is not Some(firstRow)
+    return if hasHeader then Err(DataFault("the file is empty; its first row names the columns", 1))
+      else Ok(Table([], []))
+  val numbers = firstRow.zipWithIndex.map((_, i) -> (i + 1).toString)
+  val names =
+    if hasHeader then firstRow.zip(numbers).map((name, number) ->
+      if name.trim.isEmpty then number else name.trim)
+    else numbers
+  for (name, i) in names.zipWithIndex
+    val before = names.indexOf(name)
     if before < i
-      return Err(TableFault(
+      return Err(DataFault(
         s"two columns are called '$name', the ${ordinal(before + 1)} and the ${ordinal(i + 1)}",
         int(reader.lastRowLine),
       ))
-  val rows = Vector.newBuilder[Vector[string]]()
+  if types.find((name, _) -> not names.contains(name)) is Some((name, _))
+    return Err(noField(name, names))
+  val kinds = names.map(name -> types.find((typed, _) -> typed == name).map(_.1))
+  val rows = Vector.newBuilder[Vector[Datum]]()
+  if not hasHeader then rows.addOne(typedRow(names, kinds, firstRow, int(reader.lastRowLine))?)
   while reader.next().mapErr(faultOf)? is Some(row)
-    if row.length != columns.length
-      return Err(TableFault(
-        s"the row has ${countOfFields(row.length)}, and the first row names ${columns.length}",
-        int(reader.lastRowLine),
-      ))
-    rows.addOne(row)
-  Ok(Table(columns, rows.result()))
+    val line = int(reader.lastRowLine)
+    if row.length != names.length
+      val wanted =
+        if hasHeader then s"the first row names ${names.length}"
+        else s"the first row has ${names.length}"
+      return Err(DataFault(s"the row has ${countOfFields(row.length)}, and $wanted", line))
+    rows.addOne(typedRow(names, kinds, row, line)?)
+  Ok(Table(if hasHeader then names else [], rows.result(), firstRow))
 
-private faultOf(error: CsvError) -> TableFault =
-  TableFault(error.message, int(error.line), int(error.column))
+// The fields of a row that begins on `line`, as what they are to be.
+private typedRow(
+    names: Vector[string],
+    kinds: Vector[Option[FieldType]],
+    row: Vector[string],
+    line: int,
+) -> Result[Vector[Datum], DataFault]
+  val fields = Vector.newBuilder[Datum]()
+  var at = line
+  for (written, i) in row.zipWithIndex
+    val field =
+      if written.contains("\r") then written.replace("\r\n", "\n").replace("\r", "\n") else written
+    kinds(i) match
+      None -> fields.addOne(Characters(field))
+      Some(kind) -> kind.of(field) match
+        Some(datum) -> fields.addOne(datum)
+        None -> return Err(DataFault(misfit(names(i), s"\"$field\"", kind), at))
+    at += field.count("\n")
+  Ok(fields.result())
+
+private faultOf(error: CsvError) -> DataFault =
+  DataFault(error.message, int(error.line), int(error.column))
 
 private countOfFields(count: int) -> string = if count == 1 then "1 field" else s"$count fields"
 

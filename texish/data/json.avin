@@ -1,0 +1,149 @@
+module texish.data
+
+import avin.collections.mutable
+
+import dev.avinlang.json.{
+  BoolValue, JsonError, JsonReader, LongValue, NullValue, RealValue, StartArray, StartObject,
+  StringValue,
+}
+
+// Reads the one value of a JSON file, as RFC 8259 has it, from its UTF-8 bytes.
+//
+// A number that a `real` may round, one beyond 2 to the power of 53, is its digits as a text. Two fields of one name in an
+// object are a fault. With `types` the value is to be an array of objects, whose fields of those names are what is asked.
+readJson(bytes: Array[byte], types: FieldTypes = []) -> Result[Datum, DataFault]
+  val rows = JsonRows(types)
+  val datum = rows.document(JsonReader.fromBytes(withoutMark(bytes))).mapErr(faultOf(_, 1))?
+  rows.checkNames()?
+  Ok(datum)
+
+// Reads a file with a JSON value on each line, as [readJson] reads one, into a list of them. A line with nothing on it
+// holds no value.
+readJsonLines(bytes: Array[byte], types: FieldTypes = []) -> Result[Datum, DataFault]
+  val text = withoutMark(bytes)
+  val rows = JsonRows(types)
+  val items = Vector.newBuilder[Datum]()
+  var (from, line) = (0, 1)
+  while from < text.length
+    var until = from
+    var isBlank = true
+    while until < text.length and int(text(until)) != 0x0A
+      if not [0x20, 0x09, 0x0D].contains(int(text(until))) then isBlank = false
+      until += 1
+    if not isBlank
+      items.addOne(rows
+        .line(JsonReader.fromBytes(text.slice(from, until)))
+        .mapErr(faultOf(_, line))?)
+    from = until + 1
+    line += 1
+  rows.checkNames()?
+  Ok(Elements(items.result()))
+
+// The fault of a text that begins on `line` of the file.
+private faultOf(error: JsonError, line: int) -> DataFault =
+  DataFault(error.message, line + int(error.line) - 1, int(error.column))
+
+// Reads values in which the rows have fields of `types`.
+private class JsonRows(types: FieldTypes)
+  // The names of the fields of all rows, in the order they are met, where there are types to look for in them.
+  private val names = Buffer[string]()
+  private val met = mutable.Set[string]()
+
+  // The value of a whole file.
+  document(json: JsonReader) -> Result[Datum, JsonError]
+    val datum =
+      if types.isEmpty then value(json)?
+      else
+        val begins = json.peek()?
+        if begins is not StartArray
+          return Err(json.error(s"types: is for a list of rows, and this is ${begins.describe()}"))
+        items(json, () -> row(json))?
+    json.finish()?
+    Ok(datum)
+
+  // The value of one line.
+  line(json: JsonReader) -> Result[Datum, JsonError]
+    val datum = if types.isEmpty then value(json)? else row(json)?
+    json.finish()?
+    Ok(datum)
+
+  // That each of the types is for a field that a row has, where there are rows.
+  checkNames() -> Result[unit, DataFault] =
+    types.find((name, _) -> names.nonEmpty and not met.contains(name)) match
+      Some((name, _)) -> Err(noField(name, names.toVector))
+      None -> Ok(())
+
+  private value(json: JsonReader) -> Result[Datum, JsonError] = json.peek() match
+    Ok(StartArray) -> items(json, () -> value(json))
+    Ok(StartObject) -> fields(json, _ -> value(json))
+    Ok(StringValue(text)) -> passing(json, Characters(text))
+    Ok(BoolValue(holds)) -> passing(json, Truth(holds))
+    Ok(NullValue) -> passing(json, Absent)
+    Ok(LongValue(n)) if -lastWhole <= n <= lastWhole -> passing(json, Number(n.toReal))
+    Ok(RealValue(x)) if isExact(x) -> passing(json, Number(x))
+    // a number too large, for a `real` at all too, or else a fault, which this meets again
+    _ -> digits(json)
+
+  private digits(json: JsonReader) -> Result[Datum, JsonError] =
+    json.readBigDecimal().map(number -> Characters(number.toString))
+
+  private passing(json: JsonReader, datum: Datum) -> Result[Datum, JsonError] =
+    json.next().map(_ -> datum)
+
+  private items(
+      json: JsonReader,
+      item: () -> Result[Datum, JsonError],
+  ) -> Result[Datum, JsonError]
+    json.beginArray()?
+    val read = Vector.newBuilder[Datum]()
+    while json.nextElement()? do read.addOne(item()?)
+    Ok(Elements(read.result()))
+
+  private fields(
+      json: JsonReader,
+      field: string -> Result[Datum, JsonError],
+  ) -> Result[Datum, JsonError]
+    json.beginObject()?
+    val read = Vector.newBuilder[(string, Datum)]()
+    val before = mutable.Set[string]()
+    while json.nextKey()? is Some(name)
+      if before.contains(name)
+        return Err(json.error(s"two fields of the object are called '$name'"))
+      before.add(name)
+      read.addOne((name, field(name)?))
+    Ok(Members(read.result()))
+
+  // An object whose fields have the types.
+  private row(json: JsonReader) -> Result[Datum, JsonError]
+    val begins = json.peek()?
+    if begins is not StartObject
+      return Err(json.error(s"types: is for rows with fields, and this is ${begins.describe()}"))
+    fields(json, name ->
+      if not met.contains(name)
+        met.add(name)
+        names.addOne(name)
+      types.find((typed, _) -> typed == name) match
+        Some((_, kind)) -> typed(json, name, kind)
+        None -> value(json))
+
+  // The next value, which the field `name` has, as `kind`. A `null` is one whatever the type.
+  private typed(json: JsonReader, name: string, kind: FieldType) -> Result[Datum, JsonError]
+    no(shown: string) -> Result[Datum, JsonError] = Err(json.error(misfit(name, shown, kind)))
+    json.peek() match
+      Ok(NullValue) -> value(json)
+      Ok(StringValue(text)) -> kind.of(text) match
+        Some(datum) -> passing(json, datum)
+        None -> no(s"\"$text\"")
+      Ok(BoolValue(holds)) -> kind match
+        AsTruth -> value(json)
+        AsText -> passing(json, Characters(holds.toString))
+        AsNumber -> no(holds.toString)
+      Ok(StartArray) -> no("a list")
+      Ok(StartObject) -> no("an object")
+      _ -> kind match
+        AsNumber -> value(json)
+        AsText -> digits(json)
+        AsTruth ->
+          val at = json.error("")
+          val number = json.readBigDecimal()?
+          Err(at with {message = misfit(name, number.toString, kind)})

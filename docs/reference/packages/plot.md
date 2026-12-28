@@ -163,7 +163,7 @@ where it is: `above-right`, `above-left`, `below-right`, `below-left`, `right` f
 ## Data from a file
 
 `readdata` reads a file whose fields are parted by commas, with a name that ends in `.csv`, or by tabs, with one in `.tsv`.
-Its first row names the columns. The options of a series then say which columns it draws:
+Its first row names the columns. A list of maps in a [JSON file](../language.md#data-from-a-file) is as good. The options of a series then say which columns it draws:
 
 ```text
 stations.csv
