@@ -1,0 +1,188 @@
+module texish.font
+
+import dev.avinlang.hocon
+import texish.lang.nearestTo
+import texish.sections.{SectionReader, kindOf}
+
+// A typeface as a manifest describes it, in its section `typeface`.
+
+// One font file of a typeface, by its path from the folder of the manifest. The style is that which the file says it has,
+// where none is given.
+data TypefaceFace(
+    file: string,
+    style: Option[Set[string]] = None,
+    ligatures: Set[char] = Ligatures.body,
+)
+
+// What the section says. Whether the files are there is not known here.
+data TypefaceBlock(
+    // The file with the license, and where that is written.
+    license: Option[(string, hocon.Place)],
+
+    // The script that the typeface is made for, by its code in ISO 15924.
+    script: Option[string],
+
+    // What stands in for the baseline of the font files, as a part of the size.
+    baseline: Option[real],
+
+    // What is formed in a face of which nothing else is said.
+    ligatures: Set[char],
+
+    // The faces, each with the place of its file; `None` where the section does not list them.
+    faces: Option[Vector[(TypefaceFace, hocon.Place)]],
+)
+
+// A typeface that a project brings: from a package, or from a folder in its own `fonts/`.
+data BroughtTypeface(
+    name: string,
+
+    // The folder that the paths of its faces are from.
+    root: string,
+    faces: Vector[TypefaceFace],
+    script: Option[string] = None,
+    baseline: Option[real] = None,
+
+    // Whether it is from a package. Such a one stands in for what another typeface has not.
+    isPackage: bool = true,
+
+    // Why it cannot be used, where it has no faces.
+    problem: Option[string] = None,
+)
+
+private val typefaceFields = ["license", "script", "baseline", "ligatures", "faces"]
+private val faceFields = ["file", "style", "ligatures"]
+
+// What a manifest calls the sets of characters that a face may form from those that are typed.
+private val formedNames: Vector[(string, Set[char])] = [
+  ("usual", Ligatures.body),
+  ("marks", Ligatures.text),
+  ("all", Ligatures.all),
+  ("none", Set.empty()),
+]
+
+// Reads `value`, the section `typeface` of the file that `reader` reads.
+readTypefaceBlock(
+    reader: SectionReader,
+    value: hocon.Value,
+) -> Result[TypefaceBlock, string] = BlockReader(reader).read(value)
+
+private class BlockReader(reader: SectionReader)
+  read(value: hocon.Value) -> Result[TypefaceBlock, string]
+    val fields = reader.fieldsOf("typeface", value)?
+    for field in fields
+      checkKey("typeface", field, typefaceFields)?
+    given(key: string) -> Option[hocon.Value] = fields.find(_.key == key).map(_.value)
+    val license = given("license") match
+      Some(said) ->
+        Some((reader.textOf("typeface.license", said, "OFL.txt")?, said.place))
+      None -> None
+    val script = given("script") match
+      Some(said) -> Some(scriptOf(said)?)
+      None -> None
+    val baseline = given("baseline") match
+      Some(said) -> Some(baselineOf(said)?)
+      None -> None
+    val ligatures = given("ligatures") match
+      Some(said) -> formedOf("typeface.ligatures", said)?
+      None -> Ligatures.body
+    val faces = given("faces") match
+      Some(said) -> Some(facesOf(said, ligatures)?)
+      None -> None
+    Ok(TypefaceBlock(license, script, baseline, ligatures, faces))
+
+  private checkKey(
+      what: string,
+      field: hocon.Field,
+      known: Vector[string],
+  ) -> Result[unit, string]
+    if known contains field.key then return Ok(())
+    val advice = nearestTo(field.key, known).fold("", near -> s"; did you mean $near?")
+    val there = s"${known.init.mkString(", ")} and ${known.last}"
+    reader.wrong(field.keyPlace, s"$what has $there, and no '${field.key}'$advice")
+
+  private scriptOf(value: hocon.Value) -> Result[string, string]
+    val code = reader.textOf("typeface.script", value, "Latn")?
+    val isCode = code.charCount == 4 and code.forall(_.isAsciiLetter)
+      and code.head.isUpper
+      and code.tail == code.tail.toLower
+    if isCode then Ok(code)
+    else
+      reader.wrong(
+        value.place,
+        s"typeface.script is the code of a script in four letters, such as \"Latn\" or \"Grek\", and not '$code'",
+      )
+
+  private baselineOf(value: hocon.Value) -> Result[real, string] =
+    value.asReal.filter(part -> 0.0 < part <= 2.0) match
+      Some(part) -> Ok(part)
+      None ->
+        val said = value.asWritten.fold(kindOf(value), text -> s"'$text'")
+        reader.wrong(
+          value.place,
+          s"typeface.baseline is a part of the size, such as 0.8, and not $said",
+        )
+
+  private formedOf(what: string, value: hocon.Value) -> Result[Set[char], string]
+    val name = reader.textOf(what, value, "usual")?
+    formedNames.find(_.0 == name) match
+      Some((_, formed)) -> Ok(formed)
+      None ->
+        reader.wrong(value.place, s"$what is usual, marks, all or none, and not '$name'")
+
+  private facesOf(
+      value: hocon.Value,
+      ligatures: Set[char],
+  ) -> Result[Vector[(TypefaceFace, hocon.Place)], string] = value.asVector match
+    Some([]) ->
+      reader.wrong(
+        value.place,
+        "typeface.faces lists no font: name each, or leave faces out for all those in fonts/",
+      )
+    Some(items) -> items.traverse(item -> faceOf(item, ligatures))
+    None ->
+      reader.wrong(
+        value.place,
+        s"typeface.faces is a list, such as [{ file = \"fonts/Signs-Regular.otf\" }], and not ${kindOf(value)}",
+      )
+
+  private faceOf(
+      value: hocon.Value,
+      ligatures: Set[char],
+  ) -> Result[(TypefaceFace, hocon.Place), string]
+    val fields = reader.fieldsOf("each of typeface.faces", value)?
+    for field in fields
+      checkKey("a face", field, faceFields)?
+    given(key: string) -> Option[hocon.Value] = fields.find(_.key == key).map(_.value)
+    val file = given("file") match
+      Some(said) -> said
+      None ->
+        return reader.wrong(
+          value.place,
+          "a face needs its file, such as file = \"fonts/Signs-Regular.otf\"",
+        )
+    val name = reader.textOf("the file of a face", file, "fonts/Signs-Regular.otf")?
+    val style = given("style") match
+      Some(said) -> Some(styleIn(said)?)
+      None -> None
+    val formed = given("ligatures") match
+      Some(said) -> formedOf("the ligatures of a face", said)?
+      None -> ligatures
+    Ok((TypefaceFace(name, style, formed), file.place))
+
+  // The tags of a style. `regular` is that of none.
+  private styleIn(value: hocon.Value) -> Result[Set[string], string]
+    val said = reader.textOf("the style of a face", value, "bold italic")?
+    val tags = said.toLower.split(' ').filter(_.nonEmpty)
+    if tags.isEmpty
+      return reader.wrong(
+        value.place,
+        "the style of a face is empty: write regular, or leave it out",
+      )
+    for tag in tags if not styleTags.contains(tag)
+      val advice = nearestTo(tag, styleTags)
+        .fold("there are " + styleTags.mkString(", "), near -> s"did you mean $near?")
+      return reader.wrong(value.place, s"'$tag' is no style; $advice")
+    val axes = tags.distinct.map(axisOf)
+    if axes.distinct != axes
+      return reader.wrong(value.place, s"'$said' is no style: two words of it say the same thing")
+    Ok(tags.toSet.excl("regular"))
