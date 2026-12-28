@@ -276,7 +276,7 @@ the columns go by their numbers, `types:{2:number}`.
 The message:
 
 ```text
-'line' is "Coast", not a number such as 412.5
+stations.csv: \readdata: 'line' is "Coast", not a number such as 412.5 (line 2, column 1):
 ```
 
 ## The day
