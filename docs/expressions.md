@@ -239,6 +239,9 @@ something else. Typst's `#` switch: it parts markup from code, which texish does
   `\range{0}{calRows}` are expressions.
 - **`\filter\x{…}{…}`** takes a condition, **`\transform`** and the key of `\sort by:{x -> …}` an expression. Only one of their bodies in
   packages has more than one statement; it becomes a macro.
+- **The item is `_` where it has no name**: `by:{_.sold}` is `by:{r -> r.sold}`, and `\filter{xs}{_ > 1}` is `\filter\x{xs}{x > 1}`.
+  Each `_` is the next parameter, as in Scala and avin, and a function here has one, so a second `_` is an error. It reaches
+  over the whole expression given there, through calls; the option of a call that takes a function has its own.
 - **`\ifx`** stays: it asks what names mean, not what they are worth.
 - **`\ifgiven{x}{yes}{no}`** (branch `styling`) is `\if {given(x)}`, and goes. `\ifrecto` and `\iftwoside` are macros of
   `document` with two branches; they may stay, and get values beside them, `\if {recto}`. A command `\ifwhole` was not

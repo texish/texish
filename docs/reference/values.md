@@ -75,8 +75,8 @@ loop holds is whole.
 | `\sort by:sold order:descending {\rows}` | in the order of a field, or of a key: [order and groups](#order-and-groups) |
 | `\groupby by:line {\rows}` | in groups that have the same there: a list of maps with `key` and `items` |
 | `\sortedgroups\x{xs}{text}` | in the order of words, in groups with a letter: a list of maps with `label`, `kind` and `items` |
-| `\filter\x{xs}{condition}` | those for which it holds |
-| `\transform\x{xs}{expression}` | what the expression gives for each |
+| `\filter\x{xs}{condition}` `\filter{xs}{_ > 1}` | those for which it holds; without a name the item is [`_`](#the-item-as-_) |
+| `\transform\x{xs}{expression}` `\transform{xs}{_ * 2}` | what the expression gives for each |
 | `\join{\xs}{, }` | one text, with something between |
 
 Each of these takes the items written out too, `\total{1 2 3}`, `\minimum{3 9 1}`, `\maximum{2pt 1in}`, `\nth{red green}{2}`, as `\for`
@@ -98,7 +98,9 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 |---|---|
 | `by:sold` | the field `sold` of each item, which is a map such as a row of a table |
 | `by:{line sold}` | the first field, and the second where the first is the same; a name with a space stands in braces, `by:{{Unit price}}` |
-| `by:{r -> r.sold / r.days}` | what the expression gives for each item, which has the name `r` in it |
+| `by:{_.sold * 2}` | what the expression gives for each item, which is the `_` in it; without a space it needs no braces, `by:_.sold` |
+| `by:{r -> r.sold / r.days}` | the same, where the item has the name `r` |
+| `by:{line {-_.sold}}` | several of these, each with a space in it in braces of its own |
 
 ```texish
 \set stations = {readdata("stations.csv")}
@@ -115,7 +117,35 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
   of the one that `sortlanguage` names; `order:characters`, alone or beside a direction, takes them by their characters.
 - `\minimum` and `\maximum` give the item, the first of equals, and nothing of an empty list; `\the{best.sold}` is its field.
 - `\groupby` has its groups in the order in which their keys first come. The key of several fields is a list.
-- In an expression a field stands in quotes, `sort(rows, by: "sold")`, and a key as it is, `sort(rows, by: r -> r.sold)`.
+- In an expression a field stands in quotes, `sort(rows, by: "sold")`, and a key as it is, `sort(rows, by: _.sold)`.
+
+#### The item as `_`
+
+`_` is the item in `by:`, and in `\filter`, `\transform` and `\sortedgroups` where they give it no name:
+
+```texish
+\set stations = {readdata("stations.csv")}
+\for\s{\sort by:{-_.sold} {\stations}}{\s.name }
+\join{\transform{\filter{\stations}{_.line = "Hill"}}{upcase(_.name)}}{, }
+\the{total(stations, by: _.sold)} in all.
+\for\g{\sort by:{total(_.items, by: _.sold)} {\groupby by:line {\stations}}}{\g.key }
+```
+
+- Each `_` is the next item, and there is one item, so it is written once. An expression that needs it twice names it,
+  `r -> r.sold / r.days`.
+- It belongs to the innermost function around it: above, the first `_` is a group and the second a station.
+- It may be an argument in parentheses, `by:{upcase(_.name)}`, and so a macro is called `by:{key(_)}`. The braces of a command may hold a
+  text, and there a `_` is no item: `by:{\key{_}}` is an error that says so, and `by:{r -> \key{\r}}` does it with a name.
+- In quotes, in a formula and within a name, `unit_price`, a `_` is what it always is.
+
+```texish error
+\set stations = {readdata("stations.csv")}
+\set best {\maximum by:{_.sold * _["Unit price"]} {\stations}}
+```
+
+```text
+_ stands for one item each time: name it, r -> r.sold / r.days
+```
 
 A field that no item has is an error that names those there are:
 
