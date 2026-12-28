@@ -201,6 +201,7 @@ other.
 | `calendar` | months | `\calendar mark:{3 10} weekstart:monday {2027}{6}` |
 | `barcode` | codes to scan | `\qrcode width:1in {https://example.com}` |
 | `diagram` | flowcharts, automata, trees | `\flowchart {\start{a}{Train passes} \decision{b}{Tail lamp?} \process{c}{Close} \arrow{a b} \arrow[yes]{b c}}` |
+| `venn` | one to three sets | `\venn sets:{singers actors} {\shade{actors and not singers} \mark{singers and actors}{Jo} \cross{singers and not actors}}` |
 | `plot` | curves, points, bars | `\plot width:260 height:150 {\xaxis {hour} \yaxis {beats} \function{sin(x) * 2} \points [measured]{0 1  1 2  2 1.5}}` |
 | `circuit` | electronics | `\circuit {\coordinate{top}{(0,60)} \coordinate{bottom}{(0,0)} \supply [5 V]{top} \resistor [$R_1$]{top bottom} \ground{bottom}}` |
 | `timing` | signals over time | `\timing {\clock{clock}{CLK}{4} \signal{strobe}{/AS}{hl.h}}` |
