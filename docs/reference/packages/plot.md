@@ -56,11 +56,12 @@ axis and may be empty.
 | Option | What it is | Default |
 |---|---|---|
 | `from:`, `to:` | the ends of the axis | found from the data |
-| `step:` | the distance between its numbers | a round one |
+| `step:` | the distance between its numbers; on [an axis of dates](#dates) `day`, `week`, `month`, `year`, or so many: `{3 months}` | a round one |
 | `scale:` | `linear` or `log` | `linear` |
 | `ticks:` | numbers at these places alone: `ticks:{0 1.5 6}`; a map gives their words: `ticks:{\map{0 0  3.1416 {$\pi$}}}` | |
 | `categories:` | names in place of numbers, at 1, 2, 3 and so on: `categories:{Mon Tue Wed}` | |
 | `before:`, `after:` | what stands around each number: `before:{\$}`, `after:{ m}` | nothing |
+| `format:` | the pattern of the dates on an axis of dates: `format:{D MMM}` | by the step |
 | `minor:` | smaller ticks: into how many parts a step is divided | `0` |
 | `grid:` | `on` or `off`: lines across the plot at its numbers | that of the plot |
 | `zero:` | `on` or `off`: a line at zero | drawn across for y, not for x |
@@ -194,6 +195,18 @@ The file is looked for beside the document. In a [project](../projects.md#naming
 | `\band` | `x:` `low:` `high:` |
 | `\histogram` | `x:` |
 
+Each of them takes a key too, which is written [as that of `\sort` is](../values.md#order-and-groups): `y:{_.sold * 2}`, or
+`y:{r -> r.sold * r["Unit price"]}`. So the items need not be rows of a table, and a group may have one bar:
+
+```texish
+\set stations = {readdata("stations.csv")}
+
+\plot width:300 {
+  \yaxis {tickets a day}
+  \bars x:key y:{total(_.items, by: "sold")} {\groupby by:line {\stations}}
+}
+```
+
 `\filter` takes some of the rows. With a loop there is a series for each value of a column:
 
 ```texish
@@ -206,7 +219,15 @@ The file is looked for beside the document. In a [project](../projects.md#naming
 }
 ```
 
-An empty field in a column that is drawn is an error. Leave such rows out: `{\filter\s{\stations}{given(s.sold)}}`.
+**An empty field is a gap.** A line, an area and a band stop before it and go on after it, a value between two gaps is a mark, and a
+missing bar keeps its place. `{\filter\s{\stations}{given(s.sold)}}` leaves such rows out, and the line then goes over them.
+Without its `x:` a row has no place, and that is an error.
+
+```texish
+\plot width:260 {
+  \curve x:day y:high {\datarows{day high}{1 11  2 13  3 {}  4 16  5 {}  6 12  7 14}}
+}
+```
 
 A small table may stand in the document. `\datarows` names the columns and then gives the fields, row after row:
 
@@ -222,6 +243,29 @@ A small table may stand in the document. `\datarows` names the columns and then 
 ```
 
 The same rows are a table of the document by `\datatable{stations}`, of the package `document`.
+
+## Dates
+
+Where the values are [dates](../language.md#dates), the axis is one of time: `types:` of `\readdata` makes them of a column, and
+`date(…)` of a text. Its marks are at days, Mondays, the first of months or of years, and the year stands where it is new.
+
+```texish
+\set members {\readdata types:{joined:date} {members.csv}}
+\plot width:300 { \points x:joined y:{r -> r.joined.month} {\members} }
+
+\set tides {\datarows{day high}{2027-05-03 3.9  2027-05-10 4.4  2027-05-17 3.6  2027-05-31 4.1}}
+\plot width:300 {
+  \xaxis step:week format:{D/M} {}
+  \curve x:{date(_.day)} y:high {\tides}
+  \reference x:{date("2027-05-24")} [new moon]
+}
+```
+
+- `from:`, `to:`, `ticks:`, `\reference` and `\annotate` take dates, `from:{date("2027-01-01")}`.
+- The names of months are English. In a text of another language the marks are numbers, `2027-05`, and `format:` may say them otherwise.
+- A height may be a date for all but `\bars` and `\area`, which stand on zero. Dates and numbers have no axis together, and one of
+  dates has no `scale:log` and no `minor:`.
+- **A text that is written as a date is a name**, `\bars{2027-05-04 3 2027-05-09 5}`, as `Mon` is: such names stand at equal steps.
 
 ## Plots side by side
 
@@ -359,6 +403,5 @@ The names along the x axis have no room. Make the plot wider, or the names short
 
 ## What it does not do
 
-A date such as `2027-05-04` is a name, not a distance in time: dates stand one after another at equal steps. There are no
-pie charts, no bars that lie level or stand on each other, and no axes in three dimensions. A second y axis at the right
+There are no pie charts, no bars that lie level or stand on each other, and no axes in three dimensions. A second y axis at the right
 has to be drawn by hand.

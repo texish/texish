@@ -117,6 +117,9 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
   of the one that `sortlanguage` names; `order:characters`, alone or beside a direction, takes them by their characters.
 - `\minimum` and `\maximum` give the item, the first of equals, and nothing of an empty list; `\the{best.sold}` is its field.
 - `\groupby` has its groups in the order in which their keys first come. The key of several fields is a list.
+- `\column by:sold {\stations}` is the list of what each item has there, with nothing where it is empty. A
+  [package](#files-and-packages) reads its own options so: `\column command:{curve} option:y by:{\y} {\rows}` names `\curve` and `y:` in its
+  messages, and takes one name of several words, `Unit price`, for one field. `\fieldname by:{\y}` is the name of the field, and nothing for a key.
 - In an expression a field stands in quotes, `sort(rows, by: "sold")`, and a key as it is, `sort(rows, by: _.sold)`.
 
 #### The item as `_`

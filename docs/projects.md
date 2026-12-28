@@ -193,7 +193,7 @@ With a manifest, a name is looked for so, for every command that reads a file:
 
 **Rows into pages.** `\groupby by:line {\stations}` gives a sequence of maps with `key` and `items`, in the order in
 which the keys first come; items without the field are a group whose key is nothing. `\total by:sold {\rows}` adds a field. `\tablerows\r{rows}{cells}` writes one row of a table
-for each item and ends it (**new**). In a plot, `x:` and `y:` name fields.
+for each item and ends it. In a plot, `x:` and `y:` name fields or are keys.
 
 **Dates** are a new kind of value. `date("2027-05-04")` or `types:` makes one; only `YYYY-MM-DD` is read, for
 `04/05/2027` is two different days. `d.year`, `d.month`, `d.day` and `d.weekday` are numbers; `d < f` compares; `f - d`
@@ -278,7 +278,7 @@ Each names the file and line, in the manifest or the source.
 - Its code for coordinates, versions, checksums and `vendor/` is inside the compiler, in sysl. As an avin library it
   would serve texish too, and shorten pieces 3 and 4.
 
-**In the macro language.** A value that cannot be set; `\tablerows`.
+**In the macro language.** A value that cannot be set.
 
 ## The order of work
 
@@ -295,7 +295,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 7, built | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |
 | 8, built | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field or a key; the old commands converted |
 | 9, built | Dates, with numbers and English names; SIFT |
-| 10 | `\tablerows`, fields in plots |
+| 10, built | `\tablerows`, fields and keys in plots, axes of dates |
 | 11–13 | `chess` moved to its repository from end to end, then the other packages |
 
 **Later**, about a day each: YAML and HOCON as data; month names; `texish pack`; exact decimals (two

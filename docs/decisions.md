@@ -1299,3 +1299,17 @@ ewtheorem*` has the same | new |
 | 2026-12-28 | `\filter{xs}{_ > 1}`, `\transform` and `\sortedgroups` may leave out the name, and then need a `_`; with a name a `_` is an error | the item has one way to be written in each | new |
 | 2026-12-28 | In a list for `by:` each may be a field or a key, `by:{line {-_.sold}}`; `by:{_.line -_.sold}` is one expression, with two `_` | a sign with a space on one side only must not change what is meant | new |
 | 2026-12-28 | `by:_.sold` needs no braces up to the first space; a sign after that is an error that asks for them | the rest would be taken for the list | new |
+| 2026-12-28 | A row of `\tablerows` is ended only where one is open: cells may end in `\\`, `\\[4pt]` or a rule, and an item that gives nothing has no row | no empty row can come of it, and headings of groups need several rows | new |
+| 2026-12-28 | `\tablerows` makes rows in matrices, `cases` and `align` too, and there also ends them | `\for` does | new |
+| 2026-12-28 | An error in the cells of `\tablerows` says the item, its number and its first field, where there are two or more | the place in the document is the same for all of them | new |
+| 2026-12-28 | `\tablerows` has no form with `_` | each `_` is the next parameter, and a row has many cells | an error that shows the name |
+| 2026-12-28 | The options of a series, `x:`, `y:` and their kin, take a field or a key as `by:` of `\sort` does, but one name of several words is one field, `y:{Unit price}` | a series has one value for each option, and the form was there | new |
+| 2026-12-28 | `\column by:… {items}` and `\fieldname by:…` give a package what `by:` reads, with `command:` and `option:` for its messages | every package that draws data needs them | new |
+| 2026-12-28 | An empty y in a plot is a gap: lines stop, a value alone is a mark, a missing bar keeps its place. An empty x is an error, and `\histogram` passes over empty values | a line over a missing value says what nobody measured | was an error |
+| 2026-12-28 | Dates make an axis of time, and texts written as dates stay names | what a list says today does not change, and a date is a value of its own | new |
+| 2026-12-28 | Marks of dates are at days, Mondays, months or years; the year stands on the first and where it changes; in a language without names of months they are numbers | shortest words that still say the day | new |
+| 2026-12-28 | `step:` takes `month` or `{3 months}`, and `format:` a pattern of `\format` | months have no length in days | new |
+| 2026-12-28 | Dates with numbers on one axis, `scale:log` and `minor:` on dates, and dates as heights of bars and areas are errors | none of them has a meaning | new |
+| 2026-12-28 | `\trend` over dates counts days, from 2000-01-01, so its slope is by the day | a day is what `f - d` gives | new |
+| 2026-12-28 | `isdate(x)` tells a date from a text | a package has to know which axis to make | new |
+| 2026-12-28 | The time of a table grows evenly with its rows: 10,000 rows in 1.7 s, which were 69 s | shades and rows were looked for from the start for each row | faster |
