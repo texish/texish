@@ -1,0 +1,111 @@
+module texish.lang
+
+// The item that a function is worked out for, written `_`: `by:{_.sold}` is `by:{r -> r.sold}`. Each `_` is the next
+// parameter of the function that it is in, and a function of an item has one, so there is one `_` in it. It belongs to the
+// innermost function around it.
+//
+// It is a `_` that stands by itself. One within a name, `unit_price`, or in a formula is no item, and neither is one in the
+// braces of a command, which may hold a text.
+
+// The name of the item as a parameter of the function, in place of the `_`. No document can write it.
+private val itemParameter: string = "\u{0}"
+
+// What a `_` is in an expression.
+private data ItemTaken
+  // No function is taken there, so it is a mistake.
+  NoItem
+  // The function names its item, so it is a mistake too.
+  NamedItem(name: string)
+  // The item.
+  EachItem
+
+// What there is of `_` in some tokens: whether any may be an item, and the command that has one first in its braces.
+private data ItemMarks(isAny: bool, command: Option[string])
+
+private val noMarks: ItemMarks = ItemMarks(false, None)
+
+// The marks in `tokens` from `from` up to `until`.
+private marksIn(tokens: Vector[Token], from: int, until: int) -> ItemMarks
+  if not (from..<until).exists(i -> tokens(i) is Active('_', _)) then return noMarks
+  var isAny = false
+  var isFormula = false
+  // the command that braces which come next are those of
+  var owner: Option[string] = None
+  var i = from
+  while i < until
+    tokens(i) match
+      Active('$', _) ->
+        isFormula = not isFormula
+        owner = None
+      _ if isFormula -> ()
+      // the one after an item command is the name of the item
+      ControlSeq(name, _) -> if not owner.exists(itemCommands.contains(_)) then owner = Some(name)
+      BeginGroup(_) if owner is Some(name) ->
+        val end = groupEnd(tokens, i).filter(_ <= until).getOrElse(until)
+        val isValue = i > from and tokens(i - 1) is Text(s, _) and s.endsWith(":")
+        var first = i + 1
+        while first < end and tokens(first).isBlank do first += 1
+        if not isValue and first < end and isLone(tokens, first)
+          return ItemMarks(true, Some(name))
+        i = end - 1
+        // what comes after the condition is a text, and after the list a function
+        if isConditional(name) or itemCommands.contains(name) then owner = None
+      token if token.isBlank -> ()
+      Text(s, _) if s.endsWith(":") -> ()
+      _ ->
+        if isLone(tokens, i) then isAny = true
+        owner = None
+    i += 1
+  ItemMarks(isAny, None)
+
+// Whether the token at `i` is a `_` with no part of a name against it.
+private isLone(tokens: Vector[Token], i: int) -> bool =
+  (tokens(i) is Active('_', _)
+    and not tokens.lift(i + 1).exists(next ->
+      next is Active('_', _) or next is Text(s, _) and s.headOption.exists(isNameChar))
+    and not (i > 0
+      and (tokens(i - 1) is Active('_', _)
+        or tokens(i - 1) is Text(s, _) and s.lastOption.exists(isNameChar))))
+
+// `token`, a `_`, as the parameter of the function, and that as it was written.
+private asItem(token: Token) -> Token = ControlSeq(itemParameter, token.position)
+
+private asWrittenItem(token: Token) -> Token = token match
+  ControlSeq(name, at) if name == itemParameter -> Active('_', at)
+  _ -> token
+
+impl Processor
+  // The function of an item that `span` is with a `_` in it, and `None` where there is none.
+  private keyOfEach(
+      span: Span,
+      place: Option[Position],
+  ) -> Result[Option[ItemKey], TexishError]
+    if not marksOf(span).isAny then return Ok(None)
+    val read = ExpressionParser(span, handler.variables, isFunction, takesOptions, EachItem)
+    read.function().mapErr(_.at(place)).map(_.map(tokens ->
+      itemKey(itemParameter, tokens, span.code.parameters, span.arguments)))
+
+  // Fails where the function `span`, whose item has the name `name`, has a `_` for it too.
+  private checkNamedItem(span: Span, name: string, place: Option[Position]) -> Outcome
+    if not marksOf(span).isAny then return Ok(())
+    ExpressionParser(span, handler.variables, isFunction, takesOptions, NamedItem(name))
+      .whole()
+      .mapErr(_.at(place))
+      .map(_ -> ())
+
+  // The value of an option, `value`, with what stands against it where a `_` that is an item is in it: `by:_.sold` and
+  // `by:-_.sold`. Its tokens are in the source at `depth`.
+  private withItemAfter(value: Span, depth: int) -> Span
+    val tokens = value.tokens
+    val isItem = tokens match
+      [Active('_', _)] -> true
+      [Text(s, _)] ->
+        not isNameChar(s.last) and isWithin(depth) and top.peek() is Active('_', _)
+      _ -> false
+    if not isItem then return value
+    val all = Vector.newBuilder[Token]()
+    all.addAll(tokens)
+    while isWithin(depth) and top.peek() is Active('_', _) | Text(_, _) do all.addOne(nextToken())
+    Code(all.result()).whole()
+
+private marksOf(span: Span) -> ItemMarks = marksIn(span.code.tokens, span.from, span.until)

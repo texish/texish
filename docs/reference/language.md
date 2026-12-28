@@ -113,7 +113,9 @@ braces: `size(\m width:{2})`.
 
 \filter\x{xs}{x > 1}               // 3, 2
 \transform\x{xs}{x * x}            // 9, 1, 4
-\sort by:{x -> -x} {\xs}           // 3, 2, 1: by what each item gives, which has the name x in it
+\sort by:{-_} {\xs}                // 3, 2, 1: by what each item gives, which is the _ in it
+\sort by:{x -> x * x} {\xs}        // 1, 2, 3: the same with a name, which an item needs that is written twice
+\filter{xs}{_ > 1}                 // 3, 2: \filter and \transform have it too, where they give no name
 \for\i{\range{1}{4}}{\the{i * i} } // 1 4 9 16
 
 \set many = {\filter\x{xs}{x > 1}}  // a command that gives a list may stand in an expression

@@ -47,8 +47,8 @@ private extreme(command: string, isGreatest: bool) -> Command = (processor, plac
 private totalCommand(processor: Processor, place: Option[Position]) -> Outcome
   val given = optionsWithBy(processor, "total", ["by"], place)?
   val by = byOf(processor, "total", given, place)?
-  if by is Fields(names) and names.length > 1
-    return failure(s"\\total: by: names ${names.length} fields, and one can be added", place)
+  if by.length > 1
+    return failure(s"\\total: by: names ${by.length} fields, and one can be added", place)
   val sorting = Sorting("total", processor, by, place)
   val column = sorting.columns(itemsIn(processor.evalListArgument(place)?))?.head
   var total = 0.0
@@ -57,7 +57,7 @@ private totalCommand(processor: Processor, place: Option[Position]) -> Outcome
       Some(n) -> total += n
       None if value.isAbsent ->
         return failure(s"\\total: ${column.nameOf(i)} is empty, not a number", place)
-      None if by is Itself and value is not (Mapping(_) | Day(_, _)) ->
+      None if by.isEmpty and value is not (Mapping(_) | Day(_, _)) ->
         return failure(s"\\total: '$value' is not a number", place)
       None ->
         return failure(
@@ -102,14 +102,14 @@ private itemsIn(list: Value) -> Vector[Value] = if list is Num(_) then [list] el
 
 // --- what the items go by
 
-// What `by:` says.
+// One of the things that `by:` says. Where it says none, items go by themselves.
 private data By
-  Itself
-  Fields(names: Vector[string])
+  Field(name: string)
   Key(key: ItemKey)
 
 // `r -> r.sold / r.days`: what is worked out for an item, which has the name `name` in it. `body` is the expression as it is
-// written, with `name` as the last of its parameters, and `arguments` are those of the others.
+// written, with `name` as the last of its parameters, and `arguments` are those of the others. Where the item is written
+// `_`, `name` is [itemParameter].
 //
 // It is a value where it is an argument of a function, `sort(rows, by: r -> r.sold)`, and so can be handed on by a macro.
 private class ItemKey(name: string, body: Code, arguments: Vector[Span]): HostObject
@@ -117,13 +117,16 @@ private class ItemKey(name: string, body: Code, arguments: Vector[Span]): HostOb
 
   // What it is for `item`.
   of(item: Value, processor: Processor, place: Option[Position]) -> Result[Value, TexishError] =
-    val argument = argumentHolding(Variable(name, item), None)
-    processor.keepingContent(() ->
-      processor.evalExpression(body.whole(arguments :+ argument), place))
+    processor.keepingContent(() -> processor.evalExpression(writtenFor(item), place))
+
+  // The expression, in which the name stands for `item`.
+  writtenFor(item: Value) -> Span =
+    body.whole(arguments :+ argumentHolding(Variable(name, item), None))
 
 impl Display for ItemKey
   display(out: Writer, spec: FormatSpec) =
-    out.writeField(s"$name -> ${sourceText(body.tokens).trim}", spec)
+    val written = sourceText(body.tokens.map(asWrittenItem)).trim
+    out.writeField(if name == itemParameter then written else s"$name -> $written", spec)
 
 // The key that has `tokens` for its expression, which are written where `parameters` stand for `arguments`. The name of the
 // item goes before a parameter of the same name.
@@ -146,36 +149,82 @@ private optionsWithBy(
     place: Option[Position],
 ) -> Result[GivenOptions, TexishError]
   val given = processor.optionsOf(command, known, place, asWritten = ["by"])?
-  if given.contains("by") and processor.peekToken() is Text(s, at) and s.startsWith("->")
-    return failure(s"\\$command: a key stands in braces, by:{r -> r.sold}", at.orElse(place))
+  if given.written.get("by") is Some(written) and processor.peekToken() is Text(s, at)
+    if s.startsWith("->")
+      return failure(s"\\$command: a key stands in braces, by:{r -> r.sold}", at.orElse(place))
+    if signsBetween.contains(s) and marksOf(written).isAny
+      return failure(
+        s"\\$command: a key with a space in it stands in braces, by:{_.sold $s …}",
+        at.orElse(place),
+      )
   Ok(given)
 
-// What the option `by:` of `command` says. One that is empty says nothing, as where a macro hands on what it was not given.
+// The signs that stand between two parts of an expression.
+private val signsBetween: Set[string] = {
+  "+", "-", "*", "/", "%", "^", "=", "!=", "<", "<=", ">", ">="
+}
+
+// What the option `by:` of `command` says: a key, or several fields and keys with spaces between them. One that is empty says
+// nothing, as where a macro hands on what it was not given.
 private byOf(
     processor: Processor,
     command: string,
     given: GivenOptions,
     place: Option[Position],
-) -> Result[By, TexishError]
-  if given.written.get("by") is not Some(written) then return Ok(Itself)
-  if keyIn(command, written.bareAsGiven, place)? is Some(key) then return Ok(Key(key))
-  // what is in braces of its own is the name of one field
+) -> Result[Vector[By], TexishError]
+  if given.written.get("by") is not Some(written) then return Ok([])
+  val whole = written.bareAsGiven
+  if keyIn(processor, command, whole, place)? is Some(key) then return Ok([Key(key)])
+  val read = processor.keyOfEach(whole, place)
+  if read is Ok(Some(key)) then return Ok([Key(key)])
+  // what is in braces of its own is one key, or the name of one field
   val items = itemsOf(argumentOf(written))
-  var names: Vector[string] = []
+  if read is Err(error) and (items.length < 2 or areJoined(items)) then return Err(error)
+  var parts: Vector[By] = []
   for item in items
     // a parameter that was given nothing
     if item.tokens.isEmpty then continue
+    if items.length > 1 and keyOfItem(processor, command, item, read.err, place)? is Some(key)
+      parts = parts :+ Key(key)
+      continue
     if not item.tokens.exists(_.isNamed)
-      names = names :+ sourceText(stripOuterBraces(item.tokens)).trim
+      parts = parts :+ Field(sourceText(stripOuterBraces(item.tokens)).trim)
     else processor.evalStringSpan(item, place)?.plain match
-      Native(key: ItemKey) if items.length == 1 -> return Ok(Key(key))
+      Native(key: ItemKey) -> parts = parts :+ Key(key)
       value if value.isAbsent -> ()
-      Sequence(parts) if items.length == 1 -> names = parts.map(_.toString)
-      Text(s, _) if items.length == 1 and standForWords(items) -> names = splitWords(s)
-      value -> names = names :+ value.toString
-  if names.contains("->")
+      Sequence(names) if items.length == 1 -> parts = names.map(name -> Field(name.toString))
+      Text(s, _) if items.length == 1 and standForWords(items) ->
+        parts = splitWords(s).map(Field(_))
+      value -> parts = parts :+ Field(value.toString)
+  if parts.contains(Field("->"))
     return failure(s"\\$command: a key is written in the option itself, by:{r -> r.sold}", place)
-  Ok(if names.isEmpty then Itself else Fields(names))
+  Ok(parts)
+
+// The key that `item` is, one of several things that `by:` says, and `None` where it is a field. `whole` is what is wrong
+// with all of them as one key, which is said of a key that does not stand in braces of its own.
+private keyOfItem(
+    processor: Processor,
+    command: string,
+    item: Span,
+    whole: Option[TexishError],
+    place: Option[Position],
+) -> Result[Option[ItemKey], TexishError]
+  val inside = item.bareAsGiven
+  if item.isGroup and keyIn(processor, command, inside, place)? is Some(key)
+    return Ok(Some(key))
+  processor.keyOfEach(inside, place).mapErr(error ->
+    if item.isGroup then error else whole.getOrElse(error))
+
+// Whether the `items`, which spaces part, are one expression after all, or were meant for one: a sign stands between two of
+// them, or a word that does what a sign does.
+private areJoined(items: Vector[Span]) -> bool
+  isSign(c: Option[char]) -> bool = c.exists(c -> "+-*/%^=<>!,".contains(c.toString))
+  items.zipWithIndex.exists((item, i) ->
+    val tokens = item.tokens
+    val isWord = tokens is [Text(s, _)] and (reservedWords.contains(s) or wordSigns.contains(s))
+    (isWord
+      or i > 0 and tokens.headOption is Some(Text(first, _)) and isSign(first.headOption)
+      or tokens.lastOption is Some(Text(last, _)) and isSign(last.lastOption)))
 
 // What was given for the parameter that `span` is where it is one alone, with its braces, and otherwise `span`. A parameter
 // that takes a value stays.
@@ -187,8 +236,9 @@ private argumentOf(span: Span) -> Span
     written = given
   written
 
-// The key that `span` is, where there is a `->` in it.
+// The key that `span` is, where there is a `->` in it that is not in a text or in the parentheses of a call.
 private keyIn(
+    processor: Processor,
     command: string,
     span: Span,
     place: Option[Position],
@@ -200,6 +250,7 @@ private keyIn(
       EndGroup(_) -> depth -= 1
       Text(s, at) if depth == 0 and s.splitOnce("->") is Some((before, after)) ->
         val head = sourceText(span.code.tokens.slice(span.from, i)) + before
+        if isUnended(head) then return Ok(None)
         val name = head.trim
         if name.contains(",")
           return failure(
@@ -214,9 +265,24 @@ private keyIn(
           )
         val rest = if after.isEmpty then [] else [Token.Text(after, at)]
         val tokens = rest ++ span.code.tokens.slice(i + 1, span.until)
-        return Ok(Some(itemKey(name, tokens, span.code.parameters, span.arguments)))
+        val key = itemKey(name, tokens, span.code.parameters, span.arguments)
+        processor.checkNamedItem(key.writtenFor(Nil), name, place)?
+        return Ok(Some(key))
       _ -> ()
   Ok(None)
+
+// Whether a text in quotes or a parenthesis that begins in `s` does not end in it.
+private isUnended(s: string) -> bool
+  var quote: Option[char] = None
+  var round = 0
+  for c in s.charIterator()
+    c match
+      _ if quote.isDefined -> if quote.contains(c) then quote = None
+      '"' | '\'' -> quote = Some(c)
+      '(' -> round += 1
+      ')' -> round -= 1
+      _ -> ()
+  quote.isDefined or round > 0
 
 // --- the columns
 
@@ -232,7 +298,7 @@ impl Column
 private class Sorting(
     command: string,
     processor: Processor,
-    by: By,
+    by: Vector[By],
     place: Option[Position],
 )
   // The names of the fields that the items have, once the columns have been read.
@@ -241,17 +307,20 @@ private class Sorting(
   // What each of the `items` has of each thing that they go by.
   columns(items: Vector[Value]) -> Result[Vector[Column], TexishError]
     known = () -> items.flatMap(fieldNames).distinct
-    by match
-      Itself -> Ok([Column("", items)])
-      Fields(names) ->
-        checkFields(items)?
-        var columns: Vector[Column] = []
-        for name in names do columns = columns :+ fieldColumn(items, name, names)?
-        Ok(columns)
-      Key(key) ->
-        val values = Vector.newBuilder[Value]()
-        for item in items do values.addOne(key.of(item, processor, place)?)
-        Ok([Column("the key", values.result())])
+    if by.isEmpty then return Ok([Column("", items)])
+    val names = by.flatMap(part -> part match
+      Field(name) -> Some(name)
+      Key(_) -> None)
+    if names.nonEmpty then checkFields(items)?
+    var columns: Vector[Column] = []
+    for part in by
+      columns = columns :+ (part match
+        Field(name) -> fieldColumn(items, name, names)?
+        Key(key) ->
+          val values = Vector.newBuilder[Value]()
+          for item in items do values.addOne(key.of(item, processor, place)?)
+          Column("the key", values.result()))
+    Ok(columns)
 
   // Fails where one of the `items` can have no fields.
   private checkFields(items: Vector[Value]) -> Outcome
@@ -286,7 +355,7 @@ private class Sorting(
 
   // What an error says further of `value`, which is an item where a field of it was meant.
   advice(value: Value) -> string =
-    if by is Itself and value is Mapping(_) then s"; by: names a field of it$thereAre" else ""
+    if by.isEmpty and value is Mapping(_) then s"; by: names a field of it$thereAre" else ""
 
   // The columns as keys that can be compared.
   keysOf(

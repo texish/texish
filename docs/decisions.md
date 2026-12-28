@@ -1293,3 +1293,9 @@ ewtheorem*` has the same | new |
 | 2026-12-28 | `\format` with names in a language that is not English gives `2027-05-04`, with one warning for each language; `\language{none}` gives English names | names by language belong in avin | new |
 | 2026-12-28 | `today` in an expression does not warn of unknown months; `\today` in the text does | an expression may only calculate with it | warnings |
 | 2026-12-28 | `eaddata` reads SIFT files, `.sift`, each value as it is written there. Decimals, and numbers that a real would round, are texts of their digits; times, durations and bytes are texts; tags are dropped, and `types:` is an error | the file says what each value is, and no digit of `4.50` may be lost | new |
+| 2026-12-28 | `_` is the item of a function: `by:{_.sold}` is `by:{r -> r.sold}`. Each `_` is the next parameter, so a second one in a function of one item is an error that gives the cure | as in Scala and avin; one item twice has a name | settled with the user |
+| 2026-12-28 | `f(_)` in a key calls `f` with the item, where avin wants `f` alone | a key is an expression, and a macro's name alone is no key | new |
+| 2026-12-28 | `_` in the braces of a command, `by:{\key{_}}`, is an error that offers `key(_)` | braces may hold a text, in which `_` is a character | new |
+| 2026-12-28 | `\filter{xs}{_ > 1}`, `\transform` and `\sortedgroups` may leave out the name, and then need a `_`; with a name a `_` is an error | the item has one way to be written in each | new |
+| 2026-12-28 | In a list for `by:` each may be a field or a key, `by:{line {-_.sold}}`; `by:{_.line -_.sold}` is one expression, with two `_` | a sign with a space on one side only must not change what is meant | new |
+| 2026-12-28 | `by:_.sold` needs no braces up to the first space; a sign after that is an error that asks for them | the rest would be taken for the list | new |
