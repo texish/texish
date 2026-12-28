@@ -31,6 +31,8 @@ The capitals that look like Latin ones are typed as those. `\varGamma` and the o
 
 `\lim`, `\limsup`, `\liminf`, `\max`, `\min`, `\sup`, `\inf`, `\det`, `\gcd`, `\Pr`, `\injlim`, `\projlim` have them below in a display.
 
+`\bmod` is the word mod between two things, `a \bmod b`; `\pmod`, `\mod` and `\pod` are with [the formulas](formulas.md#building-a-formula).
+
 ## Large operators
 
 | Written | Sign | Written | Sign | Written | Sign | Written | Sign |

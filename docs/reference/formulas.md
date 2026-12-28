@@ -50,7 +50,11 @@ over any number of variables.
 | `\left( … \right)` | fences as high as what is between them; `.` is none, and `\\|` a double bar |
 | `\middle\|` | one between them, as high |
 | `\big(` `\Big(` `\bigg(` `\Bigg(` | larger by steps. They open with an `l`, `\bigl(`, `\Bigl(`, `\biggl(`, `\Biggl(`, close with an `r`, `\bigr)`, `\Bigr)`, `\biggr)`, `\Biggr)`, and stand between with an `m`, `\bigm`, `\Bigm`, `\biggm`, `\Biggm` |
-| `\fence size:2 class:open {(}` | the same by a number; the class is `open`, `close` or left out |
+| `\fence size:2 class:open {(}` | the same by a number, from 1 to 4, and more for larger ones; the class, which gives it its space, is `open`, `close`, `rel` for a relation or `ord` for a letter, and without it that of the sign |
+
+Every sign under [Fences](symbols.md#fences) may stand wherever one is asked for, in `left:` and `right:` of `\frac` too, and so may `(`, `)`,
+`[`, `]`, a brace after its backslash, `|`, `/`, `<`, `>`, which are ⟨ and ⟩, `\backslash`, `\vert`, `\Vert`, `\arrowvert`, `\bracevert` and the arrows that point up
+or down. All grow with what is between them but the corners, `\ulcorner` and the like: no typeface has larger ones.
 
 ## Marks and arrows over letters
 
@@ -70,10 +74,12 @@ These arrows are as long as the words over them, and under them in brackets, `\x
 | `\mathbf{x}` `\boldsymbol{\alpha}` | bold upright, and bold as the letter is |
 | `\mathrm{d}` `\mathit{ab}` `\mathsf{A}` `\mathtt{A}` | upright, italic as a word, sans-serif, monospaced |
 
+Each takes one sign, as `\hat` does, or what stands in braces: in `\mathbf ab` the a is bold.
+
 ## Space
 
-`\,` `\:` `\;` (also `\thinspace`, `\medspace`, `\thickspace`), `\!` (`\negthinspace`, `\negmedspace`, `\negthickspace`), `\quad`, `\qquad` and
-`\ ` as in the text; `\mspace{18mu}` is so many eighteenths of the size. `\phantom` and `\smash` are with [the boxes](boxes.md#moving-a-box).
+`\,` `\:` `\;` (also `\thinspace`, `\medspace`, `\thickspace`), `\!` (also `\negthinspace`), `\negmedspace`, `\negthickspace`, `\quad`, `\qquad`
+and `\ ` as in the text; `\mspace{18mu}` is so many eighteenths of the size. `\phantom` and `\smash` are with [the boxes](boxes.md#moving-a-box).
 `\mathstrut` has the height of a parenthesis and is not seen.
 
 `\displaystyle`, `\textstyle`, `\scriptstyle` and `\scriptscriptstyle` choose the size of what comes after them, to the end of the group,
@@ -128,9 +134,9 @@ By \eqref{f} it is never less than 0.
 | `\tag{*}` | this in place of the number; `\tag*{*}` without parentheses |
 | `\intertext{…}` `\shortintertext{…}` | a line of words between two rows |
 | `\shoveleft{…}` `\shoveright{…}` | a line of a `multline` at a side |
-| `\displaybreak` | a page may end after this row; `\displaybreak[4]` ends it |
+| `\displaybreak` | ends the page after this row, the last one too; from `\displaybreak[0]`, where a page may end, to `[3]` it is asked for more and more |
 | `\allowdisplaybreaks` | pages may end between rows, from here on. `\allowdisplaybreaks[1]` allows it less readily, from 0, never, to 4, which it is without a number |
-| `\eqno (7)` `\leqno (7)` | in a `$$…$$`: a number at the right, or at the left |
+| `\eqno (7)` `\leqno (7)` | in a `$$…$$`: a number at the right, or at the left. In an `equation` it stands for the number, which is not counted. A `\label` takes it, without the parentheses |
 | `\besidelast{…}{otherwise}` | sets the first at the end of the display or the line before it, if there is room, as the sign at the end of a proof; under the number of a display that has one there |
 | `\displaysign{…}` | in a display: this where its number is, or under that of an `equation`, as `\qedhere` of [`math`](packages/math.md) does |
 

@@ -1,5 +1,6 @@
 module texish.typeset
 
+import avin.math
 import texish.lang.{Content, Outcome, Position, TexishError, Token, Value, failure}
 
 import texish.math.{
@@ -26,11 +27,16 @@ private registerMathFences(t: Typesetting)
     (_, place) -> failure(raw"\right without matching \left", place),
   )
 
-  // `\fence size:2 class:open {(}`: a fence as the font has it at size 0, and a form larger at each size up. Its
-  // class is that of the fence unless one is given.
+  // `\fence size:2 class:open {(}`: a fence one form larger than the font has it at size 1, which it is without a size, and a
+  // form larger at each size up. Its class is that of the fence unless one is given.
   t.formulaCommand("fence", (formula, place) ->
     val given = t.optionsOf("fence", ["size", "class"], place)?
-    val size = t.amountOption("fence", given, "size", place, "a number")?.fold(1, _.toInt)
+    val size = t.amountOption("fence", given, "size", place, wholeFromOne)? match
+      None -> 1
+      Some(n) if n >= 1.0 and n == math.floor(n) and given.get("size") is not Some(Value.Dimen(_)) ->
+        n.toInt
+      Some(_) ->
+        return failure(s"\\fence size: expects $wholeFromOne, not '${given("size")}'", place)
     val stated = given.get("class").map(_.toString).filter(_.nonEmpty)
     val cls = stated.flatMap(fenceClass)
     if stated.isDefined and cls.isEmpty
@@ -38,7 +44,7 @@ private registerMathFences(t: Typesetting)
         s"\\fence class: expects open, close, rel or ord, not '${stated.getOrElse("")}'",
         place,
       )
-    if readBracedDelimiter(t, "fence", place)? is Some(c)
+    if readFence(t, "fence", place)? is Some(c)
       formula.construct(cls.getOrElse(delimiterClass(c)), _.fence(c, size))
     Ok(()))
 
@@ -53,12 +59,14 @@ private registerMathFences(t: Typesetting)
     ]
       val command = name + suffix
       t.formulaCommand(command, (formula, place) ->
-        t.processor.skipSpaces()
-        val fence = t.processor.peekToken() match
-          Token.BeginGroup(_) -> readBracedDelimiter(t, command, place)?
-          _ -> readDelimiter(t, command, place)?
-        if fence is Some(c) then formula.put(formula.builder.bigDelimiter(c, step), cls)
+        if readFence(t, command, place)? is Some(c) then formula.put(
+          formula.builder.bigDelimiter(c, step),
+          cls,
+        )
         Ok(()))
+
+// What the size of a `\fence` is.
+private val wholeFromOne = "a whole number from 1"
 
 // The class a document names for a fence.
 fenceClass(name: string) -> Option[MathClass] = name.trim.toLower match
@@ -83,7 +91,10 @@ private readDelimiter(
       if s.tail.nonEmpty then p.pushBack([Token.Text(s.tail, at)])
       delimiter(t, delimiterForChar(s.head), command, s.head.toString, place)
     Token.ControlSeq(name, _) -> delimiter(t, delimiterForName(name), command, s"\\$name", place)
-    _ -> failure(raw"expected a delimiter after \left or \right", place)
+    _ ->
+      val after =
+        if command == "left" or command == "right" then raw"\left or \right" else s"\\$command"
+      failure(s"expected a delimiter after $after", place)
 
 // What `token` stands for where it is a variable that holds a fence: the character or the command of that.
 private fenceIn(t: Typesetting, token: Token) -> Token = t.processor.meaningOf(token) match
@@ -109,17 +120,23 @@ private delimiter(
       _ -> ()
     Ok(found)
 
-// Reads a fence in braces.
-private readBracedDelimiter(
+// Reads the fence after a command that takes it in braces or without them, by the rule of [readDelimiter] either way.
+private readFence(
     t: Typesetting,
     command: string,
     place: Option[Position],
-) -> Result[Option[char], TexishError] =
-  t.processor.readBareArgument(place)?.filterNot(_.isBlank).map(token -> fenceIn(t, token)) match
-    [Token.Text(s, _)] if s.trim.chars.length == 1 ->
-      delimiter(t, delimiterForChar(s.trim.head), command, s.trim, place)
-    [Token.ControlSeq(name, _)] -> delimiter(t, delimiterForName(name), command, s"\\$name", place)
-    _ -> failure(
-      s"\\$command expects one delimiter, as in \\$command{(} or \\$command{\\langle}",
-      place,
-    )
+) -> Result[Option[char], TexishError]
+  val p = t.processor
+  one() -> Result[Option[char], TexishError] =
+    failure(s"\\$command expects one delimiter, as in \\$command{(} or \\$command{\\langle}", place)
+  p.skipSpaces()
+  if p.peekToken() is not Token.BeginGroup(_) then return readDelimiter(t, command, place)
+  p.nextToken()
+  p.skipSpaces()
+  p.peekToken() match
+    Token.EndGroup(_) -> return one()
+    Token.Text(s, _) if s.trim.chars.length != 1 -> return one()
+    _ -> ()
+  val fence = readDelimiter(t, command, place)?
+  p.skipSpaces()
+  if p.nextToken() is Token.EndGroup(_) then Ok(fence) else one()
