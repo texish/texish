@@ -48,6 +48,7 @@ A package is loaded with `\use{name}` at the beginning of the document. All of t
 | | [`calendar`](packages/calendar.md) | a month or a year |
 | | [`barcode`](packages/barcode.md) | bar codes, QR codes, Data Matrix codes |
 | Drawings | [`diagram`](packages/diagram.md) | boxes and the lines between them: flowcharts, automata, trees |
+| | [`venn`](packages/venn.md) | two or three sets, shaded regions and membership marks |
 | | [`plot`](packages/plot.md) | curves, points and bars on two axes |
 | | [`circuit`](packages/circuit.md) | electronics and logic gates |
 | | [`timing`](packages/timing.md) | signals over time |
