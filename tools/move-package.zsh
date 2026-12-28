@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Moves a package out of texish's repository into one of its own, with its history, its page and its tests.
 #
-#   tools/move-package.zsh [--dry-run] <name> <directory> [<test file>=<new name>...]
+#   tools/move-package.zsh [--dry-run] <name> <directory> [<file>=<new name>...]
 #
 # `tools/move-package.zsh chess ../chess tests/packages/symbols/chess_boards.avin=boards` makes the repository `../chess`,
 # whose folder must not be there, on its branch `dev`:
@@ -10,7 +10,10 @@
 #   README.md        docs/reference/packages/chess.md, with how the package is added to a project
 #   texish.hocon     its manifest, version 1.0.0, with the packages of repositories of their own that it uses
 #   LICENSE          texish's
-#   tests/           an avin package: its manifest, and the test files named, `tests/chess/boards.avin`
+#   tests/           an avin package: its manifest, and the test files named, `tests/chess/boards.avin`. Their imports of what
+#                    texish.testing has are written anew; what they use of texish's own tests besides is told of
+#   examples/        copies of what the examples of the page read: `docs/reference/files/stations.csv=examples/stations.csv`.
+#                    A file that is not of tests/ is copied so, and texish keeps its own
 #
 # The commits are those of texish that changed one of these files. They are taken from HEAD, so commit first. In texish the
 # files are removed, `packages/chess.texish` becomes a link to the repository beside texish's, `packages/texish.hocon` names
@@ -25,9 +28,10 @@ repo, args = sys.argv[1], sys.argv[2:]
 dry = args[:1] == ["--dry-run"]
 if dry: args = args[1:]
 if len(args) < 2 or not all("=" in a for a in args[2:]):
-    print("usage: tools/move-package.zsh [--dry-run] <name> <directory> [<test file>=<new name>...]", file=sys.stderr); sys.exit(2)
+    print("usage: tools/move-package.zsh [--dry-run] <name> <directory> [<file>=<new name>...]", file=sys.stderr); sys.exit(2)
 name, target = args[0], os.path.abspath(args[1])
-tests = [a.split("=", 1) for a in args[2:]]
+named = [a.split("=", 1) for a in args[2:]]
+tests, copied = [n for n in named if n[0].startswith("tests/")], [n for n in named if not n[0].startswith("tests/")]
 source, page = f"packages/{name}.texish", f"docs/reference/packages/{name}.md"
 def path(*parts): return os.path.join(repo, *parts)
 def read(file): return open(file, encoding="utf-8").read()
@@ -37,7 +41,7 @@ def write(file, text):
 def run(*command, **more): return subprocess.run(command, check=True, text=True, capture_output=True, **more).stdout
 def stop(why): print(f"move-package: {why}", file=sys.stderr); sys.exit(1)
 
-for file in [source, page, *(old for old, _ in tests)]:
+for file in [source, page, *(old for old, _ in named)]:
     if not os.path.isfile(path(file)) or os.path.islink(path(file)): stop(f"there is no {file} to move")
 if os.path.lexists(target): stop(f"{target} is there already")
 if run("git", "-C", repo, "status", "--porcelain"): stop("there are changes that are not committed")
@@ -93,9 +97,49 @@ dependencies {{
   texish {{ git = "github.com/texish/texish", version = "{version}" }}
 }}
 ''')
+def shared(module):
+    """What a module of texish's tests has from texish.testing: the name there -> how it is imported."""
+    folder, found = path(*module.split(".")), {}
+    for file in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not file.endswith(".avin"): continue
+        for listed in re.findall(r"^export texish\.testing\.\{(.*?)\}", read(os.path.join(folder, file)), re.M | re.S):
+            for item in filter(None, (part.strip() for part in listed.split(","))): found[item.split(" as ")[-1]] = item
+    return found
+left = []
 for old, new in tests:
     file = f"{target}/tests/{name}/{new}.avin"
-    write(file, re.sub(r"\Amodule \S+", f"module {name}", read(file)))
+    text = read(file)
+    module = re.match(r"module (\S+)", text)[1]
+    body = re.sub(r"^import (?:[^{\n]*\{.*?\}|.*)$|//.*", "", text, flags=re.M)
+    wanted = {item for other, item in shared(module).items() if re.search(rf"(?<![\w.]){other}\b", body)}
+    def taken(m):
+        here, items = shared(m[1]), [part.strip() for part in (m[2] or m[3]).split(",") if part.strip()]
+        stay = []
+        for item in items:
+            first, _, alias = item.partition(" as ")
+            if first not in here: stay.append(item); continue
+            origin = here[first].split(" as ")[0]
+            wanted.add(f"{origin} as {alias or first}" if (alias or first) != origin else origin)
+        if stay: left.append(f"tests/{name}/{new}.avin: {', '.join(stay)} of {m[1]}")
+        return f"import {m[1]}.{{{', '.join(stay)}}}\n" if stay else ""
+    text = re.sub(r"^import (tests(?:\.[a-z_]+)+)\.(?:\{([^}]*)\}|(\w+))\n", taken, text, flags=re.M)
+    if wanted:
+        line = f"import texish.testing.{{{', '.join(sorted(wanted, key=str.lower))}}}\n"
+        imports = list(re.finditer(r"^import [^{\n]*(?:\{[^}]*\})?[^\n]*\n", text, re.M))
+        at = imports[-1].end() if imports else None
+        # with no import the line follows the comment at the head of the file
+        if at is None: at = re.match(r"module \S+\n(?:\n?(?://.*\n)+)?", text).end()
+        text = text[:at] + line + text[at:]
+    # what the files beside it in texish's tests define, and this one uses
+    beside = set()
+    for other in os.listdir(path(os.path.dirname(old))):
+        if other.endswith(".avin") and f"{os.path.dirname(old)}/{other}" not in {o for o, _ in tests}:
+            beside |= set(re.findall(r"^(?:open )?(?:class |data |type |val |def |trait )?([A-Za-z]\w*)(?=[(\[ :])", re.sub(r"^(?:module|import|export|private|impl).*$|//.*", "", read(path(os.path.dirname(old), other)), flags=re.M), re.M))
+    beside = sorted(n for n in beside if re.search(rf"(?<![\w.\\]){n}\b", body) and not re.search(rf"^(?:private )?(?:class |data |type |val |def )?{n}\b", text, re.M))
+    if beside: left.append(f"tests/{name}/{new}.avin: perhaps {', '.join(beside)}, which files beside it define")
+    write(file, re.sub(r"\Amodule \S+", f"module {name}", text))
+if tests: subprocess.run(["avin", "fmt", f"{target}/tests"], check=True)
+for old, new in copied: write(f"{target}/{new}", read(path(old)))
 run("git", "-C", target, "add", "-A")
 run("git", "-C", target, "commit", "-q", "-m", f"Make {name} a package of its own")
 print(f"{target}: {run('git', '-C', target, 'rev-list', '--count', 'HEAD').strip()} commits")
@@ -121,6 +165,9 @@ else:
 
 print(f"\nIt uses: {', '.join(own) or 'nothing'} of texish" + (f", and {', '.join(needs)}" if needs else ""))
 print("Typefaces it names: " + (", ".join(sorted(set(re.findall(r"\\(?:typeface\{|font )([a-z]+)", code)))) or "none"))
+files = [f for f in sorted(os.listdir(path("docs/reference/files"))) if re.search(rf"\b{re.escape(f)}\b", readme) and f"examples/{f}" not in {n for _, n in copied}]
+if files: print("The examples of its page read: " + ", ".join(files) + ": give each as docs/reference/files/<file>=examples/<file>")
+if left: print("\nIts tests use what is no part of texish.testing:\n" + "".join(f"  {line}\n" for line in left), end="")
 print("\nTo be done by hand, where a line is about it:")
 found = subprocess.run(["git", "-C", repo, "grep", "-c", "-w", "-e", rf"use{{{name}}}", "-e", rf'"{name}"', "-e", rf"packages/{name}", "--",
     "tests", "texish", "docs", "packaging", "tools", "packages", ":!docs/decisions.md", ":!docs/test-ledger.tsv"], text=True, capture_output=True).stdout
