@@ -145,4 +145,5 @@ Birch & 12 \cr}
 
 `&&` before a template repeats it, and those after it, as often as a row needs. `\span` in place of `&` lets an entry go on into the
 next column, and `\multispan{2}` at the start of an entry has it go over two. `\halign to:300pt {…}` sets the table in a width by
-the space `tabskip`, 0pt, that stands around its columns; `spread:` makes it wider by so much.
+the space `tabskip`, 0pt, that stands around its columns; `spread:` makes it wider by so much. Where
+`tabskip` cannot stretch, the table is left as it is, with a warning.

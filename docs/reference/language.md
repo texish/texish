@@ -456,6 +456,8 @@ call and that for the body:
 \picture width:80pt height:60pt {\label at:{30 40} color:red {here}}
 ```
 
+Braces around the whole of a default say where it ends, as they do around the value in a call: `[sets:{A B}]` is two items to a `\for`.
+
 In an expression it is the second as well, `{size(place)}`. With one name, `[color:black]`, the body `{\color{\color}…}` would
 give the option to itself, and the macro's definition warns of that.
 

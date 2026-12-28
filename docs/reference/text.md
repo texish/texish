@@ -11,7 +11,8 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
   the first of the next line, so leave a space, `High water. // note`. The slashes of an address, `https://…`, are text, and so is a `//`
   in braces that close on the same line. There is no comment that ends within a line.
 - After a command that is a word, a space is there to end its name. After one that sets something, as `\TeX` does, it is also
-  a space in the text; after one that only changes something, as `\bfseries`, it is not.
+  a space in the text; after one that only changes something, as `\bfseries`, or is itself a space or fills one, as `\quad` and
+  `\hfill`, it is not.
 
 | Written | What it is |
 |---|---|
@@ -22,7 +23,7 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
 | `\!` | takes away 3 eighteenths |
 | `\quad` `\qquad` | the size of the type, and twice that |
 | `\@` | before a stop: it ends a sentence, though a capital is before it: `at NASA\@.` |
-| `\ignorespaces` | leaves out the space that comes next, for the end of a macro |
+| `\ignorespaces` | leaves out the space that comes next, for the end of a macro; the end of a line in the macro and that of the line it stands on both |
 
 After a full stop, a question mark or an exclamation mark the space is a little wider than between words.
 `\frenchspacing` makes the two alike to the end of the group, and `\nonfrenchspacing` ends that. A stop after a capital

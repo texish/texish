@@ -39,7 +39,7 @@ fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
 | Command | What it does |
 |---|---|
 | `\font ebgaramond 11 regular` | typeface, size and style at once. The style is one word; one of several words is in braces, `\font ebgaramond 11 {bold italic}`, since a word after the style is text. It is `regular` where the line or the group ends before it |
-| `\typeface{ebgaramond}` | another typeface, in the size and style of the text |
+| `\typeface{ebgaramond}` | another typeface, in the size and style of the text. In the sans-serif or the typewriter it goes on in that of the new typeface; where that has none, its roman is set, with a warning |
 | `\fontsize{14}` | another size; `\fontsize{0.8em}` is a part of the size there is. The lines are 1.2 times that apart, or what `\set baselineskip {13pt}` after it says; the size is the only argument |
 | `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
 | `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document, or in a [project](projects.md#naming-files) from its root, as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |

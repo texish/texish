@@ -180,3 +180,6 @@ name of a function, `f\colon A \to B`, and `\And` an & as a relation.
 | `\heartsuit` | ♡ | `\clubsuit` | ♣ | `\spadesuit` | ♠ | `\checkmark` | ✓ |
 | `\maltese` | ✠ | `\circledR` | ® | `\yen` | ¥ | `\mathparagraph` | ¶ |
 | `\mathsection` | § | `\mathsterling` | £ | `\mathdollar` | $ | `\mathunderscore` | _ |
+
+`\varnothing` is round, and `\emptyset` a zero with a stroke; in a text that is copied both are ∅. `\hslash` is the same sign as `\hbar`, since
+the math fonts have only the one.
