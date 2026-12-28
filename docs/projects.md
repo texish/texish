@@ -294,7 +294,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 6 | The typeface repositories, the small installation, `texish-fonts` |
 | 7, built | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |
 | 8, built | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field or a key; the old commands converted |
-| 9, built | Dates, with numbers and English names; SIFT |
+| 9 | Dates, with numbers and English names, built; SIFT, which waits for a release of its package |
 | 10 | `\tablerows`, fields in plots |
 | 11–13 | `chess` moved to its repository from end to end, then the other packages |
 
