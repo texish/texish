@@ -51,7 +51,7 @@ that draws.
 
 | Command | What it does |
 |---|---|
-| `\stroke{navy}` `\nostroke` | the color of lines, black at first; no lines |
+| `\stroke{navy}` `\nostroke` | the color of lines and arrows, at first that of the text; none of them |
 | `\fill{lightblue}` `\nofill` | the color of areas, none at first; no areas |
 | `\linewidth{1.5pt}` | how thick lines are, 1pt at first |
 | `\linetype{dashed}` | `solid`, `dashed`, `dotted` or `dashdot` |
@@ -60,6 +60,9 @@ that draws.
 | `\linejoin{round}` | their corners: `miter`, `round`, `bevel` |
 | `\opacity{0.5}` `\fillopacity{…}` `\strokeopacity{…}` | from 0, clear, to 1: of both, of areas, of lines |
 | `\fillrule{evenodd}` | which parts of a path that crosses itself are inside; `nonzero` at first |
+
+An area that has a fill gets an outline only with `\stroke`. What has no inside, a line, an arrow or a connector, is drawn in the color of
+lines whatever the fill.
 
 Areas may be filled with more than one color:
 
@@ -81,7 +84,7 @@ Areas may be filled with more than one color:
 | `\spline{…}` | a smooth line through points; `closed:on`, `tension:` from 0 to 1 (1 is straight), `monotone:on` for a curve that does not overshoot |
 | `\grid step:10 {x1 y1 x2 y2}` | lines across and up between two corners; `step:{10 20}` for each |
 | `\arrow{x1 y1 x2 y2}` | a line with a head; `heads:` `end`, `start` or `both` |
-| `\arrowhead{x1 y1 x2 y2}` | the head alone, at the second point |
+| `\arrowhead{x1 y1 x2 y2}` | the head alone, at the second point, in the color of lines |
 
 `head:` is `triangle`, `stealth`, `bar` or `dot`, and `size:` how long the head is, wherever there is one.
 

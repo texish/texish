@@ -4,7 +4,8 @@ How lines are broken, where text begins and ends beside its margins, and what st
 here is a variable, `\set parindent {0pt}`, and holds to the end of the group.
 
 A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a setting is said to stretch it may be written
-`6pt plus 2pt minus 1pt`: 6 points, up to 2 more or 1 less as the page needs it.
+`6pt plus 2pt minus 1pt`: 6 points, up to 2 more or 1 less as the page needs it. Without braces it may go on in the next line,
+and the space or the line end after it sets nothing: `a\hskip 6pt b` has no other space before the b, and `a\hskip{6pt} b` has.
 
 ## Ending a paragraph and a line
 
