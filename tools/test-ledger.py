@@ -21,7 +21,9 @@ of their own. The states:
   waiting   `where` names what it waits for, one of WAITS
   dropped   it does not apply to this engine; the note says why
 
-A test is named by its file below tests/ and its title: `lang/hooks: a hook ...`. Several are joined
+A test is named by its file below tests/ and its title: `lang/hooks: a hook ...`. One of a package that has a repository of its
+own is named `packages/chess/boards: a board ...`, by the package and its file below tests/chess/ there; the repository is found
+by the link in packages/, so it has to be beside that of texish. Several are joined
 with " | ".
 
 The short form for `record` is a line `@ SUITE`, then one line per row or rows:
@@ -150,15 +152,22 @@ def read_suites(reference):
 
 
 def read_tests():
-    """The tests of texish: file below tests/ -> {function: title}."""
+    """The tests of texish and of the packages with repositories of their own: file -> {function: title}."""
     tests = {}
     declared = re.compile(
         r'^@test(?:\(\s*(?:raw)?"((?:\\.|[^"\\])*)"[^\n]*(?:\n\s*)?\))?\s*\n(?:@[^\n]*\n)*([A-Za-z_0-9]+)', re.M
     )
-    for file in sorted((ROOT / "tests").glob("**/*.avin")):
-        found = declared.findall(file.read_text(encoding="utf-8"))
-        name = file.relative_to(ROOT / "tests").as_posix().removesuffix(".avin")
-        tests[name] = {function: title or function for title, function in found}
+    places = [(ROOT / "tests", "")]
+    for link in sorted((ROOT / "packages").glob("*.texish")):
+        if link.is_symlink():
+            if not link.exists():
+                sys.exit(f"{link.stem} is not beside texish: git clone https://github.com/texish/{link.stem}")
+            places.append((link.resolve().parent / "tests" / link.stem, f"packages/{link.stem}/"))
+    for folder, before in places:
+        for file in sorted(folder.glob("**/*.avin")):
+            found = declared.findall(file.read_text(encoding="utf-8"))
+            name = before + file.relative_to(folder).as_posix().removesuffix(".avin")
+            tests[name] = {function: title or function for title, function in found}
     return tests
 
 
