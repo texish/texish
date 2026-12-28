@@ -123,7 +123,8 @@ A field that no item has is an error that names those there are:
 ```
 
 ```text
-\maximum: no item has a field 'sould'; there are name, line, opened, sold, Unit price
+\maximum: no item has a field 'sould'; there are name, line, opened, sold, Unit price (line 2, column 12):
+\set best {\maximum by:sould {\stations}}
 ```
 
 ## Maps
