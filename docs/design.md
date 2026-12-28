@@ -11,7 +11,7 @@ Each layer depends only on those above it in this table.
 | Module | Holds |
 |---|---|
 | `texish.assets` | where files are found: documents, packages, patterns, grammars, images, fonts |
-| `texish.data` | tables of data as files hold them: CSV and TSV |
+| `texish.data` | tables of data as files hold them: CSV, TSV, JSON and JSONL |
 | `texish.hyphenation`, `texish.text`, `texish.usfm` | hyphenation patterns; index, bibliography and number formats; Scripture markup |
 | `texish.geography` | areas, lines and points from GeoJSON, and what is seen of them in the window of a map |
 | `texish.lang` | source positions, errors, tokens, tokenizer, values, macro processor, language primitives, the `Handler` trait |
