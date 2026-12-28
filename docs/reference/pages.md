@@ -36,7 +36,7 @@ there to the end of the document, also where `\geometry` stands in a group. The 
 \geometry paper:a6 margin:15mm
 A page with narrow margins.
 \newpage
-\geometry left:35mm bottom:40mm
+\geometry left:30mm bottom:40mm
 This page and those after it have wider ones.
 ```
 
