@@ -47,6 +47,7 @@ Birch & 87.25 & as far as berth 9 \\
 | `\\*` | ends it, and no page ends there |
 | `\hline` `\cline{2-3}` | a line across the table, or under some of its columns, touching the rows |
 | `\toprule` `\midrule` `\bottomrule` | lines with space around them, for the top, below the head, and the bottom |
+| `\hline thickness:2pt` | any of these four as thick as it says |
 | `\cmidrule(lr){2-3}` | a thin one under some columns; `(l)`, `(r)` or `(lr)` make it shorter at a side |
 | `\multicolumn{2}{c}{…}` | a cell over several columns, with a column of its own |
 | `\multirow{2}{*}{…}` | a cell over several rows; those below have an empty one. The width is `*`, its own, or a length; `[t]` or `[b]` before all puts it on the first or the last of them |

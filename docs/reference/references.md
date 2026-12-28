@@ -9,10 +9,21 @@ a reader of PDF shows. The headings, captions and citations that use these are i
 | Command | What it does |
 |---|---|
 | `\url{https://example.com/a_b}` | an address, printed and a link; it may go on on the next line |
-| `\href{https://example.com}{the site}` | words that are a link |
+| `\href{https://example.com}{the site}` | words that are a link. A command in the address gives its text |
 | `\hypertarget{bell}{…}` | content that a link can lead to |
 | `\hyperlink{bell}{…}` | a link to it. Where nothing in the document has the name, texish warns, unless `optional:on` stands before the arguments |
 | `\breakaddress{…}` | text that is broken into lines as an address, and is no link |
+
+In an address `%`, `#`, `~` and `//` are themselves. That of `\href` may have commands in it, as may one that a macro is given:
+
+```texish
+\def harbor {https://example.com/harbor}
+\def notice name {\href{\harbor/\name}{\name}}
+\href{\harbor/tides?day=1#noon}{The tides} and the \notice{ferry}.
+```
+
+A command there that gives no text is an error. A backslash of the address itself is written `\textbackslash{}`. `\url` prints
+its address as it is typed, so nothing in it is carried out, and a macro in it is warned of.
 
 `urlcolor` is the color of addresses, a blue where it is not set, and `linkcolor` that of links in the document, the color of the text.
 

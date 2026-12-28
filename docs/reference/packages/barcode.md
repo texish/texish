@@ -56,7 +56,8 @@ On a back cover the code is placed as any other box:
 \datamatrix options {data}
 ```
 
-The data is read as it is written: an address may have `//` in it, and `%`, `~`, `#` and `\` stand for themselves. Every code
+The data is read as it is written: an address may have `//` in it, and `%`, `~` and `#` stand for themselves. Only a command in it
+is carried out, so `https://example.com/\folder` has what `\folder` gives. A backslash is written `\textbackslash{}`. Every code
 is as small as its data allows. A Data Matrix takes less room than a QR code, and is what parcels and parts are marked
 with.
 
@@ -139,6 +140,16 @@ A margin too narrow for a scanner:
 
 ```text
 \qrcode: a margin of 1 is less than the 4 that a scanner needs; quiet: counts squares (line 1, column 1):
+```
+
+A command in the data that gives no text, as where a backslash was meant:
+
+```texish error
+\qrcode{WIFI:S=Harbor\;Office;;}
+```
+
+```text
+\qrcode: \; gives no text; a backslash that is part of the text is written \textbackslash{} (line 1, column 1):
 ```
 
 ## What it does not do
