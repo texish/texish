@@ -118,7 +118,7 @@ typeface of the text does not have it, it is taken from one that does.
 | `\ruby{characters}{reading}` | small type over characters; see [readings over characters](../ruby.md) |
 
 The strokes are `cancelrule` thick, 0.4pt, in the color `cancelcolor`, that of the text where it is not set. `rubystyle` is
-the macro with the look of a reading, half the size of the text. The same commands work in formulas.
+the macro with the look of a reading, half the size of the text: `\def rubystyle {…}`. The same commands work in formulas.
 
 ```texish
 \set cancelcolor {firebrick}

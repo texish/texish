@@ -84,6 +84,9 @@ braces. A stop or a comma straight after it is of the text:
 | `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment |
 | `\boxparts name` | what is in it, as a list of maps for a macro to look at. Each has `kind`, `x`, `y`, `width`, `height`, `depth`, and more by its kind |
 
+A name is a letter, and after it letters and digits. It ends where they do, so the period in `\lower 5pt \box sign.` is
+the text's. That holds for every command that takes a name, a hook's too.
+
 ```texish
 \setbox sign \hbox{Four beats}
 The sign is \the{wd("sign")} wide: \copy sign. Twice: \box sign.

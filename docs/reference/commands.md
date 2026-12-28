@@ -61,25 +61,26 @@ The commands of the packages, as `\section` and `\plot`, are on [their pages](RE
 
 ## Settings
 
-These are variables, given a value with `\set name {…}`.
+These are variables, given a value with `\set name {…}`. Each takes one kind of value, a length, a color, a typeface, and
+setting it to anything else is an error.
 
 **A** [`abovedisplayskip`](formulas.md) · [`adjdemerits`](paragraphs.md)
 
 **B** [`baselineskip`](fonts.md) · [`belowdisplayskip`](formulas.md) · [`binoppenalty`](formulas.md) · [`bleed`](pages.md) · [`bottomfraction`](pages.md)
 
-**C** [`cancelcolor`](text.md) · [`cancelrule`](text.md) · [`cjklatinspace`](fonts.md) · [`clubpenalty`](pages.md) · [`codeabove`](code.md) · [`codebackground`](code.md) · [`codebar`](code.md) · [`codebarwidth`](code.md) · [`codebelow`](code.md) · [`codeblankpenalty`](code.md) · [`codefeatures`](code.md) · [`codefont`](code.md) · [`codeframe`](code.md) · [`codeframewidth`](code.md) · [`codekeeplines`](code.md) · [`codelang`](code.md) · [`codeleading`](code.md) · [`codelinepenalty`](code.md) · [`codemarkfill`](code.md) · [`codeminlines`](code.md) · [`codenumberfirst`](code.md) · [`codenumbers`](code.md) · [`codenumbersep`](code.md) · [`codenumberstep`](code.md) · [`codenumberstyle`](code.md) · [`codepadding`](code.md) · [`codesize`](code.md) · [`codetheme`](code.md) · [`cropmarks`](pages.md)
+**C** [`cancelcolor`](text.md) · [`cancelrule`](text.md) · [`cjklatinspace`](fonts.md) · [`clubpenalty`](pages.md) · [`codeabove`](code.md) · [`codebackground`](code.md) · [`codebar`](code.md) · [`codebarwidth`](code.md) · [`codebelow`](code.md) · [`codeblankpenalty`](code.md) · [`codefeatures`](code.md) · [`codefont`](code.md) · [`codeframe`](code.md) · [`codeframewidth`](code.md) · [`codekeeplines`](code.md) · [`codelang`](code.md) · [`codeleading`](code.md) · [`codelinepenalty`](code.md) · [`codemarkfill`](code.md) · [`codeminlines`](code.md) · [`codenumberfirst`](code.md) · [`codenumbers`](code.md) · [`codenumbersep`](code.md) · [`codenumberstep`](code.md) · [`codepadding`](code.md) · [`codesize`](code.md) · [`codetheme`](code.md) · [`cropmarks`](pages.md)
 
 **D** [`doublehyphendemerits`](paragraphs.md)
 
 **E** [`emdashtie`](paragraphs.md) · [`emergencystretch`](paragraphs.md) · [`exhyphenpenalty`](paragraphs.md)
 
-**F** [`fboxrule`](boxes.md) · [`fboxsep`](boxes.md) · [`finalhyphendemerits`](paragraphs.md) · [`floatsep`](pages.md) · [`footline`](pages.md) · [`footnoteleading`](pages.md) · [`footnoteno`](pages.md) · [`footnoteperpage`](pages.md) · [`footnotescale`](pages.md) · [`footnotesep`](pages.md) · [`footskip`](pages.md) · [`frenchspacing`](paragraphs.md)
+**F** [`fboxrule`](boxes.md) · [`fboxsep`](boxes.md) · [`finalhyphendemerits`](paragraphs.md) · [`floatsep`](pages.md) · [`footnoteleading`](pages.md) · [`footnoteno`](pages.md) · [`footnoteperpage`](pages.md) · [`footnotescale`](pages.md) · [`footnotesep`](pages.md) · [`footskip`](pages.md) · [`frenchspacing`](paragraphs.md)
 
-**H** [`hangafter`](paragraphs.md) · [`hangindent`](paragraphs.md) · [`hangulpenalty`](fonts.md) · [`hbadness`](paragraphs.md) · [`headline`](pages.md) · [`headsep`](pages.md) · [`hoffset`](pages.md) · [`hsize`](pages.md) · [`hyphenpenalty`](paragraphs.md)
+**H** [`hangafter`](paragraphs.md) · [`hangindent`](paragraphs.md) · [`hangulpenalty`](fonts.md) · [`hbadness`](paragraphs.md) · [`headsep`](pages.md) · [`hoffset`](pages.md) · [`hsize`](pages.md) · [`hyphenpenalty`](paragraphs.md)
 
 **I** [`imageScaling`](drawing.md) · [`innerbleed`](pages.md) · [`interdisplaylinepenalty`](formulas.md) · [`interlinepenalty`](pages.md) · [`intextsep`](pages.md)
 
-**L** [`leftfill`](paragraphs.md) · [`leftskip`](paragraphs.md) · [`linepenalty`](paragraphs.md) · [`lineskip`](paragraphs.md) · [`lineskiplimit`](paragraphs.md) · [`linkcolor`](references.md) · [`longtableclose`](tables.md) · [`longtablecontinued`](tables.md) · [`longtableopen`](tables.md) · [`longtabletobecontinued`](tables.md)
+**L** [`leftfill`](paragraphs.md) · [`leftskip`](paragraphs.md) · [`linepenalty`](paragraphs.md) · [`lineskip`](paragraphs.md) · [`lineskiplimit`](paragraphs.md) · [`linkcolor`](references.md)
 
 **M** [`mathsurround`](formulas.md) · [`monobreaklimit`](fonts.md) · [`monofont`](fonts.md) · [`monoscale`](fonts.md)
 
@@ -89,16 +90,34 @@ These are variables, given a value with `\set name {…}`.
 
 **P** [`pagedir`](fonts.md) · [`pageno`](pages.md) · [`paperheight`](pages.md) · [`paperwidth`](pages.md) · [`pardir`](fonts.md) · [`parfillskip`](paragraphs.md) · [`parindent`](paragraphs.md) · [`parskip`](paragraphs.md) · [`postdisplaypenalty`](pages.md) · [`predisplaypenalty`](pages.md) · [`pretolerance`](paragraphs.md)
 
-**R** [`raggedbottom`](pages.md) · [`raggedfallback`](paragraphs.md) · [`raggedstretch`](paragraphs.md) · [`relpenalty`](formulas.md) · [`rightfill`](paragraphs.md) · [`rightskip`](paragraphs.md) · [`rubystyle`](text.md) · [`runoverindent`](paragraphs.md)
+**R** [`raggedbottom`](pages.md) · [`raggedfallback`](paragraphs.md) · [`raggedstretch`](paragraphs.md) · [`relpenalty`](formulas.md) · [`rightfill`](paragraphs.md) · [`rightskip`](paragraphs.md) · [`runoverindent`](paragraphs.md)
 
 **S** [`scriptscale`](formulas.md) · [`scriptscriptscale`](formulas.md) · [`shapebreaklimit`](fonts.md) · [`sortlanguage`](fonts.md) · [`spaceskip`](paragraphs.md)
 
-**T** [`tabcolsep`](tables.md) · [`tabskip`](tables.md) · [`tabulardecimal`](tables.md) · [`textfloatsep`](pages.md) · [`textfraction`](pages.md) · [`thepage`](pages.md) · [`tolerance`](paragraphs.md) · [`topskip`](pages.md) · [`turnpages`](pages.md) · [`twoside`](pages.md)
+**T** [`tabcolsep`](tables.md) · [`tabskip`](tables.md) · [`tabulardecimal`](tables.md) · [`textfloatsep`](pages.md) · [`textfraction`](pages.md) · [`tolerance`](paragraphs.md) · [`topskip`](pages.md) · [`turnpages`](pages.md) · [`twoside`](pages.md)
 
 **U** [`uchyph`](paragraphs.md) · [`urlcolor`](references.md) · [`usfmintro`](values.md)
 
-**V** [`verbatimabove`](code.md) · [`verbatimbackground`](code.md) · [`verbatimbar`](code.md) · [`verbatimbarwidth`](code.md) · [`verbatimbelow`](code.md) · [`verbatimblankpenalty`](code.md) · [`verbatimfeatures`](code.md) · [`verbatimfont`](code.md) · [`verbatimframe`](code.md) · [`verbatimframewidth`](code.md) · [`verbatimkeeplines`](code.md) · [`verbatimleading`](code.md) · [`verbatimlinepenalty`](code.md) · [`verbatimmarkfill`](code.md) · [`verbatimminlines`](code.md) · [`verbatimnumberfirst`](code.md) · [`verbatimnumbers`](code.md) · [`verbatimnumbersep`](code.md) · [`verbatimnumberstep`](code.md) · [`verbatimnumberstyle`](code.md) · [`verbatimpadding`](code.md) · [`verbatimsize`](code.md) · [`voffset`](pages.md) · [`vsize`](pages.md)
+**V** [`verbatimabove`](code.md) · [`verbatimbackground`](code.md) · [`verbatimbar`](code.md) · [`verbatimbarwidth`](code.md) · [`verbatimbelow`](code.md) · [`verbatimblankpenalty`](code.md) · [`verbatimfeatures`](code.md) · [`verbatimfont`](code.md) · [`verbatimframe`](code.md) · [`verbatimframewidth`](code.md) · [`verbatimkeeplines`](code.md) · [`verbatimleading`](code.md) · [`verbatimlinepenalty`](code.md) · [`verbatimmarkfill`](code.md) · [`verbatimminlines`](code.md) · [`verbatimnumberfirst`](code.md) · [`verbatimnumbers`](code.md) · [`verbatimnumbersep`](code.md) · [`verbatimnumberstep`](code.md) · [`verbatimpadding`](code.md) · [`verbatimsize`](code.md) · [`voffset`](pages.md) · [`vsize`](pages.md)
 
 **W** [`widowpenalty`](pages.md) · [`wrappenalty`](pages.md) · [`wrapsep`](pages.md)
 
 **X** [`xspaceskip`](paragraphs.md)
+
+## Settings that are macros
+
+These hold what is run at their place, and are defined: `\def headline {…}`. To `\set` one is an error.
+
+**C** [`\codenumberstyle`](code.md)
+
+**F** [`\footline`](pages.md)
+
+**H** [`\headline`](pages.md)
+
+**L** [`\longtableclose`](tables.md) · [`\longtablecontinued`](tables.md) · [`\longtableopen`](tables.md) · [`\longtabletobecontinued`](tables.md)
+
+**R** [`\rubystyle`](text.md)
+
+**T** [`\thepage`](pages.md)
+
+**V** [`\verbatimnumberstyle`](code.md)

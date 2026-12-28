@@ -31,6 +31,10 @@ A variable may have any name, but a name that is something else does nothing as 
 warning at its place. The name of a sign, as `sum`, is the variable from then on, in formulas too, and a formula that has it is warned of. A
 setting of a package stands after its `\use`; one that is written before it is lost where the package sets it too, with a warning.
 
+A setting of texish itself takes one kind of value, and anything else is an error where it is set: a word for a length, a typeface or
+a color that there is not. Some hold what is run at their place, as `headline`, and are defined, `\def headline {…}`;
+[the list of settings](commands.md#settings) has them apart. A variable of your own takes everything.
+
 ## Conditions
 
 ```texish
@@ -410,6 +414,10 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\the{\calc{n + 1}}` | ``Unknown command: \calc; \the{…} sets what an expression gives, and \set x = {…} keeps it`` |
 | `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
 | `\def f x= {\the{x * 2}}\f{"red"}` | `\f: x is the text "red", not a number`, at the argument |
+| `\set hsize {textwidht}` | `hsize: 'textwidht' is not a number or a dimension; did you mean \set hsize = {textwidth}?` |
+| `\set headline {The Bell}` | `headline is read as a macro, and \set gives it nothing to run; write \def headline {…}` |
+| `\def hsize {300pt}` | `hsize is a setting, and no macro is read there; write \set hsize {…}` |
+| `\def bell {x}\the\bell` | `\the: 'bell' is a macro and has no value; \bell runs it, and \set bell {…} makes it a variable` |
 | `\the{costs.Boat}` | `'costs.Boat' is not set; did you mean costs.Boats?` |
 | `\costs.Boat` | the same |
 | `\upcase{\titel}`, `\set x {\titel}` | `'titel' is not set; did you mean title?` |
@@ -417,6 +425,7 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\for\c{\cots}{…}` | `'cots' is not set; did you mean costs?` |
 | `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, sold` |
 | `\def step-two {x}` | `\def: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |
+| `\addtohook my-hook {x}` | `\addtohook: 'my-hook' cannot be a name — a name is a letter, and after it letters and digits` |
 | `\value{figre}`, `\stepcounter{figre}` | `there is no counter 'figre'; did you mean figure?` |
 | `\the{10 ^ 21}` | `this number is too large: whole numbers are exact up to 9007199254740991` |
 | `\def a {\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |

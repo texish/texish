@@ -59,6 +59,7 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 ## Head and foot
 
 `\headline` and `\footline` are macros of yours, set at the top and the bottom of every page. `\thepage` is its number.
+They are run anew for each page, so they are defined, `\def headline {…}`; to `\set` one is an error.
 
 ```texish
 \def headline {\hbox to:\hsize{The Harbor Bell\hfil\thepage}}

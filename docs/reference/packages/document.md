@@ -856,6 +856,7 @@ and `centerbelow`.
 |---|---|---|
 | `\captionstyle` | a caption | nothing |
 | `\captionnumberstyle` | "Figure 1:", over that | nothing |
+| `captionraggedbelow` | the measure under which a caption of several lines is ragged at the right, and not justified | `auto`: an alphabet and a half in the type of the caption |
 | `\captionlayout name num title` | the arrangement | one line centered, more justified |
 | `captionabove`, `captionbelow` | the space between a caption and what is above or below it in the figure | 10 |
 | `tablecaptionabove`, `tablecaptionbelow` | the same for tables | those of `caption` |
