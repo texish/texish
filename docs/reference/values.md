@@ -101,7 +101,7 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 ```texish
 \set stations = {readdata("stations.csv")}
 \for\s{\sort by:{line sold} order:{ascending descending} {\stations}}{\s.name, \s.line: \s.sold \\ }
-\set best {\maximum by:{s -> s.sold * s.price} {\stations}}
+\set best {\maximum by:{s -> s.sold * s["Unit price"]} {\stations}}
 \best.name\ takes the most. All sell \total by:sold {\stations}.
 \for\g{\groupby by:line {\sort by:name {\stations}}}{\the{g.key}: \join{\g.items.name}{, }. }
 ```
