@@ -1,0 +1,236 @@
+module texish.project
+
+import avin.crypto.{sha256, toHex}
+import avin.fs
+import avin.math
+import avin.net.Url
+import avin.net.http.{Client, HttpError, Proxy, Request, Response}
+import avin.net.http.{Io as Interrupted}
+import avin.process
+import dev.avinlang.json
+import dev.avinlang.json.Json
+import texish.engine.startingFont
+import texish.version
+
+// The typefaces of Google Fonts. What its answers look like is known here alone: it is no interface that Google describes or
+// promises to keep.
+
+// A font of a family: the name of its file, its address without `https://`, and the checksum of its bytes.
+data GoogleFont(file: string, address: string, sum: string)
+
+// A family of Google Fonts in one version of it, with those of its fonts that texish uses, in the order of their names.
+data GoogleFamily(name: string, version: int, fonts: Vector[GoogleFont])
+
+impl GoogleFamily
+  private source -> PackageSource = FromGoogle(name, Some(version))
+
+  // The checksum of all the fonts: that of a list with the checksum and the name of each.
+  private sum -> string =
+    checksumOf(fonts.map(font -> s"${font.sum}  ${font.file}\n").mkString("").utf8)
+
+// A family as Google Fonts has it now: the fonts, each with its address, and the text of the license with the name of its file.
+private data GoogleListing(
+    name: string,
+    version: int,
+    fonts: Vector[(string, string)],
+    license: Option[(string, string)],
+)
+
+// Why something is not to be had from Google Fonts.
+private data NotGiven
+  // The host does not answer, or breaks off.
+  Away(host: string)
+
+  // It answers that it cannot do so now.
+  Busy(host: string, status: int)
+
+  // It has no family of that name.
+  NoFamily
+
+  // It has a font no longer that it had.
+  Gone(file: string)
+
+  // The answer is none that is known here.
+  Strange(reason: string)
+
+// Google Fonts, which is asked over `https` and by no other way. `prefix` stands before an address to make it a URL. A request
+// says the name of the family, or the address of a font, and the version of texish, and nothing of the user. Of the
+// `environment` the way to a proxy is taken.
+class GoogleFonts(
+    prefix: string = "https://",
+    environment: Map[string, string] = process.environment(),
+)
+  // The family `name`, as Google writes it.
+  private list(name: string) -> Result[GoogleListing, NotGiven]
+    val answer = ask(s"$listAddress?family=${Url.encode(name)}")?
+    if isBusy(answer.status) then return Err(Busy(hostOf(listAddress), answer.status))
+    readListing(name, answer.text)
+
+  // The bytes of the font `file` at `address`, which is one that `isFontAddress` accepts.
+  private font(file: string, address: string) -> Result[Array[byte], NotGiven]
+    val answer = ask(address)?
+    if answer.status == 200 then Ok(answer.body)
+    elif isBusy(answer.status) then Err(Busy(hostOf(address), answer.status))
+    else Err(Gone(file))
+
+  // The answer from `address`. It is not followed anywhere else.
+  private ask(address: string) -> Result[Response, NotGiven]
+    val client =
+      Client(maxRedirects = 0, keepAlive = false, proxy = Proxy.fromEnvironment(environment.get))
+    defer client.close()
+    client
+      .send(Request("GET", prefix + address, [("User-Agent", s"texish/$version")]))
+      .mapErr((e: HttpError) -> e match
+        Interrupted(_) -> Away(hostOf(address))
+        _ -> Strange(plain(e.message)))
+
+private isBusy(status: int) -> bool = status == 429 or status >= 500
+
+private val listAddress = "fonts.google.com/download/list"
+
+// The address of the page on the family `name`, which stands for it in the cache and in `texish.sum`.
+private googleAddress(name: string) -> string =
+  s"fonts.google.com/specimen/${name.split(' ').map(Url.encode).mkString("+")}"
+
+// Whether `text` can be the name of a family: letters and digits, with single spaces and a few signs between them.
+isFamilyName(text: string) -> bool =
+  text.charCount <= 80
+    and text.split(' ').forall(_.nonEmpty)
+    and text.head.isLetterOrDigit
+    and text.forall(c -> c.isLetterOrDigit or " -'.&".contains(c))
+
+// `text` with each word beginning with a capital, as most families are written.
+private withCapitals(text: string) -> string = text.split(' ').map(_.capitalize).mkString(" ")
+
+// The name that a document calls a typeface by which others know as `text`: in small letters, without spaces.
+private typefaceName(text: string) -> string =
+  text.toLower.filter(c -> c.isLetterOrDigit or c == '-' or c == '_')
+
+// What `texish add` takes for the family `name`.
+private googleRequest(name: string) -> string =
+  if name.forall(_.isLetterOrDigit) then s"google:$name" else s"\"google:$name\""
+
+// What a message on a typeface that nobody knows adds, for the family that may have been meant. `where` says which project the
+// command is for. Nobody is asked whether there is such a family.
+familyAdvice(name: string, where: string = "") -> string =
+  if isFamilyName(name)
+    s"; if it is a family of Google Fonts: texish add ${googleRequest(withCapitals(name))}$where"
+  else ""
+
+private checksumOf(bytes: Array[byte]) -> string = s"sha256:${toHex(sha256(bytes.toVector))}"
+
+// What `reason` says, as far as it can stand in a message.
+private plain(reason: string) -> string = reason.filter(c -> not c.isControl).take(160)
+
+// Why the family `name` is not to be had; `about` is it as a package, in a version where one is known.
+private reasonOf(why: NotGiven, name: string, about: string) -> string = why match
+  Away(host) -> s"$about is not on this machine, and $host cannot be reached"
+  Busy(host, status) ->
+    s"$about is not on this machine, and $host has no time for it now (its answer is $status): do it again later"
+  NoFamily ->
+    s"Google Fonts has no family '$name': write its name as it is there, with its capitals and spaces, such as Playfair Display"
+  Gone(file) ->
+    s"$about: Google Fonts has $file no longer: texish update takes the family as it is now"
+  Strange(reason) ->
+    s"$about: Google Fonts does not answer as texish $version expects: $reason. The family can still be downloaded by hand at fonts.google.com: put its folder in fonts/ of the project"
+
+// Reads the answer to the question for the family `name`: JSON after a line that is to keep browsers from running it.
+private readListing(name: string, answer: string) -> Result[GoogleListing, NotGiven]
+  val text = if answer.startsWith(")]}'") then answer.drop(4) else answer
+  val answered = json.parse(text).mapErr(_ -> Strange("it is no JSON"))?
+  if answered.get("error").flatMap(_.asString) is Some(problem)
+    return Err(if problem.contains("find family") then NoFamily else Strange(plain(problem)))
+  val manifest = answered.get("manifest").okOr(Strange("it has no manifest"))?
+  val listed = manifest.get("fileRefs").flatMap(_.asVector).okOr(Strange("it lists no files"))?
+  val refs = listed.traverse(ref ->
+    (ref.get("filename").flatMap(_.asString), ref.get("url").flatMap(_.asString)) match
+      (Some(file), Some(url)) -> readRef(file, url)
+      _ -> Err(Strange("a file has no name or no address")))?
+  val fonts = refs.filter(ref -> isFont(ref.0.last))
+  // whole fonts, one for each style, go before one that has all styles in it
+  val whole = fonts.filter(_.0.head == staticFolder)
+  val chosen = if whole.nonEmpty then whole else fonts
+  if chosen.isEmpty then return Err(Strange("it has no font"))
+  val files = chosen.map(_.0.last)
+  if files.map(_.toLower).distinct != files.map(_.toLower)
+    return Err(Strange("two files have one name"))
+  val used = plainCuts(files)
+  val fontsUsed = chosen
+    .filter(ref -> used.contains(ref.0.last))
+    .map((steps, address) -> (steps.last, address))
+    .sortBy(_.0)
+  Ok(GoogleListing(
+    name,
+    fontsUsed.map((_, address) -> versionIn(address)).max,
+    fontsUsed,
+    licenseIn(manifest),
+  ))
+
+// The steps of the path `file`, and the address without `https://`. No file is written, and nothing is asked, by any other name.
+private readRef(file: string, url: string) -> Result[(Vector[string], string), NotGiven]
+  val steps = file.split('/')
+  if not steps.forall(isFileName)
+    return Err(Strange(s"a file has a name that is not taken, '${plain(file)}'"))
+  val address = url.stripPrefix("https://")
+  if address == url or not isFontAddress(address)
+    return Err(Strange(s"a file is at an address that is not asked, ${plain(url)}"))
+  Ok((steps, address))
+
+// The text of the license among the files that come in the answer itself, and the name that it is kept under.
+private licenseIn(manifest: Json) -> Option[(string, string)]
+  val files = manifest.get("files").flatMap(_.asVector).getOrElse([]).flatMap(file ->
+    (file.get("filename").flatMap(_.asString), file.get("contents").flatMap(_.asString)) match
+      (Some(name), Some(text)) if isFileName(name) and text.trim.nonEmpty -> [(name, text)]
+      _ -> [])
+  files.find((name, _) ->
+    val stem = name.toUpper.stripSuffix(".TXT")
+    ["OFL", "UFL"].contains(stem) or stem.startsWith("LICEN"))
+
+// The folder in which a download from Google Fonts has the whole fonts, one for each style.
+private val staticFolder = "static"
+
+private isFont(file: string) -> bool =
+  fs.extension(file).exists(ending -> ["ttf", "otf"].contains(ending.toLower))
+
+// Whether a file may be written under the name `text`, which goes nowhere else than into its folder.
+private isFileName(text: string) -> bool =
+  text.charCount <= 200
+    and not text.startsWith(".")
+    and text.nonEmpty
+    and text.forall(c -> c.isAsciiLetter or c.isAsciiDigit or "-_.,[]+".contains(c))
+
+private val fontHost = "fonts.gstatic.com"
+
+// Whether `text` is the address of a font as Google Fonts gives them, such as `fonts.gstatic.com/s/lora/v37/0QI6MX.ttf`.
+private isFontAddress(text: string) -> bool = text.split('/') match
+  [host, "s", family, version, file] ->
+    host == fontHost and isFileName(family) and isFileName(file) and isVersion(version)
+  _ -> false
+
+private isVersion(text: string) -> bool =
+  text.startsWith("v") and 2 <= text.charCount <= 9 and text.drop(1).forall(_.isAsciiDigit)
+
+// The version in the address of a font.
+private versionIn(address: string) -> int = address.split('/')(3).drop(1).toInt
+
+// Of the fonts of one family, those of its plain cut. A family that comes in more widths and for more sizes has a file of each,
+// named `Inter_24pt_Condensed-Bold.ttf`, and each width and size has all the weights: the bold of six cuts is six fonts of
+// one style. The plain cut has the fewest such words, and among sizes it is that nearest to the size that a document begins in.
+private plainCuts(files: Vector[string]) -> Vector[string]
+  cutOf(file: string) -> (string, Vector[string]) =
+    val words = file.splitOnceLast("-").fold(file, _.0).split('_')
+    (words.head, words.tail)
+  rank(words: Vector[string]) -> (int, real, string) =
+    val sizes = words.flatMap(sizeIn)
+    (
+      words.length - sizes.length,
+      sizes.headOption.fold(0.0, size -> math.abs(size - startingFont.size)),
+      words.mkString("_"),
+    )
+  files.groupBy(file -> cutOf(file).0).values.toVector.flatMap(family ->
+    val plainest = family.map(file -> cutOf(file).1).minBy(rank)
+    family.filter(file -> cutOf(file).1 == plainest)).sorted
+
+// The size that a cut is made for, by a word such as `24pt`.
+private sizeIn(word: string) -> Option[real] =
+  if word.endsWith("pt") then word.stripSuffix("pt").toRealOption else None

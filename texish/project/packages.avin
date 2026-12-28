@@ -2,8 +2,8 @@ module texish.project
 
 import avin.collections.mutable
 import avin.fs
-import texish.assets.FileRoot
-import texish.font.BroughtTypeface
+import texish.assets.{DiskStore, FileRoot}
+import texish.font.{BroughtTypeface, TypefaceFace}
 
 // A package that a project uses: where it is from, its files, and who names it at which state of it. `None` is the project
 // itself; of the packages only those are among them that are used, in the state that they are used in.
@@ -90,6 +90,7 @@ private class Resolution(
   private val asks = Buffer[Ask]()
   private val packages = mutable.Map[PackageSource, ReadPackage]()
   private val fetched = Buffer[FetchedPackage]()
+  private val families = mutable.Map[string, StoredFamily]()
 
   whole() -> Result[Resolved, string]
     for entry in project.packages do add(entry, project.root, None, None, false)?
@@ -131,12 +132,33 @@ private class Resolution(
     val source = named match
       InFolder(place) ->
         InFolder(packageFolder(entry, place, if isFetched then Some(folder) else None)?)
+      FromGoogle(family, _) ->
+        FromGoogle(family, Some(familyFor(entry, family, folder)?.google.version))
       _ -> named
     val ask = Ask(entry, source, user, state)
     if asks.find(_.entry.name == entry.name) is Some(first) and not fits(first.source, source)
       return Err(clash(first, ask))
     asks += ask
     Ok(())
+
+  // The family of Google Fonts that `entry`, in the manifest in `folder`, names. The version is that of the project's `texish.sum`, or
+  // else of the file of that name beside this manifest, or else the newest there is.
+  private familyFor(
+      entry: PackageEntry,
+      family: string,
+      folder: string,
+  ) -> Result[StoredFamily, string] = families.get(family) match
+    Some(known) -> Ok(known)
+    None ->
+      val beside =
+        if folder == project.root then None
+        else readSums(folder).ok.flatMap(_.family(family).ok).flatten
+      val pinned = sums.family(family)?.orElse(beside)
+      val found =
+        store.family(entry.name, family, pinned).mapErr(why -> s"${entry.place}: $why")?
+      sums.note(found.google)
+      families(family) = found
+      Ok(found)
 
   // What the project itself says of the package `name`.
   private settled(name: string) -> Option[PackageSource] =
@@ -146,6 +168,7 @@ private class Resolution(
   private fits(one: PackageSource, other: PackageSource) -> bool = (one, other) match
     (Released(address, version), Released(there, wanted)) ->
       address == there and version.major == wanted.major
+    (FromGoogle(family, _), FromGoogle(other, _)) -> family == other
     _ -> one == other
 
   private clash(first: Ask, second: Ask) -> string
@@ -161,6 +184,7 @@ private class Resolution(
 
   private described(source: PackageSource) -> string = source match
     InFolder(_) -> source.shown
+    FromGoogle(family, _) -> s"as the family $family of Google Fonts"
     _ -> s"${source.shown} from ${addressOf(source)}"
 
   // The folder of a package, without links in its path. With `top`, that of the fetched package that names it, it is in that.
@@ -179,14 +203,17 @@ private class Resolution(
         Err(s"$at: '$path' is the folder of the project itself")
       Ok(folder) if top.isEmpty and limit.exists(outer -> not fs.startsWith(folder, outer)) ->
         Err(s"$at: '$path' is outside ${limit.getOrElse("")}")
-      Ok(folder) if not fs.isFile(fs.join(folder, manifestName)) ->
-        Err(s"$at: there is no $manifestName in $folder, so it is no package")
+      Ok(folder) if not isPackageFolder(folder, mayBePlain = top.isEmpty) ->
+        Err(s"$at: ${lackingIn(folder)}")
       Ok(folder) -> Ok(folder)
       Err(_) -> Err(s"$at: there is no folder '$path'")
 
   private readPackage(ask: Ask) -> Result[ReadPackage, string]
     val name = ask.entry.name
     ask.source match
+      InFolder(folder) if not fs.isFile(fs.join(folder, manifestName)) ->
+        val manifest = plainTypeface(folder)
+        Ok(ReadPackage(rootOf(ask, folder, manifest), manifest, false))
       InFolder(folder) ->
         val file = fs.join(folder, manifestName)
         val manifest = readManifestOf(file, file, folder)?
@@ -197,8 +224,8 @@ private class Resolution(
         Ok(ReadPackage(rootOf(ask, folder, manifest), manifest, isFetched))
       source ->
         val about = s"$name ${source.shown}"
-        val kept = store.read(name, source).mapErr(why -> s"${ask.entry.place}: $why")?
-        if not sums.accepts(source, kept.sum)
+        val kept = keptFor(ask)?
+        if source is not FromGoogle(_, _) and not sums.accepts(source, kept.sum)
           return Err(s"${ask.entry.place}: ${store.mismatch(about)}")
         fetched += FetchedPackage(name, source, kept)
         val file = fs.join(kept.folder, manifestName)
@@ -207,6 +234,11 @@ private class Resolution(
         // what is doubtful in it is for its author
         val manifest = readManifestOf(file, s"$about/$manifestName", kept.folder)?
         Ok(ReadPackage(rootOf(ask, kept.folder, manifest), manifest, true))
+
+  private keptFor(ask: Ask) -> Result[StoredPackage, string] = ask.source match
+    FromGoogle(family, _) -> familyFor(ask.entry, family, project.root).map(_.kept)
+    source ->
+      store.read(ask.entry.name, source).mapErr(why -> s"${ask.entry.place}: $why")
 
   private readManifestOf(
       file: string,
@@ -270,3 +302,24 @@ private class Resolution(
         )
         names addAll root.packages
     used.toVector
+
+// Whether a package can be in `folder`: it has a manifest, or where it `mayBePlain`, the fonts of a typeface.
+private isPackageFolder(folder: string, mayBePlain: bool = true) -> bool =
+  fs.isFile(fs.join(folder, manifestName))
+    or mayBePlain and facesIn(DiskStore(), folder).nonEmpty
+
+private lackingIn(folder: string) -> string =
+  s"there is no $manifestName in $folder, so it is no package, and no .ttf or .otf file, so it is no typeface"
+
+// What the folder of font files `folder`, which has no manifest, is as a package: a typeface as one in the `fonts/` of a project
+// is, with no license that is known, and which stands in for no other.
+private plainTypeface(folder: string) -> PackageManifest
+  val faces = facesIn(DiskStore(), folder).map(file -> TypefaceFace(file))
+  PackageManifest(
+    None,
+    None,
+    [],
+    [],
+    [],
+    Some(BroughtTypeface("", folder, faces, isPackage = false)),
+  )

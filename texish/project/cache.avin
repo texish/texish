@@ -4,20 +4,33 @@ import avin.crypto.{Sha256, sha256, toHex}
 import avin.fs
 import avin.io.IoError
 import avin.process
+import texish.font.styleOfFile
 
 // A fetched package on this machine: its folder, an absolute path without links, and the checksum of its files.
 data StoredPackage(folder: string, sum: string)
+
+// A family of Google Fonts on this machine, as a package that is a typeface: its folder has the fonts, the license, a manifest,
+// and the lines of `texish.sum` for the family.
+data StoredFamily(google: GoogleFamily, kept: StoredPackage)
 
 // Where fetched packages are kept.
 trait PackageStore
   // The package `name` in the state `source`, or why it is not to be had.
   read(name: string, source: PackageSource) -> Result[StoredPackage, string]
 
+  // The family `family` of Google Fonts, which is the package `name`: that of `pinned`, with those very fonts, or where nothing is
+  // said the newest that is here.
+  family(
+      name: string,
+      family: string,
+      pinned: Option[GoogleFamily],
+  ) -> Result[StoredFamily, string]
+
   // Why the package `about`, whose checksum is not that of `texish.sum`, is refused.
   mismatch(about: string) -> string
 
 // The packages of all documents of a user, in `folder`, each in a folder of its own: `github.com/ann/signs/@v1.0.3`. One that
-// is not there is fetched from `repositories`, if `mayFetch`, and `say` is told so in a line. What is there is used without
+// is not there is fetched from `repositories`, or a family from `googleFonts`, if `mayFetch`, and `say` is told so in a line. What is there is used without
 // asking the network.
 //
 // A package is there whole or not at all, whatever stops a fetch and however many programs fetch at once: it is put together
@@ -27,15 +40,150 @@ class PackageCache(
     repositories: Repositories = Repositories(),
     mayFetch: bool = true,
     say: string -> unit = _ -> (),
+    googleFonts: GoogleFonts = GoogleFonts(),
 ): PackageStore
   override read(name: string, source: PackageSource) -> Result[StoredPackage, string]
     val about = s"$name ${source.shown}"
-    val made =
-      folder.okOr(s"$about cannot be kept: this machine names no folder for caches")?
+    val made = folderFor(about)?
     val base = fs.canonicalize(made).getOrElse(made)
     if isThere(base, source) then return stored(base, source, about)
     if not mayFetch then return Err(s"$about is not on this machine, and --offline fetches nothing")
-    fetch(made, name, source, about)
+    val address = addressOf(source)
+    keep(made, source, about, address, (work, files) ->
+      repositories.fetch(source, work, files).mapErr(why -> reasonOf(why, name, source)))
+
+  override family(
+      name: string,
+      family: string,
+      pinned: Option[GoogleFamily],
+  ) -> Result[StoredFamily, string]
+    val made = folderFor(name)?
+    val base = fs.canonicalize(made).getOrElse(made)
+    pinned.map(_.version).orElse(newestIn(base, family)) match
+      Some(version) if isThere(base, FromGoogle(family, Some(version))) ->
+        val found = storedFamily(base, name, family, version)?
+        if pinned.forall(_.fonts == found.google.fonts) then Ok(found)
+        else Err(mismatch(s"$name $version"))
+      _ ->
+        val about = pinned.fold(name, wanted -> s"$name ${wanted.version}")
+        if not mayFetch
+          return Err(s"$about is not on this machine, and --offline fetches nothing")
+        val listing = googleFonts.list(family).mapErr(why -> reasonOf(why, family, about))?
+        fetchFamily(made, name, listing, pinned)
+
+  // The family `family` as Google Fonts has it now, which is the package that `nameOf` gives for the name of the family there. Where
+  // it `isLoose`, and there is none of that name, the name with capitals is asked for too.
+  newest(
+      family: string,
+      nameOf: string -> string,
+      isLoose: bool = false,
+  ) -> Result[StoredFamily, string]
+    if not mayFetch then return Err("--offline asks Google Fonts for nothing")
+    val other = withCapitals(family)
+    val listing = (googleFonts.list(family) match
+      Err(NoFamily) if isLoose and other != family ->
+        // where neither is there, the message has the name that was asked for
+        googleFonts.list(other).mapErr(why -> (why, family))
+      answer -> answer.mapErr(why -> (why, family)))
+      .mapErr((why, asked) -> why match
+        Away(host) -> s"$host cannot be reached"
+        _ -> reasonOf(why, asked, nameOf(asked)))?
+    val name = nameOf(listing.name)
+    val made = folderFor(name)?
+    val base = fs.canonicalize(made).getOrElse(made)
+    if isThere(base, FromGoogle(listing.name, Some(listing.version)))
+      storedFamily(base, name, listing.name, listing.version)
+    else fetchFamily(made, name, listing, None)
+
+  private folderFor(about: string) -> Result[string, string] =
+    folder.okOr(s"$about cannot be kept: this machine names no folder for caches")
+
+  // The family that is there, with its fonts as its own file of checksums has them.
+  private storedFamily(
+      base: string,
+      name: string,
+      family: string,
+      version: int,
+  ) -> Result[StoredFamily, string]
+    val source = FromGoogle(family, Some(version))
+    val kept = stored(base, source, s"$name $version")?
+    Ok(StoredFamily(familyKeptIn(kept.folder, family, s"$name $version")?, kept))
+
+  // Fetches the family of `listing`: the fonts of that, or of `pinned`, which are then to be those very ones. The license is
+  // in the answer to every question for the family, and at no address of its own.
+  private fetchFamily(
+      made: string,
+      name: string,
+      listing: GoogleListing,
+      pinned: Option[GoogleFamily],
+  ) -> Result[StoredFamily, string]
+    val version = pinned.fold(listing.version, _.version)
+    val source = FromGoogle(listing.name, Some(version))
+    val about = s"$name $version"
+    val (
+      licenseFile,
+      license,
+    ) = listing.license.okOr(
+      s"$about: Google Fonts gives no license of the family, so it is not taken"
+    )?
+    val wanted = pinned.fold(listing.fonts, _.fonts.map(font -> (font.file, font.address)))
+    val kept = keep(made, source, about, "Google Fonts", (_, files) ->
+      fontsOf(listing.name, about, wanted).flatMap(fonts ->
+        writeFamily(files, about, listing.name, version, pinned, fonts, (licenseFile, license))))?
+    Ok(StoredFamily(familyKeptIn(kept.folder, listing.name, about)?, kept))
+
+  // The fonts at these addresses, each with the name of its file.
+  private fontsOf(
+      family: string,
+      about: string,
+      wanted: Vector[(string, string)],
+  ) -> Result[Vector[FetchedFont], string]
+    val fonts = Buffer[FetchedFont]()
+    var total: long = 0
+    for (file, address) in wanted
+      val font = fontAt(file, address).mapErr(why -> reasonOf(why, family, about))?
+      total += long(font.bytes.length)
+      if total > largest
+        return Err(s"$about holds more than ${largest div (1024 * 1024)} megabytes")
+      fonts += font
+    Ok(fonts.toVector)
+
+  // Writes `fonts` into the folder `files` as a package that is a typeface. With `pinned` they are to be the fonts of that.
+  private writeFamily(
+      files: string,
+      about: string,
+      name: string,
+      version: int,
+      pinned: Option[GoogleFamily],
+      fonts: Vector[FetchedFont],
+      license: (string, string),
+  ) -> Result[unit, string]
+    // of two that say they are of one style, which would keep both from being chosen, the nearer to it is taken
+    val used =
+      if pinned.isDefined then fonts
+      else
+        fonts.filter(font ->
+          fonts.filter(_.style == font.style).minBy(_.distance).font.file == font.font.file)
+    val family = GoogleFamily(name, version, used.map(_.font))
+    if pinned.exists(_.fonts != family.fonts) then return Err(mismatch(about))
+    val sums = PackageSums("", {})
+    sums.hold(family)
+    val whole = used.map(font -> (s"fonts/${font.font.file}", font.bytes))
+      ++ [
+        (license.0, license.1.utf8),
+        (manifestName, manifestOf(family, license.0, used).utf8),
+        (sumsName, sums.whole.utf8),
+      ]
+    for (file, bytes) in whole
+      fs.writeBytes(fs.join(files, file), bytes, createParents = true)
+        .mapErr(e -> s"$about cannot be kept: $e")?
+    Ok(())
+
+  private fontAt(file: string, address: string) -> Result[FetchedFont, NotGiven]
+    val bytes = googleFonts.font(file, address)?
+    val (style, distance) =
+      styleOfFile(bytes).okOr(Strange(s"what it has as $file is no font"))?
+    Ok(FetchedFont(GoogleFont(file, address, checksumOf(bytes)), bytes, style, distance))
 
   override mismatch(about: string) -> string =
     s"$about is not what texish.sum says: its release was changed. If you trust it, remove the line"
@@ -58,13 +206,15 @@ class PackageCache(
   private isThere(base: string, source: PackageSource) -> bool =
     fs.exists(placeIn(base, source), followLinks = false)
 
-  private fetch(
+  // Keeps the package `source` below `made`: `fetch` writes its files into the folder that is its second argument, with the first to
+  // work in. `from` is where they come from, for the line that says so.
+  private keep(
       made: string,
-      name: string,
       source: PackageSource,
       about: string,
+      from: string,
+      fetch: (string, string) -> Result[unit, string],
   ) -> Result[StoredPackage, string]
-    val address = addressOf(source)
     unkept(error: IoError) -> string = s"$about cannot be kept: $error"
     fs.createDirAll(made).mapErr(unkept)?
     val base = fs.canonicalize(made).mapErr(unkept)?
@@ -73,7 +223,7 @@ class PackageCache(
       _ = lock.close()
     // another program may have fetched it meanwhile
     if isThere(base, source) then return stored(base, source, about)
-    say(s"fetching $about from $address")
+    say(s"fetching $about from $from")
     // what is there is left from a program that was stopped, for this one has the lock
     val work = fs.join(base, ".fetching")
     fs.removeIfExists(work).mapErr(unkept)?
@@ -81,7 +231,7 @@ class PackageCache(
       _ = fs.removeIfExists(work)
     fs.createDirAll(work).mapErr(unkept)?
     val files = fs.join(work, "files")
-    repositories.fetch(source, work, files).mapErr(why -> reasonOf(why, name, source))?
+    fetch(work, files)?
     val place = placeIn(base, source)
     val kept = keptIn(files).okOr(s"$about cannot be read after it was fetched")?
     val sum = sumOf(files, kept).mapErr(unkept)?
@@ -117,11 +267,30 @@ private class VendoredPackages(root: string): PackageStore
     val about = s"$name ${source.shown}"
     val place = placeIn(folder, source)
     if not fs.exists(place, followLinks = false)
-      return Err(s"$about is not in vendor/, and a project that has that folder fetches nothing: add it with texish vendor${elsewhere(root)}")
+      return Err(lacking(about))
     keptIn(place)
       .flatMap(kept -> sumOf(place, kept).ok)
       .map(sum -> StoredPackage(place, sum))
       .okOr(s"$about in vendor/ is no copy of a package: it has a link, or something else that is no plain file")
+
+  override family(
+      name: string,
+      family: string,
+      pinned: Option[GoogleFamily],
+  ) -> Result[StoredFamily, string]
+    val version = pinned.map(_.version).orElse(newestIn(folder, family)).getOrElse(0)
+    val about = if version == 0 then name else s"$name $version"
+    val source = FromGoogle(family, Some(version))
+    if not fs.exists(placeIn(folder, source), followLinks = false) then return Err(lacking(about))
+    val kept = read(name, source)?
+    val found = familyKeptIn(kept.folder, family, about)?
+    val isWhole = found.fonts.forall(font ->
+      fs.readBytes(fs.join([kept.folder, "fonts", font.file])).ok.map(checksumOf) == Some(font.sum))
+    if isWhole and pinned.forall(_.fonts == found.fonts) then Ok(StoredFamily(found, kept))
+    else Err(mismatch(about))
+
+  private lacking(about: string) -> string =
+    s"$about is not in vendor/, and a project that has that folder fetches nothing: add it with texish vendor${elsewhere(root)}"
 
   override mismatch(about: string) -> string =
     s"$about in vendor/ is not what texish.sum says: copy it again with texish vendor${elsewhere(root)}"
@@ -132,6 +301,43 @@ userPackages(mayFetch: bool = true, say: string -> unit = _ -> ()) -> PackageCac
   mayFetch = mayFetch,
   say = say,
 )
+
+// A font that was fetched, the style that it says it has, and how far its weight is from that.
+private data FetchedFont(font: GoogleFont, bytes: Array[byte], style: string, distance: int)
+
+// The manifest of `family` as a package, whose fonts are `fonts`. It says the style of each, so that only those that are used
+// are opened.
+private manifestOf(
+    family: GoogleFamily,
+    license: string,
+    fonts: Vector[FetchedFont],
+) -> string
+  val faces = fonts.map(font ->
+    s"    { file = ${quoted(s"fonts/${font.font.file}")}, style = ${quoted(font.style)} }\n")
+  s"// ${family.name}, version ${family.version} at Google Fonts: https://${googleAddress(family.name)}\n"
+    + s"package { description = ${quoted(s"${family.name}, from Google Fonts")} }\n"
+    + s"typeface {\n  license = ${quoted(license)}\n  faces = [\n${faces.mkString("")}  ]\n}\n"
+
+// The family that the package in `folder` is, by the checksums in it.
+private familyKeptIn(
+    folder: string,
+    family: string,
+    about: string,
+) -> Result[GoogleFamily, string] =
+  readSums(folder)
+    .ok
+    .flatMap(_.family(family).ok)
+    .flatten
+    .okOr(s"$about was changed on this machine after it was fetched: remove $folder")
+
+// The newest version of the family that is kept below `base`.
+private newestIn(base: string, family: string) -> Option[int] =
+  fs
+    .listDir(fs.parent(placeIn(base, FromGoogle(family, None))).getOrElse(base))
+    .getOrElse([])
+    .filter(name -> name.startsWith("@") and isVersion(name.drop(1)))
+    .map(_.drop(2).toInt)
+    .maxOption
 
 // A file of a package that is kept: its path in it, its size, and when it was written, in microseconds since 1970.
 private data KeptFile(name: string, size: long, time: long)

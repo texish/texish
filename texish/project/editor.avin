@@ -2,6 +2,7 @@ module texish.project
 
 import avin.fs
 import avin.io.IoError
+import avin.process
 import dev.avinlang.hocon
 
 // What a command did: a line for each thing, and what is to be warned of in the manifest.
@@ -32,22 +33,32 @@ class ProjectEditor(
     val listed = manifest.packages(manifest.written, engine)?
     val lines = Buffer[string]()
     if manifest.text.isEmpty then lines += s"made ${manifest.name}"
+    val sums = readSums(manifest.folder)?
     var text = manifest.written
     var added: Vector[string] = []
     for request in requests
-      val entry = entryOf(request, listed, manifest.folder)?
+      val (entry, family) = entryOf(request, listed, manifest.folder)?
       if added contains entry.name then return Err(s"${entry.name} is asked for twice")
       added = added :+ entry.name
+      val about = family.fold(described(entry), found -> describedFamily(entry.name, found))
       listed.find(_.name == entry.name) match
         Some(before) if isSame(before, entry) ->
-          lines += s"${described(entry)} is in ${manifest.name} already"
+          lines += family
+            .flatMap(found -> versionBefore(found, sums))
+            .fold(s"$about is in ${manifest.name} already", old -> s"$about, was $old")
         before ->
           text = manifest.changed(text, entry, before, engine)?
+          // what others call it is not always what a document does
+          val use =
+            if family.isDefined or isPlainFolder(entry, manifest.folder) then
+              raw": \typeface{${entry.name}} chooses it"
+            else ""
           lines += before.fold(
-            s"added ${described(entry)}",
-            old -> s"${described(entry)}, was ${described(old, entry)}",
+            s"added $about$use",
+            old -> s"$about, was ${described(old, entry)}$use",
           )
-    finish(manifest, text, lines)
+      family.foreach(sums.hold)
+    finish(manifest, text, lines, sums)
 
   // Takes the packages, by their names or addresses, out of the manifest. It asks no network.
   remove(names: Vector[string]) -> Result[Done, string]
@@ -79,10 +90,20 @@ class ProjectEditor(
     val listed = manifest.packages(manifest.written, engine)?
     val chosen = if names.isEmpty then listed else entriesOf(names, listed, manifest)?
     val lines = Buffer[string]()
+    val sums = readSums(manifest.folder)?
     if chosen.isEmpty then lines += s"${manifest.name} names no packages"
     var text = manifest.written
     for entry in chosen
       (entry.path, entry.version) match
+        _ if entry.google is Some(family) ->
+          val found = cache
+            .newest(family, _ -> entry.name)
+            .mapErr(why -> s"${entry.name}: $why")?
+            .google
+          val about = describedFamily(entry.name, found)
+          lines += versionBefore(found, sums)
+            .fold(s"$about is the newest", old -> s"$about, was $old")
+          if sums.family(family)?.forall(_.version < found.version) then sums.hold(found)
         (Some(path), _) -> lines += s"${entry.name} is in $path, and stays as it is there"
         (None, None) -> lines += s"${described(entry)} stays there"
         (None, Some(version)) ->
@@ -97,8 +118,9 @@ class ProjectEditor(
           if releases.lastOption is Some(last) and last.major > version.major
             val other = addedAs(entry.name, Released(entry.address, last)).getOrElse("")
             lines += s"${entry.name} $last is there too, and is not taken by itself, since its first number is another and its macros may mean something else: texish add $other"
-    if text == manifest.written then return Ok(Done(lines.toVector))
-    finish(manifest, text, lines)
+    val hasNewFamily = chosen.exists(_.google.isDefined) and not sums.isAsRead
+    if text == manifest.written and not hasNewFamily then return Ok(Done(lines.toVector))
+    finish(manifest, text, lines, sums)
 
   // Says which packages the project uses, in which version, and why each is there.
   list() -> Result[Done, string]
@@ -126,13 +148,18 @@ class ProjectEditor(
       lines += s"${described(used, resolved.project)} is not copied, since it is in a folder of yours"
     Ok(Done(lines.toVector, resolved.project.warnings))
 
-  // Fetches what the manifest with this text names, and writes that.
+  // The version of `family` that `sums` has, where that is an older one.
+  private versionBefore(family: GoogleFamily, sums: PackageSums) -> Option[int] =
+    sums.family(family.name).ok.flatten.map(_.version).filter(_ < family.version)
+
+  // Fetches what the manifest with this text names, and writes that. `sums` are those of the project, with the versions that the
+  // families of Google Fonts are to have.
   private finish(
       manifest: OpenManifest,
       text: string,
       lines: Buffer[string],
+      sums: PackageSums,
   ) -> Result[Done, string]
-    val sums = readSums(manifest.folder)?
     val resolved = manifest.resolve(text, engine, cache, sums)?
     manifest.write(text, Some(sums))?
     val vendor = fs.join(manifest.folder, vendorName)
@@ -162,25 +189,45 @@ class ProjectEditor(
   ) -> Result[Vector[PackageEntry], string] =
     names
       .traverse(name ->
-        listed.find(entry -> entry.name == name or entry.address == name).okOr(
+        listed.find(entry ->
+          entry.name == name or entry.address == name or entry.google.exists(isAskedAs(_, name))).okOr(
           s"${manifest.name} names no package '$name'"
           + (if listed.isEmpty then "" else s"; there is ${listed.map(_.name).mkString(", ")}")
         ))
       .map(_.distinct)
 
-  // The entry that `request` comes to in the manifest of the project in `root`, which names `listed`.
+  // The entry that `request` comes to in the manifest of the project in `root`, which names `listed`; and for a family of Google
+  // Fonts that, as it is now.
   private entryOf(
       request: PackageRequest,
       listed: Vector[PackageEntry],
       root: string,
-  ) -> Result[PackageEntry, string] = request match
-    PackageIn(folder) -> entryIn(folder, root)
-    OwnPackage(name, state) ->
-      val address = listed.find(_.name == name).fold(ownAddress(name), _.address)
-      fetchedEntry(name, address, state)
+  ) -> Result[(PackageEntry, Option[GoogleFamily]), string] = request match
+    PackageIn(folder) -> entryIn(folder, root).map(entry -> (entry, None))
+    OwnPackage(name, state) -> listed.find(_.name == name) match
+      Some(PackageEntry(google = Some(family))) if state.isEmpty -> familyEntry(family, listed)
+      known ->
+        val address = known.filter(_.google.isEmpty).fold(ownAddress(name), _.address)
+        fetchedEntry(name, address, state).map(entry -> (entry, None))
     PackageAt(address, state) ->
       val name = listed.find(_.address == address).fold(fs.fileName(address).getOrElse(""), _.name)
-      fetchedEntry(name, address, state)
+      fetchedEntry(name, address, state).map(entry -> (entry, None))
+    FamilyOfGoogle(family) -> familyEntry(family, listed)
+
+  // The entry of the family that Google Fonts has as `family`, or by that name with capitals. It keeps the name that the
+  // manifest has for it.
+  private familyEntry(
+      family: string,
+      listed: Vector[PackageEntry],
+  ) -> Result[(PackageEntry, Option[GoogleFamily]), string]
+    nameOf(known: string) -> string =
+      listed.find(_.google == Some(known)).fold(typefaceName(known), _.name)
+    val found = cache.newest(family, nameOf, isLoose = true)?.google
+    val name = nameOf(found.name)
+    Ok((
+      PackageEntry(name, "", address = googleAddress(found.name), google = Some(found.name)),
+      Some(found),
+    ))
 
   // The entry of the package at `address`, which has `name` where it does not say its own.
   private fetchedEntry(
@@ -204,19 +251,25 @@ class ProjectEditor(
       return Err(s"$about calls itself '${called.filter(c -> not c.isControl)}', and the name of a package has letters, digits, - and _")
     Ok(source match
       Committed(_, id) -> PackageEntry(called, "", None, address, None, Some(id))
+      FromGoogle(_, _) -> PackageEntry(called, "")
       Released(_, version) -> PackageEntry(called, "", None, address, Some(version))
       InFolder(_) -> PackageEntry(called, ""))
 
   private entryIn(written: string, root: string) -> Result[PackageEntry, string]
+    val isMeantAsOne = [".", "/", "~"].exists(written.startsWith)
     val folder = fs
-      .canonicalize(fs.join(directory, written))
+      .canonicalize(fs.join(directory, fromHome(written)))
       .ok
       .filter(fs.isDir)
-      .okOr(s"there is no folder '$written'")?
+      .okOr(s"there is no folder '$written'"
+        + (if isMeantAsOne then ""
+          else "; a repository is written with its host, such as github.com/ann/signs"))?
     if folder == root then return Err(s"'$written' is the folder of the project itself")
-    val itself =
-      readPackageIn(folder, folder, s"there is no $manifestName in $folder, so it is no package")?
-    val name = itself.name.orElse(fs.fileName(folder)).getOrElse("")
+    if not isPackageFolder(folder) then return Err(lackingIn(folder))
+    val name =
+      if fs.isFile(fs.join(folder, manifestName)) then
+        readPackageIn(folder, folder, "")?.name.orElse(fs.fileName(folder)).getOrElse("")
+      else typefaceName(nameOfFonts(folder))
     if not isPackageName(name)
       return Err(s"the package in $folder calls itself '$name', and the name of a package has letters, digits, - and _")
     val path = fs.relativeTo(folder, root).getOrElse(folder)
@@ -234,32 +287,62 @@ class ProjectEditor(
     val bytes = fs.readBytes(file).mapErr(e -> s"cannot read $file: ${e.kind.description}")?
     readPackageManifest(bytes, s"$called/$manifestName", folder, engine)
 
+  // What the folder of fonts `folder` is called: one named `static` is a part of the family above it.
+  private nameOfFonts(folder: string) -> string =
+    val own = fs.fileName(folder).getOrElse("")
+    if own == staticFolder then fs.parent(folder).flatMap(fs.fileName).getOrElse(own) else own
+
   // `why` the package at `address` is not to be had; or what `name` is instead, where there is no such package of texish's own.
-  private explained(name: string, address: string, why: string) -> string =
+  private explained(name: string, address: string, why: string) -> string
+    lazy val isMissing = address == ownAddress(name) and cache.hasNoRelease(address)
     whyNone(name)
-      .filter(_ -> address == ownAddress(name) and cache.hasNoRelease(address))
-      .getOrElse(why)
+      .filter(_ -> isMissing)
+      .getOrElse(if isMissing then why + familyAdvice(name) else why)
 
 private isSame(one: PackageEntry, other: PackageEntry) -> bool =
-  (one.path, one.address, one.version, one.commit)
-    == (other.path, other.address, other.version, other.commit)
+  (one.path, one.address, one.version, one.commit, one.google)
+    == (other.path, other.address, other.version, other.commit, other.google)
 
-private described(entry: PackageEntry) -> string = s"${entry.name} ${stateOf(entry)}${from(entry)}"
+private described(entry: PackageEntry) -> string =
+  entry.google.fold(s"${entry.name} ${stateOf(entry)}${from(entry)}", family ->
+    s"${entry.name}, the family $family of Google Fonts")
+
+private describedFamily(name: string, family: GoogleFamily) -> string =
+  s"$name ${family.version} from Google Fonts"
+
+// Whether the command line can mean `family` by `name`.
+private isAskedAs(family: string, name: string) -> bool =
+  readRequest(name).ok is Some(FamilyOfGoogle(asked)) and asked.toLower == family.toLower
+
+// Whether `entry` of the manifest in `root` is a folder of fonts without a manifest.
+private isPlainFolder(entry: PackageEntry, root: string) -> bool =
+  entry.path.exists(path -> not fs.isFile(fs.join([root, path, manifestName])))
+
+// The path `written` with the user's folder for the `~` that it begins with.
+private fromHome(written: string) -> string =
+  if written == "~" or written.startsWith("~/") then
+    process.homeDir().fold(written, home -> fs.join(home, "." + written.drop(1)))
+  else written
 
 // The state that `entry` has now, and its address where `next` has another.
 private described(entry: PackageEntry, next: PackageEntry) -> string =
-  stateOf(entry) + (if entry.address == next.address then "" else from(entry))
+  stateOf(entry)
+    + (if entry.google.isDefined then ""
+      elif entry.address == next.address then ""
+      else from(entry))
 
 private described(used: UsedPackage, project: Project) -> string = used.source match
   InFolder(folder) -> s"${used.name} in ${fs.relativeTo(folder, project.root).getOrElse(folder)}"
+  FromGoogle(_, _) -> s"${used.name} ${used.source.shown} from Google Fonts"
   source ->
     val address = addressOf(source)
     val from = if address == ownAddress(used.name) then "" else s" from $address"
     s"${used.name} ${source.shown}$from"
 
-private stateOf(entry: PackageEntry) -> string = entry.path match
-  Some(path) -> s"in $path"
-  None -> entry.source("", true).shown
+private stateOf(entry: PackageEntry) -> string = (entry.path, entry.google) match
+  (Some(path), _) -> s"in $path"
+  (_, Some(family)) -> s"the family $family of Google Fonts"
+  _ -> entry.source("", true).shown
 
 private from(entry: PackageEntry) -> string =
   if entry.path.isDefined or entry.address == ownAddress(entry.name) then ""
@@ -353,6 +436,7 @@ private keep(file: string, before: Option[string], now: Option[string]) -> Resul
 // What the entry says, as HOCON.
 private valueOf(entry: PackageEntry) -> string
   if entry.path is Some(path) then return s"{ path = ${quoted(path)} }"
+  if entry.google is Some(family) then return s"{ google = ${quoted(family)} }"
   val state = entry.commit
     .map(id -> s"commit = ${quoted(id)}")
     .orElse(entry.version.map(version -> s"version = ${quoted(version.toString)}"))
