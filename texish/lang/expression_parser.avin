@@ -19,7 +19,8 @@ private val itemCommands: Set[string] = {
 
 // Reads an expression from the tokens of `span`, as they are written there: a parameter in it is a name, whatever its
 // argument is. `variables` has the variables that names are, and `isFunction` says of which commands
-// `\name{…}` may be written as `name(…)`, for what is said of a mistake.
+// `\name{…}` may be written as `name(…)`, for what is said of a mistake, and `takesOptions` which commands may have
+// options after them.
 //
 //     expression  = conjunction { "or" conjunction }
 //     conjunction = negation { "and" negation }
@@ -31,16 +32,19 @@ private val itemCommands: Set[string] = {
 //     power       = postfix [ "^" sign ]
 //     postfix     = atom { "." name | "[" expression "]" }
 //     atom        = number [unit] | number command | text | name | name "(" [arguments] ")"
-//                 | command { group } | item command { group } | \if … \fi
+//                 | command { option } { group } | item command { group } | \if … \fi
 //                 | "(" expression ")" | "{" expression "}"
 //     item        = "\filter" | "\transform" | "\sortby" | "\sortwords" | "\sortedgroups"
 //     arguments   = [option ":"] expression { "," [option ":"] expression }
+//
+// The options of a command, `anchor:left` and `to:2\w`, are read there as in the text, and so end with their values.
 //
 // White space parts words and means nothing else, and a character that is active is that character.
 private class ExpressionParser(
     span: Span,
     variables: Scopes,
     isFunction: (string) -> bool = _ -> false,
+    takesOptions: (string) -> bool = _ -> false,
 )
   private val code: Code = span.code
 
@@ -327,7 +331,8 @@ private class ExpressionParser(
         end >= span.until or code.tokens(end) is not BeginGroup(_)))
 
   // A command, with the groups that stand directly after it, or a conditional up to its `\fi`. One of the
-  // `itemCommands` has the name of the item before its groups, and there may be spaces between them.
+  // `itemCommands` has the name of the item before its groups, and there may be spaces between them, as there may
+  // between those that come after options.
   private command(name: string, place: Option[Position]) -> Expression
     val from = index
     index = if isConditional(name) then pastConditional(code.tokens, from + 1) else from + 1
@@ -336,16 +341,64 @@ private class ExpressionParser(
       and variables.variableOf(name).value is not Macro(_, _, _))
     if takesItem and code.tokens.lift(pastBlanks(index)).exists(_.isNamed)
       index = pastBlanks(pastBlanks(index) + 1)
+    val options = if hasOptions(name) then pastOptions(index) else index
+    val isWithOptions = options > index
+    index = options
+    val beforeGroups = index
     while index < span.until and code.tokens(index) is BeginGroup(_)
         and code.endOfGroup(index) is Some(end) and end <= span.until
       index = end
-      if (takesItem
+      if ((takesItem or isWithOptions)
           and pastBlanks(end) < span.until
           and code.tokens(pastBlanks(end)) is BeginGroup(_))
         index = pastBlanks(end)
     val form = if index > from + 1 then Called(name, from, index) else named(name)
-    bareCommand = Option.when(index == from + 1, name)
+    bareCommand = Option.when(index == from + 1 or isWithOptions and index == beforeGroups, name)
     read(s"\\$name", form, place) with {isCommand = true}
+
+  // Whether options may come after the command `name`: a macro with parameters, or a command that has any.
+  private hasOptions(name: string) -> bool = variables.variableOf(name).value match
+    Macro(params, _, _) -> params.nonEmpty
+    _ -> not isConditional(name) and takesOptions(name)
+
+  // The index after the options that come from `from` on, and after the spaces between them and an argument in braces.
+  // It is `from` where there are none, or where the last ends in a sign that the expression goes on with, `f(\m b:2)`.
+  private pastOptions(from: int) -> int
+    var end = from
+    loop
+      val next = pastBlanks(end)
+      if optionAt(next) is not Some((_, value)) then break
+      end = pastWord(next + 1, value)
+    if end == from then return from
+    val next = pastBlanks(end)
+    if next < span.until and code.tokens(next) is BeginGroup(_) then next
+    elif endsInSign(code.tokens(end - 1)) then from
+    else end
+
+  // The name of the option that is written at `place`, and what stands after its colon in the same word.
+  private optionAt(place: int) -> Option[(string, string)] =
+    if place < span.until then optionWord(code.tokens(place)) else None
+
+  // The index after an amount or a word that is the value of an option, and comes from `from` on.
+  private pastValue(from: int) -> int
+    val next = pastBlanks(from)
+    if next >= span.until then return next
+    code.tokens(next) match
+      BeginGroup(_) -> code.endOfGroup(next).filter(_ <= span.until).getOrElse(next)
+      Text(s, _) -> pastWord(next + 1, s)
+      // it has the name of a box after it
+      ControlSeq(name, _) if isBoxDimension(name) -> (pastBlanks(next + 1) + 1) min span.until
+      _ -> next + 1
+
+  // The index after a value that begins with `word`, before `from`: a sign and a number have the length after them that
+  // they are of.
+  private pastWord(from: int, word: string) -> int =
+    if word.isEmpty or isSignRun(word) then pastValue(from)
+    else
+      val next = pastBlanks(from)
+      if isNumber(word) and next < span.until and code.tokens(next) is ControlSeq(_, _) | Held(_, _)
+        then pastValue(next)
+      else from
 
   // The index of the first token from `from` on that is no white space.
   private pastBlanks(from: int) -> int
@@ -606,6 +659,13 @@ private class ExpressionParser(
     val afterNumber = (index, at) == numberEnd
     val afterCommand = bareCommand.filter(name -> last == s"\\$name")
     skipBlanks()
+    if afterCommand.exists(hasOptions) and optionAt(index) is Some((option, value))
+      val shown =
+        value.takeWhile(c -> not ",)]".contains(c.toString))
+      return wrong(
+        s"the value of an option that ends a command in an expression stands in braces, $option:{${if shown.isEmpty then "…" else shown}}",
+        here,
+      )
     val shown = shownNext
     val c = shown.head
     if atEnd then missing()
@@ -687,6 +747,11 @@ private class ExpressionParser(
     index = keptIndex
     at = keptAt
     shown
+
+// Whether `token` is a word that ends in a sign of an expression, `2)` or `2,`.
+private endsInSign(token: Token) -> bool = token match
+  Text(s, _) -> s.lastOption.exists(c -> ",)]".contains(c.toString))
+  _ -> false
 
 // The units of length that are sizes of the font.
 private val fontUnits: Set[string] = {"em", "ex", "mu"}

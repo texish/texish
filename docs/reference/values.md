@@ -4,7 +4,7 @@ The commands that compute and that handle data. How they are used in macros, con
 [the page of the language](language.md); this one lists them all.
 
 Every command of this page that gives a value may be written as a command, `\nth{\xs}{2}`, and as a function in an expression,
-`nth(xs, 2)`. Items are counted from 1. In a
+`nth(xs, 2)`; `\filter` and its kin, whose last argument is worked out for each item, only as a command. Items are counted from 1. In a
 command a variable is written with its backslash, `{\xs}`. A list or a map may be named without it, `\nth{xs}{2}`; any other word is
 a text, which counts as the list of its characters. A name with a backslash that is not set is an error. In an expression a variable is the bare name.
 
@@ -90,7 +90,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 
 | Command | What it gives |
 |---|---|
-| `\cat{a}{b}` | two joined; in an expression any number, `cat("a", b, "c")` |
+| `\cat{a}{b}` | two joined; as a function any number, `cat("a", b, "c")` |
 | `\upcase{…}` `\downcase{…}` `\trim{…}` | in capitals, in small letters, without spaces at its ends |
 | `\split{a,b}{,}` | the parts between a sign |
 | `\replace{text}{from}{to}` | every place where a text occurs |

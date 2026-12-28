@@ -184,7 +184,8 @@ These change where everything after them is drawn, to the end of the group:
 
 ## Computing with points
 
-These work anywhere, also in an expression with variables that hold points, `\set a = {\point{(3, 4)}}` and then `padd(a, b)`:
+These work anywhere, also in an expression with variables that hold points, `\set a = {\point{(3, 4)}}` and then `padd(a, b)`.
+In the text a point is printed, `(4, 6)`, and so is a number; a list is not:
 
 | Command | What it gives |
 |---|---|

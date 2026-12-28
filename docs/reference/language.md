@@ -87,7 +87,12 @@ works.
 | `cat("a", b)` `size(xs)` `given(x)` `attempt(…)` | texts joined, a count, whether there is something, and [a calculation that may fail](#calculations-without-a-result) |
 
 The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that gives a value is a function too: `nth(xs, 2)`, `head(xs)`,
-`wd("box")`.
+`wd("box")`, `pfoot(p, "0 0 10 10")`, `ref("bells")`. Its options go by their names, `numeral(15, in: "hebrew")`.
+
+Such a command may also stand in an expression as it does in the text, with its options: `\set n = {\numeral in:hebrew {15}}`. So may
+a macro. It is the only form for those with an argument that is no value: `\filter` and its kin, `\rehearse`, and `\pathlength` and the
+other commands that take a path. Where nothing in braces comes after the option, and a sign of the expression does, its value stands in
+braces: `size(\m width:{2})`.
 
 ## Lists and maps
 
@@ -109,7 +114,8 @@ The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that
 \the{size(\filter\x{xs}{x > 1})}   // 2
 ```
 
-A command of these that stands in the text by itself keeps its list and prints nothing; `\join{…}{, }` prints one, or a loop.
+A command that gives a value prints it where it stands in the text, `\contains{\xs}{3}` and `\padd{1 2}{3 4}` as well. One that gives a
+list or a map keeps it and prints nothing; `\join{…}{, }` prints one, or a loop.
 
 `\for`, `\filter`, `\transform`, `\sortby`, `\sortwords`, `\tablerows` and the other commands that go through items take one word that
 names a list or a map, `{xs}` or `{row.parts}`, for that list, as `{\xs}` is. So do the functions of lists and maps, `\nth{xs}{2}`
