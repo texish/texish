@@ -24,7 +24,9 @@ before that, by its name, with a colon and no space after it: `\columns gap:18pt
 There are \the{n + 1} songs.       // There are 4 songs.
 ```
 
-A variable is printed by its name, `\title`, and its name ends where the letters do: `\title{}s` puts an s after it.
+A variable is printed by its name, `\title`, and its name ends where the letters do: `\title{}s` puts an s after it. A name may
+have digits after its first letter, and `_` between them, where it stays without a backslash: `\set unit_price {5}` is printed by
+`\the{unit_price}`, and `\row.unit_price` is a field of a map. In a formula a `_` after a command begins a subscript.
 
 A variable may have any name, but a name that is something else does nothing as a variable. `\set margin {1in}` is an option of
 `\geometry`, `\set color {red}` the name of a command, and `\set parindnet {0pt}` a slip: where nothing uses the variable there is a
@@ -94,7 +96,7 @@ The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that
 `wd("box")`, `pfoot(p, "0 0 10 10")`, `ref("bells")`. Its options go by their names, `numeral(15, in: "hebrew")`.
 
 Such a command may also stand in an expression as it does in the text, with its options: `\set n = {\numeral in:hebrew {15}}`. So may
-a macro. It is the only form for those with an argument that is no value: `\filter` and its kin, `\rehearse`, and `\pathlength` and the
+a macro. It is the only form for those with an argument that is no value: `\filter` and its kin, and `\pathlength` and the
 other commands that take a path. Where nothing in braces comes after the option, and a sign of the expression does, its value stands in
 braces: `size(\m width:{2})`.
 
@@ -425,7 +427,7 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\for\c{\cots}{…}` | `'cots' is not set; did you mean costs?` |
 | `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, sold` |
 | `\def step-two {x}` | `\def: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |
-| `\addtohook my-hook {x}` | `\addtohook: 'my-hook' cannot be a name — a name is a letter, and after it letters and digits` |
+| `\addtohook my-hook {x}` | `\addtohook: 'my-hook' cannot be a name — a name is a letter, and after it letters, digits and _ between them` |
 | `\value{figre}`, `\stepcounter{figre}` | `there is no counter 'figre'; did you mean figure?` |
 | `\the{10 ^ 21}` | `this number is too large: whole numbers are exact up to 9007199254740991` |
 | `\def a {\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |

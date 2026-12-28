@@ -109,7 +109,7 @@ text       = "…" | '…'
 | absence | `none` | also what `days[13]`, `xs[99]` and a field that is not there give |
 | sequence, map, point | a variable, a function, `\seq{…}`, `\map{…}` | no literals of their own: `\seq` and `\map` are enough |
 
-**Names.** A name is letters, digits and underscores. It is looked up in this order: a parameter of the macro it is
+**Names.** A name is a letter, and after it letters, digits and underscores; that of a command has no underscore, which begins a subscript. It is looked up in this order: a parameter of the macro it is
 written in, a variable or macro, a function or value command, the constants `pi` and `tau`. The constant `e` goes; it is
 `exp(1)`, and `e` is what people call an edge or an entry (`plot` does). `and or not in true false none` are reserved.
 

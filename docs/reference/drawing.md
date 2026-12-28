@@ -31,6 +31,20 @@ A point is two numbers, bare, `{30 40}`, or in parentheses, `{(30, 40)}`. In par
 bare, a calculation stands in braces of its own, `{{x + 8} y}` or `{{(x + 8) * 2} y}`. A command that takes several points takes them one after another:
 `\line{(0, 0) (50, 20)}`.
 
+| Written | Is |
+|---|---|
+| `(30:20)` | 20 from the origin, at 30 degrees, counter-clockwise from the right |
+| `++(10, 5)` | 10 to the right of the last point and 5 above it, and the last point from then on |
+| `+(10, 5)` | the same, while the last point stays as it was |
+| `++(30:20)` `+(30:20)` | the two with an angle and a distance |
+
+```texish
+\picture width:120pt height:60pt {
+  \polyline{(10, 10) ++(40, 0) ++(60:30)}          // each from the one before it
+  \line{(80, 10) +(90:40)}
+}
+```
+
 `\coordinate{top}{(0, 100)}` names a point, which is `(top)` from then on, to the end of the group.
 
 **Names.** Every shape, path, connector and content placed with `\at` takes `name:a`, and then
