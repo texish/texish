@@ -174,7 +174,7 @@ What each [package](packages/README.md) defines, on its page. An environment, as
 {chr(10).join(f"**[{name}]({address(name, reference)})** " + " · ".join(f"`{chr(92)}{c}`" for c in found) + chr(10) for name, found in ofpackages if found).rstrip()}
 """
 index = os.path.join(reference, "commands.md")
-for name in missing: print(f"on no page: {name}")
+for name in filter(None, missing): print(f"on no page: {name}")
 if write: open(index, "w", encoding="utf-8").write(made)
 elif not os.path.exists(index) or open(index, encoding="utf-8").read() != made:
     missing.append(""); print("docs/reference/commands.md is not as --write makes it")
