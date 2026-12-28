@@ -60,6 +60,9 @@ New Computer Modern, {\fontsize{16}larger}, {\fontscale{0.8}{bold} smaller and b
 A document that changes the typeface of its text should change that of its headings too, which the package
 [`typefaces`](packages/typefaces.md) has the settings for.
 
+In a [project](projects.md#typefaces) a typeface can also be a package, or a folder of fonts in the project's `fonts/`; `\typeface`
+then finds it by its name.
+
 These typefaces come with texish:
 
 | Name | What it is |

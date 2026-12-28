@@ -191,6 +191,58 @@ signs/
 
 All this holds for a package that is fetched too: its repository is such a folder.
 
+## Typefaces
+
+`\typeface{harbor}` finds, besides [those that are installed](fonts.md#typeface-and-size), the typefaces of the project. None of
+them needs `\loadfont` or `\use`.
+
+**A folder in `fonts/` of the project is a typeface of that name.** It needs no manifest:
+
+```text
+harbor-lines/
+  texish.hocon
+  main.texish
+  fonts/harbor/       HarborSigns-Regular.otf, HarborSigns-Bold.otf
+```
+
+Each `.ttf` and `.otf` file in the folder is a face, of the weight and slope that it says of itself. Files in folders below it
+are not read. Where two files are of one style, choosing the typeface is an error that names both.
+
+**A package with a section `typeface` is a typeface**, under the name of the package. The document names it in `packages`, or
+another package brings it. In the package:
+
+```hocon
+package { name = "signs", version = "1.0.0" }
+typeface {
+  license = "OFL.txt"
+  script = "Latn"
+  faces = [
+    { file = "fonts/Signs-Regular.otf" }
+    { file = "fonts/Signs-Caps.otf", style = "smallcaps" }
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `license` | the file with the text of the license. It has to be there: a typeface without it is refused |
+| `faces` | the font files, by their paths in the package. Without it they are all the `.ttf` and `.otf` files in `fonts/` itself |
+| `script` | the script it is made for, by its code in ISO 15924, as `Grek`; where another typeface lacks letters of that script, this one is asked for them first. A typeface for Latin letters is asked last |
+| `baseline` | what stands in for the baseline that the files say, as a part of the size: `0.8` |
+| `ligatures` | what is formed as it is typed, where the font has it: `usual`, quotes, dashes and letters joined as in fi; `marks`, without the letters; `all`, with arrows too; `none`. It is `usual` otherwise |
+
+In `faces`, `file` is the font. `style` is for what the file does not say, as small capitals, or says wrongly; it replaces the whole
+style of the file, in [the words of `\font`](fonts.md#typeface-and-size). `ligatures` may be said of one face. Where all
+faces have a `style`, only the fonts that are used are opened.
+
+- **There is one typeface of each name.** That of the project or of a package takes the place of an installed one, on every
+  machine alike. A folder comes before a typeface that only another package brings; a folder and a package of `packages` with
+  the same name are an error.
+- **A typeface of a package stands in** for characters that others lack, as the installed ones do. One in a folder does not.
+- Nothing is fetched for a character or a name that is missing, and the fonts of the machine are never looked for. A
+  warning or an error names `texish add` where texish knows a typeface for it.
+- A document in the folder of such a package has the typeface too, so that a specimen can be set.
+
 ## The commands
 
 Five commands change and show which packages a project has. Each is typed where the file would stand, and works on the
@@ -386,7 +438,17 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `there is no repository github.com/texish/sings, or none that all may read` | correct the name or the address |
 | `book comes with texish and has no release of its own: \use{book} needs no entry in texish.hocon` | only `\use` it |
 | `lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon` | only choose it |
-| `gentium is a typeface, and typefaces are not fetched: brew install edadma/tap/texish-fonts` | install the typefaces |
+| `gentium is a typeface that has no release of its own: brew install edadma/tap/texish-fonts` | install the typefaces |
+| `hindi is another name of the typeface devanagari: texish add devanagari, or brew install …` | add it by its own name, or install the typefaces |
+| `there is no typeface 'gentium' here: texish add gentium, or brew install …` | do one of the two |
+| `there is no typeface 'harbor' here: the folder fonts/harbor has no .ttf or .otf file in it` | put the fonts in that folder itself, not below it |
+| `\use: 'signs' is a typeface, which \typeface{signs} chooses: it needs no \use` | leave the `\use` out |
+| `the typeface 'signs' is a package here, and the folder fonts/signs too: …` | rename the folder, or take the package out |
+| `the typeface signs has no license file: its typeface.license names OFL.txt, which is not there` | put the text of the license there, or ask its author |
+| `the typeface signs has no font: …` | put the fonts in `fonts/`, or name them in `faces` |
+| `typeface.faces: there is no 'fonts/signs.otf'; there is fonts/Signs.otf` | write the name as the file has it |
+| `'blod' is no style; did you mean bold?` | correct the style |
+| `typeface 'signs': fonts/A.otf and fonts/B.otf are both regular: …` | give one its `style`, or take it out of the folder |
 | `--offline asks for no releases of github.com/texish/music` | name a version that is on this machine, or leave `--offline` out |
 | `github.com cannot be reached` | connect, and do it again |
 | `texish.hocon names no package 'sings'; there is signs` | correct the name |

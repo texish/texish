@@ -4,7 +4,9 @@ import avin.fs
 import avin.time.{Date, OutOfRange, parseDate}
 import dev.avinlang.hocon
 import texish.assets.{DiskStore, pathBelow}
+import texish.font.{BroughtTypeface, TypefaceFace, readTypefaceBlock}
 import texish.lang.{Position, Source, Value, nearestTo}
+import texish.sections.SectionReader
 
 // Reads the manifest `bytes` of the project in the folder `root`, which messages call `name`. `engine` is the version of
 // texish that reads it. What is wrong is told with the line it is on.
@@ -33,8 +35,13 @@ private readPackageManifest(
     engine: string,
 ) -> Result[PackageManifest, string]
   val whole = hocon.parse(bytes, file).mapErr(_.toString)?
-  ManifestReader(file, folder, engine, Source(string.fromUtf8Lossy(bytes), Some(file)))
-    .readPackage(whole)
+  ManifestReader(
+    file,
+    folder,
+    engine,
+    Source(string.fromUtf8Lossy(bytes), Some(file)),
+    "the package",
+  ).readPackage(whole)
 
 // What the manifest of a package says: what it calls itself, where it does, and which files and packages it uses.
 private data PackageManifest(
@@ -43,22 +50,34 @@ private data PackageManifest(
     assets: Vector[string],
     packages: Vector[PackageEntry],
     warnings: Vector[string],
+
+    // What the package is as a typeface. Whoever names it says how it is called.
+    typeface: Option[BroughtTypeface],
 )
 
 // The fields of `document` that texish acts on. Any other is the author's own.
 private val knownFields =
   ["main", "output", "title", "subtitle", "author", "language", "date", "keywords", "texish"]
 
-// The sections of a manifest. `package` and `typeface` describe a package that is kept in the folder.
+// The sections of a manifest. `package` and `typeface` describe the package that the folder is itself.
 private val knownSections = ["document", "packages", "assets", "package", "typeface"]
 
 // What the entry of a package may say.
 private val packageFields = ["version", "git", "commit", "path"]
 
-private class ManifestReader(name: string, root: string, engine: string, source: Source)
+// `whole` is what the folder `root` is, for messages.
+private class ManifestReader(
+    name: string,
+    root: string,
+    engine: string,
+    source: Source,
+    whole: string = "the project",
+): SectionReader
   private val warnings = Buffer[string]()
   private val packages = Buffer[PackageEntry]()
   private val assets = Buffer[string]()
+
+  override fileName -> string = name
 
   readPackage(whole: hocon.Value) -> Result[PackageManifest, string]
     val sections = fieldsOf("a manifest", whole)?
@@ -75,12 +94,16 @@ private class ManifestReader(name: string, root: string, engine: string, source:
     // what else is there is for whoever works on the package
     for section in sections if section.key == "packages" or section.key == "assets"
       checkSection(section)?
+    val typeface = sections.find(_.key == "typeface") match
+      Some(section) -> Some(typefaceOf(calledItself, section)?)
+      None -> None
     Ok(PackageManifest(
       calledItself,
       version,
       assets.toVector,
       packages.toVector,
       warnings.toVector,
+      typeface,
     ))
 
   read(whole: hocon.Value) -> Result[Project, string]
@@ -91,6 +114,9 @@ private class ManifestReader(name: string, root: string, engine: string, source:
     // a manifest for a later engine may hold what this one does not know
     if fields.find(_.key == "texish") is Some(field) then checkEngine(field)?
     for section in sections do checkSection(section)?
+    val typefaces = sections.find(_.key == "typeface") match
+      Some(section) -> [typefaceOf(Some(packageName(sections, section)?), section)?]
+      None -> []
     warnOfNames(fields)
     var document: SeqMap[string, Value] = {}
     for field in fields do document = document.updated(field.key, valueOf(field)?)
@@ -111,37 +137,82 @@ private class ManifestReader(name: string, root: string, engine: string, source:
       warnings.toVector,
       assets.toVector,
       packages.toVector,
+      typefaces = typefaces,
     ))
 
-  private wrong[A](place: hocon.Place, message: string) -> Result[A, string] =
-    Err(s"$name:${place.line}: $message")
+  // What the package in the folder of a project calls itself, which is the name of its typeface, that `section` describes.
+  private packageName(
+      sections: Vector[hocon.Field],
+      section: hocon.Field,
+  ) -> Result[string, string]
+    val fields = sections.find(_.key == "package") match
+      Some(package) -> fieldsOf("package", package.value)?
+      None -> []
+    fields.find(_.key == "name") match
+      Some(field) -> textOf("package.name", field.value, "signs")
+      None ->
+        wrong(
+          section.keyPlace,
+          "the typeface here has no name: write name = \"signs\" in the section package",
+        )
+
+  // The typeface that `section` describes, in a package that is called `called`: its files are there, the license too.
+  private typefaceOf(
+      called: Option[string],
+      section: hocon.Field,
+  ) -> Result[BroughtTypeface, string]
+    val block = readTypefaceBlock(self, section.value)?
+    val title = called.fold("the typeface", name -> s"the typeface $name")
+    val (license, place) = block.license match
+      Some(written) -> written
+      None ->
+        return wrong(
+          section.keyPlace,
+          s"$title has no license: write license = \"OFL.txt\" in its section typeface, for the file with the text",
+        )
+    if lookUp(license) is NotThere
+      return wrong(
+        place,
+        s"$title has no license file: its typeface.license names $license, which is not there",
+      )
+    checkFile("typeface.license", license, place)?
+    val faces = block.faces match
+      Some(listed) ->
+        for (face, at) in listed do checkFile("typeface.faces", face.file, at)?
+        listed.map(_.0)
+      None ->
+        val files = fontsIn(DiskStore(), fs.join(root, "fonts")).map(file -> fs.join("fonts", file))
+        if files.isEmpty
+          return wrong(
+            section.keyPlace,
+            s"$title has no font: there is no .ttf or .otf file in its folder fonts/, and no typeface.faces names one",
+          )
+        for file in files do checkFile("typeface", file, section.keyPlace)?
+        files.map(file -> TypefaceFace(file, ligatures = block.ligatures))
+    Ok(BroughtTypeface(called.getOrElse(""), root, faces, block.script, block.baseline))
+
+  // Checks that `file` is a file in the folder of the manifest, by that very name, also where links lead.
+  private checkFile(what: string, file: string, place: hocon.Place) -> Result[unit, string] =
+    lookUp(file) match
+      There -> Ok(())
+      NotThere -> wrong(place, s"$what: there is no file '$file'")
+      OtherCase(there) -> wrong(place, s"$what: there is no '$file'; there is $there")
+      Outside -> wrong(place, outside(what, file))
+
+  private lookUp(file: string) -> LookedUp
+    val full = fs.normalize(fs.join(root, file))
+    if not fs.startsWith(full, root) then return Outside
+    pathBelow(DiskStore(), root, fs.components(fs.relativeTo(full, root).getOrElse(""))) match
+      Some(found) if not found.isExact -> OtherCase(fs.join(found.names))
+      Some(_) if not isInside(full) -> Outside
+      Some(_) if fs.isFile(full) -> There
+      _ -> NotThere
 
   private warn(place: hocon.Place, message: string)
     warnings += s"$name:${place.line}: $message"
 
   private placeOf(place: hocon.Place) -> Position =
     source.lineStart(place.line).after(place.column - 1)
-
-  // The fields of the section `value`, without those that are null, which is to have none.
-  private fieldsOf(what: string, value: hocon.Value) -> Result[Vector[hocon.Field], string] =
-    value.asFields match
-      Some(fields) -> Ok(fields.filter(field -> not field.value.isNull))
-      None -> wrong(value.place, s"$what is a section, { … }, and not ${kindOf(value)}")
-
-  // The text of `value`. A number is one too, so that a title may be 1984.
-  private textOf(what: string, value: hocon.Value, example: string) -> Result[string, string] =
-    value.node match
-      hocon.Str(text) -> Ok(text)
-      hocon.Num(digits) -> Ok(digits)
-      _ -> wrong(value.place, s"$what is a text, such as \"$example\", and not ${kindOf(value)}")
-
-  private textsOf(
-      what: string,
-      value: hocon.Value,
-      example: string,
-  ) -> Result[Vector[string], string] = value.asVector match
-    Some(items) -> items.traverse(item -> textOf(s"each of $what", item, example))
-    None -> wrong(value.place, s"$what is a list, such as [\"$example\"], and not ${kindOf(value)}")
 
   private checkEngine(field: hocon.Field) -> Result[unit, string]
     val asked = textOf("texish", field.value, "0.1.0")?
@@ -310,7 +381,15 @@ private class ManifestReader(name: string, root: string, engine: string, source:
     fs.startsWith(full, root) and realPlace(full).exists(place -> fs.startsWith(place, root))
 
   private outside(what: string, file: string) -> string =
-    s"$what: '$file' is outside the project, which is $root"
+    s"$what: '$file' is outside ${self.whole}, which is $root"
+
+// What there is where a manifest names a file: that file, or one whose name differs in the case of its letters, or none; or it
+// is not in the folder of the manifest.
+private data LookedUp
+  There
+  NotThere
+  OtherCase(name: string)
+  Outside
 
 // Where `file` is when the links in its path are followed, or for one that is not there the nearest folder above it that
 // is. `None` where a link leads to nothing.
@@ -337,11 +416,3 @@ private plainValue(value: hocon.Value) -> Value = value.node match
       .getOrElse(Value.Text(digits))
   hocon.Bool(holds) -> Value.Bool(holds)
   hocon.Null -> Value.Nil
-
-private kindOf(value: hocon.Value) -> string = value.node match
-  hocon.Obj(_) -> "a section"
-  hocon.Arr(_) -> "a list"
-  hocon.Str(_) -> "a text"
-  hocon.Num(_) -> "a number"
-  hocon.Bool(holds) -> s"$holds"
-  hocon.Null -> "null"

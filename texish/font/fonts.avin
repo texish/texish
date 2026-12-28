@@ -4,7 +4,7 @@ import avin.collections.mutable
 import avin.collections.mutable.{Map as MutableMap}
 import avin.io.IoError
 import avin.unicode.Script
-import texish.assets.{Asset, whyUnread}
+import texish.assets.{Asset, unreadable, whyUnread}
 import texish.engine.FontChoice
 import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Color, Font, Glyphs, Reporter, Surroundings, textRun}
@@ -34,13 +34,17 @@ data Setting(
 // A face of a family whose file has been found.
 private data FoundCut(file: Asset, style: Set[string], ligatures: Set[char])
 
-// A family and the faces of it there are: those of the catalogue that are installed, which are looked for
-// at the first question, and those a document registered.
-private class Shelf(family: Family, files: FontFiles)
+// A family and the faces of it there are: those of the catalogue that are installed, or that a project brings, which are
+// looked for at the first question, and those a document registered.
+private class Shelf(family: Family, files: FontFiles, brought: Option[BroughtTypeface] = None)
   private val found = Buffer[FoundCut]()
   private var searched = false
+  private var failure: Option[TexishError] = None
 
   baseline -> Option[real] = family.baseline
+
+  // The name it has in the catalogue.
+  name -> string = family.name
 
   // Every name the family goes by.
   val names = mutable.Set[string]()
@@ -50,11 +54,46 @@ private class Shelf(family: Family, files: FontFiles)
   cuts -> Seq[FoundCut]
     if not searched then
       searched = true
-      for cut in family.cuts
-        files.find(cut.file) foreach (file -> found += FoundCut(file, cut.style, cut.ligatures))
+      brought match
+        Some(typeface) -> bringFaces(typeface) match
+          Ok(faces) -> found ++= faces
+          Err(e) -> failure = Some(e)
+        None ->
+          for cut in family.cuts
+            files.find(cut.file) foreach (file ->
+              found += FoundCut(file, cut.style, cut.ligatures))
     found
 
-  isEmpty -> bool = cuts.isEmpty
+  // The faces of `typeface`. The file of one whose style is not given is opened for it.
+  private bringFaces(typeface: BroughtTypeface) -> Result[Vector[FoundCut], TexishError]
+    var faces: Vector[(string, FoundCut)] = []
+    for face in typeface.faces
+      val file = files
+        .find(face.file, [typeface.root])
+        .mapErr(e -> TexishError(s"typeface '${typeface.name}': ${unreadable(face.file, e)}"))?
+      val style = face.style match
+        Some(given) -> given
+        None -> styleIn(files.tables(files.face(file)?))
+      if faces.find(_.1.style == style) is Some((other, _))
+        val cure =
+          if typeface.isPackage then "its typeface.faces has to say the style of each"
+          else raw"take one of them out, or load both with \loadfont, which takes a style"
+        return Err(TexishError(s"typeface '${typeface.name}': $other and ${face.file} are both ${described(style)}: $cure"))
+      faces = faces :+ (face.file, FoundCut(file, style, face.ligatures))
+    Ok(faces.map(_.1))
+
+  // Whether there is no face. Those that a project brings are known to be there, and are not opened to answer.
+  isEmpty -> bool = brought match
+    Some(typeface) if typeface.faces.nonEmpty -> false
+    _ -> cuts.isEmpty
+
+  // What is wrong with the font files of a typeface that a project brings.
+  problem -> Option[TexishError]
+    _ = cuts
+    failure
+
+  // Why a typeface that a project brings has no faces.
+  emptiness -> Option[string] = brought.flatMap(_.problem)
 
   isExtra -> bool = family.isExtra
 
@@ -75,6 +114,22 @@ private class Shelf(family: Family, files: FontFiles)
   // The file whose absence is reported.
   wanted -> Option[string] = family.cuts.headOption.map(_.file)
 
+// The one of `brought` that has faces and is called `name`.
+private namedAmong(brought: Vector[BroughtTypeface], name: string) -> Option[BroughtTypeface] =
+  brought.find(typeface -> typeface.name == name and typeface.faces.nonEmpty)
+
+// `families`, each for which there is one of that name in `brought` being as that is, with its other names kept.
+private replaced(
+  families: Vector[Family],
+  brought: Vector[BroughtTypeface],
+) -> Vector[Family] = families.map(family ->
+  namedAmong(brought, family.name).fold(family, typeface ->
+    Family(
+      family.name,
+      family.aliases,
+      () -> FamilyDescription([], typeface.script getOrElse family.script, typeface.baseline),
+    )))
+
 // How large a typewriter face is set beside the text it stands in.
 data MonoScale
   Unscaled
@@ -94,17 +149,32 @@ object MonoScale
 // The fonts of a document: those of `families`, and those it registers, each opened when text is first
 // set in it. `warn` is told of what a font lacks, once for each character and font.
 //
+// `brought` are the typefaces of the project, each of which takes the place of a family of its name. `cure` says what to type
+// for one of the families that is not here.
+//
 // A document read in several passes takes one of these for each, all over the same `files`.
 class DocumentFonts(
     files: FontFiles,
     warn: Reporter = message -> eprintln(s"Warning: $message"),
     families: Vector[Family] = catalogue,
     fallbacks: Vector[string] = fallbackFamilies,
+    brought: Vector[BroughtTypeface] = [],
+    cure: string -> string = _ -> installFonts,
 ): Typefaces
+  // The families, one that is brought in place of that of its name, whose other names it has too.
+  private val known: Vector[Family] = replaced(families, brought)
   private val shelves = MutableMap[string, Shelf]()
-  for family in families
-    val shelf = Shelf(family, files)
+  for family in known
+    val shelf = Shelf(family, files, namedAmong(brought, family.name))
     for name in shelf.names do shelves(name) = shelf
+  for typeface in brought if not families.exists(_.name == typeface.name)
+    if typeface.faces.nonEmpty or not shelves.contains(typeface.name)
+      val script = typeface.script getOrElse "Latn"
+      shelves(typeface.name) = Shelf(
+        Family(typeface.name, [], script = script, baseline = typeface.baseline),
+        files,
+        Some(typeface),
+      )
 
   // The fonts made so far, by the choice as it was settled, and what each is.
   private val made = MutableMap[FontChoice, Font]()
@@ -189,7 +259,7 @@ class DocumentFonts(
       None -> Err(noSuchStyle(choice, shelf))
 
   private shelfOf(typeface: string) -> Result[Shelf, TexishError] = shelves.get(typeface) match
-    Some(shelf) if not shelf.isEmpty -> Ok(shelf)
+    Some(shelf) if not shelf.isEmpty -> shelf.problem.fold(Ok(shelf), Err(_))
     Some(shelf) -> Err(absent(typeface).fold(notInstalled(typeface, shelf), TexishError(_)))
     None -> Err(TexishError(s"font for typeface '$typeface' not found${likeTypeface(typeface)}"))
 
@@ -198,8 +268,9 @@ class DocumentFonts(
     didYouMean(name, shelves.keys.filter(known -> hasTypeface(known) or absent(known).isDefined))
 
   override absent(name: string) -> Option[string] =
-    shelves.get(name).filter(shelf -> shelf.isEmpty and shelf.isExtra).map(_ ->
-      s"there is no typeface '$name' here: $installFonts")
+    shelves.get(name).filter(_.isEmpty).flatMap(shelf ->
+      shelf.emptiness.orElse(
+        Option.when(shelf.isExtra, s"there is no typeface '$name' here: ${cure(shelf.name)}")))
 
   private unfound(file: string, error: IoError) -> TexishError =
     TexishError(s"font file '$file' not found${whyUnread(error)}")
@@ -259,10 +330,12 @@ class DocumentFonts(
     if shelf.cut(cut.style).isDefined then
       val message =
         s"font for typeface '$typeface' with style '${listed(cut.style)}' has already been loaded"
-      return Err(TexishError(families.find(_ isNamed typeface).fold(message, bundled(typeface, _))))
+      return Err(TexishError(families
+        .find(family -> family.isNamed(typeface) and not brought.exists(_.name == typeface))
+        .fold(message, bundled(typeface, _))))
     shelf.add(cut)
-    if not families.exists(_ isNamed typeface) and not loaded.contains(typeface) then
-      loaded += typeface
+    val isKnown = families.exists(_ isNamed typeface) or namedAmong(brought, typeface).isDefined
+    if not isKnown and not loaded.contains(typeface) then loaded += typeface
 
     // What was settled for want of this face is settled again.
     standIns.clear()
