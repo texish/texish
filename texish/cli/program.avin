@@ -106,6 +106,8 @@ private typeset(options: Options, around: Surroundings) -> Result[unit, string]
     else named
   val source = readSource(file, options.input.isEmpty, project, around)?
   val target = targetOf(file, options, project)
+  val inputs = Inputs(source)
+  file.foreach(name -> inputs.add(name))
   val written = setDocument(
     source,
     file,
@@ -113,18 +115,20 @@ private typeset(options: Options, around: Surroundings) -> Result[unit, string]
     report ->
       for message in report.messages do around.complain(message + "\n")
       for warning in report.warnings do around.complain(s"Warning: $warning\n")
-      report.document match
-        Ok(document) -> write(document, target, options, around)
-        Err(message) ->
-          // An earlier PDF left there would pass for this document's.
-          if target.kind == Pdf then
-            val stale = ensureExtension(target.base, "pdf")
-            if fs.isFile(stale) then _ = fs.remove(stale)
-          Err(message),
+      val outcome = report.document.flatMap(document ->
+        write(document, target, options, inputs, around))
+      // what an earlier run left there would pass for this document's
+      (outcome, target.kind) match
+        (Ok(files), Png) -> removePages(target.base, inputs, files)
+        (Err(_), Png) -> removePages(target.base, inputs)
+        (Err(_), Pdf) -> removePdf(ensureExtension(target.base, "pdf"), inputs)
+        (Ok(_), Pdf) -> ()
+      outcome,
     paper = options.paper,
     time = time,
     project = project,
     within = options.root,
+    reading = path -> inputs.add(path),
   )?
   if options.view then view(written, around) else Ok(())
 
@@ -201,28 +205,30 @@ private val nothingToSet =
 private val nothingPiped =
   "- is what is piped to texish, and nothing is: name a file, as in texish main.texish"
 
-// Writes the document, and answers the files that show its pages.
+// Writes the document, and answers the files that show its pages. None of its `inputs` is written over.
 private write(
     document: Document,
     target: Target,
     options: Options,
+    inputs: Inputs,
     around: Surroundings,
 ) -> Result[Vector[string], string]
   if document.pages.isEmpty then return Err(noPages)
+  val pages = target.kind match
+    Pdf -> []
+    Png -> pageFiles(target.base, document.pages.length)
+  val files =
+    if target.kind == Pdf then [ensureExtension(target.base, "pdf")] else pages.map(_.file)
+  if files.find(inputs.has) is Some(file)
+    return Err(s"cannot write $file: the document is made from that file; name another with -o")
   if target.isOfProject and fs.parent(target.base) is Some(folder)
     fs.createDirAll(folder).mapErr(e -> s"cannot make the folder $folder: ${e.kind.description}")?
   if options.labels is Some(file)
     fs.writeText(file, document.labels).mapErr(e -> s"cannot write $file: ${e.kind.description}")?
     around.say(s"wrote $file\n")
-  val files = target.kind match
-    Pdf ->
-      val file = ensureExtension(target.base, "pdf")
-      document.writePdf(file)?
-      [file]
-    Png ->
-      val files = imageFiles(target.base, document.pages.length)
-      document.writeImages(files, options.dpi)?
-      files
+  target.kind match
+    Pdf -> document.writePdf(files.head)?
+    Png -> document.writeImages(files, options.dpi, pages.map(_.note))?
   for file in files do around.say(s"wrote $file\n")
   Ok(files)
 
