@@ -63,7 +63,7 @@ This gives a title page, the copyright page on the back of it, the contents, a p
 without a number. The front matter has the page numbers i, ii, iii; the numbers begin again at 1 with "The Walk". Every chapter opens on a right-hand
 page, and an empty page is put before it where that needs one.
 
-A book of several files has a main file with the lines above and `\include{walk}` in place of each chapter.
+A book of several files has a main file with the lines above and `\include{walk.texish}` in place of each chapter.
 
 ## What is different from `document`
 
