@@ -95,7 +95,9 @@ commands take is `--offline`. A file that has the name of a command is set with 
 | `--help`, `--version` | say what they are called | |
 
 - An option and its value may be written `-o file`, `--output=file` or `--output:file`.
-- With `-t png`, a document of one page gives `bell.png`, and one of more pages `bell_1.png`, `bell_2.png` and so on.
+- With `-t png`, a document of one page gives `bell.png`, and one of more pages `bell_1.png`, `bell_2.png` and so on. The
+  images that an earlier run wrote for pages that are no longer there are taken away. Each image has a note in it, which
+  does not show, that says which page of which output it is; a file of such a name without that note is never taken away.
 - The papers with a name are `letter`, `legal`, `executive`, `a3`, `a4`, `a5`, `a6`, `us-trade`, `digest`, `royal` and
   `crown-quarto`. Any other is written as width and height: `6x9` in inches, or `148x210mm`. A document can say it itself,
   with [`\geometry`](pages.md#paper-and-margins), and that goes before the option.
@@ -122,8 +124,8 @@ The bell rings \empf{four} times.
                ^
 ```
 
-Nothing is written then, and a PDF that an earlier run left under that name is taken away, so that an old page is not mistaken
-for the new one. Correct the first mistake and run it again: there is one at a time.
+Nothing is written then, and the PDF or the images that an earlier run left under that name are taken away, so that an old
+page is not mistaken for the new one. Correct the first mistake and run it again: there is one at a time.
 
 A **warning** is something that was set but may not look right. The document is written all the same:
 
