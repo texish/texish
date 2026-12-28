@@ -1,0 +1,108 @@
+module tests.project
+
+// What Google Fonts is to texish: a server on this machine, with families that a test makes up. No test reaches the network.
+import avin.binary
+import avin.binary.BinaryWriter
+import avin.fs
+import avin.net.TcpServer
+import avin.net.http
+import avin.net.http.{Response, ServerRequest}
+import texish.project.GoogleFonts
+
+// Runs `body` with an empty shelf and a server that has no family yet, which are both gone after it.
+withFoundry(body: (Shelf, Foundry) -> unit) = withShelf(shelf ->
+  val foundry = Foundry(s"${shelf.root}/../google")
+  shelf.googleFonts = foundry.fonts()
+  defer foundry.close()
+  body(shelf, foundry))
+
+class Foundry(folder: string)
+  assert(fs.createDirAll(folder).isOk)
+  private val server = http.serve("127.0.0.1", 0, answerFrom(folder)).ok.get
+  private val base = s"http://127.0.0.1:${server.port()}/"
+
+  // It as texish reaches it.
+  fonts() -> GoogleFonts = GoogleFonts(base, {})
+
+  close() = server.stop()
+
+  // Has the family `name` with these files, by the names that a download gives them, and a license with the name `license`.
+  family(
+      name: string,
+      version: int,
+      files: Vector[(string, Array[byte])],
+      license: string = "OFL.txt",
+  )
+    val slug = name.toLower.replace(" ", "")
+    val refs = files.map((file, bytes) ->
+      val address = s"fonts.gstatic.com/s/$slug/v$version/${fs.fileName(file).get}"
+      write(address, bytes)
+      (file, s"https://$address"))
+    answer(name, listing(refs, license))
+
+  // What is answered to the question for the family `name`.
+  answer(name: string, text: string, status: int = 200) =
+    write(s"list/$name", s"$status\n$text".utf8)
+
+  // Has other bytes at the address of a font, or no longer any.
+  put(address: string, bytes: Array[byte]) = write(address, bytes)
+  drop(address: string) = assert(fs.remove(s"$folder/$address").isOk, address)
+
+  // What was asked: the names of families, and the addresses of fonts, each once more for each time.
+  asked() -> Vector[string] = fs.readText(s"$folder/asked").getOrElse("").lines
+  forget() = _ = fs.removeIfExists(s"$folder/asked")
+
+  // What the last request said of who asks.
+  agent() -> string = fs.readText(s"$folder/agent").getOrElse("")
+
+  private write(name: string, bytes: Array[byte]) =
+    assert(fs.writeBytes(s"$folder/$name", bytes, createParents = true).isOk, name)
+
+private answerFrom(folder: string) -> http.Handler = request ->
+  val asked =
+    if request.path == "/fonts.google.com/download/list" then
+      s"list/${request.queryAs[string]("family").getOrElse("")}"
+    else request.path.drop(1)
+  _ = fs.appendText(s"$folder/asked", asked.stripPrefix("list/") + "\n")
+  _ = fs.writeText(
+    s"$folder/agent",
+    request.headers
+      .filter((name, _) -> name != "Host")
+      .map((name, value) -> s"$name: $value")
+      .mkString("\n"),
+  )
+  if asked.startsWith("list/")
+    val text = fs.readText(s"$folder/$asked").getOrElse(
+      s"400\n)]}'\n{\n  \"error\": \"Unable to find family: ${asked.stripPrefix("list/")}\"\n}\n"
+    )
+    val (status, whole) = text.splitOnce("\n").get
+    Response.text(status.toInt, whole)
+  else
+    fs.readBytes(s"$folder/$asked").ok match
+      Some(bytes) -> Response.bytes(200, bytes, "font/ttf")
+      None -> Response.text(404, "none")
+
+// An answer that lists these files with their addresses.
+listing(refs: Vector[(string, string)], license: string = "OFL.txt") -> string
+  val files = refs.map((file, url) ->
+    s"{\"filename\": \"$file\", \"url\": \"$url\", \"date\": {\"seconds\": 1757609064, \"nanos\": 1}}")
+  val texts = ["README.txt", license]
+    .filter(_.nonEmpty)
+    .map(file -> s"{\"filename\": \"$file\", \"contents\": \"The text of $file.\\n\"}")
+  s")]}'\n{\"zipName\": \"X.zip\", \"manifest\": {\"files\": [${texts.mkString(", ")}], \"fileRefs\": [${files.mkString(", ")}]}}"
+
+// A small font that says that it is of this weight and slope.
+fontOf(weight: int = 400, isItalic: bool = false) -> Array[byte]
+  val font = fs.readBytes("tests/fonts/NotoSerifLao-Subset.ttf").ok.get
+  val count = binary.read(font, r -> r u16At 4).ok.get
+  for i in 0..<count
+    val record = 12 + 16 * i
+    if string.fromUtf8Lossy(font.slice(record, record + 4)) == "OS/2"
+      val at = int(binary.read(font, r -> r u32At record + 8).ok.get)
+      put16(font, at + 4, weight)
+      put16(font, at + 62, if isItalic then 1 else 0)
+  font
+
+private put16(font: Array[byte], at: int, value: int)
+  font(at) = byte(value >> 8)
+  font(at + 1) = byte(value & 255)

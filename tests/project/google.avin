@@ -1,0 +1,601 @@
+module tests.project
+
+// Families of Google Fonts as packages. No test reaches the network: what answers is a server on this machine.
+import avin.fs
+import avin.net.TcpServer
+import texish.version
+import texish.project.{FamilyOfGoogle, GoogleFonts, PackageIn, Project, findProject, readRequest}
+
+private val lora = "packages { lora { google = Lora } }"
+private val loraAt = "fonts.google.com/specimen/Lora"
+
+// The family Lora in a version, with a regular and a bold, and the fonts that have all weights in one.
+private withLora(foundry: Foundry, version: int = 37) =
+  foundry.family(
+    "Lora",
+    version,
+    [
+      ("static/Lora-Regular.ttf", fontOf()),
+      ("static/Lora-Bold.ttf", fontOf(700)),
+      ("Lora-VariableFont_wght.ttf", fontOf()),
+    ],
+  )
+
+private facesOf(project: Project) -> Vector[(string, string)] =
+  project.typefaces.head.faces.map(face ->
+    (face.file, face.style.get.toVector.sorted.mkString(" ")))
+
+@test("a family is fetched once, with its license, noted in texish.sum font by font, and then used without the network")
+fetchedFamily()
+  withFoundry((shelf, foundry) ->
+    withLora(foundry)
+    val project = shelf.project(lora).get
+    assertEq(project.typefaces.map(_.name), ["lora"])
+    assertEq(facesOf(project), [("fonts/Lora-Bold.ttf", "bold"), ("fonts/Lora-Regular.ttf", "")])
+    assertEq(shelf.said.toVector, ["fetching lora 37 from Google Fonts"])
+    // the whole fonts alone are asked for, and nothing is said of who asks but the version of texish
+    assertEq(
+      foundry.asked(),
+      [
+        "Lora",
+        "fonts.gstatic.com/s/lora/v37/Lora-Bold.ttf",
+        "fonts.gstatic.com/s/lora/v37/Lora-Regular.ttf",
+      ],
+    )
+    for line in foundry.agent().lines
+      assert(
+        line == s"User-Agent: texish/$version"
+          or line == "Connection: close"
+          or line == "Accept-Encoding: gzip",
+        line,
+      )
+    assertEq(
+      shelf.sums(),
+      [
+        s"$loraAt v37",
+        s"$loraAt/v37/Lora-Bold.ttf fonts.gstatic.com/s/lora/v37/Lora-Bold.ttf",
+        s"$loraAt/v37/Lora-Regular.ttf fonts.gstatic.com/s/lora/v37/Lora-Regular.ttf",
+      ],
+    )
+    val folder = project.used.head.root.folder
+    assertEq(folder, s"${shelf.cacheFolder}/fonts.google.com/specimen/!lora/@v37")
+    assertEq(fs.listDir(folder).ok.get.sorted, ["OFL.txt", "fonts", "texish.hocon", "texish.sum"])
+    assertEq(fs.readText(s"$folder/OFL.txt").ok, Some("The text of OFL.txt.\n"))
+    assertEq(fs.listDir(shelf.cacheFolder).ok.get.sorted, [".lock", "fonts.google.com"])
+    // from now on nobody is asked, by a project that has not used it before neither
+    foundry.forget()
+    withLora(foundry, 38)
+    val sums = shelf.text("texish.sum")
+    assertEq(shelf.project(lora).get.used, project.used)
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    assertEq(shelf.project(lora, shelf.cache(false)).get.used, project.used)
+    assertEq((shelf.text("texish.sum"), foundry.asked()), (sums, [])))
+
+@test("another machine gets the fonts of the version in texish.sum, though there is a newer one, or an error")
+pinned()
+  withFoundry((shelf, foundry) ->
+    withLora(foundry)
+    assert(shelf.project(lora).isOk)
+    val sums = shelf.text("texish.sum")
+    val bold = "fonts.gstatic.com/s/lora/v37/Lora-Bold.ttf"
+    anew(manifest: string = lora) -> string
+      assert(fs.removeAll(shelf.cacheFolder).isOk)
+      shelf.project(manifest) match
+        Ok(project) -> project.used.head.source.shown
+        Err(message) -> message
+    withLora(foundry, 38)
+    assertEq((anew(), shelf.text("texish.sum")), ("37", sums))
+    // another font at its address is never taken in silence
+    foundry.put(bold, fontOf(800))
+    val changed = "project/texish.hocon:1: lora 37 is not what texish.sum says"
+    assert(anew().startsWith(changed), anew())
+    foundry.drop(bold)
+    assertEq(
+      anew(),
+      "project/texish.hocon:1: lora 37: Google Fonts has Lora-Bold.ttf no longer: texish update takes the family as it is now",
+    )
+    assertEq(shelf.text("texish.sum"), sums)
+    assert(not fs.exists(s"${shelf.cacheFolder}/fonts.google.com"))
+    // nor is one that another project has here
+    withLora(foundry)
+    assertEq(anew(), "37")
+    val other = fontOf(800)
+    foundry.put(bold, other)
+    shelf.write("texish.sum", "")
+    assertEq(anew(), "37")
+    shelf.write("texish.sum", sums)
+    assert(shelf.problem(lora).startsWith(changed), shelf.problem(lora))
+    // lines that somebody changed
+    for (from, to) in [
+      ("v37/Lora-Bold.ttf fonts", "v37/../Bold.ttf fonts"),
+      ("fonts.gstatic.com/s/lora/v37/Lora-Bold", "example.com/s/lora/v37/Lora-Bold"),
+      ("v37/Lora-Bold.ttf fonts", "v37/Lora-Black.ttf fonts"),
+    ]
+      shelf.write("texish.sum", sums.replace(from, to))
+      assertEq(
+        shelf.problem(lora),
+        s"project/texish.sum: the lines of $loraAt do not go together: remove them",
+        to,
+      ))
+
+// The names of the fonts that are used of a family with these files, each of its weight and slope.
+private usedOf(files: (string, int, bool)*) -> Vector[(string, string)]
+  var faces: Vector[(string, string)] = []
+  withFoundry((shelf, foundry) ->
+    foundry.family(
+      "Lora",
+      1,
+      files.toVector.map((file, weight, isItalic) -> (file, fontOf(weight, isItalic))),
+    )
+    faces = facesOf(shelf.project(lora).get).map((file, style) -> (file.stripPrefix("fonts/"), style)))
+  faces
+
+@test("of a family in many widths and sizes the plain cut is taken, for the size nearest to that of text")
+plainCut()
+  assertEq(
+    usedOf(
+      ("static/X_Condensed-Bold.ttf", 700, false),
+      ("static/X-Bold.ttf", 700, false),
+      ("static/X_SemiCondensed-Regular.ttf", 400, false),
+      ("static/X-Regular.ttf", 400, false),
+      ("static/X-ThinItalic.ttf", 100, true),
+    ),
+    [("X-Bold.ttf", "bold"), ("X-Regular.ttf", ""), ("X-ThinItalic.ttf", "italic thin")],
+  )
+  assertEq(
+    usedOf(
+      ("static/X_120pt-Regular.ttf", 400, false),
+      ("static/X_24pt_SemiCondensed-Regular.ttf", 400, false),
+      ("static/X_24pt-Regular.ttf", 400, false),
+    ),
+    [("X_24pt-Regular.ttf", "")],
+  )
+  assertEq(
+    usedOf(("static/X_9pt-Regular.ttf", 400, false), ("static/X_24pt-Regular.ttf", 400, false)),
+    [("X_9pt-Regular.ttf", "")],
+  )
+  // every file has a word where the plain one is not there
+  assertEq(usedOf(("X_Condensed-Bold.ttf", 700, false)), [("X_Condensed-Bold.ttf", "bold")])
+
+@test("a family without whole fonts is taken as it is, and of two fonts that say they are of one style the nearer")
+whatThereIs()
+  assertEq(
+    usedOf(
+      ("X-VariableFont_opsz,wght.ttf", 400, false),
+      ("X-Italic-VariableFont_opsz,wght.ttf", 400, true),
+    ),
+    [("X-Italic-VariableFont_opsz,wght.ttf", "italic"), ("X-VariableFont_opsz,wght.ttf", "")],
+  )
+  assertEq(usedOf(("X-Light.ttf", 300, false)), [("X-Light.ttf", "light")])
+  assertEq(
+    usedOf(
+      ("static/X-ExtraBlack.ttf", 1000, false),
+      ("static/X-Black.ttf", 900, false),
+      ("static/X-Regular.ttf", 400, false),
+    ),
+    [("X-Black.ttf", "black"), ("X-Regular.ttf", "")],
+  )
+
+@test("add names a family by its name there, and says what a document calls it")
+addedFamily()
+  withFoundry((shelf, foundry) ->
+    for name in ["Playfair Display", "Press Start 2P", "42dot Sans", "Roboto", "BIZ UDGothic"]
+      foundry.family(name, 5, [("X-Regular.ttf", fontOf())])
+    val display = "playfairdisplay { google = \"Playfair Display\" }"
+    for (asked, name, entry) in [
+      ("google:Playfair Display", "playfairdisplay", display),
+      ("google: playfair display ", "playfairdisplay", display),
+      ("Google:Playfair Display", "playfairdisplay", display),
+      ("https://fonts.google.com/specimen/Playfair+Display?query=play", "playfairdisplay", display),
+      ("google:Press Start 2P", "pressstart2p", "pressstart2p { google = \"Press Start 2P\" }"),
+      ("google:42dot Sans", "42dotsans", "42dotsans { google = \"42dot Sans\" }"),
+      ("google:BIZ UDGothic", "bizudgothic", "bizudgothic { google = \"BIZ UDGothic\" }"),
+      // one that texish has too is that of Google where the manifest says so
+      ("google:Roboto", "roboto", "roboto { google = \"Roboto\" }"),
+    ]
+      _ = fs.removeIfExists(s"${shelf.root}/texish.hocon")
+      val line = s"$name 5 from Google Fonts"
+      assertEq(
+        shelf.add(asked).get.lines,
+        [
+          "made project/texish.hocon",
+          s"added $line: \\typeface{$name} chooses it",
+        ],
+        asked,
+      )
+      assertEq(shelf.text("texish.hocon"), s"packages {\n  $entry\n}\n", asked)
+      val project =
+        findProject(shelf.root, "0.1.0", cache = shelf.cache(false)).get.get
+      assertEq(project.typefaces.map(_.name), [name])
+      assertEq(shelf.add(asked).get.lines, [s"$line is in project/texish.hocon already"], asked))
+
+@test("a name that is not there is told of, with how names are written, and changes nothing")
+notThere()
+  withFoundry((shelf, foundry) ->
+    foundry.family("EB Garamond", 3, [("X-Regular.ttf", fontOf())])
+    shelf.write("texish.hocon", "document {}\n")
+    val before = shelf.state()
+    none(name: string) -> Option[string] =
+      Some(s"Google Fonts has no family '$name': write its name as it is there, with its capitals and spaces, such as Playfair Display")
+    assertEq(shelf.add("google:eb garamond").err, none("eb garamond"))
+    assertEq(foundry.asked(), ["eb garamond", "Eb Garamond"])
+    assertEq(shelf.add("google:Nosuchfont").err, none("Nosuchfont"))
+    assertEq(shelf.state(), before)
+    // a manifest is read as it is written
+    foundry.forget()
+    assertEq(
+      shelf.problem("packages { x { google = lora } }"),
+      s"project/texish.hocon:1: ${none("lora").get}",
+    )
+    assertEq(foundry.asked(), ["lora"])
+    for bad in ["google:", "google:  ", "google:a/b", "google:Lora@37", "google:-x", "google:a  b"]
+      assertEq(
+        shelf.add(bad).err,
+        Some(s"'$bad': write the name of the family as Google Fonts has it, such as \"google:Playfair Display\""),
+      ))
+
+@test("update takes the family as it is now, and add does; else a project keeps the version it has")
+updatedFamily()
+  withFoundry((shelf, foundry) ->
+    withLora(foundry)
+    assert(shelf.add("google:Lora").isOk)
+    val manifest = shelf.text("texish.hocon")
+    assertEq(shelf.update().get.lines, ["lora 37 from Google Fonts is the newest"])
+    withLora(foundry, 38)
+    assertEq(shelf.project(manifest).get.used.head.source.shown, "37")
+    assertEq(shelf.update("lora").get.lines, ["lora 38 from Google Fonts, was 37"])
+    assertEq((shelf.text("texish.hocon"), shelf.sums().head), (manifest, s"$loraAt v38"))
+    assertEq(shelf.sums().length, 3)
+    assertEq(shelf.project(manifest).get.used.head.source.shown, "38")
+    withLora(foundry, 40)
+    assertEq(shelf.add("lora").get.lines, ["lora 40 from Google Fonts, was 38"])
+    assertEq(shelf.sums().head, s"$loraAt v40")
+    // Google takes a version back: what the project has stays
+    withLora(foundry, 39)
+    assertEq(shelf.update().get.lines, ["lora 39 from Google Fonts is the newest"])
+    assertEq(shelf.sums().head, s"$loraAt v40")
+    assertEq(
+      shelf.editor(shelf.cache(false)).update([]).err,
+      Some("lora: --offline asks Google Fonts for nothing"),
+    ))
+
+@test("a family is listed, copied into vendor, used from there, and taken out, by either name")
+familyInCommands()
+  withFoundry((shelf, foundry) ->
+    withLora(foundry)
+    shelf.write("texish.hocon", "packages {\n  text { google = \"Lora\" }\n}\n")
+    assertEq(shelf.list(), ["text 37 from Google Fonts: named in project/texish.hocon"])
+    assertEq(
+      shelf.vendor().get.lines,
+      ["copied text 37 to vendor/fonts.google.com/specimen/!lora/@v37"],
+    )
+    assert(fs.removeAll(shelf.cacheFolder).isOk)
+    foundry.forget()
+    val manifest = shelf.text("texish.hocon")
+    val sums = shelf.text("texish.sum")
+    val found = shelf.project(manifest).get
+    assert(found.used.head.root.folder.startsWith(s"${shelf.root}/vendor/"))
+    // the folder says itself which version it has
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    assertEq(shelf.project(manifest).get.used, found.used)
+    assertEq((shelf.text("texish.sum"), foundry.asked()), (sums, []))
+    val bold = "vendor/fonts.google.com/specimen/!lora/@v37/fonts/Lora-Bold.ttf"
+    assert(fs.writeBytes(s"${shelf.root}/$bold", fontOf(800)).isOk)
+    assert(
+      shelf
+        .problem(manifest)
+        .startsWith("project/texish.hocon:2: text 37 in vendor/ is not what texish.sum says"),
+      shelf.problem(manifest),
+    )
+    assert(fs.removeAll(s"${shelf.root}/vendor/fonts.google.com").isOk)
+    assert(
+      shelf.problem(manifest).startsWith("project/texish.hocon:2: text 37 is not in vendor/"),
+      shelf.problem(manifest),
+    )
+    assert(fs.removeAll(s"${shelf.root}/vendor").isOk)
+    for name in ["text", "google:Lora", "google:lora"]
+      shelf.write("texish.hocon", manifest)
+      assertEq(
+        shelf.remove(name).get.lines,
+        ["removed text, the family Lora of Google Fonts"],
+        name,
+      )
+      assertEq(shelf.text("texish.hocon"), "packages {\n}\n"))
+
+@test(
+  "without the network a family that is not here is told of, with it none that answers so or badly"
+)
+googleUnreachable()
+  withFoundry((shelf, foundry) ->
+    assertEq(
+      shelf.problem(lora, shelf.cache(false)),
+      "project/texish.hocon:1: lora is not on this machine, and --offline fetches nothing",
+    )
+    foundry.answer("Lora", "busy", 503)
+    assertEq(
+      shelf.problem(lora),
+      "project/texish.hocon:1: lora is not on this machine, and fonts.google.com has no time for it now (its answer is 503): do it again later",
+    )
+    shelf.googleFonts = GoogleFonts("http://127.0.0.1:1/", {})
+    assertEq(
+      shelf.problem(lora),
+      "project/texish.hocon:1: lora is not on this machine, and fonts.google.com cannot be reached",
+    )
+    assertEq(shelf.add("google:Lora").err, Some("fonts.google.com cannot be reached"))
+    assert(not fs.exists(s"${shelf.root}/texish.sum")))
+
+@test("an answer that is not as it should be is refused, and names the way by hand; nothing of it is kept")
+strangeAnswers()
+  withFoundry((shelf, foundry) ->
+    val good = "https://fonts.gstatic.com/s/lora/v1/a.ttf"
+    foundry.put("fonts.gstatic.com/s/lora/v1/a.ttf", "<html>not now</html>".utf8)
+    val name = "a file has a name that is not taken"
+    val place = "a file is at an address that is not asked"
+    for (answer, reason) in [
+      ("<html></html>", "it is no JSON"),
+      ("{}", "it has no manifest"),
+      ("[]", "it has no manifest"),
+      ("{\"manifest\": {}}", "it lists no files"),
+      ("{\"error\": \"Too much\\nof it\"}", "Too muchof it"),
+      (
+        "{\"manifest\": {\"fileRefs\": [{\"filename\": \"a.ttf\"}]}}",
+        "a file has no name or no address",
+      ),
+      (listing([]), "it has no font"),
+      (listing([("a.woff2", good)]), "it has no font"),
+      (listing([("../a.ttf", good)]), s"$name, '../a.ttf'"),
+      (listing([("static/../../a.ttf", good)]), s"$name, 'static/../../a.ttf'"),
+      (listing([("/etc/a.ttf", good)]), s"$name, '/etc/a.ttf'"),
+      (listing([(".a.ttf", good)]), s"$name, '.a.ttf'"),
+      (listing([("a b.ttf", good)]), s"$name, 'a b.ttf'"),
+      (listing([("a.ttf", good), ("b/A.ttf", good)]), "two files have one name"),
+      (
+        listing([("a.ttf", "http://fonts.gstatic.com/s/lora/v1/a.ttf")]),
+        s"$place, http://fonts.gstatic.com/s/lora/v1/a.ttf",
+      ),
+      (
+        listing([("a.ttf", "https://example.com/s/lora/v1/a.ttf")]),
+        s"$place, https://example.com/s/lora/v1/a.ttf",
+      ),
+      (
+        listing([("a.ttf", "https://fonts.gstatic.com@example.com/s/lora/v1/a.ttf")]),
+        s"$place, https://fonts.gstatic.com@example.com/s/lora/v1/a.ttf",
+      ),
+      (
+        listing([("a.ttf", "https://fonts.gstatic.com/s/../v1/a.ttf")]),
+        s"$place, https://fonts.gstatic.com/s/../v1/a.ttf",
+      ),
+      (
+        listing([("a.ttf", "https://fonts.gstatic.com/s/lora/new/a.ttf")]),
+        s"$place, https://fonts.gstatic.com/s/lora/new/a.ttf",
+      ),
+      (listing([("a.ttf", good)]), "what it has as a.ttf is no font"),
+    ]
+      foundry.answer("Lora", answer)
+      val about = if reason.contains("is no font") then "lora 1" else "lora"
+      assertEq(
+        shelf.problem(lora),
+        s"project/texish.hocon:1: $about: Google Fonts does not answer as texish $version expects: $reason. The family can still be downloaded by hand at fonts.google.com: put its folder in fonts/ of the project",
+      )
+      assert(not fs.exists(s"${shelf.cacheFolder}/fonts.google.com"), reason)
+    assert(not foundry.asked().exists(_.contains("example.com"))))
+
+@test("a family without a license is not taken; whatever license it has is kept under its name")
+licenses()
+  withFoundry((shelf, foundry) ->
+    for (file, name) in [("LICENSE.txt", "Slab"), ("UFL.txt", "Ubuntu")]
+      foundry.family(name, 1, [("X-Regular.ttf", fontOf())], file)
+      val used = shelf.project(s"packages { x { google = $name } }").get.used.head
+      assertEq(fs.readText(s"${used.root.folder}/$file").ok, Some(s"The text of $file.\n"))
+    foundry.family("Lora", 1, [("X-Regular.ttf", fontOf())], "")
+    assertEq(
+      shelf.problem(lora),
+      "project/texish.hocon:1: lora 1: Google Fonts gives no license of the family, so it is not taken",
+    ))
+
+@test("a download that breaks off leaves nothing in the cache, and the next one is whole")
+brokenOff()
+  withFoundry((shelf, foundry) ->
+    // a server that stops in the middle of whatever it sends
+    val server = TcpServer.start("127.0.0.1", 0, (stream, _) ->
+      _ = stream.readLine()
+      _ = stream.writeText("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n)]}'\n{")
+    ).ok.get
+    defer server.stop()
+    withLora(foundry)
+    val whole = shelf.googleFonts
+    shelf.googleFonts = GoogleFonts(s"http://127.0.0.1:${server.port()}/", {})
+    val away = "project/texish.hocon:1: lora is not on this machine, and fonts.google.com cannot be reached"
+    assertEq(shelf.problem(lora), away)
+    // one font of two that comes, and one that does not
+    shelf.googleFonts = whole
+    foundry.drop("fonts.gstatic.com/s/lora/v37/Lora-Regular.ttf")
+    assert(shelf.problem(lora).contains("has Lora-Regular.ttf no longer"), shelf.problem(lora))
+    assertEq(fs.listDir(shelf.cacheFolder).ok.get, [".lock"])
+    assert(not fs.exists(s"${shelf.root}/texish.sum"))
+    withLora(foundry)
+    assertEq(facesOf(shelf.project(lora).get).length, 2))
+
+@test("a package may name a family, in the version of its own texish.sum unless the project has another; one name is one family")
+familyOfPackage()
+  withFoundry((shelf, foundry) ->
+    withLora(foundry)
+    val whole = shelf.project(lora).get
+    val sums = shelf.text("texish.sum")
+    assertEq(whole.used.length, 1)
+    _ = shelf.release(
+      "github.com/ann/house",
+      "1.0.0",
+      [("texish.hocon", s"package { name = house }\n$lora"), ("texish.sum", sums)],
+    )
+    withLora(foundry, 38)
+    assert(fs.removeAll(shelf.cacheFolder).isOk and fs.remove(s"${shelf.root}/texish.sum").isOk)
+    val house = "house { git = \"github.com/ann/house\", version = 1.0.0 }"
+    versions(manifest: string) -> Vector[string] =
+      shelf.project(manifest).get.used.map(used -> s"${used.name} ${used.source.shown}")
+    assertEq(versions(s"packages { $house }"), ["house 1.0.0", "lora 37"])
+    assertEq(shelf.sums().filter(_.startsWith("fonts")).length, 3)
+    // the project's own goes before
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    shelf.write("texish.hocon", s"packages { $house }")
+    assertEq(
+      shelf.add("google:Lora").get.lines,
+      ["added lora 38 from Google Fonts: \\typeface{lora} chooses it"],
+    )
+    assertEq(versions(s"packages { $house, lora { google = Lora } }"), ["house 1.0.0", "lora 38"])
+    foundry.family("Lato", 1, [("X-Regular.ttf", fontOf())])
+    _ = shelf.release(
+      "github.com/ann/other",
+      "1.0.0",
+      [("texish.hocon", "package { name = other }\npackages { lora { google = Lato } }")],
+    )
+    val other = "other { git = \"github.com/ann/other\", version = 1.0.0 }"
+    assertEq(
+      shelf.problem(s"packages { $house, $other }"),
+      "other 1.0.0/texish.hocon:2: house needs lora as the family Lora of Google Fonts and other needs it as the family Lato of Google Fonts: name the one to use in packages of project/texish.hocon",
+    )
+    assertEq(versions(s"packages { $other, lora { google = Lora } }"), ["other 1.0.0", "lora 38"]))
+
+@test("in the manifest a family stands alone, under its name")
+familyEntries()
+  withFoundry((shelf, foundry) ->
+    for (entry, message) in [
+      (
+        "google = Lora, version = 1.0.0",
+        "x.google stands alone, without a version, git, commit or path: texish.sum has the version",
+      ),
+      (
+        "path = \"../x\", google = Lora",
+        "x.google stands alone, without a version, git, commit or path: texish.sum has the version",
+      ),
+      (
+        "google = \"a/b\"",
+        "x.google is the name of a family as Google Fonts has it, such as \"Playfair Display\", and not 'a/b'",
+      ),
+      (
+        "google = \"\"",
+        "x.google is the name of a family as Google Fonts has it, such as \"Playfair Display\", and not ''",
+      ),
+      ("google = []", "x.google is a text, such as \"Playfair Display\", and not a list"),
+      (
+        "goggle = Lora",
+        "x has version, git, commit, path and google, and no 'goggle'; did you mean google?",
+      ),
+      ("", "x needs a version, a commit, a path or the google of a family"),
+    ]
+      assertEq(
+        shelf.problem(s"packages { x { $entry } }"),
+        s"project/texish.hocon:1: packages.$message",
+      )
+    assertEq(foundry.asked(), []))
+
+@test("a folder of fonts without a manifest is a typeface that a path names, as one in fonts/ is, with no license")
+plainFolders()
+  withShelf(shelf ->
+    font(name: string) = shelf.write(s"../my fonts/$name", "x")
+    font("Lora/Lora-Regular.ttf")
+    font("Lora/readme.txt")
+    font("None/readme.txt")
+    val typeface = shelf
+      .project("packages { lora { path = \"../my fonts/Lora\" } }")
+      .get
+      .typefaces
+      .head
+    assertEq((typeface.name, typeface.isPackage), ("lora", false))
+    assertEq(typeface.faces.map(_.file), ["Lora-Regular.ttf"])
+    // as a download of Google Fonts is: the whole fonts are in a folder of it
+    for file in [
+      "Inter-VariableFont_opsz,wght.ttf",
+      "static/Inter_18pt-Bold.ttf",
+      "static/Inter_28pt-Bold.ttf",
+    ]
+      font(s"Inter/$file")
+      shelf.write(s"fonts/inter/$file", "x")
+    val project = shelf.project("packages { other { path = \"../my fonts/Inter\" } }").get
+    assertEq(
+      project.typefaces.map(found -> (found.name, found.faces.map(_.file))),
+      [
+        ("inter", ["fonts/inter/static/Inter_18pt-Bold.ttf"]),
+        ("other", ["static/Inter_18pt-Bold.ttf"]),
+      ],
+    )
+    val problem = shelf.problem("packages { none { path = \"../my fonts/None\" } }")
+    assertEq(
+      problem,
+      "project/texish.hocon:1: packages.none.path: there is no texish.hocon in my fonts/None, so it is no package, and no .ttf or .otf file, so it is no typeface",
+    )
+    // in a package that is fetched a typeface says its license
+    _ = shelf.release(
+      "github.com/ann/house",
+      "1.0.0",
+      [
+        ("texish.hocon", "package { name = house }\npackages { lora { path = lora } }"),
+        ("lora/A.ttf", "x"),
+      ],
+    )
+    val fetched = shelf.problem(
+      "packages { house { git = \"github.com/ann/house\", version = 1.0.0 } }"
+    )
+    assert(fetched contains "so it is no package", fetched))
+
+@test("add takes a folder of fonts, by any path, and names it as a document would")
+addedFolders()
+  withShelf(shelf ->
+    font(name: string) = shelf.write(s"../$name", "x")
+    font("Playfair Display/A.ttf")
+    font("Inter/static/Inter-Bold.ttf")
+    font("Inter/Inter-VariableFont_wght.ttf")
+    font("none/readme.txt")
+    shelf.write("own/Lato/Lato-Light.ttf", "x")
+    for (asked, name, path) in [
+      ("../Playfair Display", "playfairdisplay", "../Playfair Display"),
+      ("../Inter", "inter", "../Inter"),
+      ("../Inter/static", "inter", "../Inter/static"),
+      ("own/Lato", "lato", "own/Lato"),
+      ("own/Lato/", "lato", "own/Lato"),
+      ("./own/Lato", "lato", "own/Lato"),
+    ]
+      _ = fs.removeIfExists(s"${shelf.root}/texish.hocon")
+      assertEq(
+        shelf.add(asked).get.lines,
+        ["made project/texish.hocon", s"added $name in $path: \\typeface{$name} chooses it"],
+        asked,
+      )
+      assertEq(shelf.text("texish.hocon"), s"packages {\n  $name { path = \"$path\" }\n}\n", asked)
+      assertEq(shelf.list(), [s"$name in $path: named in project/texish.hocon"])
+    assertEq(
+      shelf.add("../none").err,
+      Some("there is no texish.hocon in none, so it is no package, and no .ttf or .otf file, so it is no typeface"),
+    )
+    assertEq(shelf.add("../nowhere").err, Some("there is no folder '../nowhere'"))
+    assertEq(
+      shelf.add("~/no such folder of fonts").err,
+      Some("there is no folder '~/no such folder of fonts'"),
+    )
+    assertEq(
+      shelf.add("ann/signs").err,
+      Some("there is no folder 'ann/signs'; a repository is written with its host, such as github.com/ann/signs"),
+    ))
+
+@test("a folder is told from a repository by how it is written")
+foldersAndRepositories()
+  for folder in [
+    "fonts/Lora",
+    "a/b/c",
+    "Lora/",
+    "~",
+    "~/fonts/Lora",
+    "./github.com/ann/signs",
+    "My Fonts/Lora",
+  ]
+    assertEq(readRequest(folder).ok, Some(PackageIn(folder)), folder)
+  for text in [
+    "https://github.com/ann/signs",
+    "github.com/ann/signs.git",
+    "ann/signs@1.0.0",
+    "-x/y",
+    "C:/fonts",
+    "Playfair Display",
+  ]
+    assert(readRequest(text).isErr, text)
+  assertEq(readRequest("google:Lora").ok, Some(FamilyOfGoogle("Lora")))
