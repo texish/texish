@@ -68,8 +68,9 @@ def page_of(name, is_command):
     pattern = (r"\\" + re.escape(name) + (end if name[0].isalpha() else "")) if is_command else r"(?<![A-Za-z@\\])" + name + end
     for part in (0, 1):
         # a sign is on the page of signs, though the page of formulas has it in an example
+        # and the pages of the language and of projects only use the commands that others explain
         last = "formulas.md" if name in symbols else None
-        for page, code in sorted(pages.items(), key=lambda item: (item[0] == "language.md", item[0] == last, item[0] == "symbols.md", item[0])):
+        for page, code in sorted(pages.items(), key=lambda item: (item[0] in ("language.md", "projects.md"), item[0] == last, item[0] == "symbols.md", item[0])):
             if re.search(pattern, code[part]): return page
     return None
 
