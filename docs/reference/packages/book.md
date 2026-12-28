@@ -375,7 +375,9 @@ Ask the printer for the thickness of a page, or for the width of the spine.
 | `…side` | the page it opens on, `right` or `any` | `right` | `right` |
 | `\thechapter`, `\thepart` | the number as it is printed | 1, 2, 3; in an appendix A, B, C | I, II, III |
 
-`\thesection` is the number of a section, `\thechapter.\numeral{\value{section}}`, and may be defined anew as these may.
+`\thesection` is the number of a section, `\thechapter.\numeral{\value{section}}`, and may be defined anew as these may. What it is defined as is printed in the
+heading, in references and in the contents. So it is with the [other numbers of `document`](document.md#sections), `\thefigure`, `\thetable`,
+`\thelisting` and `\theequation`, which have the chapter's number before their own.
 
 ### The opening pages
 

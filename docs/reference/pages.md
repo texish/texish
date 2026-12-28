@@ -69,6 +69,10 @@ The first page.
 The second.
 ```
 
+They are set as the document is, and not as the text is where the page ends. The typeface, the size and the language are those that the
+document has outside every group, and so are the spaces and margins of the lines. The color is that of the document, black or what
+`\global\color` says: a `\color{red}` without `\global` is for the text only. What else a head or a foot is to have, its macro says.
+
 `pageno` is the number of the page as a variable: `\global\set pageno {7}` numbers this page 7. A document that prints its
 numbers in another way defines `\def thepage {\roman{pageno}}`; [`document`](packages/document.md) and
 [`book`](packages/book.md) have a page number and a running head ready made.
@@ -145,6 +149,7 @@ A figure with a number and a caption is an environment of [`document`](packages/
 | `\wrapshape{circle}{right}{120pt}{…}` | the text follows an outline: `rectangle`, `circle` (or `ellipse`), `triangleup`, `triangledown` or `diamond` |
 | `\beginwrap{circle}{right}{120pt}` … `\endwrap` | the same, for an environment |
 | `\clearwrap` | goes down past the figure |
+| `\clearinitial` | goes down past the rest of an initial that is higher than its paragraph, and past no figure |
 | `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down |
 | `\cutshape{circle}{width}{height}{left}` | a gap of another outline |
 

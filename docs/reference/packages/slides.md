@@ -212,6 +212,8 @@ For slides that are not as wide, `\set slidewidth {120mm}` gives the form 4:3.
 | `\slidefootstyle` | the foot | `docfont`, 0.68 of the size |
 | `\slidefootlayout section num` | its arrangement | the part at the left, the number at the right |
 | `slideparagraphsep` | between paragraphs | 0.55em |
+| `listindent` | how far a list is set in | 1.25em |
+| `listabove`, `listbelow` | above a list and below it, beside `slideparagraphsep` | 0.55em |
 | `slidecolumngap` | between columns | 8mm |
 | `sectionslides` | `on` or `off`: a slide for each `\section` | `on` |
 | `\slidename` | the word `\autoref` has for a slide | Slide |
@@ -219,6 +221,9 @@ For slides that are not as wide, `\set slidewidth {120mm}` gives the form 4:3.
 | `slidenotessep` | from the slide to the notes | 9mm |
 | `slidenotesrulecolor` | the line around the slide there | #b8b8b8 |
 | `\slidenotesstyle` | the notes | `docfont` 13 regular |
+
+A length in em goes by the size of the text where it is used, so these grow with `slidesize`. To give one in em write `\def listindent {2em}`;
+`\set listindent {2em}` measures it at once, where it stands.
 
 The typeface is Alegreya Sans where the document has not set `\docfont` before `\use{slides}`. The title slide has the styles and spaces of the
 [title of `document`](document.md#the-title-and-the-abstract), and the slide of a section those of its headings. `\sectionsnumbered` is 0; `\def sectionsnumbered {1}` numbers the parts.

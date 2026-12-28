@@ -191,6 +191,23 @@ Nine mornings.
 See \autoref{tables}.
 ```
 
+The number of everything is a macro, and what it is defined as is printed there, in references and in the lists: `\thesection`,
+`\thesubsection`, `\thesubsubsection`, `\thefigure`, `\thetable`, `\thelisting` and `\theequation`. A level has the one above it in its
+own number. Figures, tables, listings and equations are counted through the whole document, or with `\counterwithin{figure}{section}` in each
+section, and then they have the section's number before their own.
+
+```texish
+\def thesection {\Roman{\value{section}}}
+\def thefigure {\thesection-\alph{\value{figure}}}
+\section{The walk}\label{walked}
+\subsection{The bag}
+\begin{figure}[h]
+\centering \picture width:80pt height:20pt {\fill{lightblue}\rect{0 0 80 20}}
+\caption{The sand}\label{sand}
+\end{figure}
+\autoref{walked} has \autoref{sand}.
+```
+
 To print no numbers in the whole document and keep the sections in the contents, write `\def sectionsnumbered {0}`.
 
 ## References to numbered things
@@ -611,6 +628,9 @@ mornings that this paper is about.
 The letter is made as large as its lines, so the size in `\dropcapstyle` does not matter. In place of a letter there may be a framed one, a
 drawing, or an image, as in `\dropcap[4]{\includegraphics{p.png}}{age of type}`. It is scaled as a whole to the height of its lines.
 `\dropcap` begins the paragraph itself and has to stand between paragraphs. For a word of one letter, leave the last argument empty: `\dropcap{A}{}`.
+
+Where the paragraph has fewer lines than the letter, the next one goes on beside it. All that is no plain paragraph begins under the letter: a
+heading, a list, a quotation, a displayed formula, a table, another initial. `\clearinitial` has a paragraph begin there too.
 
 ## Notes in the margin
 
