@@ -64,10 +64,10 @@ for page in sorted(glob.glob(reference + "/*.md")):
     fenced = "\n".join(re.findall(r"^```.*?^```", whole, re.S | re.M))
     rest = re.sub(r"^```.*?^```", "", whole, flags=re.S | re.M)
     # the first column of a table explains what its code begins with, but for `\set hsize {…}`, which explains the setting,
-    # and `\begin{code}`, which explains the environment, where `\begin{name}` explains `\begin`. A `|` in a table is `\|`
-    first = "\n".join(code.replace("\\|", "|") for cell in re.findall(r"^\| ((?:[^|\\]|\\.)*) \|", rest, re.M) for code in re.findall(r"`([^`\n]+)`", cell)
+    # and `\begin{code}`, which explains the environment, where `\begin{name}` explains `\begin`
+    first = "\n".join(code for cell in re.findall(r"^\| ((?:[^|\\]|\\.)*) \|", rest, re.M) for code in re.findall(r"`([^`\n]+)`", cell)
                       if not ((held := re.match(r"\\\w+ ([a-z]+)", code)) and held[1] in settings)
-                      and not re.match(r"\\(?:begin|end)\{(?!name\})", code))
+                      and not re.match(r"\\(?:begin|end)\{(?!name\})", code)).replace("\\|", "|")
     # what a table or a sentence says of a name counts before an example in which it stands
     pages[os.path.basename(page)] = (first, "\n".join(a or b for a, b in re.findall(r"``(.+?)``|`([^`\n]+)`", rest)).replace("\\|", "|"), fenced)
 
