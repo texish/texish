@@ -23,7 +23,7 @@
 # --dry-run makes the repository, leaves texish as it is, and says what would be done there. Either way it names what is left
 # to be done by hand: other files that speak of the package.
 exec python3 - "${0:A:h:h}" "$@" <<'END_OF_PROGRAM'
-import os, re, subprocess, sys
+import os, posixpath, re, subprocess, sys
 
 repo, args = sys.argv[1], sys.argv[2:]
 dry = args[:1] == ["--dry-run"]
@@ -77,12 +77,13 @@ readme = read(f"{target}/README.md")
 readme = re.sub(rf"```text\n\\use\{{{name}\}}\n```\n",
     lambda m: m[0] + f"\nIt comes with texish. A project with a manifest names it, with the version that it is set with:\n\n```sh\ntexish add {name}\n```\n", readme, count=1)
 # the pages of texish itself are at the version that the package asks for
-pages = f"https://github.com/texish/texish/blob/v{version}/docs/reference"
+texts = f"https://github.com/texish/texish/blob/v{version}"
 def lead(m):
     place, part = m[1], m[2] or ""
-    if place.startswith("../"): return f"]({pages}/{place[3:]}{part})"
+    there = lambda: f"]({texts}/{posixpath.normpath(posixpath.join(posixpath.dirname(page), place))}{part})"
+    if place.startswith("../"): return there()
     other = place.removesuffix(".md")
-    return f"](https://github.com/texish/{other}/blob/v{apart[other]}/README.md{part})" if other in apart else f"]({pages}/packages/{place}{part})"
+    return f"](https://github.com/texish/{other}/blob/v{apart[other]}/README.md{part})" if other in apart else there()
 readme = re.sub(r"\]\((?!https?:|#)([^)#\s]+)(#[^)\s]*)?\)", lead, readme)
 if f"texish add {name}" not in readme: stop(f"{page} does not begin with the block \\use{{{name}}}")
 write(f"{target}/README.md", readme)

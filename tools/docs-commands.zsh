@@ -14,7 +14,8 @@
 # A package that packages/texish.hocon names has its page in its own repository, README.md, and every link to it in docs/ is to
 # the version named there. --write corrects them, and a link that is not so is told of. docs/reference/packages/README.md has to
 # list every package. The commands of the packages are those that a package defines and its page has; the packages with
-# repositories of their own are read through the links in packages/. Exit status: 0 nothing missing, 1 something, 2 usage.
+# repositories of their own are read through the links in packages/. A page in one of those repositories that leads to texish's
+# page of a package that has a repository since is told of too, and --write corrects it there. Exit status: 0 nothing missing, 1 something, 2 usage.
 exec python3 - "${0:A:h:h}" "$@" <<'END'
 import glob, os, re, subprocess, sys, tempfile
 
@@ -120,6 +121,17 @@ for page in sorted(glob.glob(repo + "/docs/**/*.md", recursive=True)):
     if os.path.basename(page) in ("decisions.md", "commands.md"): continue
     text = open(page, encoding="utf-8").read()
     now = linked(text, os.path.dirname(page))
+    if now == text: continue
+    if write: open(page, "w", encoding="utf-8").write(now)
+    else: missing.append(""); print(f"{os.path.relpath(page, repo)}: a link to a package is not to its page; --write corrects it")
+# and the pages in the repositories themselves, which are written before the packages that they lead to have moved
+for link in sorted(glob.glob(repo + "/packages/*.texish")):
+    page = os.path.join(os.path.dirname(os.path.realpath(link)), "README.md")
+    if not os.path.islink(link) or not os.path.isfile(page): continue
+    text = open(page, encoding="utf-8").read()
+    now = re.sub(r"\]\(https://github\.com/texish/texish/blob/v[\d.]+/docs/reference/packages/([\w-]+)\.md(#[^)\s]*)?\)",
+        lambda m: f"]({address(m[1], '')}{m[2] or ''})" if m[1] in apart else m[0], text)
+    now = linked(now, os.path.dirname(page))
     if now == text: continue
     if write: open(page, "w", encoding="utf-8").write(now)
     else: missing.append(""); print(f"{os.path.relpath(page, repo)}: a link to a package is not to its page; --write corrects it")
