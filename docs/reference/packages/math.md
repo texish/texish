@@ -103,16 +103,24 @@ A table of all cases, with a column for each name and one for each formula. `nam
 
 - **digits:** `on` has 1 and 0 in place of T and F, and begins with the rows of 0. The default is `off`.
 
-| Operator | In words | In signs |
-|---|---|---|
-| not | `not` | `~`, `¬`, `\lnot` |
-| and | `and` | `&`, `∧`, `\land` |
-| or | `or` | `\|`, `∨`, `\lor` |
-| exclusive or | `xor` | `⊕`, `\oplus` |
-| implies | `implies` | `->`, `→`, `\to` |
-| if and only if | `iff` | `<->`, `↔` |
+| Operator | In words | In signs | Printed |
+|---|---|---|---|
+| not | `not` | `~`, `!`, `¬`, `\lnot`, `\neg` | ¬ |
+| and | `and` | `&`, `&&`, `∧`, `\land`, `\wedge` | ∧ |
+| or | `or` | `\|`, `\|\|`, `∨`, `\lor`, `\vee` | ∨ |
+| exclusive or | `xor` | `⊕`, `\oplus` | ⊕ |
+| implies | | `->`, `→`, `\to`, `\rightarrow` | → |
+| | `implies` | `=>`, `⇒`, `\Rightarrow` | ⇒ |
+| | | `⟹`, `\implies` | ⟹ |
+| | | `⊃`, `\supset` | ⊃ |
+| if and only if | | `<->`, `↔`, `\leftrightarrow` | ↔ |
+| | `iff` | `<=>`, `⇔`, `\Leftrightarrow` | ⇔ |
+| | | `⟺`, `\iff` | ⟺ |
+| | | `≡`, `\equiv` | ≡ |
 
-Each binds closer than those below it, and `p -> q -> r` is `p -> (q -> r)`. `true` and `false` are constants.
+Each operator binds closer than those below it, and `p -> q -> r` is `p -> (q -> r)`. `true`, `⊤` and `\top`, and `false`, `⊥` and `\bot`, are constants.
+
+`implies` and `iff` are printed as they were typed, and one table may have several of their signs. How closely a sign binds depends on its meaning alone. A `=` that is part of no sign is the one after the name of a column: `Same = p <=> q`.
 
 ```texish
 \use{document}
