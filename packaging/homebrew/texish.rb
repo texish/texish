@@ -17,6 +17,7 @@ class Texish < Formula
   depends_on "libpng"
   depends_on macos: :sequoia
   depends_on "oniguruma"
+  depends_on "openssl@4"
 
   url "https://github.com/texish/texish/releases/download/v#{version}/texish-#{version}-macos-arm64.tar.xz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
