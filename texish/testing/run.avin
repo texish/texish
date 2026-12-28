@@ -1,0 +1,131 @@
+module texish.testing
+
+// A document that is read a piece at a time, and what became of it: its boxes, its pages, what it said, and its mistake.
+import avin.time.{Date, date}
+import texish.assets.AssetSource
+import texish.document.Sheet
+import texish.engine.{ImageLibrary, NoImages}
+import texish.font.Typefaces
+import texish.hyphenation.Hyphenator
+import texish.lang.{Position, TexishError, Value, Warning}
+import texish.layout.{Box, Matrix}
+import texish.pages.PageBody
+import texish.typeset.{ImageShelf, Typesetting}
+
+// A warning in one line, with the lines it is about: `m at line 31`, `m at lines 31--48 of book.texish`.
+briefly(warning: Warning) -> string
+  fileOf(place: Position) -> string = place.source.name.fold("", name -> s" of $name")
+  val place = (warning.position, warning.end orElse warning.position) match
+    (Some(a), Some(b)) ->
+      val (inA, inB) = (fileOf(a), fileOf(b))
+      if inA != inB then s" from line ${a.line}$inA to line ${b.line}$inB"
+      elif a.line == b.line then s" at line ${a.line}$inA"
+      else s" at lines ${a.line}--${b.line}$inA"
+    _ -> ""
+  warning.message + place
+
+// A word on a page, with the place of its start from the top left corner, and how far from there the point is that is 1
+// along its line.
+data PlacedWord(text: string, x: real, y: real, along: (real, real))
+
+// A document that has been read.
+class Run(
+    val typesetting: Typesetting,
+    sheetsShipped: Buffer[Sheet],
+    said: Buffer[string],
+    warned: Buffer[string],
+)
+  private val bodiesShipped = Buffer[PageBody]()
+  var error: Option[TexishError] = None
+
+  // The page bodies are caught as they ship.
+  watch() = typesetting.pages.onPage(body ->
+    bodiesShipped += body
+    Ok(()))
+
+  // Reads more of the document.
+  read(source: string)
+    if error.isEmpty then error = typesetting.process(source).err
+
+  // The sheets shipped, and the page on each, which is a box as large as the paper.
+  printed -> Vector[Sheet] = sheetsShipped.toVector
+  sheets -> Vector[Box] = printed.map(_.page)
+
+  // The pages shipped, each its text block alone.
+  pages -> Vector[PageBody] = bodiesShipped.toVector
+
+  // The words set on each page, from the top down, without its head and foot.
+  pageWords -> Vector[Vector[string]] = pages.map(page -> words(page.box))
+
+  messages -> Vector[string] = said.toVector
+  warnings -> Vector[string] = warned.toVector
+
+  // What is on the main vertical list, and the lines among it.
+  items -> Vector[Box] = typesetting.engine.page.items.toVector
+  lines -> Vector[Box] = items.filter(isLine)
+
+  value(name: string) -> Value = typesetting.handler.get(name)
+
+  // What is drawn on each sheet, as a canvas records it.
+  drawn -> Vector[Recorder] = sheets.map(sheet ->
+    val canvas = Recorder()
+    sheet.drawFromTop(canvas, 0.0, 0.0)
+    canvas
+  )
+
+  // The words drawn on each sheet, in order.
+  sheetWords -> Vector[Vector[string]] = drawn.map(_.texts.map((s, _, _) -> s))
+
+  // The words drawn on the page counted from 0, through whatever turns and moves them.
+  wordsOn(page: int) -> Vector[PlacedWord]
+    val found = Buffer[PlacedWord]()
+    val kept = Buffer[Matrix]()
+    var now = Matrix.identity
+    for op in self.drawn(page).ops
+      op match
+        Save -> kept += now
+        Restore -> now = kept.remove(kept.length - 1)
+        Transformed(matrix) -> now = now.times(matrix)
+        Text(text, x, y) ->
+          val ((left, top), (right, foot)) = (now.map(x, y), now.map(x + 1.0, y))
+          found += PlacedWord(text, left, top, (right - left, foot - top))
+        _ -> ()
+    found.toVector
+
+  // This document, which must have been read without an error.
+  sound -> Run
+    assertEq(error.map(_.message), None)
+    self
+
+  // The message of the error the document stopped with, and where it is, as `line:column`.
+  failure -> (string, string) = error match
+    Some(e) -> (e.message, e.position.fold("nowhere", p -> s"${p.line}:${p.column}"))
+    None -> fail("the document has no error")
+
+// Starts a document with nothing in it, which is set on `day`. It is read with [Run.read].
+start(
+    assets: AssetSource = PackageFiles(),
+    patterns: string -> Option[Hyphenator] = _ -> None,
+    images: ImageLibrary = NoImages,
+    fonts: Typefaces = FixedFonts(),
+    day: Option[Date] = Some(date(2026, 12, 26)),
+) -> Run
+  val sheets = Buffer[Sheet]()
+  val said = Buffer[string]()
+  val warned = Buffer[string]()
+  val typesetting = Typesetting
+    .start(
+      fonts,
+      sheet -> sheets += sheet,
+      assets,
+      tell = message -> said += message,
+      warn = warning -> warned += briefly(warning),
+      patterns = patterns,
+      images = Some(ImageShelf(images)),
+      day = day,
+    )
+    .ok
+    .get
+  val run = Run(typesetting, sheets, said, warned)
+  run.watch()
+  run

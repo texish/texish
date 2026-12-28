@@ -1,0 +1,160 @@
+module texish.testing
+
+// The words on the sheets of a document that has ended, each with its place and what its font was chosen by. They are set
+// in [StyledFonts]: every character, and a space, is 6 wide, 8 above the baseline and 2 below it, whatever the size.
+import avin.time.date
+import texish.document.{ReferenceTable, Sheet, untilStable}
+import texish.engine.FontChoice
+import texish.lang.TexishError
+import texish.layout.{Canvas, Color, FillRule, GlyphRun, Image, Matrix, Paint, Pen, Segment}
+import texish.typeset.Typesetting
+
+// A run of text as it is drawn: where it begins, on which sheet from 0, and what its font was chosen by.
+data Word(text: string, x: real, y: real, sheet: int, font: FontChoice)
+
+impl Word
+  end -> real = x + 6.0 * real(text.charCount)
+  styled(tag: string) -> bool = font.style contains tag
+
+// A sheet that keeps the words drawn on it.
+private class Paper(sheet: int): Canvas
+  val words = Buffer[Word]()
+
+  override drawGlyphs(run: GlyphRun, x: real, y: real) -> unit = run.font match
+    font: StyledFont -> words += Word(run.text, x, y, sheet, font.choice)
+    _ -> fail(s"'${run.text}' is in a font of no choice")
+
+  override save() -> unit = ()
+  override restore() -> unit = ()
+  override transform(matrix: Matrix) -> unit = ()
+  override fillRect(x: real, y: real, width: real, height: real, color: Color) -> unit = ()
+
+  override drawLine(
+      x1: real,
+      y1: real,
+      x2: real,
+      y2: real,
+      thickness: real,
+      color: Color,
+  ) -> unit = ()
+
+  override drawImage(image: Image, x: real, y: real, width: real, height: real) -> unit = ()
+  override fillPath(path: Vector[Segment], rule: FillRule, paint: Paint) -> unit = ()
+  override strokePath(path: Vector[Segment], pen: Pen, color: Color) -> unit = ()
+  override clipPath(path: Vector[Segment], rule: FillRule) -> unit = ()
+
+// Words as they read: those that touch on a line are one, and others have a space between them.
+reading(words: Vector[Word]) -> string
+  val text = StringWriter()
+  var last: Option[Word] = None
+  for word in words
+    if last is Some(before) then
+      val touch = before.sheet == word.sheet and before.y == word.y
+        and -0.5 < word.x - before.end < 0.5
+      if not touch then text.write(" ")
+    text.write(word.text)
+    last = Some(word)
+  text.text
+
+// A document that has ended, by its sheets.
+class Pages(val run: Run)
+  // The words on each sheet, in the order they are drawn.
+  val sheets: Vector[Vector[Word]] = run.sheets.zipWithIndex.map((sheet, i) ->
+    val paper = Paper(i)
+    sheet.drawFromTop(paper, 0.0, 0.0)
+    paper.words.toVector
+  )
+
+  words -> Vector[Word] = sheets.flatten
+
+  // The text of each sheet as it reads, and of them all.
+  texts -> Vector[string] = sheets.map(reading)
+  text -> string = reading(words)
+
+  // The words of each sheet, their places left out.
+  strings -> Vector[Vector[string]] = sheets.map(_.map(_.text))
+
+  // A variable or a parameter as the document ended with it.
+  number(name: string) -> real = run.value(name).number.getOrElse(fail(s"$name is no number"))
+
+  // The left edge of the text, and its top and its foot on the sheet.
+  margin -> real = number("hoffset")
+  top -> real = number("voffset")
+  foot -> real = top + number("vsize")
+
+  has(text: string) -> bool = words.exists(_.text == text)
+
+  // The first word drawn that is `text`.
+  at(text: string) -> Word = words.find(_.text == text) match
+    Some(word) -> word
+    None -> fail(s"'$text' is not drawn: ${texts}")
+
+  x(text: string) -> real = at(text).x
+  y(text: string) -> real = at(text).y
+
+  // The first word drawn that has `part` in it.
+  holding(part: string) -> Word = words.find(_.text contains part) match
+    Some(word) -> word
+    None -> fail(s"'$part' is not drawn: ${texts}")
+
+  // What is above the text and what is below it, in the order of the sheets.
+  heads -> Vector[Word] = words.filter(_.y < top)
+  folios -> Vector[Word] = words.filter(_.y > foot)
+
+  // The words between `from` and `to`, both among them, that are in the text, by lines from the top.
+  lines(sheet: int = 0) -> Vector[Vector[Word]]
+    val inText = sheets(sheet).filter(word -> top <= word.y <= foot)
+    inText.groupBy(_.y).toVector.sortBy((y, _) -> y).map((_, line) -> line.sortBy(_.x))
+
+private opened(source: string, files: Map[string, string], references: ReferenceTable) -> Run
+  val sheets = Buffer[Sheet]()
+  val said = Buffer[string]()
+  val warned = Buffer[string]()
+  val typesetting = Typesetting
+    .start(
+      StyledFonts(),
+      sheet -> sheets += sheet,
+      PackageFiles(files),
+      tell = message -> said += message,
+      warn = warning -> warned += briefly(warning),
+      references = references,
+      day = Some(date(2026, 12, 26)),
+    )
+    .ok
+    .get
+  val run = Run(typesetting, sheets, said, warned)
+  run.watch()
+  run.read(source)
+  if run.error.isEmpty then run.error = run.typesetting.finish().err
+  run
+
+// Reads a document to its end, once.
+pagesOf(source: string, files: Map[string, string] = {}) -> Pages =
+  Pages(opened(source, files, ReferenceTable()).sound)
+
+private untilSettled(
+    source: string,
+    files: Map[string, string],
+) -> Result[Pages, TexishError]
+  val result = untilStable(
+    (references, _) ->
+      val run = opened(source, files, references)
+      run.error match
+        Some(error) -> Err(error)
+        None -> Ok(run),
+    _ -> (),
+  )
+  result.map(done ->
+    assert(done.settled)
+    Pages(done.output)
+  )
+
+// Reads a document as often as its references need, which must settle.
+settledPages(source: string, files: Map[string, string] = {}) -> Pages =
+  untilSettled(source, files) match
+    Ok(pages) -> pages
+    Err(error) -> fail(error.toString)
+
+// The mistake in a document that is read as often as its references need.
+mistakeIn(source: string) -> TexishError =
+  untilSettled(source, {}).err.getOrElse(fail("the document has no mistake"))
