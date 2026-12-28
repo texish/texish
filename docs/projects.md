@@ -260,8 +260,6 @@ Each names the file and line, in the manifest or the source.
 - The tree of `avin-lang/json` gives `4.50` as 4.5 and rounds a number of twenty digits; it should keep a number's text,
   as those of `hocon` and `yaml` do.
 - `format` of a date knows English names only. Names by language belong in avin.
-- `File.read(max)` of avin answers fewer bytes than it is asked for after a `readLine`, though the file goes on. A
-  package with a file of more than about 8 KB cannot be fetched until that is put right.
 - avin's own fetching leaves large-file filters and line ends as the machine has them, so its checksums have the fault
   named under "Security".
 - Its code for coordinates, versions, checksums and `vendor/` is inside the compiler, in sysl. As an avin library it
@@ -278,7 +276,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 |---|---|
 | 1, built | The manifest: finding and checking it, `document`, `main`, `output`, `\title` over it |
 | 2, built | Files: root, `./`, `assets`, letter case, nothing outside; packages with a root of their own, `path` |
-| 3, built, but waits for avin ("What is missing") | Fetching: cache, versions, `texish.sum`, offline, a hostile project as a test |
+| 3, built | Fetching: cache, versions, `texish.sum`, offline, a hostile project as a test |
 | 4 | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |
 | 5 | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |
 | 6 | The typeface repositories, the small installation, `texish-fonts` |
