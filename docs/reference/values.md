@@ -123,7 +123,7 @@ A field that no item has is an error that names those there are:
 ```
 
 ```text
-\maximum: no item has a field 'sould'; there are
+\maximum: no item has a field 'sould'; there are name, line, opened, sold, Unit price
 ```
 
 ## Maps
