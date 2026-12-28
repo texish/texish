@@ -34,6 +34,11 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\for\x{items}{…}` | the body for each item. `\forloop` says where the loop is: `forloop.index`, `.first`, `.last`, `.length`, and `.rindex` from the end |
 | `\while {condition} {…}` | for as long as it holds |
 
+A conditional has its `\fi`, and at most one `\else`: one that is never ended is an error at its `\if`, and so is an `\else` or a `\fi`
+with no `\if`. Macros may hold a part of one each, `\def whenbig n {\if {n > 5}}` and then `\whenbig{7}…\fi`; but the part that is not taken is passed over and not
+run, so the `\else` or `\fi` that ends it is written out. What an argument, a value or the body of a
+loop holds is whole.
+
 `\done` does nothing, and may close a loop for the eye.
 
 ## Numbers
@@ -117,13 +122,13 @@ a text, which counts as the list of its characters. A name with a backslash that
 | Command | What it does |
 |---|---|
 | `\begin{name}…\end{name}` | sets what stands between in an environment, which is a group |
-| `\newenvironment name a [b:3] {begin} {end}` | makes one; `endinpar:on` before the parameters lets the end code run in the last paragraph |
+| `\newenvironment name a [b:3] {begin} {end}` | makes one. Both codes have the parameters, as they were given to `\begin`; `endinpar:on` before the parameters lets the end code run in the last paragraph |
 | `\renewenvironment` | changes one there is |
 | `\newrawenvironment name {code}` | one whose body is not run: the code finds it as text in `rawbody`, and the directory of its file in `rawdir` |
 | `\renewrawenvironment` | changes such a one |
 
 ```texish
-\newenvironment remark who {\par\bold{Note by \who.} } {\par}
+\newenvironment remark who {\par\bold{Note.} } { \italic{\who}\par}
 \begin{remark}{Ann}
 The gate does not close.
 \end{remark}

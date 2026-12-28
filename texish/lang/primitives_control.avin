@@ -7,11 +7,8 @@ val iterationLimit: int = 1_000_000
 private registerControl(processor: Processor)
   processor.registerValue("if", ifCommand, Steers)
   processor.registerValue("ifx", ifxCommand, Steers)
-  // met while a branch runs, `\else` begins the one to skip
-  processor.registerValue("else", effect = Steers, command = (p, _) ->
-    p.skipToFi()
-    Ok(()))
-  processor.registerValue("fi", (_, _) -> Ok(()), Steers)
+  processor.registerValue("else", (p, place) -> p.elseMet(place), Steers)
+  processor.registerValue("fi", (p, place) -> p.fiMet(place), Steers)
   processor.registerAction("for", forCommand, Steers)
   processor.registerAction("while", whileCommand, Steers)
   processor.registerAction("done", (_, _) -> Ok(()), Steers)
@@ -22,8 +19,7 @@ private ifCommand(processor: Processor, place: Option[Position]) -> Outcome
   val isBraced = processor.peekToken() is BeginGroup(_)
   val condition = processor.readWrittenSpan(place)?
   if not isBraced then processor.checkConditionEnds()?
-  if not processor.evalCondition(condition, place)? then processor.skipToElseOrFi()
-  Ok(())
+  processor.beginConditional("if", processor.evalCondition(condition, place)?, place)
 
 // `\ifx a b`: whether the next two tokens mean the same.
 private ifxCommand(processor: Processor, place: Option[Position]) -> Outcome
@@ -34,8 +30,7 @@ private ifxCommand(processor: Processor, place: Option[Position]) -> Outcome
   val same = (first, second) match
     (Text(x, _), Text(y, _)) -> x == y
     _ -> first.isNamed and second.isNamed and sameMeaning(processor, first, second)
-  if not same then processor.skipToElseOrFi()
-  Ok(())
+  processor.beginConditional("ifx", same, place)
 
 // Whether two names mean the same. Two macros do that take the same parameters and have the same body;
 // two that have no meaning do; a primitive is itself, under whatever name; and two variables do whose
@@ -160,29 +155,76 @@ impl Processor
       failure(raw"a condition stands in braces: \if {n > 2} … \fi", at)
     _ -> Ok(())
 
-  // Skips the branch not taken, past the `\else` or the `\fi` that ends it. Conditionals in the branch are
-  // skipped whole.
-  skipToElseOrFi() = skipBranch(true)
+  // Begins the conditional of the command `name`, whose condition `holds` or not: the branch it chooses is what is read
+  // next. A conditional ends in the run of tokens that it began in, which may be reading a macro or a file inside another.
+  beginConditional(name: string, holds: bool, place: Option[Position]) -> Outcome
+    val unended = whereWritten(TexishError(s"\\$name without a matching \\fi", place))
+    if holds
+      conditionals += OpenConditional(unended, false)
+      return Ok(())
+    passBranch() match
+      Some(ControlSeq("else", _)) ->
+        skipSpaces()
+        conditionals += OpenConditional(unended, true)
+        Ok(())
+      Some(_) -> Ok(())
+      None -> Err(unended)
 
-  // Skips past the `\fi` that ends the conditional.
-  skipToFi() = skipBranch(false)
+  // `\else` where the branch before it has been run: passes over the one that it begins.
+  private elseMet(place: Option[Position]) -> Outcome
+    val open = endConditional("else", place)?
+    if open.isInElse then return secondElse(place)
+    passBranch() match
+      Some(ControlSeq("else", at)) -> secondElse(at)
+      Some(_) -> Ok(())
+      None -> Err(open.unended)
 
-  private skipBranch(stopsAtElse: bool) = passingOver(() -> passBranch(stopsAtElse))
+  // `\fi` where the branch before it has been run.
+  private fiMet(place: Option[Position]) -> Outcome
+    endConditional("fi", place)?
+    Ok(())
 
-  private passBranch(stopsAtElse: bool)
-    // an entry of a table counts the groups in it, the skipped ones too
-    if openEntry.isEmpty and hasMoreTokens() and top.takeBranch(stopsAtElse) is Some(end)
+  // Takes the innermost conditional that is open in the run being processed, for the command `name` which ends it.
+  private endConditional(
+      name: string,
+      place: Option[Position],
+  ) -> Result[OpenConditional, TexishError] =
+    if conditionals.length <= conditionalsBelow
+      failure(s"\\$name without a matching \\if", place)
+    else Ok(conditionals.remove(conditionals.length - 1))
+
+  // Fails where a conditional begun in the run being processed is still open.
+  private checkConditionalsEnded() -> Outcome =
+    if conditionals.length <= conditionalsBelow then Ok(()) else Err(conditionals.last.unended)
+
+  // Passes over a branch, and answers the `\else` or the `\fi` that ends it, which is taken too. Conditionals in the
+  // branch are passed over whole. None where the run being processed has no end of it.
+  private passBranch() -> Option[Token]
+    val outer = isPassingOver
+    isPassingOver = true
+    defer isPassingOver = outer
+    // an entry of a table counts the groups in it, those passed over too
+    if openEntry.isEmpty and mayPassOver() and top.takeBranch() is Some(end)
       countTaken(top, true)
-      if end is ControlSeq("else", _) then skipSpaces()
-      return ()
-    var depth = 1
-    while hasMoreTokens()
-      take() match
+      return Some(end)
+    var depth = 0
+    while mayPassOver()
+      val token = take()
+      token match
         ControlSeq("if" | "ifx", _) -> depth += 1
-        ControlSeq("else", _) if stopsAtElse and depth == 1 ->
-          skipSpaces()
-          return ()
+        ControlSeq("else", _) if depth == 0 -> return Some(token)
         ControlSeq("fi", _) ->
+          if depth == 0 then return Some(token)
           depth -= 1
-          if depth == 0 then return ()
         _ -> ()
+    None
+
+  // Whether the run being processed has a token left to pass over.
+  private mayPassOver() -> bool = hasMoreTokensAbove(floor) and not top.isBound
+
+private secondElse(place: Option[Position]) -> Outcome =
+  failure("a second \\else in one conditional", place)
+
+// A conditional one of whose branches is being run: the error that it is where nothing ends it, and whether the branch
+// is that after its `\else`.
+private data OpenConditional(unended: TexishError, isInElse: bool)

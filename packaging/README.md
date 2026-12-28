@@ -26,7 +26,9 @@ A font goes in only with the text of its license beside it, and never one under 
 ## The steps
 
 1. Set the version in `avin.hocon` and in `texish/version.avin`.
-2. `avin build . -O2 -o <file>`
+2. `MACOSX_DEPLOYMENT_TARGET=15.0 avin build . -O2 -o <file>`. Without the variable the program runs only on the macOS of the SDK
+   that it was built with. 15.0 is the oldest that Homebrew supports; `archives.py` has it as `LEAST_MACOS`, stops where
+   `vtool -show-build <file>` says another, and the formula must name the same.
 3. `packaging/archives.py --engine <file> --fonts <directory of the repositories> --out <directory>`
 4. `packaging/smoke-test.zsh <directory>/texish-*-macos-arm64.tar.xz <directory>/texish-fonts-*.tar.xz <directory of the repositories>`
 5. Tag the commit `v<version>`, and make the release at GitHub with both archives.
