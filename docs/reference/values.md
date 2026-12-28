@@ -12,7 +12,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 
 | Command | What it does |
 |---|---|
-| `\set name {…}` `\set name = {…}` | keeps a text as it is written, or what an expression gives; there need be no space around the `=` |
+| `\set name {…}` `\set name = {…}` | keeps a text as it is written, or what an expression gives; there need be no space around the `=`. The name may have a `_` between its letters, `unit_price`; that of a command may not |
 | `\the{…}` | prints what an expression gives |
 | `\def name a b= [c:3] {…}` | a macro; see [macros](language.md#macros) |
 | `\keep` `\global` | before a `\set`, `\def`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
@@ -20,7 +20,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\let new old` | another name for a command |
 | `\addto name {…}` | puts code at the end of a macro |
 | `\usename{name}` | runs the command whose name is worked out |
-| `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it |
+| `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it; nothing where there is no such macro, as `\inplace{name}` with a name worked out |
 | `\newlength{gap}` `\setlength{gap}{6pt}` `\addtolength{gap}{2pt}` | a length, set and added to; `\set gap = {gap + 2pt}` does the same |
 | `\detokenize{…}` | its argument as it is written, nothing in it run |
 | `\scantokens{…}` | the reverse: reads a text as source. `dir:` is where the files in it are looked for |
@@ -76,6 +76,12 @@ loop holds is whole.
 | `\filter\x{xs}{condition}` | those for which it holds |
 | `\transform\x{xs}{expression}` | what the expression gives for each |
 | `\join{\xs}{, }` | one text, with something between |
+
+Each of these takes the items written out too, `\total{1 2 3}`, `\minimum{3 9 1}`, `\maximum{2pt 1in}`, `\nth{red green}{2}`, as `\for`
+does; an item with spaces stands in braces. A single word that names no list is a text, and its items are its characters.
+`\size`, `\contains` and `\indexof` ask about a text, and take what is written out as one, spaces and all: `\contains{to be}{o b}`.
+A variable with a text of several words stands for the words where a list is asked for, `\join{\line}{-}`; for the commands that
+take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `\reverse` and `\put`, it is the text.
 
 ```texish
 \set xs {\seq{3 1 2}}

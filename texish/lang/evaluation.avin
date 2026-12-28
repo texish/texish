@@ -59,15 +59,32 @@ impl Processor
       elif tokens.exists(_.isNamed) then rehearse(() -> evalTokensExpr(tokens, place))
       else evalTokensExpr(tokens, place))
 
-  // Runs `body` for what it answers alone: it adds nothing to the document, and every variable and counter is
-  // afterwards as it was.
+  // Runs `body` for what it answers alone: it adds nothing to the document, and every variable, macro, counter and
+  // environment is afterwards as it was, however far `body` set it.
   rehearse[A](body: () -> Result[A, TexishError]) -> Result[A, TexishError]
     var answer: Option[A] = None
-    counters.restoring(() ->
+    counters.rehearsing(() ->
       handler.rehearsing(() ->
         answer = Some(body()?)
         Ok(())))?
     Ok(answer.get)
+
+  // What evaluates the last argument of a command that first does something with those before it, which it asks for before
+  // it does. In a call, `rehearse("…", n)`, that is the expression there, and otherwise the argument that comes next.
+  argumentAfterContent(place: Option[Position]) -> () -> Result[Value, TexishError]
+    val expression = awaited
+    awaited = None
+    expression.getOrElse(() -> evalArgumentExpr(place))
+
+  // Runs `body`, a command that is to find `expression` for its last argument.
+  private withAwaited[A](
+      expression: Option[() -> Result[Value, TexishError]],
+      body: () -> A,
+  ) -> A
+    val outer = awaited
+    awaited = expression
+    defer awaited = outer
+    body()
 
   // Reads an argument of a string function, where characters written out are those characters and not the
   // number they would read as: `\upcase{007}` is 007, and `\trim{1.20 }` is 1.20, white space around them or not.
@@ -105,13 +122,39 @@ impl Processor
         and (value is Text(_, _) or value is Material(_, _, _))
     then textFolder = value.folder.orElse(projectFolder)
 
-  // Reads an argument that is a sequence or a map to look into. One word that names such a variable stands for it, `{xs}`
-  // or `{row.parts}`, as it does for `\for`; a name that is not set is an error, and anything else is a value as everywhere.
+  // Reads an argument that is a list, by the rule of `\for`: one word that names such a variable stands for it, `{xs}` or
+  // `{row.parts}`, a name that is not set is an error, several items written out are those items, `{3 9 1}`, and a
+  // variable that holds a text of several words stands for the words. Any other text is the sequence of its characters.
   evalListArgument(place: Option[Position]) -> Result[Value, TexishError]
+    val span = readBareSpan(place)?
+    val items = itemsOf(span)
+    if items.length > 1 then return evalSeveral(span, items, place)
+    evalListSpan(span, place, () ->
+      if not standForWords(items) then return evalSpan(span, place)
+      val value = keepingContent(() -> evalSpan(span, place))?
+      wordsIn(self, value, place) match
+        Some(words) if words.length > 1 -> Ok(Sequence(words))
+        _ -> Ok(if keeping then value else value.plain))
+
+  // As [evalListArgument], where a variable that holds a text stands for its characters, whatever they are: `\head{\word}` is
+  // the first letter. A number is one value, unless it `isText`, the characters that it is written with.
+  evalItemsArgument(
+      place: Option[Position],
+      isText: bool = true,
+  ) -> Result[Value, TexishError]
+    val span = readBareSpan(place)?
+    val items = itemsOf(span)
+    if items.length > 1 then return evalSeveral(span, items, place)
+    evalListSpan(span, place, () ->
+      if isText then evalStringSpan(span, place) else evalSpan(span, place))
+
+  // Reads an argument that is a map to look into, which a word names as it does a list.
+  evalMapArgument(place: Option[Position]) -> Result[Value, TexishError]
     val span = readBareSpan(place)?
     evalListSpan(span, place, () -> evalSpan(span, place))
 
-  // As [evalListArgument], where characters written out are those characters, as [evalStringArgument] has them.
+  // Reads an argument that is a list or a text to ask something of, where what is written out is that text, spaces and
+  // all, as [evalStringArgument] has it.
   evalListOrTextArgument(place: Option[Position]) -> Result[Value, TexishError]
     val span = readBareSpan(place)?
     evalListSpan(span, place, () -> evalStringSpan(span, place))
@@ -156,7 +199,7 @@ impl Processor
   private valueOf(span: Span, place: Option[Position]) -> Result[Value, TexishError]
     // a group that is the whole of it is only an expression in parentheses
     val inner = span.bare.settled.bare
-    if inner.tokens is [head, Text(s, _), after*]
+    if joinedPath(inner.tokens) is [head, Text(s, _), after*]
         and head.isNamed
         and s.startsWith(".")
         and after.forall(_.isBlank)
@@ -175,7 +218,7 @@ impl Processor
     checkNamed(span, place)?
     var core = trimBlanks(span.tokens)
     while isWrappingGroup(core) do core = trimBlanks(core.slice(1, core.length - 1))
-    val alone = core match
+    val alone = joinedPath(core) match
       [Text(_, _)] -> evalText(core)
       [head] -> meaningOf(head)
       [head, Text(s, _)] if head.isNamed and s.startsWith(".") ->

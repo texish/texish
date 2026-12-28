@@ -84,8 +84,9 @@ braces. A stop or a comma straight after it is of the text:
 | `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment |
 | `\boxparts name` | what is in it, as a list of maps for a macro to look at. Each has `kind`, `x`, `y`, `width`, `height`, `depth`, and more by its kind |
 
-A name is a letter, and after it letters and digits. It ends where they do, so the period in `\lower 5pt \box sign.` is
-the text's. That holds for every command that takes a name, a hook's too.
+A name is a letter, and after it letters, digits and `_` between them, `sign_2`. It ends where they do, so the period in
+`\lower 5pt \box sign.` is the text's, and so is the `_` in `\box sign_`. In a formula a `_` after the name of a box begins a
+subscript. That holds for every command that takes a name, a hook's too.
 
 ```texish
 \setbox sign \hbox{Four beats}
@@ -94,7 +95,7 @@ The sign is \the{wd("sign")} wide: \copy sign. Twice: \box sign.
 
 ## Measuring
 
-These give a value, and set nothing of their content. In the text they print it; in an expression all but `\rehearse` are functions too,
+These give a value, and set nothing of their content. In the text they print it; in an expression they are functions too,
 `isoneline("Harbor")` and `inkleft(0pt, 10pt, "L")`:
 
 | Command | What it gives |
@@ -103,6 +104,16 @@ These give a value, and set nothing of their content. In the text they print it;
 | `\isoneline{…}` | whether it fits on one line of the page |
 | `\inkleft{low}{high}{…}` `\inkright{low}{high}{…}` | where what is drawn between two heights begins and ends |
 | `\rehearse{…}{value}` | what the value would be after the content was set |
+
+`\rehearse` sets its content and works the value out while all is as the content has left it: what it sets with `\set`, `\keep` or
+`\global\set`, its macros and its counters. Then everything is as it was before, the labels, notes and marks in it too, and nothing in
+it is warned of. In an expression it is `rehearse("…", value)`.
+
+```texish
+\set n {0}
+\set r = {rehearse("\set n {5}", n)}
+\r{} in the rehearsal, and \n{} after it.
+```
 
 `\whereused{…}` keeps content as it is written until it is used, for a macro whose size goes by the font around it, as a logo.
 

@@ -40,6 +40,14 @@ class Scopes
   // How many times that has begun.
   private var restorings = 0
 
+  // While [Scopes.rehearsing] runs, each variable changed since it began, as it was then, and what puts back all else
+  // that has changed.
+  private var rehearsal: Option[Buffer[Replaced]] = None
+  private val undoings = Buffer[() -> unit]()
+
+  // How many times that has begun or ended.
+  private var rehearsals = 0
+
   // How many variables without a name have been given one.
   private var named = 0
 
@@ -254,6 +262,47 @@ class Scopes
       restorings += 1
     body()
 
+  // Runs `body`, of which nothing stays: every variable has the value it had before it, those too that `body` sets
+  // globally or that a package sets in it, and what [Scopes.whenUndone] was given in it is run, the last first. It closes
+  // the groups it opens, and no other.
+  rehearsing[A](body: () -> A) -> A
+    val outer = rehearsal
+    val changed = Buffer[Replaced]()
+    val undone = undoings.length
+    rehearsals += 1
+    rehearsal = Some(changed)
+    // a group, so that nothing `body` sets is noted in the scopes around it
+    enter()
+    val (inside, macro) = (groups, running)
+    defer
+      running = macro
+      // after an error one may be open still, which whoever opened it closes
+      if groups == inside then exit()
+      while undoings.length > undone
+        val undo = undoings.remove(undoings.length - 1)
+        undo()
+      rehearsal = outer
+      while changed.nonEmpty
+        changed.remove(changed.length - 1).putBack()
+      rehearsals += 1
+    body()
+
+  // Has `undo` put back what is about to change, where that is only rehearsed.
+  whenUndone(undo: () -> unit) = if rehearsal.isDefined then undoings += undo
+
+  // As [Scopes.whenUndone], for the entry `key` of `entries`, and for whether `item` is one of `items`.
+  noteEntry[K: Eq & Hash, V](entries: mutable.Map[K, V], key: K) =
+    if rehearsal.isDefined
+      val was = entries.get(key)
+      undoings += () -> was match
+        Some(value) -> entries(key) = value
+        None -> _ = entries.remove(key)
+
+  noteMember[A: Eq & Hash](items: mutable.Set[A], item: A) =
+    if rehearsal.isDefined
+      val was = items.contains(item)
+      undoings += () -> if was then _ = items.add(item) else _ = items.remove(item)
+
   // Runs `body` with no value for any variable whose name `hides`, and gives each afterwards what it had before, those that
   // `body` sets globally too. It closes the groups it opens, and no other.
   hiding[A](hides: string -> bool, body: () -> A) -> A
@@ -280,6 +329,9 @@ class Scopes
     if before is Some(changed) and variable.noted != restorings
       variable.noted = restorings
       changed.addOne(variable.asItIs)
+    if rehearsal is Some(changed) and variable.rehearsed != rehearsals
+      variable.rehearsed = rehearsals
+      changed.addOne(variable.asItIs)
     variable
 
   // The names that a document may type of the variables whose value `counts`, but for those that a package has for itself.
@@ -292,6 +344,7 @@ class Scopes
 
   // Notes that a package, or else the document, gives `name` to something. What the document has named once is its own.
   private noteMaker(name: string, isPackage: bool)
+    noteMember(ofPackages, name)
     if not isPackage then ofPackages.remove(name)
     elif not bindings.get(name).exists(_.depth >= 0) then ofPackages.add(name)
 
@@ -336,6 +389,7 @@ class Variable(
 
   // When its value was last kept to be put back.
   private var noted: int = 0
+  private var rehearsed: int = 0
 
   // How many times its value has been asked for by its name.
   private var reads: long = 0

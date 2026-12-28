@@ -1,0 +1,96 @@
+module texish.lang
+
+// Names with a `_` in them. The character is a token of its own, for it begins a subscript in a formula, so a name
+// written `unit_price` comes as three tokens. Where a name, the field of a map or an option is read they are made one;
+// everywhere else they stay apart. A name has letters, digits and `_` after its first letter, and does not end in one that
+// stands before anything else: `\box a_` is the box `a` and a `_`.
+
+// The text of the word at `from` with every `_` and word that stand against it, for as long as `goesOn` holds of what
+// there is, and the index after it.
+private joinedAt(
+    tokens: Vector[Token],
+    from: int,
+    until: int,
+    goesOn: string -> bool,
+) -> (string, int)
+  if from >= until or tokens(from) is not Text(first, _) then return ("", from)
+  var (text, end) = (first, from + 1)
+  while goesOn(text)
+    var next = end
+    while next < until and tokens(next) is Active('_', _) do next += 1
+    if next == end or next >= until then return (text, end)
+    if tokens(next) is not Text(more, _) or not more.head.isLetterOrDigit then return (text, end)
+    text = text + "_".repeat(next - end) + more
+    end = next + 1
+  (text, end)
+
+// `tokens` with those from `from` on made one that [joinedAt] joins.
+private joinedFrom(tokens: Vector[Token], from: int, goesOn: string -> bool) -> Vector[Token]
+  if from + 2 >= tokens.length or tokens(from + 1) is not Active('_', _) then return tokens
+  val (text, end) = joinedAt(tokens, from, tokens.length, goesOn)
+  if end == from + 1 then tokens
+  else (tokens.take(from) :+ Token.Text(text, tokens(from).position)) ++ tokens.drop(end)
+
+// `body` with the names of its `parameters` made one where they have a `_`, but not in a formula.
+private withJoined(body: Vector[Token], parameters: Vector[string]) -> Vector[Token]
+  val names = parameters.filter(_.contains("_"))
+  if names.isEmpty then return body
+  val out = Vector.newBuilder[Token]()
+  var inFormula = false
+  var i = 0
+  while i < body.length
+    val (text, end) =
+      if inFormula or i > 0 and body(i - 1) is Active('_', _) then ("", i + 1)
+      else joinedAt(body, i, body.length, isName)
+    if end > i + 1 and names.exists(name -> hasWord(text, name))
+      out.addOne(Token.Text(text, body(i).position))
+      i = end
+    else
+      if body(i) is Active('$', _) then inFormula = not inFormula
+      out.addOne(body(i))
+      i += 1
+  out.result()
+
+// Whether a word may go on after `s`, which is a name that an option begins with, or that and the word it is given.
+private isOptionSoFar(s: string) -> bool = s.splitOnce(":") match
+  Some((name, value)) -> isName(name) and isWordSoFar(value)
+  None -> isName(s)
+
+private isWordSoFar(s: string) -> bool =
+  s.headOption.exists(_.isLetter) and s.lastOption.exists(_.isLetterOrDigit)
+
+// The same for a point with a field after it, and more of them.
+private isPathSoFar(s: string) -> bool =
+  s.startsWith(".") and s.last.isLetterOrDigit and s.forall(c -> isNameChar(c) or c == '.')
+
+impl Processor
+  // Makes the name that comes next one token.
+  private joinName() = joinNext(isName, _ -> true)
+
+  // Makes the option that comes next one token, its name and a word given for it. In a formula nothing is joined.
+  private joinOption() =
+    if not handler.readsFormula then
+      joinNext(isOptionSoFar, joined -> optionWord(Token.Text(joined, None)).isDefined)
+
+  // Makes the word that comes next, which is given for an option, one token.
+  private joinWord() = if not handler.readsFormula then joinNext(isWordSoFar, _ -> true)
+
+  // Makes the fields that come next one token, `.unit_price`, where `accepts` holds of them.
+  private joinFields(accepts: string -> bool) = joinNext(isPathSoFar, accepts)
+
+  private joinNext(goesOn: string -> bool, accepts: string -> bool) =
+    if peekToken() is Text(s, _) and goesOn(s) then top.join(goesOn, accepts)
+
+  // The next token, without taking it, an option whole.
+  private optionNext() -> Token
+    joinOption()
+    peekToken()
+
+  // `tokens`, which may be a name or a path, with each name in it one token. After a command in a formula a `_` begins a
+  // subscript.
+  private joinedPath(tokens: Vector[Token]) -> Vector[Token] = tokens match
+    [Text(_, _), Active('_', _), _*] ->
+      joinedFrom(tokens, 0, s -> isWordSoFar(s) and s.forall(c -> isNameChar(c) or c == '.'))
+    [head, Text(_, _), Active('_', _), _*] if head.isNamed and not handler.readsFormula ->
+      joinedFrom(tokens, 1, isPathSoFar)
+    _ -> tokens
