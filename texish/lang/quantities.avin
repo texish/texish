@@ -97,6 +97,7 @@ impl Processor
         if rest.isEmpty then evalSignedArgumentExpr(place)?
         elif isSignRun(rest) then applySigns(rest, evalSignedArgumentExpr(place)?, place)?
         else applyFactor([Text(rest, place)], parseScalar(rest, handler.fontUnit), place)?
+      if endsAtUnit and rest.nonEmpty and value is Dimen(_) then endLength()
       params = params.adding(
         name,
         value,
@@ -140,12 +141,13 @@ impl Processor
     if not begins then pushBack(passed.toVector)
 
   // Reads the `plus` and `minus` parts that may follow a length, `\vskip 12pt plus 2pt minus 1fil`, and
-  // answers the glue they make of it, or the length where there is neither. Spaces passed over while
-  // looking for a part that is not there are put back.
+  // answers the glue they make of it, or the length where there is neither. They may be on the lines below, up to a
+  // blank one, and the space after the last amount is taken, as that after a length is.
   readGlueContinuation(natural: real, place: Option[Position]) -> Result[Value, TexishError]
     val plus = readFlex("plus", place)?
     val minus = readFlex("minus", place)?
     if plus.isEmpty and minus.isEmpty then return Ok(Dimen(natural))
+    endLength()
     val (stretch, stretchOrder) = plus.getOrElse((0.0, 0))
     val (shrink, shrinkOrder) = minus.getOrElse((0.0, 0))
     Ok(Glue(natural, stretch, shrink, stretchOrder, shrinkOrder))
@@ -154,27 +156,35 @@ impl Processor
       keyword: string,
       place: Option[Position],
   ) -> Result[Option[(real, int)], TexishError]
-    val skipped = takeSpaces()
-    if not takeKeyword(keyword)
-      pushBack(skipped)
-      return Ok(None)
-    nextToken() match
+    if takeFlex(keyword) is not Some(amount) then return Ok(None)
+    amount match
       Text(s, at) -> parseFlex(s, handler.fontUnit) match
         Some(flex) -> Ok(Some(flex))
         None -> failure(s"expected a dimension or fil/fill amount after '$keyword', got '$s'", at)
       _ -> failure(s"expected a dimension or fil/fill amount after '$keyword'", place)
 
-  // Takes `keyword`, `plus` or `minus`, where it comes next, with the amount after it parted from what follows that.
-  private takeKeyword(keyword: string) -> bool
-    peekToken() match
-      Text(word, _) if word == keyword -> nextToken()
-      Text(word, at) if word.startsWith(keyword) and startsAmount(word.stripPrefix(keyword)) ->
-        nextToken()
-        pushBack([Text(word.stripPrefix(keyword), at)])
-      _ -> return false
-    skipSpaces()
+  // Takes the part of a glue that `keyword`, `plus` or `minus`, begins, and answers what is written for its amount,
+  // parted from what follows that. `None` where the word does not come next, and then nothing is taken.
+  //
+  // On the line of the glue the word belongs to it, whatever comes after it. On a line below, where it may begin a
+  // sentence, it does only if an amount comes after it.
+  private takeFlex(keyword: string) -> Option[Token] = readingAhead(() ->
+    val passed = takeBlanks()
+    val written = peekToken()
+    if written is not Text(word, at) or not beginsFlex(word, keyword)
+      pushBack(passed)
+      return None
+    nextToken()
+    val joined = word stripPrefix keyword
+    if joined.nonEmpty then pushBack([Text(joined, at)])
+    val between = takeBlanks()
     partAfter(flexAndRest)
-    true
+    val isAmount = peekToken() is Text(s, _) and parseFlex(s, handler.fontUnit).isDefined
+    if isAmount or not passed.exists(_ is Newline(_)) then return Some(nextToken())
+    // what was joined to the word comes back with it
+    if joined.nonEmpty then nextToken()
+    pushBack((passed :+ written) ++ between)
+    None)
 
   // Where the run of characters that comes next begins with a quantity, as `parted` has it, parts it from what is written
   // after it, which is no part of it: `-1ptY` is a length and then a Y.
@@ -207,16 +217,23 @@ impl Processor
     val isAmount = quantityOf(evalText([text])) is Num(_) | Dimen(_)
     Option.when(isAlone and isAmount, written)
 
-  private takeSpaces() -> Vector[Token]
-    val spaces = Vector.newBuilder[Token]()
-    while peekToken() is Space(_, _) do spaces.addOne(nextToken())
-    spaces.result()
+  // Takes the spaces that come next, and the end of the line with them where the line after it is not blank.
+  private takeBlanks() -> Vector[Token]
+    val blanks = Buffer[Token]()
+    while peekToken() is Space(_, _) do blanks += nextToken()
+    if peekToken() is Newline(_)
+      blanks += nextToken()
+      while peekToken() is Space(_, _) do blanks += nextToken()
+      if peekToken() is Newline(_)
+        pushBack(blanks.toVector)
+        return []
+    blanks.toVector
 
   // Reads an argument that is a quantity. Signs may stand before it, in braces and out of them, an odd
   // number of minus signs negating it: `\kern-\w`. A length without braces ends with its unit, as in TeX: `\kern-1ptY`
-  // is a kern and then a Y. A macro whose text is a quantity stands for it. With
-  // `factor`, a number directly before a length is that multiple of it (see `applyFactor`). With `equals`, an
-  // `=` may come first, as in `\hsize=300pt`.
+  // is a kern and then a Y, and takes the space after it or the end of the line. A macro whose text is a quantity
+  // stands for it. With `factor`, a number directly before a length is that multiple of it (see `applyFactor`).
+  // With `equals`, an `=` may come first, as in `\hsize=300pt`.
   evalSignedArgumentExpr(
       place: Option[Position],
       factor: bool = true,
@@ -242,7 +259,10 @@ impl Processor
         _ ->
           val span = if written.isGroup then written.insideAsWritten else Code(argument).whole()
           val value = amountIn(span, place, () -> evalQuantity(argument, place, factor, depth))?
-          return applySigns(signs, value, place)
+          val signed = applySigns(signs, value, place)?
+          // with no factor it is a number that is wanted
+          if factor and not written.isGroup and argument is [Text(_, _)] then endLength()
+          return Ok(signed)
 
   private evalQuantity(
       argument: Vector[Token],
@@ -471,6 +491,10 @@ private isNumber(s: string) -> bool = numberPattern.matches(s)
 
 // Whether `s` may stand before a length: a number, or signs alone.
 private isFactor(s: string) -> bool = isNumber(s) or isSignRun(s)
+
+// Whether `word` is `keyword`, `plus` or `minus`, with the amount after it or without.
+private beginsFlex(word: string, keyword: string) -> bool =
+  word == keyword or (word.startsWith(keyword) and startsAmount(word stripPrefix keyword))
 
 // Whether `s` begins as a number does.
 private startsAmount(s: string) -> bool =
