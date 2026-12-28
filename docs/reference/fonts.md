@@ -127,7 +127,7 @@ comes next.
 ## Languages
 
 The language says where words are parted at the end of a line, how quotations are written, and the order of an index. The day that
-[`\today`](language.md#the-day) gives is in words for English, Chinese, Japanese and Korean, and in digits for the others.
+[`\today`](language.md#today) gives is in words for English, Chinese, Japanese and Korean, and in digits for the others.
 
 | Command | What it does |
 |---|---|
