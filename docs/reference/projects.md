@@ -229,7 +229,7 @@ typeface {
 | `faces` | the font files, by their paths in the package. Without it they are all the `.ttf` and `.otf` files in `fonts/` itself |
 | `script` | the script it is made for, by its code in ISO 15924, as `Grek`; where another typeface lacks letters of that script, this one is asked for them first. A typeface for Latin letters is asked last |
 | `baseline` | what stands in for the baseline that the files say, as a part of the size: `0.8` |
-| `ligatures` | what is formed as it is typed, where the font has it: `usual`, quotes, dashes and letters joined as in fi; `marks`, without the letters; `all`, with arrows too; `none`. It is `usual` otherwise |
+| `ligatures` | what is formed as it is typed, where the font has it: `usual`, quotes, dashes and letters joined as in fi; `marks`, without the letters, which then stay apart even where the font itself would join them; `all`, with arrows too; `none`. It is `usual` otherwise |
 
 In `faces`, `file` is the font. `style` is for what the file does not say, as small capitals, or says wrongly; it replaces the whole
 style of the file, in [the words of `\font`](fonts.md#typeface-and-size). `ligatures` may be said of one face. Where all
@@ -439,8 +439,10 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `book comes with texish and has no release of its own: \use{book} needs no entry in texish.hocon` | only `\use` it |
 | `lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon` | only choose it |
 | `gentium is a typeface that has no release of its own: brew install edadma/tap/texish-fonts` | install the typefaces |
+| `charis is a typeface that has no release yet` | wait for one, or put its fonts in a folder of `fonts/` |
 | `hindi is another name of the typeface devanagari: texish add devanagari, or brew install …` | add it by its own name, or install the typefaces |
 | `there is no typeface 'gentium' here: texish add gentium, or brew install …` | do one of the two |
+| `there is no typeface 'charis' here: texish add charis` | do that; no installation promises to have it |
 | `there is no typeface 'harbor' here: the folder fonts/harbor has no .ttf or .otf file in it` | put the fonts in that folder itself, not below it |
 | `\use: 'signs' is a typeface, which \typeface{signs} chooses: it needs no \use` | leave the `\use` out |
 | `the typeface 'signs' is a package here, and the folder fonts/signs too: …` | rename the folder, or take the package out |

@@ -38,7 +38,7 @@ fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
 
 | Command | What it does |
 |---|---|
-| `\font ebgaramond 11 regular` | typeface, size and style at once. The style may be several words, and ends with the line or the group |
+| `\font ebgaramond 11 regular` | typeface, size and style at once. The style is one word; one of several words is in braces, `\font ebgaramond 11 {bold italic}`, since a word after the style is text. It is `regular` where the line or the group ends before it |
 | `\typeface{ebgaramond}` | another typeface, in the size and style of the text |
 | `\fontsize{14}` | another size; `\fontsize{0.8em}` is a part of the size there is. The lines are 1.2 times that apart, or what `\set baselineskip {13pt}` after it says; the size is the only argument |
 | `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
@@ -78,8 +78,14 @@ These typefaces come with texish:
 [installed](start.md#installing) there are also, for Latin letters, `ebgaramond`, `alegreya`, `gentium`, `gentiumbook`,
 `cinzel`, `pt`, `nosifer` and `rubik-wet-paint`; for other scripts `hebrew`, `ezra`, `arabic`, `amiri`, `devanagari`, `bengali`, `gujarati`,
 `gurmukhi`, `kannada`, `telugu`, `tamil`, `ethiopic`, `thai`, `cjksc` (Chinese, simplified), `cjktc` (Chinese, traditional), `cjkjp` (Japanese)
-and `cjkkr` (Korean); and `petaluma`, for music that looks handwritten. A character that the typeface of the text does not have
-is taken from one of these, and a warning says which for a whole script. One that no typeface has is not printed, and is warned of:
+and `cjkkr` (Korean); and `petaluma`, for music that looks handwritten.
+
+More are added to a [project](projects.md#typefaces) one by one, as with `texish add charis`: `charis`, `petrona` and `playfair` for text,
+`greatvibes` and `montecarlo`, which are written with a pen, `roboto`, a sans-serif, and `galatia`, for Greek. A document may give one of these names to
+a font of its own with `\loadfont`.
+
+A character that the typeface of the text does not have
+is taken from one of those that are installed, and a warning says which for a whole script. One that no typeface has is not printed, and is warned of:
 
     Missing character: There is no 𐀀 (U+10000) in font lmroman (line 3, column 5)
 

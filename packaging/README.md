@@ -9,6 +9,7 @@
 
 | File | |
 |---|---|
+| `fonts/` | the signs of `chess`, the one typeface that has no repository, since no project adds it |
 | `fonts.tsv` | which typefaces go in which archive, with the license, the files and the repository of each |
 | `link-fonts.zsh` | makes a `fonts` folder for a development copy, of links into the repositories of the typefaces |
 | `LICENSE-UNICODE` | the license of the data of Unicode in the program |
@@ -17,9 +18,13 @@
 
 ## The typefaces
 
-Each family has a repository of its own at [github.com/texish](https://github.com/texish), `font-alegreya` and so on, with the
-folders that texish knows in its `fonts/`, the license, and where the files are from. The scripts here take the directory that
-holds them all side by side. A new typeface is a repository, a row in `fonts.tsv`, and a description in `typefaces/`, which `list.hocon` there names.
+Each typeface has a repository of its own at [github.com/texish](https://github.com/texish), under the name that a document
+calls it by, `alegreya` and so on: the package that `texish add alegreya` fetches, with the folders that texish knows in its
+`fonts/` and the license. The scripts here take the directory that holds them all side by side. The four typefaces for Chinese,
+Japanese and Korean are one folder in the archive, `NotoSerifCJK`, of which each repository has a part.
+
+A new typeface is a repository, a row in `fonts.tsv`, and a description in `typefaces/`, which `list.hocon` there names. One that
+only a package brings, and no archive, needs no row; it stands in the list under `separate`.
 
 A font goes in only with the text of its license beside it, and never one under the GPL: `archives.py` stops and names it.
 
