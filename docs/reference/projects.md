@@ -137,7 +137,7 @@ packages {
 
 - **The document names all that it uses itself.** What its packages need is fetched too, but `\use{theorem}` in the document wants
   `theorem` in the manifest, though another package brought it.
-- **The packages that come with texish need no entry**: `document`, `book`, `music` and [the others](README.md#packages) are there as
+- **The packages that come with texish need no entry**: `document`, `book`, `music` and [the others](packages/README.md) are there as
   installed. One that the manifest names is taken from where that says. They have no repositories of their own yet, so do not
   name one of them with a version.
 - **Of each package there is one copy, the highest version that any manifest names**, and never a newer one that nobody

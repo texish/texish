@@ -182,7 +182,7 @@ In a drawing or a table a color is a name of the web, `navy`, or a code, `#14213
 
 ## The packages
 
-Each has [a page](reference/README.md#packages) with all it can do. `bibliography` and `glossary` are used with `document` or `book`; the others need no
+Each has [a page](reference/packages/README.md) with all it can do. `bibliography` and `glossary` are used with `document` or `book`; the others need no
 other.
 
 | Package | For | Example |

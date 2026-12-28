@@ -1,7 +1,7 @@
 # Drawing
 
 `\picture` is a drawing in the text: lines, shapes, words and pictures at places that numbers give. Diagrams, plots, circuits and
-maps have packages that draw with it; see [the list](README.md#packages). Images from files are [at the end](#images).
+maps have packages that draw with it; see [the list](packages/README.md). Images from files are [at the end](#images).
 
 ```texish
 \picture width:200pt height:80pt {

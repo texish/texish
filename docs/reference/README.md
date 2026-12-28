@@ -29,36 +29,5 @@ How a document or a package is given another look is told in [styling](../stylin
 
 ## Packages
 
-A package is loaded with `\use{name}` at the beginning of the document. All of these come with texish.
-
-| For | Package | What it is |
-|---|---|---|
-| Whole documents | [`document`](packages/document.md) | an article or a report: title, sections, lists, figures, contents, index |
-| | [`book`](packages/book.md) | chapters and parts, front matter, covers, running heads |
-| | [`letter`](packages/letter.md) | a letter for a window envelope |
-| | [`resume`](packages/resume.md) | what someone has done, on a page or two |
-| | [`slides`](packages/slides.md) | a talk |
-| | [`usfm`](packages/usfm.md) | Scripture from a USFM file |
-| Parts of a document | [`bibliography`](packages/bibliography.md) | citations and lists of works, from BibTeX |
-| | [`box`](packages/box.md) | framed and tinted boxes that go over pages |
-| | [`exercises`](packages/exercises.md) | exercises, with the solutions at the back |
-| | [`glossary`](packages/glossary.md) | terms and abbreviations |
-| | [`math`](packages/math.md) | theorems, proofs, truth tables |
-| | [`units`](packages/units.md) | quantities with their units |
-| | [`calendar`](packages/calendar.md) | a month or a year |
-| | [`barcode`](packages/barcode.md) | bar codes, QR codes, Data Matrix codes |
-| Drawings | [`diagram`](packages/diagram.md) | boxes and the lines between them: flowcharts, automata, trees |
-| | [`plot`](packages/plot.md) | curves, points and bars on two axes |
-| | [`circuit`](packages/circuit.md) | electronics and logic gates |
-| | [`timing`](packages/timing.md) | signals over time |
-| | [`railroad`](packages/railroad.md) | the syntax of a grammar |
-| | [`chemistry`](packages/chemistry.md) | formulas, reactions, molecules |
-| | [`map`](packages/map.md) | maps by longitude and latitude |
-| | [`music`](packages/music.md) | staff notation |
-| | [`chords`](packages/chords.md) | chord boxes for the guitar |
-| | [`chess`](packages/chess.md) | games and positions |
-| What the others share | [`base`](packages/base.md) | type sizes, spaces, alignment, quotations: for a poster or a card, without the rest of `document` |
-| | [`typefaces`](packages/typefaces.md) | the typeface that packages set their own words in |
-| | [`drawing`](packages/drawing.md) | the settings that all drawings follow |
-| For writers of packages | [`blocks`](packages/blocks.md) | the space around what stands between paragraphs |
-| | [`currentlabel`](packages/currentlabel.md) | what a `\label` names |
+What a document does beyond that, chapters, plots, music, is in packages, loaded with `\use{name}`. [The list](packages/README.md) has
+all that come with texish, each with its page.

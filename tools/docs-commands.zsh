@@ -9,7 +9,12 @@
 #
 # Each command has to be on a page of docs/reference as `\name`, and each setting by its name, in a piece of code. What is
 # not is printed, and so is a name that stands in docs/reference/commands.md and is known no more. That page is the list of
-# all of them with the page that has each, which --write makes anew. Exit status: 0 nothing missing, 1 something, 2 usage.
+# all of them with the page that has each, which --write makes anew.
+#
+# A package that packages/texish.hocon names has its page in its own repository, README.md, and every link to it in docs/ is to
+# the version named there. --write corrects them, and a link that is not so is told of. docs/reference/packages/README.md has to
+# list every package. The commands of the packages are those that a package defines and its page has; the packages with
+# repositories of their own are read through the links in packages/. Exit status: 0 nothing missing, 1 something, 2 usage.
 exec python3 - "${0:A:h:h}" "$@" <<'END'
 import glob, os, re, subprocess, sys, tempfile
 
@@ -95,6 +100,45 @@ for name in sorted(settings):
     elif name in macros: defined.append((f"`\\{name}`", page))
     else: settled.append((f"`{name}`", page))
 
+# the packages, and the links to their pages
+apart = dict(re.findall(r'^  ([a-z][\w-]*) = "([^"]+)"', read("packages", "texish.hocon").split("packages {", 1)[1], re.M))
+packages = sorted(os.path.basename(file)[:-7] for file in os.listdir(os.path.join(repo, "packages")) if file.endswith(".texish"))
+inside = os.path.join(reference, "packages")
+def address(name, folder):
+    """The link to the page of a package, from a page in `folder`."""
+    if name in apart: return f"https://github.com/texish/{name}/blob/v{apart[name]}/README.md"
+    return os.path.relpath(os.path.join(inside, name + ".md"), folder)
+def linked(text, folder):
+    """The text of a page with the links to packages as they have to be."""
+    def right(m):
+        away = re.fullmatch(r"https://github\.com/texish/([\w-]+)/blob/v[\d.]+/README\.md", m[1])
+        place = os.path.normpath(os.path.join(folder, m[1]))
+        name = away[1] if away else os.path.basename(place)[:-3] if os.path.dirname(place) == inside else None
+        return f"]({address(name, folder)}{m[2] or ''})" if name in packages else m[0]
+    return re.sub(r"\]\(([^)#\s]+\.md)(#[^)\s]*)?\)", right, text)
+for page in sorted(glob.glob(repo + "/docs/**/*.md", recursive=True)):
+    if os.path.basename(page) in ("decisions.md", "commands.md"): continue
+    text = open(page, encoding="utf-8").read()
+    now = linked(text, os.path.dirname(page))
+    if now == text: continue
+    if write: open(page, "w", encoding="utf-8").write(now)
+    else: missing.append(""); print(f"{os.path.relpath(page, repo)}: a link to a package is not to its page; --write corrects it")
+listed = set(re.findall(r"^\| [^|]*\| \[`([\w-]+)`\]", read("docs", "reference", "packages", "README.md"), re.M))
+for name in packages:
+    if name not in listed: missing.append(name); print(f"not in docs/reference/packages/README.md: {name}")
+for name in sorted(listed - set(packages)): missing.append(name); print(f"in docs/reference/packages/README.md, and no package: {name}")
+
+ofpackages = []
+for name in packages:
+    file = os.path.join(repo, "packages", name + ".texish")
+    page = os.path.join(os.path.dirname(os.path.realpath(file)), "README.md") if name in apart else os.path.join(inside, name + ".md")
+    if not (os.path.exists(file) and os.path.exists(page)):
+        print(f"{name} has a repository of its own, which is not beside this one: git clone https://github.com/texish/{name}", file=sys.stderr); sys.exit(2)
+    told = open(page, encoding="utf-8").read()
+    code = "\n".join(re.findall(r"^```.*?^```|`[^`\n]+`", told, re.S | re.M))
+    defined = re.findall(r"^\\(?:def |newenvironment\{)([a-z]+)\b", open(file, encoding="utf-8").read(), re.M)
+    ofpackages.append((name, [c for c in sorted(set(defined)) if re.search(r"\\(?:begin\{)?" + c + r"(?![A-Za-z@])", code)]))
+
 def lists(rows):
     groups = {}
     for shown, page in rows:
@@ -104,7 +148,7 @@ def lists(rows):
 made = f"""# Every command and setting
 
 All that the engine itself knows, each with the page that says what it does. This page is made by `tools/docs-commands.zsh`.
-The commands of the packages, as `\\section` and `\\plot`, are on [their pages](README.md#packages).
+Those of [the packages](#commands-of-the-packages) are at the end.
 
 ## Commands
 
@@ -122,6 +166,12 @@ setting it to anything else is an error.
 These hold what is run at their place, and are defined: `\\def headline {{…}}`. To `\\set` one is an error.
 
 {lists(defined)}
+
+## Commands of the packages
+
+What each [package](packages/README.md) defines, on its page. An environment, as `theorem`, is written `\\begin{{theorem}}`.
+
+{chr(10).join(f"**[{name}]({address(name, reference)})** " + " · ".join(f"`{chr(92)}{c}`" for c in found) + chr(10) for name, found in ofpackages if found).rstrip()}
 """
 index = os.path.join(reference, "commands.md")
 for name in missing: print(f"on no page: {name}")
