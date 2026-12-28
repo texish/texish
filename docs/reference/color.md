@@ -10,6 +10,7 @@ A color is written as
 | Command | What it does |
 |---|---|
 | `\color{navy}` | the text, and lines and frames with it, to the end of the group |
+| `\global\color{navy}` | the document: the text in every group from here on, the footnotes, and the head and foot of each page |
 | `\textcolor{navy}{…}` | these words |
 | `\color[0.5]{navy}` | with an opacity from 0 to 1; `\textcolor` takes it too |
 | `\pagecolor{ivory}` | the paper, from this page on |
