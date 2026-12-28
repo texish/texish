@@ -165,7 +165,8 @@ A figure with a number and a caption is an environment of [`document`](packages/
 | `\beginwrap{circle}{right}{120pt}` … `\endwrap` | the same, for an environment |
 | `\clearwrap` | goes down past the figure |
 | `\clearinitial` | goes down past the rest of an initial that is higher than its paragraph, and past no figure |
-| `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down |
+| `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down. Whatever comes next stands beside it: text, a formula, a list, a box |
+| `\cutout from:line for:initial {width}{height}{left}` | the place of a large letter of your own, set in the first line that comes next, as `\dropcap` makes it. Only lines of text stand beside it; what is anything else begins under it, and a `\vbox` is as high as the letter |
 | `\cutshape{circle}{width}{height}{left}` | a gap of another outline |
 
 `wrapsep` is the distance from the text, 12pt, and `wrappenalty`, 10000, how bad it is to end a page beside a figure.
