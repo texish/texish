@@ -78,11 +78,11 @@ These typefaces come with texish:
 and `cjkkr` (Korean); and `petaluma`, for music that looks handwritten. A character that the typeface of the text does not have
 is taken from one of these, and a warning says which for a whole script. One that no typeface has is not printed, and is warned of:
 
-    Missing character: There is no 𐀀 (U+10000) in font lmroman at line 3
+    Missing character: There is no 𐀀 (U+10000) in font lmroman (line 3, column 5)
 
 In a formula the warning names the command too, where one asks for the character:
 
-    Missing character: There is no ж (U+0436) in the math fonts lmmath and newcmmath at line 3
+    Missing character: There is no ж (U+0436) in the math fonts lmmath and newcmmath (line 3, column 5)
 
 ## The monospaced and the sans-serif letters
 
