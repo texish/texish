@@ -10,8 +10,8 @@ listings, a table of contents, references and an index.
 The text is in Latin Modern Roman at 10 points, with 12 points from line to line, a first-line indent and a page number at the
 foot of each page. All of it can be changed.
 
-For chapters and parts, use [`book`](book.md), which builds on this package. For a talk, use [`slides`](slides.md); for a letter,
-[`letter`](letter.md).
+For chapters and parts, use [`book`](book.md), which builds on this package. For a talk, use [`slides`](https://github.com/texish/slides/blob/v1.0.0/README.md); for a letter,
+[`letter`](https://github.com/texish/letter/blob/v1.0.0/README.md).
 
 - [A small document](#a-small-document)
 - [The title](#the-title)
@@ -729,7 +729,7 @@ The tables are old \cite{lubbock}, and the theory is older \cite{newton, lubbock
 \end{thebibliography}
 ```
 
-To have the list made from a file of works, use [`bibliography`](bibliography.md).
+To have the list made from a file of works, use [`bibliography`](https://github.com/texish/bibliography/blob/v1.0.0/README.md).
 
 ## The page number and the running head
 
@@ -1127,4 +1127,4 @@ be hyphenated.
 - `\maketitle` prints no date of its own. Write `\date{\today}` for that of the day.
 - It has one column. `\columns` sets text in several.
 - `\subparagraph` is the lowest heading, and there is no setting that leaves the lower levels out of the contents.
-- Theorems and proofs are in [`math`](math.md), and framed boxes in [`box`](box.md).
+- Theorems and proofs are in [`math`](https://github.com/texish/math/blob/v1.0.0/README.md), and framed boxes in [`box`](https://github.com/texish/box/blob/v1.0.0/README.md).

@@ -470,5 +470,5 @@ chapterside and partside are right or any, not 'left' (line 2, column 1):
 - `\dedication`, `\copyrightpage` and the covers do not appear in the contents or in the outline.
 - Page numbers do not begin again with a part or a chapter, and chapters not with a part. For that write
   `\counterwithin{chapter}{part}`.
-- Notes are at the foot of the page. For exercises with their solutions at the end of the book, use [`exercises`](exercises.md).
+- Notes are at the foot of the page. For exercises with their solutions at the end of the book, use [`exercises`](https://github.com/texish/exercises/blob/v1.0.0/README.md).
 - The text is at 10 points whatever the paper. Choose the size with `\font` and `\set baselineskip`.

@@ -7,7 +7,7 @@ or a task.
 \use{currentlabel}
 ```
 
-[`document`](document.md), [`box`](box.md) and [`math`](math.md) load it, so a document that uses one of them has it. What a document needs for
+[`document`](document.md), [`box`](https://github.com/texish/box/blob/v1.0.0/README.md) and [`math`](https://github.com/texish/math/blob/v1.0.0/README.md) load it, so a document that uses one of them has it. What a document needs for
 theorems is ready in `math`, and for boxes with a number in `box`.
 
 ## Example

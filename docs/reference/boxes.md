@@ -48,7 +48,7 @@ Something wider than its box stands out of it, and there is a warning. `\hss` at
 | `\fcolorbox{navy}{lightblue}{…}` | a frame and a color |
 
 `fboxrule` is how thick the frame is, 0.4pt, and `fboxsep` the room inside it, 3pt. `\colorbox[0.5]{…}{…}` has an opacity. Boxes with a
-title, over several pages, are in [the package `box`](packages/box.md).
+title, over several pages, are in [the package `box`](https://github.com/texish/box/blob/v1.0.0/README.md).
 
 ```texish
 \set fboxsep {5pt}
@@ -122,4 +122,4 @@ nothing in it is warned of. In an expression it is `rehearse("…", value)`.
 ## Steps
 
 For slides: `\stepmark from:2 to:3` says that what comes after it in the box is seen only at those steps, and `\atstep{2}{…}` sets
-content as it is seen at one. The package [`slides`](packages/slides.md) makes its steps of these.
+content as it is seen at one. The package [`slides`](https://github.com/texish/slides/blob/v1.0.0/README.md) makes its steps of these.

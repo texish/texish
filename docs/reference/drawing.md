@@ -231,4 +231,4 @@ A file is looked for beside the file that names it and beside the document. In a
 ## Maps
 
 `\readgeojson west:… south:… east:… north:… width:… detail:… {coast.geojson}` reads coasts, borders and rivers as lines to draw, or with `only:` and `by:` those of some names. The package
-[`map`](packages/map.md) does that for you.
+[`map`](https://github.com/texish/map/blob/v1.0.0/README.md) does that for you.

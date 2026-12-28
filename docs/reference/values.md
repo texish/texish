@@ -195,8 +195,8 @@ A field that no item has is an error that names those there are:
 | `\whenused{box}{…}` | runs code when that package has been loaded, or never |
 | `\readdata{stations.csv}` | what a file of data holds, CSV, TSV, JSON, JSONL or SIFT; see [data from a file](language.md#data-from-a-file) |
 | `\datarows{\names}{fields}` | the same written in the document |
-| `\readbibtex{refs.bib}` | the works in a file of BibTeX, as a map, for the package [`bibliography`](packages/bibliography.md) |
-| `\usfm{john.usfm}` | sets a book of Scripture; it needs the package [`usfm`](packages/usfm.md). With `usfmintro` 0 its introduction is left out |
+| `\readbibtex{refs.bib}` | the works in a file of BibTeX, as a map, for the package [`bibliography`](https://github.com/texish/bibliography/blob/v1.0.0/README.md) |
+| `\usfm{john.usfm}` | sets a book of Scripture; it needs the package [`usfm`](https://github.com/texish/usfm/blob/v1.0.0/README.md). With `usfmintro` 0 its introduction is left out |
 
 ## Environments
 

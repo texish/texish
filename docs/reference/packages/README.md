@@ -13,28 +13,28 @@ The links are set by `tools/docs-commands.zsh --write`; the words are written he
 |---|---|---|
 | Whole documents | [`document`](document.md) | an article or a report: title, sections, lists, figures, contents, index |
 | | [`book`](book.md) | chapters and parts, front matter, covers, running heads |
-| | [`letter`](letter.md) | a letter for a window envelope |
-| | [`resume`](resume.md) | what someone has done, on a page or two |
-| | [`slides`](slides.md) | a talk |
-| | [`usfm`](usfm.md) | Scripture from a USFM file |
-| Parts of a document | [`bibliography`](bibliography.md) | citations and lists of works, from BibTeX |
-| | [`box`](box.md) | framed and tinted boxes that go over pages |
-| | [`exercises`](exercises.md) | exercises, with the solutions at the back |
-| | [`glossary`](glossary.md) | terms and abbreviations |
-| | [`math`](math.md) | theorems, proofs, truth tables |
-| | [`units`](units.md) | quantities with their units |
-| | [`calendar`](calendar.md) | a month or a year |
-| | [`barcode`](barcode.md) | bar codes, QR codes, Data Matrix codes |
-| Drawings | [`diagram`](diagram.md) | boxes and the lines between them: flowcharts, automata, trees |
-| | [`venn`](venn.md) | Venn diagrams: sets as circles, with regions shaded and marked |
-| | [`plot`](plot.md) | curves, points and bars on two axes |
-| | [`circuit`](circuit.md) | electronics and logic gates |
-| | [`timing`](timing.md) | signals over time |
-| | [`railroad`](railroad.md) | the syntax of a grammar |
-| | [`chemistry`](chemistry.md) | formulas, reactions, molecules |
-| | [`map`](map.md) | maps by longitude and latitude |
-| | [`music`](music.md) | staff notation |
-| | [`chords`](chords.md) | chord boxes for the guitar |
+| | [`letter`](https://github.com/texish/letter/blob/v1.0.0/README.md) | a letter for a window envelope |
+| | [`resume`](https://github.com/texish/resume/blob/v1.0.0/README.md) | what someone has done, on a page or two |
+| | [`slides`](https://github.com/texish/slides/blob/v1.0.0/README.md) | a talk |
+| | [`usfm`](https://github.com/texish/usfm/blob/v1.0.0/README.md) | Scripture from a USFM file |
+| Parts of a document | [`bibliography`](https://github.com/texish/bibliography/blob/v1.0.0/README.md) | citations and lists of works, from BibTeX |
+| | [`box`](https://github.com/texish/box/blob/v1.0.0/README.md) | framed and tinted boxes that go over pages |
+| | [`exercises`](https://github.com/texish/exercises/blob/v1.0.0/README.md) | exercises, with the solutions at the back |
+| | [`glossary`](https://github.com/texish/glossary/blob/v1.0.0/README.md) | terms and abbreviations |
+| | [`math`](https://github.com/texish/math/blob/v1.0.0/README.md) | theorems, proofs, truth tables |
+| | [`units`](https://github.com/texish/units/blob/v1.0.0/README.md) | quantities with their units |
+| | [`calendar`](https://github.com/texish/calendar/blob/v1.0.0/README.md) | a month or a year |
+| | [`barcode`](https://github.com/texish/barcode/blob/v1.0.0/README.md) | bar codes, QR codes, Data Matrix codes |
+| Drawings | [`diagram`](https://github.com/texish/diagram/blob/v1.0.0/README.md) | boxes and the lines between them: flowcharts, automata, trees |
+| | [`venn`](https://github.com/texish/venn/blob/v1.0.0/README.md) | Venn diagrams: sets as circles, with regions shaded and marked |
+| | [`plot`](https://github.com/texish/plot/blob/v1.0.0/README.md) | curves, points and bars on two axes |
+| | [`circuit`](https://github.com/texish/circuit/blob/v1.0.0/README.md) | electronics and logic gates |
+| | [`timing`](https://github.com/texish/timing/blob/v1.0.0/README.md) | signals over time |
+| | [`railroad`](https://github.com/texish/railroad/blob/v1.0.0/README.md) | the syntax of a grammar |
+| | [`chemistry`](https://github.com/texish/chemistry/blob/v1.0.0/README.md) | formulas, reactions, molecules |
+| | [`map`](https://github.com/texish/map/blob/v1.0.0/README.md) | maps by longitude and latitude |
+| | [`music`](https://github.com/texish/music/blob/v1.0.0/README.md) | staff notation |
+| | [`chords`](https://github.com/texish/chords/blob/v1.0.0/README.md) | chord boxes for the guitar |
 | | [`chess`](https://github.com/texish/chess/blob/v1.0.0/README.md) | games and positions |
 | What the others share | [`base`](base.md) | type sizes, spaces, alignment, quotations: for a poster or a card, without the rest of `document` |
 | | [`typefaces`](typefaces.md) | the typeface that packages set their own words in |
