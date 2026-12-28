@@ -1,0 +1,141 @@
+module texish.lang
+
+// Arguments that are read as they are written, but for the commands in them, as an address and the data of a code are.
+impl Processor
+  // Reads a braced argument as [readRawArgument] does, and puts in the place of each command in it the text that the
+  // command gives, as in `https://a.org/\folder/map`. Every other character is itself, `%`, `#`, `~` and `//` too. In front
+  // of a sign such as `%` a backslash is none: `\%` is `%`.
+  //
+  // The argument may come from a macro, with what that was given in it. A command that gives no text is an error, which
+  // names it and `command`, whose argument this is.
+  readTypedText(command: string, place: Option[Position]) -> Result[string, TexishError]
+    skipArgumentSpaces()
+    // one that was read before has nothing left to carry out
+    if hasMoreTokens() and meaningOf(peekToken()) is Native(verbatim: VerbatimText)
+      return readRawArgument(place)
+    val written = top.readRawGroup() match
+      Some(text) ->
+        countTaken(top, false)
+        text
+      None ->
+        if madeGroup()? is Some(tokens) then return textOfTyped(tokens, command, place)
+        readRawArgument(place)?
+    if not written.contains("\\") then return Ok(written)
+    val tokenizer = Tokenizer(Source(written), Set[char](), hasComments = false)
+    val tokens = Vector.newBuilder[Token]()
+    while not tokenizer.atEnd() do tokens.addOne(withoutPlace(tokenizer.next()))
+    textOfTyped(tokens.result(), command, place)
+
+  // Takes the braced group that comes next, and answers what is in it, where a macro made the group or put something into
+  // it. A group that is written out somewhere is left where it is, for its text is to be had there.
+  private madeGroup() -> Result[Option[Vector[Token]], TexishError]
+    if peekToken() is not BeginGroup(start) then return Ok(None)
+    val group = readWholeGroup()?.tokens
+    val end = group.last.position
+    val isWritten = group.forall(token -> token.position.exists(at ->
+      (start.exists(from -> from.source === at.source and from.offset <= at.offset)
+        and end.exists(to -> to.source === at.source and at.offset <= to.offset))))
+    if isWritten
+      pushBack(group)
+      Ok(None)
+    else Ok(Some(group.slice(1, group.length - 1)))
+
+  private textOfTyped(
+      tokens: Vector[Token],
+      command: string,
+      place: Option[Position],
+  ) -> Result[string, TexishError]
+    val out = StringWriter()
+    var rest = tokens
+    while rest.nonEmpty
+      val head = rest.head
+      if head.isNamed
+        val (call, after) = callIn(rest)
+        out.write(textOfCall(call, command, place)?)
+        rest = after
+      else
+        out.write(head match
+          Text(s, _) -> s
+          Active(c, _) -> c.toString
+          BeginGroup(_) -> "{"
+          EndGroup(_) -> "}"
+          Newline(_) -> "\n"
+          Literal(_, written, _) -> written
+          // the layout of a package is no part of the text
+          Space(s, _) -> if head.isLayoutSpace then "" else s
+          _ -> "")
+        rest = rest.tail
+    Ok(out.text)
+
+  // The command that `tokens` begin with and the arguments after it, and what comes after those. A conditional goes to its
+  // `\fi`. Any other takes the groups that stand straight after it, but for the sign that a backslash makes itself, as in
+  // `\%{`; and a macro that may have a star or brackets takes those.
+  private callIn(tokens: Vector[Token]) -> (Vector[Token], Vector[Token])
+    val head = tokens.head
+    if head is ControlSeq(name, _)
+      if isConditional(name)
+        var depth = 0
+        for (token, i) in tokens.zipWithIndex
+          depth += conditionalStep(token)
+          if depth == 0 then return (tokens.take(i + 1), tokens.drop(i + 1))
+        return (tokens, [])
+      if signOf(name).isDefined then return ([head], tokens.tail)
+    var call = [head]
+    var rest = tokens.tail
+    if meaningOf(head) is Macro(params, _, _)
+      for param in params.takeWhile(_.kind is not Mandatory)
+        val opener = param.kind match
+          Star -> "*"
+          Optional(_) -> "["
+          _ -> ""
+        if opener.nonEmpty and rest.headOption is Some(Text(s, at)) and s.startsWith(opener)
+          val end = rest.indexWhere(token ->
+            opener == "*" or token is Text(written, _) and written.contains("]"))
+          if end >= 0 and rest(end) is Text(last, from)
+            val cut = if opener == "*" then 1 else last.indexOf(']') + 1
+            call = call ++ rest.take(end) :+ Text(last.sliceUntil(cut), from)
+            val left = last.sliceFrom(cut)
+            rest = (if left.isEmpty then [] else [Text(left, from)]) ++ rest.drop(end + 1)
+    while rest.headOption is Some(BeginGroup(_))
+      var depth = 0
+      var end = 0
+      while end < rest.length and (end == 0 or depth > 0)
+        depth += rest(end).nesting
+        end += 1
+      call = call ++ rest.take(end)
+      rest = rest.drop(end)
+    (call, rest)
+
+  // The sign that the command `name` makes, where the backslash before it says only that it is one: `%` for `\%`.
+  private signOf(name: string) -> Option[string] =
+    if not name.headOption.exists(c -> not c.isLetter) or handler.get(name) is not Undefined
+      then None
+    elif name.forall(_.isWhitespace) then Some(" ")
+    else primitives.get(name).flatMap(_.fixedText).filter(_ == name)
+
+  // The text that `call`, a command with its arguments, gives.
+  private textOfCall(
+      call: Vector[Token],
+      command: string,
+      place: Option[Position],
+  ) -> Result[string, TexishError]
+    val head = call.head
+    val name = head.writtenName
+    noText(says: string) -> Result[string, TexishError] =
+      failure(
+        s"\\$command: \\$name $says; a backslash that is part of the text is written \\textbackslash{}",
+        head.position orElse place,
+      )
+    if signOf(name) is Some(sign) then return Ok(sign)
+    val meaning = meaningOf(head)
+    val primitive = if meaning is Undefined then primitives.get(name) else None
+    if meaning is Undefined and primitive.isEmpty and handler.symbol(name, place).isEmpty
+      return noText("is no command")
+    // what a sign after a backslash makes otherwise is a space, the end of a line or an accent
+    if primitive.isDefined and not name.headOption.exists(_.isLetter) and call.length == 1
+      return noText("gives no text")
+    val value = evalTokensExpr(call, place)?.plain
+    val text = value.toString
+    if text.isEmpty and primitive.exists(it -> not it.givesValue) and not isConditional(name)
+      noText("gives no text")
+    else Ok(text)
