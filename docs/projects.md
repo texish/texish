@@ -1,7 +1,7 @@
 # Projects
 
 How a texish document of more than one file is put together: its manifest, packages, typefaces, files and data. A
-design, decided on 2026-12-26. **Built: pieces 1 to 4 of [the order of work](#the-order-of-work)**, which
+design, decided on 2026-12-26. **Built: pieces 1 to 5 of [the order of work](#the-order-of-work)**, which
 [the reference](reference/projects.md) describes; nothing else is. [packages.md](packages.md) holds for versions, the cache and the commands,
 except where section 2 changes it. What the language or the engine has not got is marked **new**.
 
@@ -125,13 +125,23 @@ typeface {
 ```
 
 - `style` is only for what the file does not say of itself, as in `\loadfont`. Without `faces`, every font in `fonts/`
-  is one. The document names the typeface in `packages` and says `\typeface{ebgaramond}`, with no `\use`.
+  is one. The document names the typeface in `packages` and says `\typeface{ebgaramond}`, with no `\use`. One that a
+  package brings is there too.
+- `baseline` and `ligatures` are for what the engine has to know of some typefaces: Gentium stands lower than its files say, and
+  a font of small capitals has no fi. `ligatures` may be said of one face too.
 - **A folder in the project's `fonts/` is a typeface of that name**, with no manifest. `\loadfont` stays, for one file.
+- **One name, one typeface.** A folder of the project comes before a typeface that a package brings, and with a package that the
+  manifest names it is an error. Either comes before the installed typeface of that name, so that every machine sets the same.
+- **The engine's own list is such blocks**, one file for each typeface in `typefaces/`, with `list.hocon` for their order, for
+  those that every installation has and for other names. They are built into the program, which so knows the typefaces that are
+  not installed too. Their faces all say their style, so that no font is opened to learn it.
 - **Fonts of the machine are never looked for.** LuaTeX does so by name, and one name gives two fonts on two machines.
 - **In the installation**: Latin Modern with its math, New Computer Modern, JetBrains Mono, and the signs and emoji of
   Noto, at the engine's version. The others become repositories; the CJK fonts are 75 of today's 155 MB.
-- **A character that no font has** is warned of with the cure: `no font here has '漢': texish add notoserifcjk`. Only a
-  typeface in the manifest or the installation stands in for another. None is fetched by itself.
+- **A character that no font has** is warned of with the cure: `There is no 漢 (U+6F22) in font lmroman, nor a typeface for
+  Chinese here: texish add cjksc, or brew install edadma/tap/texish-fonts`. Without a manifest the cure is the formula alone. Only a
+  typeface in the manifest or the installation stands in for another, that of the manifest first for the script it is made
+  for. None is fetched by itself.
 
 **Two agreed points contradict each other here.** With a small installation, a document that has no manifest and says
 `\typeface{gentium}` stops working. I would keep both by a second Homebrew formula, `texish-fonts`, with all that
@@ -245,8 +255,8 @@ Each names the file and line, in the manifest or the source.
 | changed in the cache | `music 1.0.3 was changed on this machine after it was fetched: remove <folder>` |
 | offline | `music 1.0.3 is not on this machine, and github.com cannot be reached` |
 | older engine | `texish.hocon asks for texish 0.3.0, and this is 0.1.0: brew upgrade texish` |
-| typeface | `there is no typeface 'gentium' here: texish add gentium, or brew install texish-fonts` |
-| license | `the typeface signs has no license file: its typeface.license names OFL.txt, which is not there` |
+| typeface | `there is no typeface 'gentium' here: texish add gentium, or brew install edadma/tap/texish-fonts` |
+| license | `signs 1.0.0/texish.hocon:3: the typeface signs has no license file: its typeface.license names OFL.txt, which is not there` |
 | read-only | `document is what texish.hocon says and cannot be set; \title changes the title` |
 | two files | `\image: 'plan.png' is in images/ and in data/: write images/plan.png` |
 | letter case | `\image: there is no 'Harbor.jpg'; there is harbor.jpg` |
@@ -279,7 +289,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 2, built | Files: root, `./`, `assets`, letter case, nothing outside; packages with a root of their own, `path` |
 | 3, built | Fetching: cache, versions, `texish.sum`, offline, a hostile project as a test |
 | 4, built | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |
-| 5 | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |
+| 5, built | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |
 | 6 | The typeface repositories, the small installation, `texish-fonts` |
 | 7 | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |
 | 8 | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field; the old commands converted |

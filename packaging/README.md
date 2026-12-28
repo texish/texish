@@ -19,7 +19,7 @@
 
 Each family has a repository of its own at [github.com/texish](https://github.com/texish), `font-alegreya` and so on, with the
 folders that texish knows in its `fonts/`, the license, and where the files are from. The scripts here take the directory that
-holds them all side by side. A new typeface is a repository, a row in `fonts.tsv`, and a family in `texish/font/catalogue.avin`.
+holds them all side by side. A new typeface is a repository, a row in `fonts.tsv`, and a description in `typefaces/`, which `list.hocon` there names.
 
 A font goes in only with the text of its license beside it, and never one under the GPL: `archives.py` stops and names it.
 

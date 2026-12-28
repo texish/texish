@@ -127,11 +127,13 @@ All the others are in `texish-fonts`, installed beside it. Without that, a docum
 there is no typeface 'gentium' here: brew install edadma/tap/texish-fonts
 ```
 
-The same is said with the first character of a script that no font here has, where texish knows a typeface for the script.
-Which typefaces there are, and for which scripts, is known from the engine's catalogue, `texish/font/catalogue.avin`, and
-not from the fonts. A typeface is whole in one place or the other, so none has only some of its faces.
+In a [project](reference/projects.md#typefaces) a typeface can be a package too, and the message names `texish add gentium` first.
 
-A typeface is looked for beside the document, then in the installation of texish, then in `texish-fonts`. Both are found from
+The same is said with the first character of a script that no font here has, where texish knows a typeface for the script.
+Which typefaces there are, and for which scripts, is known from the descriptions in `typefaces/`, which are
+built into the engine, and not from the fonts. A typeface is whole in one place or the other, so none has only some of its faces.
+
+The files of these typefaces are looked for beside the document, then in the installation of texish, then in `texish-fonts`. Both are found from
 where the program is, through any links to it.
 
 ## Sorted lists in a package
