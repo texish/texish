@@ -237,7 +237,7 @@ something else. Typst's `#` switch: it parts markup from code, which texish does
 - **`\for\x{items}{…}`** keeps its list argument, by the rule in VALUES-BRIEF.md: a written list gives its items, a
   sequence or a map is used as it is. The list is text, so `\for\c{red green}` needs no quotes. The numbers inside
   `\range{0}{calRows}` are expressions.
-- **`\filter\x{…}{…}`** takes a condition, **`\sortby`** and **`\transform`** an expression. Only one of their bodies in
+- **`\filter\x{…}{…}`** takes a condition, **`\transform`** and the key of `\sort by:{x -> …}` an expression. Only one of their bodies in
   packages has more than one statement; it becomes a macro.
 - **`\ifx`** stays: it asks what names mean, not what they are worth.
 - **`\ifgiven{x}{yes}{no}`** (branch `styling`) is `\if {given(x)}`, and goes. `\ifrecto` and `\iftwoside` are macros of
@@ -463,7 +463,7 @@ says what to write.
   names of the parts of a picture, a picture read from a file, and the number that a `\label` is to take.
 - A macro ends when the command that is its last has been run, which may still ask for what the macro has set.
 - A package's code is run with every open scope set aside. Its font, color and language stand at the outermost level too.
-- `\filter`, `\transform`, `\sortby`, `\sortwords` and `\sortedgroups` have turns without a scope, as `\for` has.
+- `\filter`, `\transform` and `\sortedgroups`, and the keys of `\sort`, have turns without a scope, as `\for` has.
 - `p.x` is for maps; the parts of a point are `xof(p)` and `yof(p)`.
 
 **A name in a coordinate is a text**, since it may be put together, `(n\i.right)`; the angle and distance after it, as in
