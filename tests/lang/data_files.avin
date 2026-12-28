@@ -1,0 +1,361 @@
+module tests.lang
+
+import avin.time.{monotonic, seconds}
+
+// Files of data: what `\readdata` makes of JSON, its options, and how what a file holds is used.
+import texish.assets.{MemoryAssets, MemoryStore, NotingStore, StoredAssets}
+import texish.lang.{Bool, Mapping, Nil, Num, Processor, Sequence, Text, Value}
+
+// What `command` gives for the file `name` that holds `text`.
+private dataIn(name: string, text: string, options: string = "") -> Value
+  val done =
+    runAmong(MemoryAssets({(s"doc/$name"): text}), s"\\set v {\\readdata $options{$name}}")
+  assertEq(done.error.map(_.message), None, text)
+  done.handler.get("v")
+
+// The message and the place of the error for such a file.
+private dataError(name: string, text: string, options: string = "") -> (string, string) =
+  errorIn(runAmong(MemoryAssets({(s"doc/$name"): text}), s"\\set v {\\readdata $options{$name}}"))
+
+@test("a JSON file is what it holds: numbers, texts, truth values, sequences and maps")
+readsJson()
+  assertEq(
+    dataIn(
+      "t.json",
+      "\u{FEFF}{\"a\": [1, -2.5, \"x\", true, false, null, {}], \"b c\": {\"d\": []}}\r\n",
+    ),
+    Mapping({
+      "a": Sequence([
+        Num(1.0),
+        Num(-2.5),
+        Text("x"),
+        Bool(true),
+        Bool(false),
+        Nil,
+        Mapping({}),
+      ]),
+      "b c": Mapping({"d": Sequence([])}),
+    }),
+  )
+  for (text, value) in [
+    ("7", Num(7.0)),
+    ("\"𝔸é\\u00e9\\ud835\\udd38\"", Value.Text("𝔸éé𝔸")),
+    ("null", Nil),
+    ("true", Bool(true)),
+    (" [ ] ", Sequence([])),
+    ("4.50", Num(4.5)),
+    ("1e3", Num(1000.0)),
+  ]
+    assertEq(dataIn("t.json", text), value, text)
+
+@test("a whole number too long to be held exactly stays a text of its digits")
+longNumbers()
+  for (digits, held) in [
+    ("9007199254740991", true),
+    ("9007199254740992", true),
+    ("9007199254740993", false),
+    ("-9007199254740992", true),
+    ("-9007199254740993", false),
+    ("9007199254740993.0", false),
+    ("123456789012345678", false),
+    ("-9223372036854775808", false),
+    ("9223372036854775808", false),
+    ("12345678901234567890123", false),
+  ]
+    val value = dataIn("t.json", digits)
+    assertEq(value is Num(_), held, digits)
+    assertEq(value.toString, digits)
+    // the same where a type asks for a number, in either kind of file
+    val typed = "types:{n:number}"
+    for rows in [
+      dataIn("t.json", s"[{\"n\": $digits}]", typed),
+      dataIn("t.json", s"[{\"n\": \"$digits\"}]", typed),
+      dataIn("t.csv", s"n\n$digits\n", typed),
+    ]
+      assertEq(rows, Sequence([Mapping({"n": value})]), digits)
+  // one that no number of the engine can hold at all
+  assertEq(dataIn("t.json", "1e400").toString, "1" + "0".repeat(400))
+
+@test("a JSONL file is a sequence of the values of its lines, and an empty line has none")
+readsLines()
+  assertEq(
+    dataIn("t.jsonl", "\u{FEFF}{\"a\": 1}\r\n\r\n \t\n[2]\n\n\"x\""),
+    Sequence([Mapping({"a": Num(1.0)}), Sequence([Num(2.0)]), Text("x")]),
+  )
+  assertEq(dataIn("t.jsonl", ""), Sequence([]))
+  assertEq(dataIn("t.jsonl", "\n\n"), Sequence([]))
+  assertEq(dataIn("t.jsonl", "null\n"), Sequence([Nil]))
+
+@test("a mistake in a JSON file is an error at its line and column there")
+jsonFaults()
+  for (name, text, message, place) in [
+    ("t.json", "{\"a\": 1,\n \"b\": x}", "", "2:7"),
+    ("t.json", "[\"𝔸é\", x]", "", "1:8"),
+    ("t.json", "", "", "1:1"),
+    ("t.json", "[1, 2", "", "1:6"),
+    ("t.json", "[1]\n[2]", "", "2:1"),
+    ("t.json", "{\"a\": 1,\n \"a\": 2}", "two fields of the object are called 'a'", "2:2"),
+    ("t.jsonl", "{\"a\": 1}\n\n{\"a\": }\n", "", "3:7"),
+    ("t.jsonl", "{\"a\":\n1}\n", "", "1:6"),
+    ("t.jsonl", "1 2\n", "", "1:3"),
+    ("t.jsonl", "1\n{\"b\": 1, \"b\": 1}", "two fields of the object are called 'b'", "2:10"),
+  ]
+    val (said, at) = dataError(name, text)
+    assertEq(at, place, s"$text: $said")
+    assert(said.startsWith(s"\\readdata: $message") and said.charCount > 14, said)
+
+@test("arrays may stand 512 deep in a JSON file, and deeper ones are an error")
+deepJson()
+  val deepest = "[".repeat(512) + "]".repeat(512)
+  assertEq(dataIn("t.json", deepest).toString, deepest)
+  for depth in [513, 100000]
+    assertEq(
+      dataError("t.json", "[".repeat(depth)),
+      ("\\readdata: arrays and objects nested more than 512 deep", "1:513"),
+    )
+
+@test("a file that is not UTF-8 is an error with its line")
+badBytes()
+  for (name, begins) in [("t.json", "[1,\n\""), ("t.jsonl", "1\n\""), ("t.csv", "a\n")]
+    val bytes = (begins.utf8.toVector ++ [byte(0xFF), byte(0x22)]).toArray()
+    val done =
+      runAmong(StoredAssets(MemoryStore({(s"doc/$name"): bytes})), s"\\readdata{$name}")
+    assert(errorIn(done).0.startsWith(s"\\readdata: $name, line 2: "), errorIn(done).0)
+
+@test("what a JSON file holds is printed as it is and never read as source")
+jsonIsData()
+  val wild = raw"\bfseries & 50% $$x$$ #1 {y ~ ^_ // \the{1}"
+  val files = {"doc/t.json": s"[{\"a\": \"${wild.replace("\\", "\\\\")}\"}]"}
+  val set = raw"\set v {\readdata{t.json}}"
+  for (source, shown) in [
+    (raw"\the{v[1].a}", wild),
+    (raw"\for\r{\v}{\r.a}", wild),
+    (raw"\def show x {<\x>}\for\r{\v}{\show{\r.a}}", s"<$wild>"),
+    (raw"\set w {\transform\r{\v}{\r.a}}\join{\w}{,}", wild),
+    (raw"\set k {\nth{\v}{1}}\set t {\k.a}\t", wild),
+  ]
+    assertEq(writtenWith(files, set + source), shown, source)
+
+@test("the rows of a JSON file work in loops, filters and sorts, and null is nothing")
+jsonRows()
+  val text =
+    "[{\"name\": \"Ash\", \"sold\": 10, \"open\": true, \"note\": null, \"Unit price\": 4.5},"
+      + "{\"name\": \"Birch\", \"sold\": 9, \"open\": false, \"note\": \"new\", \"Unit price\": 6}]"
+  for (source, shown) in [
+    (raw"\for\r{\v}{\r.name:\r.sold }", "Ash:10 Birch:9 "),
+    (raw"\set w {\filter\r{\v}{r.open}}\join{\w.name}{ }", "Ash"),
+    (raw"\set w {\filter\r{\v}{given(r.note)}}\join{\w.name}{ }", "Birch"),
+    (raw"\set w {\sortby\r{\v}{r.sold}}\join{\w.name}{ }", "Birch Ash"),
+    (raw"\set w {\transform\r{\v}{r.sold * 2}}\join{\w}{ }", "20 18"),
+    ("\\the{total(v[\"Unit price\"])}", "10.5"),
+    ("\\for\\r{\\v}{\\the{r[\"Unit price\"]} }", "4.5 6 "),
+    (raw"[\the{v[1].note}]", "[]"),
+  ]
+    assertEq(
+      writtenWith({"doc/t.json": text}, raw"\set v {\readdata{t.json}}" + source),
+      shown,
+      source,
+    )
+    // the same in a call
+    assertEq(
+      writtenWith({"doc/t.json": text}, "\\set v = {readdata(\"t.json\")}" + source),
+      shown,
+      source,
+    )
+
+@test("as: says how a file with another ending is written")
+otherEndings()
+  val rows = Sequence([Mapping({"a": Text("1")})])
+  assertEq(dataIn("t.txt", "a\n1\n", "as:csv"), rows)
+  assertEq(dataIn("t", "a\n1\n", "as:tsv "), rows)
+  assertEq(dataIn("t.csv", "[1]", "as:json"), Sequence([Num(1.0)]))
+  assertEq(dataIn("t.log", "1\n2", "as:{jsonl}"), Sequence([Num(1.0), Num(2.0)]))
+  assertEq(dataIn("t.v1.JSON", "1"), Num(1.0))
+  assertEq(
+    writtenWith({"doc/t.txt": "a\n1\n"}, "\\the{readdata(\"t.txt\", as: \"csv\")[1].a}"),
+    "1",
+  )
+  assertEq(
+    dataError("t.txt", "", "as:yaml").0,
+    raw"\readdata: as:yaml is no kind that can be read; there are csv, tsv, json and jsonl",
+  )
+  for name in ["t.yaml", "t.hocon", "t.sift", "t.txt", "t", "csv", "a.json/t"]
+    assertEq(
+      dataError(name, "").0,
+      s"\\readdata: '$name' is of no kind that can be read; the name of a file of data ends in .csv, .tsv, .json or .jsonl, or as: says which it is, as in as:csv",
+    )
+  assertEq(
+    dataError("t.csv", "", "a:csv").0,
+    raw"\readdata: unknown option 'a:' (it takes as:, header:, types:)",
+  )
+
+@test("with header:off every row is a sequence")
+withoutHeader()
+  val rows = Sequence([
+    Sequence([Text("a"), Text("a"), Text("")]),
+    Sequence([Text("1"), Text("2"), Text("3")]),
+  ])
+  assertEq(dataIn("t.csv", "\u{FEFF}a,a,\n1,2,3\n", "header:off"), rows)
+  assertEq(dataIn("t.csv", "", "header:off"), Sequence([]))
+  assertEq(dataIn("t.csv", "a\n1\n", "header:on"), Sequence([Mapping({"a": Text("1")})]))
+  assertEq(
+    dataIn("t.csv", "a,1\nb,2\n", "header:off types:{2:number}"),
+    Sequence([Sequence([Text("a"), Num(1.0)]), Sequence([Text("b"), Num(2.0)])]),
+  )
+  assertEq(
+    writtenWith({"doc/t.csv": "a,1\nb,2\n"}, "\\the{readdata(\"t.csv\", header: \"off\")[2][1]}"),
+    "b",
+  )
+  for (name, text, options, message, place) in [
+    ("t.csv", "a,b\n1\n", "header:off", "the row has 1 field, and the first row has 2", "2:1"),
+    (
+      "t.csv",
+      "a,b\n",
+      "header:off types:{2:number}",
+      "'2' is \"b\", not a number such as 412.5",
+      "1:1",
+    ),
+    ("t.csv", "a\n", "header:no", "", "1:9"),
+    (
+      "t.json",
+      "[]",
+      "header:off",
+      "header: is for a csv or a tsv file, and 't.json' is read as json",
+      "1:29",
+    ),
+  ]
+    val said = dataError(name, text, options)
+    if message.nonEmpty then assertEq(said, (s"\\readdata: $message", place))
+    else assertEq(said.0, raw"\readdata: header: is on or off, not 'no'")
+
+@test("types: says what the fields of some names are")
+typedFields()
+  assertEq(
+    dataIn(
+      "t.csv",
+      "code,sold,Unit price,open\n007,\" 4.50\",1e3,true\n08,,-2,false\n",
+      "types:{sold:number Unit price:number\n open: truth code:text}",
+    ),
+    Sequence([
+      Mapping({
+        "code": Text("007"),
+        "sold": Num(4.5),
+        "Unit price": Num(1000.0),
+        "open": Bool(true),
+      }),
+      Mapping({
+        "code": Text("08"),
+        "sold": Text(""),
+        "Unit price": Num(-2.0),
+        "open": Bool(false),
+      }),
+    ]),
+  )
+  val typed = Sequence([
+    Mapping({"n": Num(5.0), "t": Text("4.50"), "b": Bool(false), "x": Num(1.0)}),
+    Mapping({"n": Nil, "t": Text("true")}),
+  ])
+  val rows = [
+    "{\"n\": \"5\", \"t\": 4.50, \"b\": \"false\", \"x\": 1}",
+    "{\"n\": null, \"t\": true}",
+  ]
+  val types = "types:{n:number t:text b:truth}"
+  assertEq(dataIn("t.json", rows.mkString("[", ",", "]"), types), typed)
+  assertEq(dataIn("t.jsonl", rows.mkString("\n"), types), typed)
+  // in a call, from a map, and with names that a calculation could be read in
+  val numbers = Sequence([Mapping({"a-b": Num(1.0)})])
+  for written in [
+    raw"\set v {\readdata types:{a-b:number}{t.csv}}",
+    raw"\set v {\readdata types:{\map{a-b number}}{t.csv}}",
+    "\\set v = {readdata(\"t.csv\", types: \"a-b:number\")}",
+    raw"\set k {a-b:number}\set v {\readdata types:{\k}{t.csv}}",
+  ]
+    val done = runAmong(MemoryAssets({"doc/t.csv": "a-b\n1\n"}), written)
+    assertEq(done.error.map(_.message), None, written)
+    assertEq(done.handler.get("v"), numbers, written)
+
+@test("a field that does not fit its type is an error at its line")
+misfits()
+  for (name, text, types, message, place) in [
+    (
+      "t.csv",
+      "a,b\n1,2\n3,many\n",
+      "b:number",
+      "'b' is \"many\", not a number such as 412.5",
+      "3:1",
+    ),
+    ("t.csv", "a,b\n\"1\n\n1\",x\n", "b:number", "'b' is \"x\", not a number such as 412.5", "4:1"),
+    ("t.csv", "a\n\"1,204\"\n", "a:number", "'a' is \"1,204\", not a number such as 412.5", "2:1"),
+    ("t.csv", "a\ninf\n", "a:number", "'a' is \"inf\", not a number such as 412.5", "2:1"),
+    ("t.csv", "a\nyes\n", "a:truth", "'a' is \"yes\", not true or false", "2:1"),
+    (
+      "t.json",
+      "[{\"a\": 1},\n {\"a\": \"x\"}]",
+      "a:number",
+      "'a' is \"x\", not a number such as 412.5",
+      "2:8",
+    ),
+    ("t.json", "[{\"a\": true}]", "a:number", "'a' is true, not a number such as 412.5", "1:8"),
+    ("t.json", "[{\"a\": 1}]", "a:truth", "'a' is 1, not true or false", "1:8"),
+    ("t.json", "[{\"a\": []}]", "a:text", "'a' is a list, not a text", "1:8"),
+    ("t.json", "[{\"a\": {}}]", "a:text", "'a' is an object, not a text", "1:8"),
+    ("t.json", "{}", "a:text", "types: is for a list of rows, and this is an object", "1:1"),
+    (
+      "t.jsonl",
+      "{\"a\": 1}\n[1]",
+      "a:text",
+      "types: is for rows with fields, and this is an array",
+      "2:1",
+    ),
+  ]
+    assertEq(dataError(name, text, s"types:{$types}"), (s"\\readdata: $message", place), text)
+
+@test("a type that is none, or is for a field that is not there, is an error")
+wrongTypes()
+  for (name, text, types, message) in [
+    ("t.csv", "a,b\n1,2\n", "c:number", "no row has a field 'c'; there are a, b"),
+    ("t.json", "[{\"a\": 1}, {\"b\": 1}]", "c:number", "no row has a field 'c'; there are a, b"),
+    (
+      "t.csv",
+      "a\n1\n",
+      "a:date",
+      "'a' cannot be read as 'date'; the types are number, text and truth",
+    ),
+    ("t.csv", "a\n1\n", "a:", "'a' cannot be read as ''; the types are number, text and truth"),
+    ("t.csv", "a\n1\n", "a", "'a' has no type; write a:number"),
+    ("t.csv", "a\n1\n", ":text", "':text' has no name of a field before the colon"),
+    ("t.csv", "a\n1\n", "a:text a:number", "'a' has two types"),
+  ]
+    assertEq(dataError(name, text, s"types:{$types}").0, s"\\readdata: types: $message", types)
+  // of no rows no field is missed
+  assertEq(dataIn("t.json", "[]", "types:{a:number}"), Sequence([]))
+  assertEq(dataIn("t.csv", "a\n1\n", "types:{}"), Sequence([Mapping({"a": Text("1")})]))
+
+@test("a file of data that is read, or looked for, is told of as every other file is")
+dataIsNoted()
+  val told = Buffer[string]()
+  val store = NotingStore(MemoryStore({"doc/t.json": "1".utf8}), file -> told.addOne(file))
+  val done = runAmong(StoredAssets(store), raw"\set v {\readdata{t.json}}")
+  assertEq(done.handler.get("v"), Num(1.0))
+  assert(told.toVector.exists(_.endsWith("doc/t.json")), told.toVector.toString)
+
+@test("a file is read in a time that grows as its rows do")
+timeOfRows()
+  csv(rows: int) -> string = "name,line,sold,Unit price\n"
+    + (0..<rows).map(i -> s"Station $i,\"North, east\",$i,4.50\n").mkString("")
+  json(rows: int) -> string = (0..<rows)
+    .map(i -> s"{\"name\": \"Station $i\", \"line\": \"North\", \"sold\": $i, \"open\": true}")
+    .mkString("[", ",\n", "]")
+  for (name, text) in [("t.csv", csv), ("t.json", json)]
+    took(rows: int) -> real
+      val files = MemoryAssets({(s"doc/$name"): text(rows)})
+      val begins = monotonic()
+      val done = runAmong(files, s"\\set v {\\readdata types:{sold:number}{$name}}")
+      val time = monotonic() - begins
+      assertEq(done.handler.get("v").elements.length, rows)
+      time.micros.toReal
+    took(500)
+    val (few, many) = (took(5000), took(20000))
+    println(s"$name: 5,000 rows in ${few / 1000.0} ms, 20,000 in ${many / 1000.0} ms")
+    // four times the rows: time of the square of them would be sixteen times as long
+    assert(many < 10.0 * few + 50000.0, s"$name: $few and $many microseconds")

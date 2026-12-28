@@ -291,7 +291,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 4, built | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |
 | 5, built | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |
 | 6 | The typeface repositories, the small installation, `texish-fonts` |
-| 7 | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |
+| 7, built | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |
 | 8 | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field; the old commands converted |
 | 9 | Dates, with numbers and English names; SIFT |
 | 10 | `\tablerows`, fields in plots |

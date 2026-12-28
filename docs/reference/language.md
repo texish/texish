@@ -173,8 +173,24 @@ A list may stand in a variable as it is written. Its items in braces stay items,
 
 ## Data from a file
 
-`readdata` reads a file whose name ends in `.csv` or `.tsv`. The value is a sequence of maps, one for each row, by the names
-in the first row of the file. `stations.csv`, below, is the file of the examples after it. `\datarows{names}{fields}` makes the same of what is written in the document.
+```text
+\readdata as:… header:on types:{…} {file}
+readdata("file", as: "…", header: "on", types: "…")
+```
+
+Gives what a file of data holds, as a value to keep in a variable. The ending of the file says how it is written:
+
+| Ending | Gives | Its values |
+|---|---|---|
+| `.csv` `.tsv` | a sequence of maps, one for each row, by the names in the first row | texts |
+| `.json` | what the file holds | numbers, texts, truth values, sequences and maps; `null` is `none` |
+| `.jsonl` | a sequence of what the lines hold, each a value of JSON | as in JSON |
+
+- **as:** says how a file with another ending is written: `as:csv`, `as:tsv`, `as:json` or `as:jsonl`.
+- **header:** `off` for a CSV or TSV file whose first row is one like the others. Each row is then a sequence, `r[1]`. The default is `on`.
+- **types:** what the fields of some names have to be: `number`, `text` or `truth`, which is `true` or `false`. See below.
+
+`stations.csv` is the file of the examples after it. `\datarows{names}{fields}` makes such rows of what is written in the document.
 
 ```text
 name,line,opened,sold,Unit price
@@ -223,11 +239,51 @@ the start of a row, and ends each row that it sets:
 \end{tabular}
 ```
 
-A field is a number where the number is printed as the file has it, and else a text: `4.50`, `04101` and a number of twenty
-digits stay as they are written. Such a text still counts as a number in a sum, a comparison and a sort. What a
-field holds is never read as source, so `&`, `%`, `$` and `\` in it are printed. An empty field is an empty text: `given(s.note)`
-asks for one, and `total` refuses it, so that a number that is missing is not taken for 0. `isnumber(x)` tells a number, or a
-text that writes one, from the rest.
+Nothing is guessed in a CSV file. A field is the characters that stand there, so `4.50` and `04101` are printed as they are written. A
+text of digits counts as a number in a sum, a comparison, a sort and a plot. `isnumber(x)` tells a number, or a text that writes one,
+from the rest. An empty field is an empty text: `given(s.note)` asks for one, and `total` refuses it, so that a number that is
+missing is not taken for 0.
+
+What a file holds is never read as source, so `&`, `%`, `$` and `\` in it are printed.
+
+`tides.json` has a list of maps, which are rows as those of a table are:
+
+```text
+[
+  {"port": "Harbor", "high": 4.1, "low": 0.6, "note": null, "gauge": 104300270013960125},
+  {"port": "Point", "high": 3.7, "low": 0.9, "note": "from the pier", "gauge": 104300270013960126}
+]
+```
+
+```texish
+\set tides {\readdata{tides.json}}
+\for\t{\tides}{\t.port: \the{t.high - t.low}\if {given(t.note)} (\t.note)\fi. }
+The gauge at \the{tides[1].port} is \the{tides[1].gauge}.
+```
+
+A whole number beyond 9007199254740992, as that of a gauge here, is a text of its digits, for a number of texish would round it.
+Two fields of one name in a map are an error, as two columns of one name are.
+
+`types:` asks that a column hold what you expect, and turns its fields into that. The name of a field stands before the colon, with
+its spaces, and the type after it:
+
+```texish
+\set stations {\readdata types:{sold:number Unit price:number} {stations.csv}}
+\the{stations[1]["Unit price"]}                // 4.5, a number, and no more the text 4.50
+```
+
+A field that does not fit is an error at its line in the file. An empty field, and a `null`, is as without a type. With `header:off`
+the columns go by their numbers, `types:{2:number}`.
+
+```texish error
+\set stations = {readdata("stations.csv", types: "line:number")}
+```
+
+The message:
+
+```text
+stations.csv: \readdata: 'line' is "Coast", not a number such as 412.5 (line 2, column 1):
+```
 
 ## The day
 
