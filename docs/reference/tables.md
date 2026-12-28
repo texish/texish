@@ -55,7 +55,7 @@ Birch & 87.25 & as far as berth 9 \\
 | `\rowcolors{white}{whitesmoke}` | the rows from here on by turns; an empty one is none |
 | `\cellcolor{pink}` | the cell; `\columncolor{pink}` in a `>{…}` the column. An opacity may stand in brackets before the color |
 | `\noalign{…}` | what is set between two rows, across the table |
-| `\tablerows\r{items}{…}` | a row for each item of a list; see [rows from a loop](language.md#rows-of-a-table-from-a-loop) |
+| `\tablerows\r{items}{…}` | a row for each item of a list; see [rows from a list](#rows-from-a-list) |
 | `\omit` | at the start of a cell: without what the column sets around it |
 
 A cell is a group: what is changed in it ends with it. A line end in a cell of paragraphs is `\newline`.
@@ -71,6 +71,42 @@ Birch & 5 & \cellcolor{mistyrose}13 \\ \hline
 ```
 
 `tabcolsep` is the space at each side of a column, 6pt; it may stretch.
+
+## Rows from a list
+
+`\tablerows\r{items}{cells}` sets a row for each item of a list, which has the name `r` in its cells, and ends it. So there is no
+`\\` to write, and none too many after the last. It stands at the start of a row:
+
+```texish
+\set stations = {readdata("stations.csv")}
+\begin{tabular}{r l S}
+\toprule & Station & Sold \\
+\tablerows\g{\groupby by:line {\stations}}{
+  \midrule \multicolumn{3}{l}{\bfseries \g.key} \\
+  \tablerows\s{\sort by:_.sold order:descending {\g.items}}{\forloop.index & \s.name & \fixed{\s.sold}{1}}
+}
+\bottomrule
+\end{tabular}
+```
+
+- It may be in a `tabular`, a `longtable` and a `\halign`, in a matrix, a `cases` and an `align`, more than once, and in a loop, an
+  `\if`, a macro or the cells of another `\tablerows`.
+- A row is ended where one is open. So the cells may hold several rows with `\\` between them, a rule after the last one,
+  `\\ \hline`, or space, `\\[4pt]`. An item for which they give nothing, by an `\if`, has no row, and an empty list has none at all.
+- An empty field is an empty cell; `\if {given(s.sold)}…\else none\fi` sets something there.
+- `\forloop.index` is the number of the item, and what `\set` sets goes on to the next one, as in [a loop](language.md#rows-of-a-table-from-a-loop).
+- The item has to have a name. A `_` stands for it once only, and a row has many cells.
+
+A mistake in a cell is shown where it is written, and says which item it is about:
+
+```texish error
+\set stations = {readdata("stations.csv")}
+\tabular{ll}{\tablerows\s{\stations}{\s.name & \s.price}}
+```
+
+```text
+'s.price' is not set; given(s.price) asks whether there is one (item 1 of \tablerows, name Harbor) (line 2, column 48):
+```
 
 ## Tables over several pages
 

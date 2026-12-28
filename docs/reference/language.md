@@ -232,8 +232,7 @@ In a `\plot` the options of a series name the columns, and a loop draws one seri
 }
 ```
 
-A table with a layout of its own is a `tabular` or a `longtable` in which `\tablerows` sets a row for each item. It stands at
-the start of a row, and ends each row that it sets:
+A table with a layout of its own is a `tabular` or a `longtable` in which [`\tablerows`](tables.md#rows-from-a-list) sets a row for each item:
 
 ```texish
 \set stations = {readdata("stations.csv")}
@@ -331,6 +330,7 @@ other way, for `04/05/2027` is two different days, and it has to be one of the c
 | `d < f` `d <= f` `d = f` | which of two dates is earlier, and whether they are the same day; `=` is so of a text such as `2027-05-04` too |
 | `\format{\d}{D MMMM YYYY}` `format(d, "D MMMM YYYY")` | the date by a pattern: 4 May 2027 |
 | `date(today)` | a date without the words that it shows as |
+| `isdate(d)` `\isdate{\d}` | whether it is a date, and not a text that is written as one |
 
 By itself a date is written `2027-05-04`. In a pattern a run of one letter is a part of the date, and every sign that is no letter
 from A to Z stands for itself. Words stand between bars, `D |of| MMMM`, and two bars are one.
