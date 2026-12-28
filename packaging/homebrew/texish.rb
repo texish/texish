@@ -15,7 +15,7 @@ class Texish < Formula
   depends_on "cairo"
   depends_on "freetype"
   depends_on "libpng"
-  depends_on :macos
+  depends_on macos: :sequoia
   depends_on "oniguruma"
 
   url "https://github.com/texish/texish/releases/download/v#{version}/texish-#{version}-macos-arm64.tar.xz"
