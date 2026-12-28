@@ -400,6 +400,8 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\if {titel = "x"}` | `'titel' is not set; did you mean title?` |
 | `\if {title}` | `title is the text "Psalms", not true or false; given(title) asks whether there is one` |
 | `\if n > 2` | `a condition stands in braces: \if {n > 2} … \fi` |
+| `\if {n > 2}yes` | `\if without a matching \fi`, at the `\if` |
+| `yes\fi` | `\fi without a matching \if`; the same of `\else` |
 | `\the{stations.sould}` | `stations has no column 'sould'; there are name, line, sold` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}; …` |
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
@@ -415,7 +417,7 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\for\c{\cots}{…}` | `'cots' is not set; did you mean costs?` |
 | `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, sold` |
 | `\def step-two {x}` | `\def: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |
-| `\value{figre}` | `there is no counter 'figre'; did you mean figure?` |
+| `\value{figre}`, `\stepcounter{figre}` | `there is no counter 'figre'; did you mean figure?` |
 | `\the{10 ^ 21}` | `this number is too large: whole numbers are exact up to 9007199254740991` |
 | `\def a {\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |
 
