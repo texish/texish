@@ -8,7 +8,7 @@ others.
 ```
 
 You seldom load it by name. Each package that draws loads it: [barcode](barcode.md), [calendar](calendar.md),
-[chemistry](chemistry.md), [chess](chess.md), [chords](chords.md), [circuit](circuit.md), [diagram](diagram.md),
+[chemistry](chemistry.md), [chess](https://github.com/texish/chess/blob/v1.0.0/README.md), [chords](chords.md), [circuit](circuit.md), [diagram](diagram.md),
 [map](map.md), [music](music.md), [plot](plot.md), [railroad](railroad.md) and [timing](timing.md). A document that loads one
 of them can change these settings.
 

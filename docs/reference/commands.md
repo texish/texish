@@ -1,7 +1,7 @@
 # Every command and setting
 
 All that the engine itself knows, each with the page that says what it does. This page is made by `tools/docs-commands.zsh`.
-The commands of the packages, as `\section` and `\plot`, are on [their pages](README.md#packages).
+Those of [the packages](#commands-of-the-packages) are at the end.
 
 ## Commands
 
@@ -121,3 +121,65 @@ These hold what is run at their place, and are defined: `\def headline {…}`. T
 **T** [`\thepage`](pages.md)
 
 **V** [`\verbatimnumberstyle`](code.md)
+
+## Commands of the packages
+
+What each [package](packages/README.md) defines, on its page. An environment, as `theorem`, is written `\begin{theorem}`.
+
+**[barcode](packages/barcode.md)** `\datamatrix` · `\ean` · `\isbn` · `\qrcode`
+
+**[base](packages/base.md)** `\bigskip` · `\centering` · `\centerline` · `\centerpar` · `\codenumberstyle` · `\footnotesize` · `\fussy` · `\huge` · `\large` · `\leftline` · `\leftpar` · `\llap` · `\medskip` · `\normalsize` · `\quoteclose` · `\quoteopen` · `\quotestyle` · `\raggedleft` · `\raggedlines` · `\raggedright` · `\rightline` · `\rlap` · `\rubystyle` · `\scriptsize` · `\sloppy` · `\small` · `\smallskip` · `\tiny` · `\verbatimnumberstyle`
+
+**[bibliography](packages/bibliography.md)** `\bibliographyaccessedname` · `\bibliographyadd` · `\bibliographyaddas` · `\bibliographyaddtitle` · `\bibliographyandname` · `\bibliographyannotationstyle` · `\bibliographyarticlelayout` · `\bibliographyauthorsstyle` · `\bibliographybooklayout` · `\bibliographychaptername` · `\bibliographycitedpagename` · `\bibliographycitedpagesname` · `\bibliographydata` · `\bibliographyeditionname` · `\bibliographyeditorname` · `\bibliographyeditorsname` · `\bibliographyentryindent` · `\bibliographyentrylayout` · `\bibliographyentrynumberstyle` · `\bibliographyentrystyle` · `\bibliographyetalname` · `\bibliographyibidname` · `\bibliographyinbooklayout` · `\bibliographyincollectionlayout` · `\bibliographyinname` · `\bibliographyinnerquoteclose` · `\bibliographyinnerquoteopen` · `\bibliographylinkstyle` · `\bibliographymisclayout` · `\bibliographymonthname` · `\bibliographynodatename` · `\bibliographynotelayout` · `\bibliographynumbername` · `\bibliographyparttitlestyle` · `\bibliographyquoteclose` · `\bibliographyquoted` · `\bibliographyquoteopen` · `\bibliographyreportlayout` · `\bibliographyshortnotelayout` · `\bibliographythesislayout` · `\bibliographytitlestyle` · `\bibliographytranslatorname` · `\bibliographyunit` · `\bibliographyvolumename` · `\bibliographyweblayout` · `\citationclose` · `\citationnotesep` · `\citationopen` · `\citationscheme` · `\citationsep` · `\citationstyle` · `\citationyearsep` · `\cite` · `\citeauthor` · `\citep` · `\citet` · `\citeyear` · `\nocite` · `\printbibliography`
+
+**[blocks](packages/blocks.md)** `\beginblock` · `\blockspace`
+
+**[book](packages/book.md)** `\appendix` · `\authorstyle` · `\backcover` · `\backcovername` · `\backmatter` · `\barcodearea` · `\chapter` · `\chapterlayout` · `\chapternumberstyle` · `\chapterstyle` · `\contentschapterlayout` · `\contentschapterstyle` · `\contentspartlayout` · `\contentspartstyle` · `\copyrightpage` · `\copyrightpagestyle` · `\coversheet` · `\datestyle` · `\dedication` · `\dedicationstyle` · `\epigraph` · `\epigraphlayout` · `\epigraphsourcestyle` · `\epigraphstyle` · `\folionumber` · `\footline` · `\frontcover` · `\frontcovername` · `\frontmatter` · `\halftitle` · `\halftitlelayout` · `\halftitlestyle` · `\halftitlesubtitlestyle` · `\listoffigures` · `\listoflistings` · `\listoftables` · `\mainmatter` · `\maketitle` · `\openpage` · `\part` · `\runninghead` · `\spine` · `\subtitlestyle` · `\tableofcontents` · `\thechapter` · `\thepage` · `\thepart` · `\thesection` · `\titlestyle`
+
+**[box](packages/box.md)** `\boxclose` · `\boxopen` · `\boxstyle` · `\boxtitlelayout` · `\boxtitlestyle` · `\newboxkind`
+
+**[calendar](packages/calendar.md)** `\calendar` · `\yearcalendar`
+
+**[chemistry](packages/chemistry.md)** `\ce` · `\molecule` · `\structure`
+
+**[chess](https://github.com/texish/chess/blob/v1.0.0/README.md)** `\board` · `\moves` · `\newgame` · `\position` · `\positiontext` · `\variation`
+
+**[chords](packages/chords.md)** `\chord`
+
+**[circuit](packages/circuit.md)** `\circuit` · `\circuitterminalfill`
+
+**[currentlabel](packages/currentlabel.md)** `\counternumber` · `\headingnumber` · `\keeplabel` · `\restorelabel`
+
+**[diagram](packages/diagram.md)** `\automaton` · `\diagram` · `\entitydiagram` · `\flowchart`
+
+**[document](packages/document.md)** `\abstractclose` · `\abstractheadingstyle` · `\abstractname` · `\abstractopen` · `\abstractstyle` · `\acronymsname` · `\appendix` · `\appendixname` · `\author` · `\authorstyle` · `\bibitem` · `\bibliographyname` · `\caption` · `\captionlayout` · `\captionnumberstyle` · `\captionpar` · `\captionstyle` · `\cite` · `\cleardoublepage` · `\codelinename` · `\contentsline` · `\contentsname` · `\continuedlayout` · `\continuedname` · `\continuedstyle` · `\datatable` · `\datatableheadingstyle` · `\date` · `\datestyle` · `\descriptionlabelstyle` · `\dropcap` · `\dropcapstyle` · `\dropcaptextstyle` · `\enumeratelabeli` · `\enumeratelabelii` · `\enumeratelabeliii` · `\enumeratelabeliv` · `\figurename` · `\folio` · `\folionumber` · `\footline` · `\footlinestyle` · `\footnotename` · `\glossaryname` · `\headingend` · `\headinghang` · `\headinglabel` · `\headingset` · `\headlinestyle` · `\headnotelayout` · `\headnotestyle` · `\ifrecto` · `\ifrightbound` · `\iftwoside` · `\ifwritten` · `\index` · `\indexcontinuedlayout` · `\indexcontinuedname` · `\indexentrylayout` · `\indexentrystyle` · `\indexgrouplayout` · `\indexgroupstyle` · `\indexlevelsep` · `\indexname` · `\indexnumbersname` · `\indexothername` · `\indexsymbolsname` · `\item` · `\itemizelabeli` · `\itemizelabelii` · `\itemizelabeliii` · `\itemizelabeliv` · `\itemlabelstyle` · `\itemname` · `\listingname` · `\listoffigures` · `\listoffiguresname` · `\listoflistings` · `\listoflistingsname` · `\listoftables` · `\listoftablesname` · `\maketitle` · `\marginpar` · `\marginparstyle` · `\paragraph` · `\printindex` · `\section` · `\sectionname` · `\sectionsnumbered` · `\sectionstyle` · `\seealsoname` · `\seename` · `\subparagraph` · `\subsection` · `\subsectionname` · `\subsubsection` · `\subsubsectionname` · `\subtitle` · `\subtitlestyle` · `\tablename` · `\tableofcontents` · `\theauthor` · `\thedate` · `\theequation` · `\thefigure` · `\thelisting` · `\thepage` · `\thesection` · `\thesubsection` · `\thesubsubsection` · `\thesubtitle` · `\thetable` · `\thetitle` · `\title` · `\titleblocklayout` · `\titlestyle` · `\tobecontinuedlayout` · `\tobecontinuedname` · `\tobecontinuedstyle`
+
+**[drawing](packages/drawing.md)** `\drawingstyle` · `\levelwords`
+
+**[exercises](packages/exercises.md)** `\exercisename` · `\printsolutions` · `\solutiongrouplayout` · `\solutiongroupstyle` · `\solutionlabelsep` · `\solutionlayout` · `\solutionmarkerlayout` · `\solutionmarkername` · `\solutionmarkerstyle` · `\solutionnumberstyle` · `\solutionpagename` · `\solutionstyle`
+
+**[glossary](packages/glossary.md)** `\acronymentrylayout` · `\acronymfirststyle` · `\acronymfulllayout` · `\acronymstyle` · `\glossaryentry` · `\glossaryentrylayout` · `\glossaryentrystyle` · `\glossaryfirstusename` · `\glossarygrouplayout` · `\glossarygroupstyle` · `\glossarypagename` · `\glossarypagenote` · `\glossarypagesname` · `\glossarytermsep` · `\glossarytermstyle` · `\newacronym` · `\printacronyms` · `\printglossary` · `\resetterms` · `\term` · `\termfirststyle` · `\terms` · `\termstyle`
+
+**[letter](packages/letter.md)** `\date` · `\letteraddressstyle` · `\letterclosingstyle` · `\lettercopiesname` · `\letterdatestyle` · `\letterenclosuresname` · `\letterheadlayout` · `\letterheadstyle` · `\letternamestyle` · `\letternotesstyle` · `\letterofname` · `\letterpagename` · `\letterreturn` · `\letterreturnstyle` · `\lettersenderstyle` · `\lettersubjectstyle` · `\sender`
+
+**[map](packages/map.md)** `\drawmap`
+
+**[math](packages/math.md)** `\corollaryname` · `\definitionname` · `\lemmaname` · `\newtheorem` · `\proofclose` · `\proofheadstyle` · `\proofname` · `\proofopen` · `\proofstyle` · `\qed` · `\qedhere` · `\qedsymbol` · `\remarkname` · `\theoremclose` · `\theoremheadstyle` · `\theoremname` · `\theoremopen` · `\theoremstyle` · `\truthtable` · `\truthtablefalse` · `\truthtablestyle` · `\truthtabletrue`
+
+**[music](packages/music.md)** `\score`
+
+**[plot](packages/plot.md)** `\plot` · `\plotclipped` · `\plotrow`
+
+**[railroad](packages/railroad.md)** `\railroad`
+
+**[resume](packages/resume.md)** `\contact` · `\contactstyle` · `\entrydatesstyle` · `\entrylayout` · `\entryplacestyle` · `\entrytitlestyle` · `\name` · `\namestyle` · `\resumecontactmark` · `\resumeheadlayout` · `\resumeheadstyle` · `\resumepagename` · `\sectionstyle`
+
+**[slides](packages/slides.md)** `\alert` · `\appear` · `\footnote` · `\large` · `\maketitle` · `\nextcolumn` · `\notes` · `\pause` · `\section` · `\sectionsnumbered` · `\slidefootlayout` · `\slidefootstyle` · `\slidename` · `\slidenotesstyle` · `\slidestyle` · `\slidetitlelayout` · `\slidetitlestyle` · `\small` · `\tableofcontents` · `\titleslide`
+
+**[timing](packages/timing.md)** `\timing` · `\timingboth` · `\timingname` · `\timingparameter` · `\timingvalue`
+
+**[units](packages/units.md)** `\number` · `\quantity` · `\unit`
+
+**[usfm](packages/usfm.md)** `\usfmaddstyle` · `\usfmbkstyle` · `\usfmbook` · `\usfmcalayout` · `\usfmcallerstyle` · `\usfmclayout` · `\usfmcllayout` · `\usfmcstyle` · `\usfmesbclose` · `\usfmesbopen` · `\usfmfigcaptionstyle` · `\usfmfiglayout` · `\usfmfootnotestyle` · `\usfmfqastyle` · `\usfmfqstyle` · `\usfmfrstyle` · `\usfmndstyle` · `\usfmrange` · `\usfmrangelayout` · `\usfmsstyle` · `\usfmtcstyle` · `\usfmthstyle` · `\usfmtlstyle` · `\usfmvalayout` · `\usfmverselayout` · `\usfmverseraise` · `\usfmversestyle` · `\usfmwjstyle` · `\usfmxrefstyle`
+
+**[venn](packages/venn.md)** `\venn`

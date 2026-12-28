@@ -11,7 +11,8 @@
 #   texish.hocon     its manifest, version 1.0.0, with the packages of repositories of their own that it uses
 #   LICENSE          texish's
 #   tests/           an avin package: its manifest, and the test files named, `tests/chess/boards.avin`. Their imports of what
-#                    texish.testing has are written anew; what they use of texish's own tests besides is told of
+#                    texish.testing has are written anew; what they use of texish's own tests besides is told of,
+#                    and `tools/packages.zsh <directory>` finds the rest
 #   examples/        copies of what the examples of the page read: `docs/reference/files/stations.csv=examples/stations.csv`.
 #                    A file that is not of tests/ is copied so, and texish keeps its own
 #
@@ -130,13 +131,6 @@ for old, new in tests:
         # with no import the line follows the comment at the head of the file
         if at is None: at = re.match(r"module \S+\n(?:\n?(?://.*\n)+)?", text).end()
         text = text[:at] + line + text[at:]
-    # what the files beside it in texish's tests define, and this one uses
-    beside = set()
-    for other in os.listdir(path(os.path.dirname(old))):
-        if other.endswith(".avin") and f"{os.path.dirname(old)}/{other}" not in {o for o, _ in tests}:
-            beside |= set(re.findall(r"^(?:open )?(?:class |data |type |val |def |trait )?([A-Za-z]\w*)(?=[(\[ :])", re.sub(r"^(?:module|import|export|private|impl).*$|//.*", "", read(path(os.path.dirname(old), other)), flags=re.M), re.M))
-    beside = sorted(n for n in beside if re.search(rf"(?<![\w.\\]){n}\b", body) and not re.search(rf"^(?:private )?(?:class |data |type |val |def )?{n}\b", text, re.M))
-    if beside: left.append(f"tests/{name}/{new}.avin: perhaps {', '.join(beside)}, which files beside it define")
     write(file, re.sub(r"\Amodule \S+", f"module {name}", text))
 if tests: subprocess.run(["avin", "fmt", f"{target}/tests"], check=True)
 for old, new in copied: write(f"{target}/{new}", read(path(old)))

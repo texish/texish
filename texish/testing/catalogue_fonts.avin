@@ -1,0 +1,110 @@
+module texish.testing
+
+// The typefaces that texish knows, installed in memory, for tests of what a document chooses among them: no font file is
+// needed.
+import avin.c.{ByteBlock, ByteView}
+import texish.assets.{AssetSource, MemoryAssets}
+import texish.engine.FontChoice
+import texish.font.{DocumentFonts, Face, Family, FontFiles, TypefaceSource, catalogue}
+import texish.lang.TexishError
+import texish.layout.{Box, Color, Font, GlyphExtents}
+
+// Which characters the font in a file has, and what a glyph of it measures at a size.
+type Coverage = (string, char) -> bool
+type Measures = (string, int, real) -> GlyphExtents
+
+// A font that says which file it is from. The index of a glyph is the code point of its character.
+class FakeFont(
+    val file: string,
+    val typeface: string,
+    val size: real,
+    val bold: bool,
+    has: Coverage,
+    measure: Measures,
+): Font
+  override space -> real = glyphExtents(32).advance
+  override xHeight -> real = size * (if file.contains("JetBrains") then 0.55 else 0.44)
+  override emboldenWidth -> real = if bold then size * 0.035 else 0.0
+  override monospace -> bool = file.toLower.contains("mono")
+  override isSlanted -> bool = file.contains("italic") or file.contains("slant")
+
+  override glyphIndex(c: char) -> int
+    val covers = has
+    if covers(file, c) then int(c) else 0
+
+  override glyphExtents(glyph: int) -> GlyphExtents
+    val measured = measure
+    measured(file, glyph, size)
+
+class FakeFace(file: string, has: Coverage, measure: Measures): Face
+  override at(typeface: string, size: real, syntheticBold: bool) -> Font =
+    FakeFont(file, typeface, size, syntheticBold, has, measure)
+
+  override data -> ByteView = ByteBlock(0)
+
+// Opens any file that does not hold `broken`, and keeps the names of those it was asked to.
+class FakeSource(has: Coverage, measure: Measures): TypefaceSource
+  val opened = Buffer[string]()
+
+  override open(bytes: Array[byte], file: string) -> Result[Face, TexishError]
+    opened += file
+    if string.fromUtf8Lossy(bytes) == "broken" then
+      Err(TexishError(s"error loading face: $file: the file is not a font"))
+    else Ok(FakeFace(file, has, measure))
+
+// A font has every character.
+everyCharacter(file: string, c: char) -> bool = true
+
+// Every glyph six tenths of the size wide.
+evenMeasures(file: string, glyph: int, size: real) -> GlyphExtents =
+  GlyphExtents(0.6 * size, 0.0, 0.6 * size, 0.8 * size, 0.2 * size)
+
+// The files of every family in `families`, as an installation has them.
+catalogueFiles(families: Vector[Family] = catalogue) -> Map[string, string] =
+  families.flatMap(family -> family.cuts.map(cut -> (s"/tree/${cut.file}", "font"))).toMap
+
+// The fonts of a document, over files in memory. The tree of fonts is `/tree`, and the document is run in
+// `/work`.
+class CatalogueFonts(
+    files: Map[string, string] = catalogueFiles(),
+    has: Coverage = everyCharacter,
+    measure: Measures = evenMeasures,
+    families: Vector[Family] = catalogue,
+)
+  val warnings = Buffer[string]()
+  val source = FakeSource(has, measure)
+  val assets: AssetSource = MemoryAssets(files, "/work", ["/tree"])
+  val shared = FontFiles(assets, source)
+  val fonts = passOver(shared, warnings, families)
+
+  // The fonts of another pass over the same files.
+  documentFonts() -> DocumentFonts = passOver(shared, warnings, families)
+
+  // The font for a choice there is one for.
+  font(typeface: string, style: Set[string] = Set.empty(), size: real = 10.0) -> Font =
+    fonts.font(FontChoice(typeface, size, style)) match
+      Ok(font) -> font
+      Err(e) -> fail(e.message)
+
+  // The file, without its directory, that a choice is set from.
+  file(typeface: string, style: Set[string] = Set.empty()) -> string =
+    fileOf(font(typeface, style))
+
+  // The message of a choice there is nothing for.
+  refusal(typeface: string, style: Set[string] = Set.empty()) -> string =
+    fonts.font(FontChoice(typeface, 10.0, style)) match
+      Ok(font) -> fail(s"there is a font, ${fileOf(font)}")
+      Err(e) -> e.message
+
+  box(font: Font, text: string) -> Box = fonts.resetText(font, text, Color.black)
+
+private passOver(
+    files: FontFiles,
+    warnings: Buffer[string],
+    families: Vector[Family],
+) -> DocumentFonts = DocumentFonts(files, message -> warnings += message, families)
+
+// The file, without its directory, that a [FakeFont] is from.
+fileOf(font: Font) -> string = font match
+  fake: FakeFont -> fake.file.afterLast("/").getOrElse(fake.file)
+  _ -> fail("not a fake font")

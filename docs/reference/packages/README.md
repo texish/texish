@@ -35,7 +35,7 @@ The links are set by `tools/docs-commands.zsh --write`; the words are written he
 | | [`map`](map.md) | maps by longitude and latitude |
 | | [`music`](music.md) | staff notation |
 | | [`chords`](chords.md) | chord boxes for the guitar |
-| | [`chess`](chess.md) | games and positions |
+| | [`chess`](https://github.com/texish/chess/blob/v1.0.0/README.md) | games and positions |
 | What the others share | [`base`](base.md) | type sizes, spaces, alignment, quotations: for a poster or a card, without the rest of `document` |
 | | [`typefaces`](typefaces.md) | the typeface that packages set their own words in |
 | | [`drawing`](drawing.md) | the settings that all drawings follow |

@@ -211,6 +211,7 @@ run in, and `drawing` and what else is part of texish where `TEXISHHOME` says, o
 | `once`, `using`, `attempt`, `attempted`, `settled`, `stopped`, `failing` | read a document to its end or its mistake, once or until its references settle; `files:` are there only for the test |
 | `Run`, `start` | a document that is read a piece at a time, with its boxes, pages, warnings and values |
 | `FixedFonts`, `StyledFonts`, `ChosenFonts` | fonts of known measures, which need no file |
+| `CatalogueFonts`, `fileOf` | the typefaces that texish knows, as if all were installed: which file a text is set from |
 | `texts`, `inside`, `isLine`, `runsIn`, `runWith`, `sheetTexts`, `marksOn` | what is in a box or on a sheet |
 | `pagesOf`, `settledPages`, `Pages`, `Word` | the words of a document, each with its place and font |
 | `picturesOf`, `opsOf`, `labelsIn`, `stampsIn`, `patchesIn`; `diagram`, `Diagram` | pictures: their steps, texts, signs and rectangles; one with all its transformations carried out |
