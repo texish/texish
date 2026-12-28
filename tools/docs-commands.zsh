@@ -65,7 +65,7 @@ for page in sorted(glob.glob(reference + "/*.md")):
     rest = re.sub(r"^```.*?^```", "", whole, flags=re.S | re.M)
     # the first column of a table explains what its code begins with, but for `\set hsize {…}`, which explains the setting
     first = "\n".join(code for cell in re.findall(r"^\| ((?:[^|\\]|\\.)*) \|", rest, re.M) for code in re.findall(r"`([^`\n]+)`", cell)
-                      if not ((held := re.match(r"\\\w+ ([a-z]+)", code)) and held[1] in settings))
+                      if not ((held := re.match(r"\\\w+ ([a-z]+)", code)) and held[1] in settings)).replace("\\|", "|")
     # what a table or a sentence says of a name counts before an example in which it stands
     pages[os.path.basename(page)] = (first, "\n".join(a or b for a, b in re.findall(r"``(.+?)``|`([^`\n]+)`", rest)).replace("\\|", "|"), fenced)
 
