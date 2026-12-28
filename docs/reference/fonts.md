@@ -70,12 +70,19 @@ These typefaces come with texish:
 | `jetbrains` | JetBrains Mono, for code |
 | `alegreyasans` | Alegreya Sans, in which slides are set |
 
-`lmmath`, `bravura`, `chess` and `emoji` have only signs, and are used by the engine and the packages. With `texish-fonts`
+`lmmath`, `newcmmath`, `bravura`, `chess` and `emoji` have only signs, and are used by the engine and the packages. Formulas are set in
+`lmmath`, Latin Modern Math, and the signs that it lacks in `newcmmath`, New Computer Modern Math. With `texish-fonts`
 [installed](start.md#installing) there are also, for Latin letters, `ebgaramond`, `alegreya`, `gentium`, `gentiumbook`,
 `cinzel`, `pt`, `nosifer` and `rubik-wet-paint`; for other scripts `hebrew`, `ezra`, `arabic`, `amiri`, `devanagari`, `bengali`, `gujarati`,
 `gurmukhi`, `kannada`, `telugu`, `tamil`, `ethiopic`, `thai`, `cjksc` (Chinese, simplified), `cjktc` (Chinese, traditional), `cjkjp` (Japanese)
 and `cjkkr` (Korean); and `petaluma`, for music that looks handwritten. A character that the typeface of the text does not have
-is taken from one of these, and a warning says which for a whole script.
+is taken from one of these, and a warning says which for a whole script. One that no typeface has is not printed, and is warned of:
+
+    Missing character: There is no 𐀀 (U+10000) in font lmroman (line 3, column 5)
+
+In a formula the warning names the command too, where one asks for the character:
+
+    Missing character: There is no ж (U+0436) in the math fonts lmmath and newcmmath (line 3, column 5)
 
 ## The monospaced and the sans-serif letters
 
@@ -90,7 +97,7 @@ is taken from one of these, and a warning says which for a whole script.
 
 `em` is the size of the font and `ex` the height of its x, wherever a length is written. `\glyphwidth{lmroman}{10}{65}`,
 `\glyphheight` and `\glyphdepth` give in points how far the ink of a character reaches to the right, above the baseline and
-below it; the last argument is its number in Unicode.
+below it; the last argument is its number in Unicode. A character that the typeface lacks is measured, and warned of, as text sets it.
 
 `\strut` is an invisible box as high and as deep as a line, and `\italiccorrection` room for a letter that leans over what
 comes next.

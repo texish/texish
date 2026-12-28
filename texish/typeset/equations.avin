@@ -124,6 +124,17 @@ private registerEquations(t: Typesetting)
   for name in ["nonumber", "notag"]
     t.formulaCommand(name, (_, _) -> rows.withdraw())
 
+  // `\eqno (7)` and `\leqno (7)`: this for the number of a display, at the right or at the left. It stands for the one that an
+  // `equation` would have had, and a `\label` takes it, without the parentheses around it.
+  for (name, onLeft) in [("eqno", false), ("leqno", true)]
+    t.formulaCommand(name, (formula, place) ->
+      if not formula.isDisplay
+        return failure(s"\\$name is only allowed in display math", place)
+      val written = readNumber(t, place)?
+      val number = formula.part(MathStyle.Text, written)?
+      located(formula.builder.setEquationNumber(number, onLeft), place)?
+      rows.standIn(written, place))
+
   // `\tag{…}`: this for the number of the row, in parentheses unless there is a star.
   t.formulaCommand("tag", (formula, place) ->
     val starred = t.processor.readStarFlag(place) is [Token.Text("1", _)]
@@ -172,7 +183,7 @@ private class RowNumbers(t: Typesetting)
   // Whether that row is a display by itself, whose number is that of the whole.
   private var isWhole = false
 
-  // Reads a row with `body`, and answers its number. `marks` are its `\tag` or `\nonumber`, which are run first,
+  // Reads a row with `body`, and answers its number. `marks` are its `\tag`, `\eqno` or `\nonumber`, which are run first,
   // so that a `\label` anywhere in the row has the number the row ends with. `whole` is whether there is no other row with a
   // number of its own.
   row(
@@ -220,6 +231,12 @@ private class RowNumbers(t: Typesetting)
     withdraw()?
     show(text, bare, place)
 
+  // Has `text`, a number that the display has got already, stand for that of the row. The parentheses around it are no part of
+  // the number.
+  standIn(text: Vector[Token], place: Option[Position]) -> Outcome
+    withdraw()?
+    name(withoutParentheses(written(text, place)?), place)
+
   // Has `sign` where the number of the row is: under that of a display by itself, and else in place of it.
   addSign(sign: Box) -> Outcome
     val own = if isWhole then number else None
@@ -232,12 +249,17 @@ private class RowNumbers(t: Typesetting)
     nameEquation(text, place)
 
   // Has a `\label` after this name an equation with the number `text`.
-  nameEquation(text: Vector[Token], place: Option[Position]) -> Outcome
-    written(tokens: Vector[Token]) -> Result[Value, TexishError] =
-      t.processor.evalBodyExpr(Code(tokens).whole(), place).map(value ->
-        Value.Text(value.toString.trim))
-    t.handler.keep("currentlabel", written(text)?)?
-    t.handler.keep("currentlabeltype", written(command(equationWord, place))?)?
+  nameEquation(text: Vector[Token], place: Option[Position]) -> Outcome =
+    name(written(text, place)?, place)
+
+  // What `tokens` stand for, as a text.
+  private written(tokens: Vector[Token], place: Option[Position]) -> Result[string, TexishError] =
+    t.processor.evalBodyExpr(Code(tokens).whole(), place).map(_.toString.trim)
+
+  private name(number: string, place: Option[Position]) -> Outcome
+    t.handler.keep("currentlabel", Value.Text(number))?
+    val word = written(command(equationWord, place), place)?
+    t.handler.keep("currentlabeltype", Value.Text(word))?
     // it may be in a figure, above the caption
     t.handler.keep("labelawaits", Value.Text(""))
 
@@ -288,13 +310,9 @@ private setEquation(
     numbered: bool,
     place: Option[Position],
 ) -> Outcome
-  val (marks, rest) = takeMarks(body)
-  var given = false
-  val number = rows.row(numbered, marks, place, () ->
-    t.processor.processTokenList(rest)?
-    given = formula.builder.equationNumber.isDefined
-    // a number written with \eqno stands for the one the row would have had
-    if given then rows.withdraw() else Ok(()), whole = true)?
+  val (marks, rest) = takeMarks(body, whole = true)
+  val number =
+    rows.row(numbered, marks, place, () -> t.processor.processTokenList(rest), whole = true)?
   if number is Some(box) then located(formula.builder.setEquationNumber(box, false), place)?
   t.endFormula(formula)
 
@@ -320,8 +338,10 @@ private setRows(
     val number = rows.row(numbered, marks, place, () ->
       for cell in splitCells(rest) do boxes ++= arrayCells(formula, pattern, cell, boxes.length)?
       Ok(()))?
-    set.addOne(SetRow(boxes.toVector, number, extra = row.extra, cost = costAfter(t, row, asked)))
+    val cost = costAfter(t, row, asked)
+    set.addOne(SetRow(boxes.toVector, number, extra = row.extra, cost = cost, asked = asked))
   val lines = set.result()
+  val after = lines.lastOption.flatMap(_.asked)
   t.engine.take()?
   t.engine.exitGroup()
   build(sep: real) -> ArrayBox =
@@ -351,16 +371,17 @@ private setRows(
     if row.isWide then DisplayLine(row.box, 0.0, above = aboveOf(i), cost = cost)
     else
       val (left, below) = spreading.placeOf(i, stands)
-      DisplayLine(row.box, left, line.number, below, aboveOf(i), cost)).toVector)
+      DisplayLine(row.box, left, line.number, below, aboveOf(i), cost)).toVector, after)
 
 // A row of a display that has been set: its cells, its number, and the space asked for and the cost of a page that ends
-// after it; or `wide`, the words in its place.
+// after it, with what the document `asked` for that; or `wide`, the words in its place.
 private data SetRow(
     cells: Vector[Box],
     number: Option[Box] = None,
     wide: Option[WideRow] = None,
     extra: real = 0.0,
     cost: int = inhibitBreak,
+    asked: Option[int] = None,
 )
 
 // Sets `multline`: the first line `multlineGap` from the left margin, the last as far from the right one or from the
@@ -383,8 +404,9 @@ private setBroken(
     val (its, rest) = takeMarks(unbroken)
     marks.addAll(its)
     bare.addOne((row, asked, rest))
+  val unmarked = bare.result()
   val number = rows.row(numbered, marks.result(), place, () ->
-    for ((row, asked, tokens), i) in bare.result().zipWithIndex
+    for ((row, asked, tokens), i) in unmarked.zipWithIndex
       if splitCells(tokens).length > 1 then
         return failure(
           "a line of a multline has no & in it: the lines are placed by themselves",
@@ -434,6 +456,7 @@ private setBroken(
         FlushRight -> room - beside - box.width
       val kept = math.max(0.0, math.min(left, room - box.width))
       DisplayLine(strutted(whole, i, box), kept, shown, below, whole.rows(i).above, line.cost)),
+    unmarked.lastOption.flatMap(_.1),
   )
 
 // A line of a `multline` that has been set: where it stands, how far it is moved back to the left from there, the space
@@ -634,13 +657,16 @@ private class Spreading(
       else (middle, true)
     (math.max(0.0, left) - (content - own) / 2.0, below)
 
-// The `\tag`, `\nonumber` and `\notag` of a row, with what they take, and the rest of it.
-private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
+// The `\tag`, `\nonumber` and `\notag` of a row, with what they take, and the rest of it. In a display that is a `whole` one
+// formula `\eqno` and `\leqno` are among them.
+private takeMarks(row: Vector[Token], whole: bool = false) -> (Vector[Token], Vector[Token])
   val marks = Buffer[Token]()
   val rest = Buffer[Token]()
   var depth = 0
-  // the argument of a \tag: still to come, or the depth it is open at
+  // the argument of a \tag or an \eqno: still to come, or the depth it is open at
   var awaited = false
+  var starred = false
+  var takesGroups = false
   var inTag = 0
   for token in row
     if inTag > 0
@@ -652,12 +678,22 @@ private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
         Token.BeginGroup(_) ->
           awaited = false
           inTag = 1
-        Token.Text("*", _) -> ()
+        Token.Text("*", _) if starred -> ()
+        // a command has the groups that come right after it
+        Token.ControlSeq(_, _) if not starred ->
+          awaited = false
+          takesGroups = true
         _ -> if not token.isBlank then awaited = false
+    elif takesGroups and token is Token.BeginGroup(_)
+      inTag = 1
+      marks += token
     else
+      takesGroups = false
       token match
-        Token.ControlSeq("tag", _) if depth == 0 ->
+        Token.ControlSeq(name, _) if depth == 0
+            and (name == "tag" or whole and (name == "eqno" or name == "leqno")) ->
           awaited = true
+          starred = name == "tag"
           marks += token
         Token.ControlSeq("nonumber" | "notag", _) if depth == 0 -> marks += token
         // the line that had a mark and nothing else on it is no blank line
@@ -666,6 +702,25 @@ private takeMarks(row: Vector[Token]) -> (Vector[Token], Vector[Token])
           depth += token.nesting
           rest += token
   (marks.toVector, rest.toVector)
+
+// Reads the number that `\eqno` takes: a group, a run of characters, or a command with the groups that come right after it.
+private readNumber(t: Typesetting, place: Option[Position]) -> Result[Vector[Token], TexishError]
+  var number = t.processor.readArgument(place)?
+  if number is [Token.ControlSeq(_, _)]
+    while t.processor.peekToken() is Token.BeginGroup(_)
+      number ++= t.processor.readArgument(place)?
+  Ok(number)
+
+// The number `written` without the parentheses around all of it.
+private withoutParentheses(written: string) -> string
+  var depth = 0
+  for (c, i) in written.chars.zipWithIndex
+    if c == '(' then depth += 1
+    elif c == ')' then depth -= 1
+    if depth == 0
+      val isAround = i > 0 and i == written.chars.length - 1
+      return if isAround then written.stripPrefix("(").stripSuffix(")").trim else written
+  written
 
 // Whether nothing stands on the line that `tokens` end in.
 private lineIsEmpty(tokens: Seq[Token]) -> bool =
