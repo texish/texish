@@ -19,6 +19,33 @@ tools/docs-commands.zsh [--write] <engine>
 Asks the engine for its commands, and prints each that is on no page of `docs/reference`, and each setting. `--write` makes
 `docs/reference/commands.md` anew, the list of all of them; run it after a command was added or a page was changed.
 
+It also sets the links to the pages of the packages, those in repositories of their own at the versions in
+`packages/texish.hocon`, and says where one is stale.
+
+## Try the packages that have repositories of their own
+
+```
+tools/packages.zsh [--engine <program>] [--part <n>/<count>] <directory>...
+```
+
+Runs the tests of a package, or of all in a directory, with this working copy of texish, and with `--engine` the examples of its page.
+
+```
+tools/packages.zsh --engine <engine> ../chess
+tools/packages.zsh --engine <engine> --part 1/4 ..
+```
+
+The first run compiles the engine, for some minutes; later ones take seconds, and a change of a `.texish` file compiles nothing.
+
+## Move a package to a repository of its own
+
+```
+tools/move-package.zsh [--dry-run] <name> <directory> [<file>=<new name>...]
+```
+
+Makes the repository with the history of the package, its page and its tests, and links it into `packages/`. It needs
+`git filter-repo`.
+
 # Judging pages against the reference engine
 
 The corpus is `scripts/*.script`, with `packages/` and `grammars/`. The two that render and
