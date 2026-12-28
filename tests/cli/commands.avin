@@ -1,0 +1,171 @@
+module tests.cli
+
+// The commands for the packages of a project, as the program carries them out.
+import avin.fs
+import tests.project.{Shelf, withShelf}
+
+// Runs the program in the project of the shelf, or in the folder `below` it, `D` in a message being the project's folder.
+private runIn(shelf: Shelf, arguments: Vector[string], below: string = ".") -> Ran
+  val ran = texish(arguments, directory = s"${shelf.root}/$below", packages = shelf.cache)
+  ran with {out = ran.out.replace(shelf.root, "D"), err = ran.err.replace(shelf.root, "D")}
+
+// Runs the command that a message tells the user to type, in the folder that it names.
+private runAdvice(shelf: Shelf, message: string) -> Ran
+  val advice = message.splitOnce(" with texish ").get.1
+  val (command, rest) = advice.splitOnce(", in the folder ").get
+  assert(rest startsWith "D", message)
+  runIn(shelf, command.split(' '))
+
+@test("packages are added, listed, updated, copied and taken out, and a document uses them")
+wholeWay()
+  withShelf(shelf ->
+    val signsAt = "github.com/ann/signs"
+    val needs = s"packages { signs { git = \"$signsAt\", version = 0.1.0 } }"
+    for version in ["1.0.2", "1.0.3"]
+      _ = shelf.package("github.com/texish/tunes", version, needs)
+    _ = shelf.package(signsAt, "0.1.0")
+    shelf.write("main.texish", raw"\use{tunes}\tunes x")
+    shelf.write("a/b.texish", "")
+    assertEq(
+      runIn(shelf, ["add", "tunes@1.0.2"]),
+      Ran(0, "made D/texish.hocon\nadded tunes 1.0.2\n", ""),
+    )
+    assertEq(
+      runIn(shelf, ["packages"], "a"),
+      Ran(
+        0,
+        s"tunes 1.0.2: named in D/texish.hocon\nsigns 0.1.0 from $signsAt: needed by tunes\n",
+        "",
+      ),
+    )
+    assertEq(runIn(shelf, ["update"]), Ran(0, "tunes 1.0.3, was 1.0.2\n", ""))
+    assertEq(
+      runIn(shelf, ["vendor"], "a"),
+      Ran(
+        0,
+        s"copied tunes 1.0.3 to vendor/github.com/texish/tunes/@v1.0.3\ncopied signs 0.1.0 to vendor/$signsAt/@v0.1.0\n",
+        "",
+      ),
+    )
+    assert(fs.removeAll(shelf.cacheFolder).isOk)
+    val ran = runIn(shelf, [s"${shelf.root}/main.texish"])
+    assertEq(ran, Ran(0, "wrote D/main.pdf\n", "tunes 1.0.3\n"))
+    assertEq(runIn(shelf, ["remove", "tunes"]), Ran(0, "removed tunes 1.0.3\n", ""))
+    assertEq(
+      runIn(shelf, ["remove", "tunes"]),
+      Ran(1, "", "texish: D/texish.hocon names no package 'tunes'\n"),
+    )
+    assertEq(shelf.text("texish.hocon"), "packages {\n}\n")
+    assertEq(
+      runIn(shelf, ["add"]),
+      Ran(
+        1,
+        "",
+        "Error: texish add takes the packages to add, such as music, github.com/ann/signs@0.4.0 or ../signs\nTry --help for more information.\n",
+      ),
+    )
+    // a doubt in the manifest is told here too
+    shelf.write("texish.hocon", "documents {}\n")
+    assert(runIn(shelf, ["packages"]).err startsWith "Warning: D/texish.hocon:1: 'documents' is no section"))
+
+@test("each command that a message says to type cures what it is about")
+advice()
+  withShelf(shelf ->
+    val signsAt = "github.com/ann/signs"
+    unreleased(address: string) -> string = shelf.release(
+      address,
+      "",
+      [("texish.hocon", "package {}"), (s"${fs.fileName(address).get}.texish", "")],
+    )
+    val commit = unreleased("github.com/ann/draft")
+    val pinned = unreleased("github.com/texish/pinned")
+    _ = shelf.package(signsAt, "0.1.0")
+    _ = shelf.package("github.com/texish/marks", "1.1.0")
+    _ = shelf.package(
+      "github.com/texish/tunes",
+      "1.0.0",
+      s"packages {\n signs { git = \"$signsAt\", version = 0.1.0 }\n marks = 1.1.0\n draft { git = \"github.com/ann/draft\", commit = \"$commit\" }\n pinned { commit = \"$pinned\" }\n}",
+    )
+    shelf.write("texish.hocon", "document {}\n")
+    shelf.write("main.texish", raw"\use{tunes}\use{signs}\use{marks}\use{draft}\use{pinned}x")
+    val main = [s"${shelf.root}/main.texish"]
+    for command in [
+      "texish add tunes",
+      s"texish add $signsAt@0.1.0",
+      "texish add marks@1.1.0",
+      s"texish add github.com/ann/draft@$commit",
+      s"texish add pinned@$pinned",
+    ]
+      val ran = runIn(shelf, main)
+      assertEq(ran.status, 1)
+      assert(ran.err contains s"with $command, in the folder D", ran.err)
+      assertEq(runAdvice(shelf, ran.err.lines.head.splitOnce(" (line").get.0).status, 0, command)
+    assertEq(runIn(shelf, main).status, 0)
+    // vendor/ that lacks a package, and one with a package that was changed
+    assertEq(runIn(shelf, ["vendor"]).status, 0)
+    val place = s"${shelf.root}/vendor/$signsAt/@v0.1.0"
+    for damage in [() -> fs.removeAll(place), () -> fs.writeText(s"$place/new", "")]
+      assert(damage().isOk)
+      val ran = runIn(shelf, main)
+      assert(ran.err contains "with texish vendor, in the folder D", ran.err)
+      assertEq(runAdvice(shelf, ran.err.strip).status, 0)
+      assertEq(runIn(shelf, main).status, 0)
+    // without a manifest the command that is told of makes one
+    assert(fs.remove(s"${shelf.root}/texish.hocon").isOk
+      and fs.removeAll(s"${shelf.root}/vendor").isOk)
+    val none = runIn(shelf, ["packages"])
+    assertEq(
+      none,
+      Ran(1, "", "texish: there is no texish.hocon in D or above: texish add makes one\n"),
+    )
+    assertEq(runIn(shelf, ["add", "marks"]).status, 0)
+    assertEq(runIn(shelf, ["packages"]).status, 0))
+
+@test("what comes with texish, and a typeface, are told from a package that there is not")
+notPackages()
+  withShelf(shelf ->
+    shelf.write("a", "")
+    for (name, message) in [
+      (
+        "book",
+        raw"book comes with texish and has no release of its own: \use{book} needs no entry in texish.hocon",
+      ),
+      (
+        "book@1.2.0",
+        raw"book comes with texish and has no release of its own: \use{book} needs no entry in texish.hocon",
+      ),
+      (
+        "gentium",
+        "gentium is a typeface, and typefaces are not fetched: brew install edadma/tap/texish-fonts",
+      ),
+      (
+        "lmroman",
+        raw"lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon",
+      ),
+      (
+        "nothere",
+        "there is no repository github.com/texish/nothere, or none that all may read",
+      ),
+    ]
+      assertEq(runIn(shelf, ["add", name]), Ran(1, "", s"texish: $message\n"), name)
+    // a repository without a release changes nothing in that
+    _ = shelf.release("github.com/texish/gentium", "", [("LICENSE", "")])
+    assert(runIn(shelf, ["add", "gentium"]).err contains "gentium is a typeface")
+    // one with a release is a package like any other
+    _ = shelf.package("github.com/texish/book", "1.2.0")
+    shelf.said.clear()
+    assertEq(
+      runIn(shelf, ["add", "book"]),
+      Ran(0, "made D/texish.hocon\nadded book 1.2.0\n", ""),
+    )
+    assertEq(shelf.said.toVector, ["fetching book 1.2.0 from github.com/texish/book"])
+    // somebody else's of that name is theirs
+    assert(runIn(
+      shelf,
+      ["add", "github.com/ann/book"],
+    ).err contains "no repository github.com/ann/book")
+    assertEq(
+      runIn(shelf, ["add", "../../etc@1"]).err,
+      "texish: there is no folder '../../etc@1'\n",
+    )
+    assertEq(shelf.text("a"), ""))

@@ -5,7 +5,7 @@ import avin.fs
 import texish.assets.FileRoot
 
 // A package that a project uses: where it is from, its files, and who names it at which state of it. `None` is the project
-// itself.
+// itself; of the packages only those are among them that are used, in the state that they are used in.
 data UsedPackage(
     name: string,
     source: PackageSource,
@@ -27,14 +27,44 @@ private withPackages(
     cache: PackageCache,
 ) -> Result[Project, string]
   if project.packages.isEmpty then return Ok(project)
-  val vendor = fs.join(project.root, "vendor")
-  if fs.isLink(vendor)
-    return Err(s"$vendor is a link: the packages in it have to be in the project")
-  val store: PackageStore = if fs.isDir(vendor) then VendoredPackages(vendor) else cache
-  Resolution(project, engine, limit, store, readSums(project.root)?).whole()
+  val sums = readSums(project.root)?
+  val whole =
+    resolvePackages(project, engine, limit, storeOf(project.root, cache)?, sums)?.project
+  sums.save() match
+    Err(problem) -> Ok(whole with {warnings = whole.warnings :+ problem})
+    _ -> Ok(whole)
 
-// One naming of a package, by the project or by the package `user`.
-private data Ask(entry: PackageEntry, source: PackageSource, user: Option[string])
+// Where the project in the folder `root` has its packages from: its folder `vendor`, or where it has none, `cache`.
+private storeOf(root: string, cache: PackageCache) -> Result[PackageStore, string]
+  val vendor = fs.join(root, vendorName)
+  if fs.isLink(vendor)
+    Err(s"$vendor is a link: the packages in it have to be in the project")
+  elif fs.isDir(vendor) then Ok(VendoredPackages(root))
+  else Ok(cache)
+
+// A package that has been read from a store, which may be one that another version was taken in place of.
+private data FetchedPackage(name: string, source: PackageSource, kept: StoredPackage)
+
+// A project with the packages that it uses, and all that were read from a store to know them.
+private data Resolved(project: Project, fetched: Vector[FetchedPackage])
+
+// `project` with its packages, as `withPackages` has it, those that are fetched from `store`. Each is held to its line in `sums`,
+// which notes them, and is not written here.
+private resolvePackages(
+    project: Project,
+    engine: string,
+    limit: Option[string],
+    store: PackageStore,
+    sums: PackageSums,
+) -> Result[Resolved, string] = Resolution(project, engine, limit, store, sums).whole()
+
+// One naming of a package, by the project or by the package `user`, which is in the state `state`.
+private data Ask(
+    entry: PackageEntry,
+    source: PackageSource,
+    user: Option[string],
+    state: Option[PackageSource],
+)
 
 impl Ask
   private title -> string = user getOrElse "the project"
@@ -55,9 +85,10 @@ private class Resolution(
   private val warnings = Buffer[string]()
   private val asks = Buffer[Ask]()
   private val packages = mutable.Map[PackageSource, ReadPackage]()
+  private val fetched = Buffer[FetchedPackage]()
 
-  whole() -> Result[Project, string]
-    for entry in project.packages do add(entry, project.root, None, false)?
+  whole() -> Result[Resolved, string]
+    for entry in project.packages do add(entry, project.root, None, None, false)?
     var next = 0
     while next < asks.length
       val ask = asks(next)
@@ -72,12 +103,14 @@ private class Resolution(
           val read = readPackage(ask)?
           packages(ask.source) = read
           for entry in read.manifest.packages
-            add(entry, read.root.folder, Some(ask.entry.name), read.isFetched)?
+            add(entry, read.root.folder, Some(ask.entry.name), Some(ask.source), read.isFetched)?
           read
       checkEntry(ask, found.manifest)?
     val used = usedPackages()
-    if sums.save() is Err(problem) then warnings += problem
-    Ok(project with {used = used, warnings = project.warnings ++ warnings.toVector})
+    Ok(Resolved(
+      project with {used = used, warnings = project.warnings ++ warnings.toVector},
+      fetched.toVector,
+    ))
 
   // Notes that `entry` stands in the manifest in `folder`, which is that of the package `user`, unless the project has settled
   // what the name means.
@@ -85,6 +118,7 @@ private class Resolution(
       entry: PackageEntry,
       folder: string,
       user: Option[string],
+      state: Option[PackageSource],
       isFetched: bool,
   ) -> Result[unit, string]
     val named = entry.source(folder, isFetched)
@@ -94,7 +128,7 @@ private class Resolution(
       InFolder(place) ->
         InFolder(packageFolder(entry, place, if isFetched then Some(folder) else None)?)
       _ -> named
-    val ask = Ask(entry, source, user)
+    val ask = Ask(entry, source, user, state)
     if asks.find(_.entry.name == entry.name) is Some(first) and not fits(first.source, source)
       return Err(clash(first, ask))
     asks += ask
@@ -162,6 +196,7 @@ private class Resolution(
         val kept = store.read(name, source).mapErr(why -> s"${ask.entry.place}: $why")?
         if not sums.accepts(source, kept.sum)
           return Err(s"${ask.entry.place}: ${store.mismatch(about)}")
+        fetched += FetchedPackage(name, source, kept)
         val file = fs.join(kept.folder, manifestName)
         if not fs.isFile(file)
           return Err(s"${ask.entry.place}: $about has no $manifestName, so ${addressOf(source)} is no package")
@@ -216,7 +251,11 @@ private class Resolution(
       next += 1
       if not used.exists(_.name == name) and chosen.get(name) is Some(source)
         val root = packages(source).root
-        val askedBy = asks.toVector.filter(_.entry.name == name).map(ask -> (ask.user, ask.source))
+        val askedBy = asks
+          .toVector
+          .filter(ask ->
+            ask.entry.name == name and ask.user.forall(user -> chosen.get(user) == ask.state))
+          .map(ask -> (ask.user, ask.source))
         used += UsedPackage(name, source, root, askedBy)
         names addAll root.packages
     used.toVector

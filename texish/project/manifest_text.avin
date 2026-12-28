@@ -1,0 +1,281 @@
+module texish.project
+
+// Changes to the text of a manifest. An entry of `packages` is put in, changed or taken out where it stands, and every other
+// character stays as its author wrote it. HOCON has more ways to write an entry than are looked for here, so whoever changes
+// a text reads it again and compares.
+
+// A field as it is written: the steps of its name, `packages.signs` having two, and the characters from its name to the
+// end of its value. `value` is where the value begins, and `body` what is in it where it is a section and nothing else.
+private data WrittenField(
+    steps: Vector[string],
+    start: int,
+    end: int,
+    value: int,
+    hasSign: bool,
+    body: Option[WrittenBody],
+)
+
+// What is between two braces, or in a whole manifest that has none around it: the characters from `open` up to `close`.
+private data WrittenBody(open: int, close: int, fields: Vector[WrittenField], isBraced: bool)
+
+// Finds the fields in a text that HOCON has been read from without an error.
+private class FieldFinder(text: Vector[char])
+  private var at = 0
+
+  whole() -> WrittenBody
+    skipBlank()
+    val isBraced = has('{')
+    if isBraced then at += 1 else at = 0
+    body(isBraced)
+
+  private has(c: char) -> bool = at < text.length and text(at) == c
+
+  private hasNext(c: char) -> bool = at + 1 < text.length and text(at + 1) == c
+
+  private isAtComment -> bool = has('#') or has('/') and hasNext('/')
+
+  private isAtLineEnd -> bool = at >= text.length or has('\n')
+
+  private skipLine() =
+    while not isAtLineEnd do at += 1
+
+  // Passes over what may stand between two fields.
+  private skipBlank()
+    while at < text.length and (text(at).isWhitespace or has(',') or has('\u{feff}') or isAtComment)
+      if isAtComment then skipLine() else at += 1
+
+  private skipString()
+    val isLong = has('"') and hasNext('"') and at + 2 < text.length and text(at + 2) == '"'
+    if isLong
+      at += 3
+      while (at < text.length
+          and not (has('"') and hasNext('"') and at + 2 < text.length and text(at + 2) == '"'))
+        at += 1
+      while has('"') do at += 1
+    else
+      at += 1
+      while at < text.length and not has('"')
+        at += if has('\\') then 2 else 1
+      at += 1
+
+  private skipReference()
+    while at < text.length and not has('}') do at += 1
+    at += 1
+
+  private skipList()
+    at += 1
+    skipBlank()
+    while at < text.length and not has(']')
+      skipPart()
+      skipBlank()
+    at += 1
+
+  // Passes over one part of a value: a section, a list, a text in quotes, a reference or a character.
+  private skipPart()
+    if has('{')
+      at += 1
+      _ = body(true)
+      at += 1
+    elif has('[') then skipList()
+    elif has('"') then skipString()
+    elif has('$') and hasNext('{') then skipReference()
+    else at += 1
+
+  // The fields from here up to the brace that closes them.
+  private body(isBraced: bool) -> WrittenBody
+    val open = at
+    val fields = Buffer[WrittenField]()
+    skipBlank()
+    while at < text.length and not has('}')
+      fields += field()
+      skipBlank()
+    WrittenBody(open, at.min(text.length), fields.toVector, isBraced)
+
+  private field() -> WrittenField
+    val start = at
+    val steps = name()
+    val nameEnd = at
+    if has('+') then at += 1
+    val hasSign = has('=') or has(':')
+    if hasSign
+      at += 1
+      while at < text.length and (text(at).isWhitespace or isAtComment)
+        if isAtComment then skipLine() else at += 1
+    elif not has('{') then
+      // `include`, which has no value
+      at = at.max(start + 1)
+      return WrittenField([], start, at, at, false, None)
+    val value = at
+    var end = nameEnd
+    var section: Option[WrittenBody] = None
+    while not isAtLineEnd and not has(',') and not has('}') and not has(']') and not isAtComment
+      if text(at).isWhitespace then at += 1
+      elif has('{') and at == value then
+        at += 1
+        section = Some(body(true))
+        at += 1
+        end = at
+      else
+        // a section with something after it is not that section
+        section = None
+        skipPart()
+        end = at
+    WrittenField(steps, start, end.min(text.length), value, hasSign, section)
+
+  // The steps of a name, which points divide, but for those in quotes.
+  private name() -> Vector[string]
+    val steps = Buffer[string]()
+    var step = ""
+    while not isAtLineEnd and not "=:{},+".contains(text(at)) and not isAtComment
+      if has('"')
+        val from = at + 1
+        skipString()
+        step += text.slice(from, at - 1).mkString("")
+      elif has('.') then
+        steps += step.trim
+        step = ""
+        at += 1
+      else
+        step += text(at).toString
+        at += 1
+    steps += step.trim
+    steps.toVector
+
+private val packagesSection = "packages"
+
+// The entry of the package `name` with `value`, as it stands in the section `packages` with others.
+private entryText(name: string, value: string) -> string =
+  if value.startsWith("{") then s"$name $value" else s"$name = $value"
+
+// A text in quotes, as HOCON has it.
+private quoted(text: string) -> string = s"\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+
+// The text of a manifest that is to be changed.
+private class ManifestText(written: string)
+  private val text = written.chars
+  private val whole = FieldFinder(text).whole()
+  private val lineEnd = if written.contains("\r\n") then "\r\n" else "\n"
+
+  // The text with the package `name` as `value` says: in place of what it says of it now, or else as the last of its
+  // packages. A section `packages` is made at the end where there is none.
+  put(name: string, value: string) -> string = fieldsOf(name) match
+    [] -> insert(name, value)
+    [only] if only.steps.last == name and isWhole(only, name) ->
+      val sign = if only.hasSign or value.startsWith("{") then "" else "= "
+      replace(only.value, only.end, sign + value)
+    _ -> ManifestText(remove(name)).insert(name, value)
+
+  // The text with another version for the package `name`, written with quotes or without as the one that is there. `None` where no
+  // version is found.
+  putVersion(name: string, version: Version) -> Option[string]
+    val found = fieldsOf(name).flatMap(field -> field.body match
+      Some(section) -> section.fields.filter(_.steps == ["version"])
+      None if field.steps.last == "version" or isWhole(field, name) -> [field]
+      None -> [])
+    val field = found.lastOption?
+    val isQuoted = text(field.value) == '"'
+    Some(replace(
+      field.value,
+      field.end,
+      if isQuoted then quoted(version.toString) else version.toString,
+    ))
+
+  // The text without the package `name`. A line that has nothing else goes whole, with a comment that ends it.
+  remove(name: string) -> string
+    var left = written
+    // from the last on, so that the places of the others still hold
+    for field in fieldsOf(name).reverse do left = ManifestText(left).without(field)
+    left
+
+  // All that is said of the package `name`: fields that are its entry, or a part of it as `packages.signs.git` is.
+  private fieldsOf(name: string) -> Vector[WrittenField] = within(whole, [packagesSection, name])
+
+  private within(body: WrittenBody, steps: Vector[string]) -> Vector[WrittenField] =
+    body.fields.flatMap(field ->
+      if field.steps.startsWith(steps) then [field]
+      elif field.steps.nonEmpty and steps.startsWith(field.steps) then
+        field.body.fold([], inner -> within(inner, steps.drop(field.steps.length)))
+      else [])
+
+  // Whether `field` is the whole entry of the package `name`, and not one of its parts. A part that has the name of the
+  // package is told by the step before.
+  private isWhole(field: WrittenField, name: string) -> bool =
+    field.steps == [name] or field.steps == [packagesSection, name]
+
+  private replace(from: int, until: int, by: string) -> string =
+    text.take(from).mkString("") + by + text.drop(until).mkString("")
+
+  private isSpace(at: int) -> bool =
+    0 <= at < text.length and text(at) != '\n' and text(at).isWhitespace
+
+  private lineStart(at: int) -> int
+    var start = at
+    while start > 0 and text(start - 1) != '\n' do start -= 1
+    start
+
+  // The blanks that the line of `at` begins with, and whether there is nothing else before `at`.
+  private indentation(at: int) -> (string, bool)
+    val start = lineStart(at)
+    var end = start
+    while end < at and isSpace(end) do end += 1
+    (text.slice(start, end).mkString(""), end == at)
+
+  private without(field: WrittenField) -> string
+    var after = field.end
+    while isSpace(after) do after += 1
+    val hasComma = after < text.length and text(after) == ','
+    if hasComma
+      after += 1
+      while isSpace(after) do after += 1
+    if indentation(field.start).1
+      var end = after
+      val isComment = end < text.length
+        and (text(end) == '#'
+          or text(end) == '/' and end + 1 < text.length and text(end + 1) == '/')
+      if isComment
+        while end < text.length and text(end) != '\n' do end += 1
+      if end >= text.length then return replace(lineStart(field.start), end, "")
+      if text(end) == '\n' then return replace(lineStart(field.start), end + 1, "")
+    if hasComma then return replace(field.start, after, "")
+    // the last of its line: the comma before it goes with it
+    var before = field.start
+    while isSpace(before - 1) do before -= 1
+    if before > 0 and text(before - 1) == ',' then replace(before - 1, field.end, "")
+    else replace(field.start, after, "")
+
+  private insert(name: string, value: string) -> string =
+    lastSection(whole) match
+      Some(section) -> insertIn(section, _ -> entryText(name, value))
+      None ->
+        insertIn(whole, (indent: Option[string]) -> indent match
+          Some(blanks) ->
+            s"$packagesSection {$lineEnd$blanks  ${entryText(name, value)}$lineEnd$blanks}"
+          None -> s"$packagesSection { ${entryText(name, value)} }")
+
+  // The last section `packages` that is written as one.
+  private lastSection(body: WrittenBody) -> Option[WrittenBody] =
+    body.fields.filter(_.steps == [packagesSection]).flatMap(_.body.toVector).lastOption
+
+  // Puts a field after the others of `body`: on a line of its own, or in the line of the others where the brace that closes
+  // them is in that. `field` gives its text for the blanks that its line begins with, or for `None` in one line.
+  private insertIn(body: WrittenBody, field: Option[string] -> string) -> string
+    var last = body.close
+    while last > body.open and text(last - 1).isWhitespace do last -= 1
+    val isEmpty = last == body.open
+    val hasOwnLines = not body.isBraced or text.slice(last, body.close).contains('\n')
+    if not isEmpty and not hasOwnLines
+      val comma = if text(last - 1) == ',' then " " else ", "
+      return replace(last, last, comma + field(None))
+    val outer = if body.isBraced then indentation(body.open).0 else ""
+    val indent = body.fields
+      .map(field -> indentation(field.start))
+      .filter(_.1)
+      .lastOption
+      .fold(if body.isBraced then outer + "  " else "", _.0)
+    val line = indent + field(Some(indent))
+    if not body.isBraced
+      val rest = text.drop(last).mkString("")
+      val before = if last == 0 then "" else lineEnd
+      text.take(last).mkString("") + before + line + (if rest.contains("\n") then rest else lineEnd)
+    elif isEmpty then replace(body.open, body.close, lineEnd + line + lineEnd + outer)
+    else replace(last, last, lineEnd + line)

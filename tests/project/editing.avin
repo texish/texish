@@ -1,0 +1,647 @@
+module tests.project
+
+// The commands that change which packages a project has: what they write, and what they leave alone.
+import avin.fs
+import avin.process.Command
+
+import texish.project.{
+  Committed, Done, OwnPackage, PackageAt, PackageCache, PackageIn, Release, Repositories, Version,
+  findProject, readRequest
+}
+
+// Runs `body` with a shelf that has releases 1.0.2 and 1.0.3 of `music` and 1.0.0 of `plot`, which are texish's own, and 0.1.0,
+// 0.2.0 and 1.0.0 of ann's `signs`.
+private withReleases(body: Shelf -> unit) = withShelf(shelf ->
+  for (address, version) in [
+    ("github.com/texish/music", "1.0.2"),
+    ("github.com/texish/music", "1.0.3"),
+    ("github.com/texish/plot", "1.0.0"),
+    (signsAt, "0.1.0"),
+    (signsAt, "0.2.0"),
+    (signsAt, "1.0.0"),
+  ]
+    _ = shelf.package(address, version)
+  body(shelf))
+
+private linesOf(done: Result[Done, string]) -> Vector[string] = done match
+  Ok(what) -> what.lines
+  Err(problem) -> fail(problem)
+
+// Checks what a command makes of manifests: each case is the text before and after.
+private becomes(
+    shelf: Shelf,
+    cases: Vector[(string, string)],
+    command: () -> Result[Done, string],
+) =
+  for (before, after) in cases
+    shelf.write("texish.hocon", before)
+    val done = command()
+    assert(done.isOk, s"$before: ${done.err}")
+    assertEq(shelf.text("texish.hocon"), after, before)
+
+@test("an entry that is added is the last of the packages, in the way that the others are written, and all else stays")
+addedText()
+  withReleases(shelf ->
+    becomes(
+      shelf,
+      [
+        ("document { title = X }\n", "document { title = X }\npackages {\n  music = \"1.0.3\"\n}\n"),
+        ("document { title = X }", "document { title = X }\npackages {\n  music = \"1.0.3\"\n}\n"),
+        ("// mine\n\n", "// mine\npackages {\n  music = \"1.0.3\"\n}\n\n"),
+        (
+          "packages {\n\n    plot =   1.0.0   // drawn\n    # more to come\n\n}\nassets = []\n",
+          "packages {\n\n    plot =   1.0.0   // drawn\n    # more to come\n    music = \"1.0.3\"\n\n}\nassets = []\n",
+        ),
+        ("packages { plot = 1.0.0 }", "packages { plot = 1.0.0, music = \"1.0.3\" }"),
+        ("packages { plot = 1.0.0, }", "packages { plot = 1.0.0, music = \"1.0.3\" }"),
+        ("packages {plot = 1.0.0}", "packages {plot = 1.0.0, music = \"1.0.3\"}"),
+        ("packages {}\n", "packages {\n  music = \"1.0.3\"\n}\n"),
+        ("packages : {\n}\n", "packages : {\n  music = \"1.0.3\"\n}\n"),
+        ("packages {\n\tplot: 1.0.0\n}\n", "packages {\n\tplot: 1.0.0\n\tmusic = \"1.0.3\"\n}\n"),
+        (
+          "packages {\r\n  plot = 1.0.0\r\n}\r\n",
+          "packages {\r\n  plot = 1.0.0\r\n  music = \"1.0.3\"\r\n}\r\n",
+        ),
+        (
+          "{\n  \"packages\": {\n    \"plot\": \"1.0.0\"\n  },\n  \"document\": {}\n}\n",
+          "{\n  \"packages\": {\n    \"plot\": \"1.0.0\"\n    music = \"1.0.3\"\n  },\n  \"document\": {}\n}\n",
+        ),
+        (
+          "{\n  \"document\": {}\n}\n",
+          "{\n  \"document\": {}\n  packages {\n    music = \"1.0.3\"\n  }\n}\n",
+        ),
+        (
+          "{\"document\":{}}",
+          "{\"document\":{}, packages { music = \"1.0.3\" }}",
+        ),
+        // what only looks like a section is none
+        (
+          "document { title = \"packages { x\", a = \"\"\"}\n\"q\"\"\"\", b = [{c = \"]\"}, 1] } // packages {\n",
+          "document { title = \"packages { x\", a = \"\"\"}\n\"q\"\"\"\", b = [{c = \"]\"}, 1] } // packages {\npackages {\n  music = \"1.0.3\"\n}\n",
+        ),
+        (
+          "packages.plot = 1.0.0\n",
+          "packages.plot = 1.0.0\npackages {\n  music = \"1.0.3\"\n}\n",
+        ),
+        (
+          "packages { plot = 1.0.0 }\nassets = []\npackages {\n  signs { git = github.com/ann/signs\n    version = 0.1.0 }\n}\n",
+          "packages { plot = 1.0.0 }\nassets = []\npackages {\n  signs { git = github.com/ann/signs\n    version = 0.1.0 }\n  music = \"1.0.3\"\n}\n",
+        ),
+        // an entry that is there gets the version, written as it was
+        (
+          "packages { // all\n  music=1.0.2 # old\n  plot = 1.0.0\n}\n",
+          "packages { // all\n  music=1.0.3 # old\n  plot = 1.0.0\n}\n",
+        ),
+        ("packages { music : \"1.0.2\", }", "packages { music : \"1.0.3\", }"),
+        ("packages.music = 1.0.2", "packages.music = 1.0.3"),
+        ("packages { music { version = 1.0.2 } }", "packages { music { version = 1.0.3 } }"),
+        ("packages { music = { path = \"../music\" } }", "packages { music = \"1.0.3\" }"),
+        ("packages { music { path = \"../music\" } }", "packages { music = \"1.0.3\" }"),
+      ],
+      () -> shelf.add("music"),
+    ))
+
+@test("each way to name a package has its entry in the manifest")
+entries()
+  withReleases(shelf ->
+    val commit = shelf.release(
+      signsAt,
+      "",
+      [("texish.hocon", "package { name = signs }"), ("signs.texish", "")],
+    )
+    val own = shelf.release("github.com/texish/plot", "", [("texish.hocon", "package {}")])
+    shelf.write("../else where/texish.hocon", "package { name = tools }")
+    shelf.write("lib/texish.hocon", "package { version = 1.0.0 }")
+    for (asked, entry, line) in [
+      ("music", "music = \"1.0.3\"", "music 1.0.3"),
+      ("music@1.0.2", "music = \"1.0.2\"", "music 1.0.2"),
+      (signsAt, s"signs { git = \"$signsAt\", version = \"1.0.0\" }", s"signs 1.0.0 from $signsAt"),
+      (
+        s"$signsAt@0.1.0",
+        s"signs { git = \"$signsAt\", version = \"0.1.0\" }",
+        s"signs 0.1.0 from $signsAt",
+      ),
+      (
+        s"$signsAt@$commit",
+        s"signs { git = \"$signsAt\", commit = \"$commit\" }",
+        s"signs at commit ${commit.take(7)} from $signsAt",
+      ),
+      (s"plot@$own", s"plot { commit = \"$own\" }", s"plot at commit ${own.take(7)}"),
+      // the name is the one that the package gives itself, or else that of its folder
+      ("../else where", "tools { path = \"../else where\" }", "tools in ../else where"),
+      ("./lib", "lib { path = \"lib\" }", "lib in lib"),
+      (s"${shelf.root}/lib/", "lib { path = \"lib\" }", "lib in lib"),
+    ]
+      _ = fs.removeIfExists(s"${shelf.root}/texish.hocon")
+      assertEq(linesOf(shelf.add(asked)), ["made project/texish.hocon", s"added $line"], asked)
+      assertEq(shelf.text("texish.hocon"), s"packages {\n  $entry\n}\n", asked)
+      // it reads as it was meant
+      assert(findProject(shelf.root, "0.1.0", cache = shelf.cache(false)).isOk, asked)
+      assertEq(linesOf(shelf.add(asked)), [s"$line is in project/texish.hocon already"], asked))
+
+@test("a name that the manifest has means the repository it has for it, and an address the one that is typed")
+knownNames()
+  withReleases(shelf ->
+    _ = shelf.package("github.com/texish/signs", "9.0.0")
+    shelf.write(
+      "texish.hocon",
+      s"packages {\n  signs { git = \"$signsAt\", version = 0.1.0 } // ann\n}\n",
+    )
+    assertEq(linesOf(shelf.add("signs@0.2.0")), [s"signs 0.2.0 from $signsAt, was 0.1.0"])
+    assertEq(
+      shelf.text("texish.hocon"),
+      s"packages {\n  signs { git = \"$signsAt\", version = 0.2.0 } // ann\n}\n",
+    )
+    assertEq(linesOf(shelf.add("signs@0.1.0")), [s"signs 0.1.0 from $signsAt, was 0.2.0"])
+    assertEq(
+      linesOf(shelf.add("github.com/texish/signs")),
+      [s"signs 9.0.0, was 0.1.0 from $signsAt"],
+    )
+    assertEq(shelf.text("texish.hocon"), "packages {\n  signs = \"9.0.0\" // ann\n}\n"))
+
+@test(
+  "from a folder in the project it is its manifest that is changed, and a path counts from there"
+)
+fromBelow()
+  withReleases(shelf ->
+    shelf.write("texish.hocon", "")
+    shelf.write("../tools/texish.hocon", "package { name = tools }")
+    val done = shelf
+      .editor(below = "a/b")
+      .add([OwnPackage("music", None), PackageIn("../../../tools")])
+    assertEq(done.get.lines, ["added music 1.0.3", "added tools in ../tools"])
+    assertEq(
+      shelf.text("texish.hocon"),
+      "packages {\n  music = \"1.0.3\"\n  tools { path = \"../tools\" }\n}\n",
+    )
+    assert(not fs.exists(s"${shelf.root}/a/b/texish.hocon")))
+
+@test("an entry that is taken out goes with its line, and leaves the others as they are")
+removedText()
+  withReleases(shelf ->
+    becomes(
+      shelf,
+      [
+        (
+          "packages {\n  // of ours\n  music = 1.0.3   // to play\n\n  plot = 1.0.0\n}\n",
+          "packages {\n  // of ours\n\n  plot = 1.0.0\n}\n",
+        ),
+        ("packages {\n  plot = 1.0.0,\n  music = 1.0.3,\n}\n", "packages {\n  plot = 1.0.0,\n}\n"),
+        (
+          "packages {\n  plot = 1.0.0\n  music {\n    version = 1.0.3\n  }\n}\n",
+          "packages {\n  plot = 1.0.0\n}\n",
+        ),
+        ("packages { music = 1.0.3 }", "packages { }"),
+        ("packages { music = 1.0.3, plot = 1.0.0 }", "packages { plot = 1.0.0 }"),
+        ("packages { plot = 1.0.0, music = 1.0.3 }", "packages { plot = 1.0.0 }"),
+        ("packages {\n  music = 1.0.3, plot = 1.0.0\n}", "packages {\n  plot = 1.0.0\n}"),
+        ("packages {\n  plot = 1.0.0, music = 1.0.3 # x\n}", "packages {\n  plot = 1.0.0 # x\n}"),
+        ("packages {\r\n  music = 1.0.3\r\n}\r\n", "packages {\r\n}\r\n"),
+        (
+          "packages.music.version = 1.0.3\nassets = []\npackages.\"music\".path = \"../music\"",
+          "assets = []\n",
+        ),
+        ("packages { music = 1.0.2 }\npackages { music = 1.0.3 }\n", "packages { }\npackages { }\n"),
+      ],
+      () -> shelf.remove("music"),
+    ))
+
+@test("what cannot be changed without changing more is left to its author")
+notToBeChanged()
+  withReleases(shelf ->
+    val manifest = s"mine { music = 1.0.2, plot = 1.0.0 }\npackages = $${mine}\n"
+    shelf.write("texish.hocon", manifest)
+    assertEq(
+      shelf.remove("music").err,
+      Some("project/texish.hocon says of music what texish cannot take out without changing more: take it out yourself"),
+    )
+    // a version that something else is made from
+    val shared = s"packages { music = 1.0.2 }\ndocument { edition = $${packages.music} }\n"
+    shelf.write("texish.hocon", shared)
+    assertEq(
+      shelf.update().err,
+      Some("project/texish.hocon says of music what texish cannot change without changing more: write it there yourself, music = \"1.0.3\""),
+    )
+    assertEq(shelf.text("texish.hocon"), shared)
+    // a later section goes before
+    shelf.write("texish.hocon", manifest)
+    assertEq(linesOf(shelf.update("music")), ["music 1.0.3, was 1.0.2"])
+    assertEq(
+      shelf.text("texish.hocon"),
+      manifest + "packages {\n  music = \"1.0.3\"\n}\n",
+    ))
+
+@test(
+  "an update takes the newest release with the same first number, and says that there is another"
+)
+updating()
+  withReleases(shelf ->
+    val commit = shelf.release("github.com/ann/draft", "", [("texish.hocon", "package {}")])
+    shelf.write("../tools/texish.hocon", "package { version = 1.0.0 }")
+    val manifest = [
+      "packages {",
+      "  music = 1.0.2",
+      "  plot = \"1.0.0\"",
+      s"  signs { git = \"$signsAt\", version = \"0.1.0\" }   // old",
+      s"  draft { git = \"github.com/ann/draft\", commit = \"$commit\" }",
+      "  tools { path = \"../tools\", version = 1.0.0 }",
+      "}",
+      "",
+    ].mkString("\n")
+    val major = s"signs 1.0.0 is there too, and is not taken by itself, since its first number is another and its macros may mean something else: texish add $signsAt@1.0.0"
+    shelf.write("texish.hocon", manifest)
+    assertEq(
+      linesOf(shelf.update()),
+      [
+        "music 1.0.3, was 1.0.2",
+        "plot 1.0.0 is the newest",
+        s"signs 0.2.0 from $signsAt, was 0.1.0",
+        major,
+        s"draft at commit ${commit.take(7)} from github.com/ann/draft stays there",
+        "tools is in ../tools, and stays as it is there",
+      ],
+    )
+    val updated = manifest.replace("1.0.2", "1.0.3").replace("0.1.0", "0.2.0")
+    assertEq(shelf.text("texish.hocon"), updated)
+    assertEq(
+      shelf.sums(),
+      [
+        s"github.com/ann/draft r$commit",
+        s"$signsAt v0.2.0",
+        "github.com/texish/music v1.0.3",
+        "github.com/texish/plot v1.0.0",
+      ],
+    )
+    // one alone, by its name or its address
+    shelf.write("texish.hocon", manifest)
+    assertEq(linesOf(shelf.update("music", "github.com/texish/music")), ["music 1.0.3, was 1.0.2"])
+    assertEq(shelf.text("texish.hocon"), manifest.replace("1.0.2", "1.0.3"))
+    assertEq(linesOf(shelf.update(signsAt)).length, 2)
+    // with nothing newer nothing is written
+    assertEq(linesOf(shelf.update("signs")), [s"signs 0.2.0 from $signsAt is the newest", major])
+    // the command that it names does what it says
+    assertEq(
+      linesOf(shelf.add(major.split("texish add ").last)),
+      [s"signs 1.0.0 from $signsAt, was 0.2.0"],
+    )
+    shelf.write("texish.hocon", "document {}\n")
+    assertEq(linesOf(shelf.update()), ["project/texish.hocon names no packages"]))
+
+// The manifest of a package that needs release `version` of ann's `theorem`.
+private needing(version: string) -> string =
+  s"packages { theorem { git = \"github.com/ann/theorem\", version = $version } }"
+
+@test("what is used is listed with its version and why it is there")
+listing()
+  withShelf(shelf ->
+    for version in ["1.0.0", "1.2.0", "1.4.0"]
+      _ = shelf.package("github.com/ann/theorem", version)
+    _ = shelf.package("github.com/texish/solutions", "1.0.0", needing("1.0.0"))
+    _ = shelf.package("github.com/texish/solutions", "1.1.0", needing("1.2.0"))
+    _ = shelf.package("github.com/texish/exam", "1.0.0", needing("1.4.0"))
+    shelf.write("../tools/texish.hocon", "package {}\npackages { solutions = 1.0.0 }")
+    shelf.write(
+      "texish.hocon",
+      "packages { solutions = 1.1.0, exam = 1.0.0, tools { path = \"../tools\" } }",
+    )
+    // that solutions 1.0.0 needs a theorem too is of no weight, since it is not used
+    assertEq(
+      shelf.list(),
+      [
+        "solutions 1.1.0: named in project/texish.hocon, needed by tools (1.0.0)",
+        "exam 1.0.0: named in project/texish.hocon",
+        "tools in ../tools: named in project/texish.hocon",
+        "theorem 1.4.0 from github.com/ann/theorem: needed by solutions (1.2.0), needed by exam",
+      ],
+    )
+    // one that is taken out may still be needed
+    assertEq(
+      linesOf(shelf.remove("solutions")),
+      ["removed solutions 1.1.0", "solutions 1.0.0 is still fetched, for tools"],
+    )
+    assertEq(
+      linesOf(shelf.remove("tools", "github.com/texish/exam")),
+      ["removed tools in ../tools", "removed exam 1.0.0"],
+    )
+    assertEq(
+      shelf.list(),
+      ["project/texish.hocon names no packages; those that come with texish need no entry"],
+    )
+    assert(not fs.exists(s"${shelf.root}/texish.sum")))
+
+@test("a package is taken out without the network, also where another cannot be read")
+removingOffline()
+  withReleases(shelf ->
+    shelf.write("texish.hocon", "packages { music = 7.0.0, plot = 7.0.0 }")
+    shelf.write("texish.sum", "github.com/texish/music v7.0.0 sha256:0\n")
+    assertEq(linesOf(shelf.remove("music")), ["removed music 7.0.0"])
+    assertEq(shelf.text("texish.hocon"), "packages { plot = 7.0.0 }")
+    assertEq((shelf.sums(), shelf.said.length), (["github.com/texish/music v7.0.0"], 0)))
+
+@test("a command that fails leaves the manifest, texish.sum and vendor/ as they were")
+failing()
+  withReleases(shelf ->
+    _ = shelf.package(
+      "github.com/ann/clash",
+      "1.0.0",
+      s"packages { signs { git = \"$signsAt\", version = 1.0.0 } }",
+    )
+    _ = shelf.release("github.com/ann/bare", "1.0.0", [("a.texish", "")])
+    _ = shelf.release("github.com/ann/none", "", [("a.texish", "")])
+    _ = shelf.release(
+      "github.com/ann/odd",
+      "1.0.0",
+      [("texish.hocon", "package { name = \"a b = 1\" }")],
+    )
+    _ = shelf.release(
+      "github.com/ann/late",
+      "1.0.0",
+      [("texish.hocon", "package { texish = 9.0.0 }")],
+    )
+    shelf.write(
+      "texish.hocon",
+      s"packages {\n  signs { git = \"$signsAt\", version = 0.1.0 } // x\n}\n",
+    )
+    assert(shelf.vendor().isOk)
+    shelf.write("empty/a", "")
+    val before = shelf.state()
+    for (run, message) in [
+      (() -> shelf.add("music@1.0.9"), "music has no release 1.0.9; the latest is 1.0.3"),
+      (
+        () -> shelf.add("music", "nothere"),
+        "there is no repository github.com/texish/nothere, or none that all may read",
+      ),
+      (() -> shelf.add("music", "music@1.0.2"), "music is asked for twice"),
+      (
+        () -> shelf.add("github.com/ann/bare"),
+        "bare 1.0.0 has no texish.hocon, so github.com/ann/bare is no package",
+      ),
+      (
+        () -> shelf.add("github.com/ann/none"),
+        "none has no release: name a commit of it, texish add github.com/ann/none@ and its whole id",
+      ),
+      (
+        () -> shelf.add("github.com/ann/odd"),
+        "odd 1.0.0 calls itself 'a b = 1', and the name of a package has letters, digits, - and _",
+      ),
+      (
+        () -> shelf.add("github.com/ann/late"),
+        "late 1.0.0/texish.hocon:1: texish.hocon asks for texish 9.0.0, and this is 0.1.0: brew upgrade texish",
+      ),
+      (() -> shelf.add("./nowhere"), "there is no folder './nowhere'"),
+      (() -> shelf.add("."), "'.' is the folder of the project itself"),
+      (
+        () -> shelf.add("./empty"),
+        "there is no texish.hocon in project/empty, so it is no package",
+      ),
+      (
+        () -> shelf.remove("signs", "sings"),
+        "project/texish.hocon names no package 'sings'; there is signs",
+      ),
+      (
+        () -> shelf.update("sings"),
+        "project/texish.hocon names no package 'sings'; there is signs",
+      ),
+    ]
+      assertEq(run().err, Some(message))
+      assertEq(shelf.state(), before, message)
+    // two versions that do not go together
+    shelf.write("texish.hocon", "packages { a { path = \"a\" } }\n")
+    shelf.write(
+      "a/texish.hocon",
+      s"package {}\npackages { signs { git = \"$signsAt\", version = 0.1.0 } }\n",
+    )
+    val now = shelf.state()
+    assertEq(
+      shelf.add("music", "github.com/ann/clash").err,
+      Some("clash 1.0.0/texish.hocon:2: clash needs signs 1.0.0 and a needs 0.1.0: name the one to use in packages of project/texish.hocon"),
+    )
+    assertEq(shelf.state(), now)
+    // the disk refuses the last of the files that are written
+    assert(fs.setPermissions(shelf.root, 0o500).isOk)
+    val refused = shelf.add("music")
+    val vendored = shelf.vendor()
+    assert(fs.setPermissions(shelf.root, 0o700).isOk)
+    assert(
+      refused.err.get contains "cannot write project/texish.sum: permission denied",
+      refused.err.get,
+    )
+    assert(vendored.isErr)
+    assertEq(shelf.state(), now))
+
+@test("a manifest that its author saves while packages are fetched is not written over")
+savedMeanwhile()
+  withReleases(shelf ->
+    shelf.write("texish.hocon", "document {}\n")
+    val cache = PackageCache(
+      Some(shelf.cacheFolder),
+      shelf.repositories(),
+      true,
+      _ -> shelf.write("texish.hocon", "document { title = New }\n"),
+    )
+    assertEq(
+      shelf.editor(cache).add([OwnPackage("music", None)]).err.map(_.replace(shelf.root, "D")),
+      Some("D/texish.hocon was changed meanwhile, and is left as it is: do it again"),
+    )
+    assertEq(shelf.state(), [("texish.hocon", "document { title = New }\n")]))
+
+@test("a manifest that is a link stays one, and what it leads to is changed")
+linkedManifest()
+  withReleases(shelf ->
+    shelf.write("../shared.hocon", "document {}\n")
+    shelf.write("a", "")
+    assert(fs.symlink("../shared.hocon", s"${shelf.root}/texish.hocon").isOk)
+    assert(shelf.add("music").isOk)
+    assert(fs.isLink(s"${shelf.root}/texish.hocon"))
+    assertEq(shelf.text("../shared.hocon"), "document {}\npackages {\n  music = \"1.0.3\"\n}\n")
+    // where that cannot be written, the checksums are taken back
+    shelf.write("../kept/texish.hocon", "document {}\n")
+    assert(fs.remove(s"${shelf.root}/texish.hocon").isOk)
+    assert(fs.symlink("../kept/texish.hocon", s"${shelf.root}/texish.hocon").isOk)
+    val before = shelf.state()
+    assert(fs.setPermissions(s"${shelf.root}/../kept", 0o500).isOk)
+    val refused = shelf.add("plot")
+    assert(fs.setPermissions(s"${shelf.root}/../kept", 0o700).isOk)
+    assertEq(refused.err, Some("cannot write kept/texish.hocon: permission denied"))
+    assertEq(shelf.state(), before))
+
+@test("a release that was changed is not taken by a command either")
+changedForCommands()
+  withReleases(shelf ->
+    assert(shelf.add("music@1.0.2").isOk)
+    _ = shelf.release(
+      "github.com/texish/music",
+      "1.0.2",
+      [("texish.hocon", "package {}"), ("new", "")],
+    )
+    assert(fs.removeAll(shelf.cacheFolder).isOk)
+    val before = shelf.state()
+    for run in [() -> shelf.add("plot"), () -> shelf.vendor()]
+      assertEq(
+        run().err,
+        Some("project/texish.hocon:2: music 1.0.2 is not what texish.sum says: its release was changed. If you trust it, remove the line"),
+      )
+      assertEq(shelf.state(), before))
+
+@test("vendor/ gets all that is read, loses what is not, and the project then needs neither the network nor a cache")
+vendoring()
+  withReleases(shelf ->
+    _ = shelf.package(
+      "github.com/ann/Post",
+      "1.0.0",
+      s"packages { signs { git = \"$signsAt\", version = 0.2.0 } }",
+    )
+    shelf.write("../tools/texish.hocon", "package {}")
+    shelf.write("texish.hocon", s"packages {\n  signs { git = \"$signsAt\", version = 0.1.0 }\n}\n")
+    assert(shelf.add("github.com/ann/Post", "../tools").isOk)
+    val post = "vendor/github.com/ann/!post/@v1.0.0"
+    assertEq(
+      linesOf(shelf.vendor()),
+      [
+        s"copied signs 0.1.0 to vendor/$signsAt/@v0.1.0",
+        s"copied Post 1.0.0 to $post",
+        s"copied signs 0.2.0 to vendor/$signsAt/@v0.2.0",
+        "tools in ../tools is not copied, since it is in a folder of yours",
+      ],
+    )
+    assertEq(
+      fs.listDir(shelf.root).ok.get,
+      ["texish.hocon", "texish.sum", "vendor"],
+    )
+    assertEq(fs.listDir(s"${shelf.root}/vendor/$signsAt").ok.get, ["@v0.1.0", "@v0.2.0"])
+    assert(fs.removeAll(shelf.cacheFolder).isOk)
+    val project = findProject(shelf.root, "0.1.0", cache = PackageCache(None)).get.get
+    assertEq(project.used.map(_.name), ["signs", "Post", "tools"])
+    assertEq(project.used(1).root.folder, s"${shelf.root}/$post")
+    assertEq(
+      linesOf(shelf.vendor()).head,
+      "vendor/ has all packages that are fetched for this project",
+    )
+    // a copy that was changed is made again
+    shelf.write(s"$post/new", "")
+    assertEq(linesOf(shelf.vendor()).head, s"copied Post 1.0.0 to $post")
+    assertEq(shelf.text(s"$post/Post.texish"), "\\def Post {\\message{Post 1.0.0}}")
+    assert(not fs.exists(s"${shelf.root}/$post/new"))
+    // a package more is fetched, and is to be copied
+    assertEq(
+      linesOf(shelf.add("music")),
+      [
+        "added music 1.0.3",
+        "vendor/ has not got music 1.0.3, and nothing is fetched for a project with that folder: copy it with texish vendor",
+      ],
+    )
+    val without = findProject(shelf.root, "0.1.0", cache = shelf.cache()).err.get
+    assert(without contains "music 1.0.3 is not in vendor/", without)
+    assert(shelf.vendor().isOk)
+    assert(findProject(shelf.root, "0.1.0", cache = PackageCache(None)).isOk)
+    assert(shelf.remove("Post", "signs", "tools").isOk)
+    assertEq(
+      linesOf(shelf.vendor()),
+      [s"removed $post", s"removed vendor/$signsAt/@v0.1.0", s"removed vendor/$signsAt/@v0.2.0"],
+    )
+    assertEq(shelf.sums(), ["github.com/texish/music v1.0.3"])
+    assert(shelf.remove("music").isOk)
+    assertEq(linesOf(shelf.vendor()), ["removed vendor/github.com/texish/music/@v1.0.3"])
+    assertEq(fs.listDir(shelf.root).ok.get, ["texish.hocon"])
+    assertEq(
+      linesOf(shelf.vendor()),
+      ["no package is fetched for this project, so there is none to copy"],
+    ))
+
+@test("a folder vendor/ with anything else in it is not touched")
+otherVendor()
+  withReleases(shelf ->
+    assert(shelf.add("music").isOk)
+    shelf.write("vendor/github.com/prices.csv", "x")
+    val before = shelf.state()
+    assertEq(
+      shelf.vendor().err,
+      Some("project/vendor/github.com/prices.csv is no package, and texish vendor keeps nothing else in vendor/: move it somewhere else"),
+    )
+    assertEq(shelf.state(), before)
+    assert(fs.removeAll(s"${shelf.root}/vendor").isOk)
+    // a copy of a cache by hand has more, which is no harm
+    assert(fs.copyAll(shelf.cacheFolder, s"${shelf.root}/vendor").isOk)
+    shelf.write("vendor/.DS_Store", "")
+    assertEq(
+      linesOf(shelf.vendor()),
+      ["vendor/ has all packages that are fetched for this project"],
+    )
+    assert(fs.removeAll(s"${shelf.root}/vendor").isOk)
+    shelf.write("vendor", "")
+    assertEq(shelf.vendor().err, Some("project/vendor is a file, and has to be a folder"))
+    assert(fs.remove(s"${shelf.root}/vendor").isOk
+      and fs.symlink("/tmp", s"${shelf.root}/vendor").isOk)
+    assertEq(
+      shelf.vendor().err,
+      Some("project/vendor is a link: the packages in it have to be in the project"),
+    ))
+
+@test(
+  "what is typed for a package is held to the rules of a manifest before anything is done with it"
+)
+requests()
+  assertEq(readRequest("music").get, OwnPackage("music", None))
+  assertEq(readRequest("music@1.0.3").get, OwnPackage("music", Some(Release(Version(1, 0, 3)))))
+  assertEq(readRequest(signsAt).get, PackageAt(signsAt, None))
+  for folder in ["..", ".", "./a", "../a@1", "/a b"]
+    assertEq(readRequest(folder).get, PackageIn(folder))
+  none(text: string) -> string =
+    s"'$text' is no package: write its name, such as music, its repository, such as github.com/ann/signs, or its folder, such as ../signs"
+  for text in [
+    "",
+    "@1.0.3",
+    "--upload-pack=x",
+    "-x",
+    "a b",
+    "a\nb",
+    "café",
+    "github.com/ann",
+    "ann/signs",
+    "~/signs",
+    "github.com/ann/../signs",
+    "github.com/ann/-x",
+    "github.com:22/ann/signs",
+    "127.0.0.1/ann/signs",
+    "http://github.com/ann/signs",
+    "ssh://git@github.com/ann/signs",
+    "git@github.com:ann/signs",
+    "ext::sh -c x",
+    "file:///a/b",
+    "a.texish",
+  ]
+    assertEq(readRequest(text).err, Some(none(text)), text)
+  for text in [s"https://$signsAt", s"https://$signsAt.git", s"$signsAt.git@0.1.0", s"$signsAt/"]
+    assertEq(
+      readRequest(text).err,
+      Some(s"'$text': write the repository as $signsAt, without https:// and .git"),
+      text,
+    )
+  for state in ["", "1", "v1.0.3", "1.0.3-rc1", "main", "3f9a2c1", "1.0.3@2", "refs/heads/x", "--x"]
+    assertEq(
+      readRequest(s"music@$state").err,
+      Some(s"'$state' is no version, such as 1.0.3, and no whole id of a commit, which is 40 digits from 0 to 9 and a to f"),
+      state,
+    )
+
+@test("where there is no manifest, and where there is no network")
+nothingThere()
+  withReleases(shelf ->
+    shelf.write("a", "")
+    val none = Some("there is no texish.hocon in project or above: texish add makes one")
+    for done in [shelf.remove("a"), shelf.update(), shelf.vendor()] do assertEq(done.err, none)
+    assertEq(shelf.editor().list().err.map(_.replace(shelf.root, "project")), none)
+    val offline = shelf.editor(shelf.cache(mayFetch = false))
+    assertEq(
+      offline.add([OwnPackage("music", None)]).err,
+      Some("--offline asks for no releases of github.com/texish/music"),
+    )
+    assertEq(shelf.state(), [("a", "")])
+    assert(shelf.add("music").isOk)
+    // what is on this machine can be named without the network
+    val again = [OwnPackage("music", Some(Release(Version(1, 0, 3))))]
+    assertEq(offline.add(again).get.lines.length, 1)
+    val shut = {"PATH": "/usr/bin:/bin", "https_proxy": "http://127.0.0.1:1"}
+    val away = shelf.editor(PackageCache(Some(shelf.cacheFolder), Repositories(environment = shut)))
+    assertEq(away.update([]).err, Some("github.com cannot be reached"))
+    assertEq(away.vendor().get.lines, ["copied music 1.0.3 to vendor/github.com/texish/music/@v1.0.3"]))
