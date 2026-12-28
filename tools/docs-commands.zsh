@@ -50,8 +50,11 @@ spaces = set(re.findall(r'^  "([^"]+)":', table("narrowSpaces"), re.M))
 # the settings
 parameters = re.findall(r'(?:Number|Glue)Param\("(\w+)"\)', read("texish", "engine", "parameters.avin"))
 known = read("texish", "typeset", "known_variables.avin")
-def listed(name): return re.findall(r'"(\w+)"', re.search(r"val %s: Vector\[string\] = \[(.*?)\]" % name, known, re.S)[1])
-settings = set(parameters) | set(listed("settings")) | {p + n for p in ("code", "verbatim") for n in listed("listingSettings")}
+def listed(name): return dict(re.findall(r'^  "(\w+)": (\w+)', re.search(r"val %s: .*?\{\n(.*?)\n\}" % name, known, re.S)[1], re.M))
+kinds = listed("settings") | {p + n: kind for p in ("code", "verbatim") for n, kind in listed("listingSettings").items()}
+settings = set(parameters) | set(kinds)
+# those that are run, which are defined and not set
+macros = {name for name in settings if kinds.get(name) == "TakesMacro"}
 
 # the pages, with nothing left of each but its code
 pages = {}
@@ -79,11 +82,12 @@ for name in sorted(set(commands) | symbols | spaces, key=lambda n: (n[0].isalpha
     page = page_of(name, True)
     if page: rows.append((f"`\\{name}`" if name != "`" else "`` \\` ``", page))
     elif name not in settings: missing.append(f"\\{name}")
-settled = []
+settled, defined = [], []
 for name in sorted(settings):
-    page = page_of(name, False)
-    if page: settled.append((f"`{name}`", page))
-    else: missing.append(name)
+    page = page_of(name, False) or name in macros and page_of(name, True)
+    if not page: missing.append(name)
+    elif name in macros: defined.append((f"`\\{name}`", page))
+    else: settled.append((f"`{name}`", page))
 
 def lists(rows):
     groups = {}
@@ -102,9 +106,16 @@ The commands of the packages, as `\\section` and `\\plot`, are on [their pages](
 
 ## Settings
 
-These are variables, given a value with `\\set name {{…}}`.
+These are variables, given a value with `\\set name {{…}}`. Each takes one kind of value, a length, a color, a typeface, and
+setting it to anything else is an error.
 
 {lists(settled)}
+
+## Settings that are macros
+
+These hold what is run at their place, and are defined: `\\def headline {{…}}`. To `\\set` one is an error.
+
+{lists(defined)}
 """
 index = os.path.join(reference, "commands.md")
 for name in missing: print(f"on no page: {name}")

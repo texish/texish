@@ -1,16 +1,69 @@
 module texish.typeset
 
-import texish.engine.Param
-import texish.lang.Value
+import texish.code.themeNamed
+import texish.engine.{Param, glueIn, isParameter}
+import texish.font.{MonoScale, Unscaled}
+import texish.lang.{Outcome, TexishError, Value, meantBy, readAsMacro}
+import texish.layout.Color
+import texish.text.Numerals
 
-// The variables that a document may set and the typesetter reads, besides the engine's parameters.
-private val settings: Vector[string] = [
-  "cancelcolor", "cancelrule", "codelang", "codetheme", "fboxrule", "fboxsep", "footline",
-  "headline", "linkcolor", "longtableclose", "longtablecontinued", "longtableopen",
-  "longtabletobecontinued", "monobreaklimit", "monofont", "monoscale", "numerals", "outlinedepth",
-  "rubystyle", "shapebreaklimit", "sortlanguage", "tabskip", "tabulardecimal", "thepage",
-  "urlcolor", "usfmintro",
-]
+// The variables that a document may set and the typesetter reads by itself, its settings, and what each of them takes.
+// Setting one to anything else is an error where it is set. The variables of the document's own take everything.
+
+// What a setting takes. But for a parameter of the engine and one that is run, it may be empty too, as if it were not set.
+private data SettingKind
+  // A number or a length.
+  TakesAmount
+  // A length, which may stretch and shrink.
+  TakesGlue
+  // A colour, or with `orNone` the word `none`.
+  TakesInk(orNone: bool)
+  // The name of a typeface that is here, or one of `others`.
+  TakesTypeface(others: Vector[string])
+  // How large the typewriter is beside the text: a number, or `matchlowercase`.
+  TakesScale
+  // A whole number from `least` on, or the word `other`.
+  TakesWhole(least: int, other: string)
+  // One of these words.
+  TakesOneOf(words: Vector[string])
+  // The name of a theme for code.
+  TakesTheme
+  // Features of a font, by their names.
+  TakesFeatures
+  // Any text.
+  TakesText
+  // Code that is run where the setting is used. It is the only kind that a macro is, and is defined and not set.
+  TakesMacro
+
+// Those besides the engine's parameters.
+private val settings: Map[string, SettingKind] = {
+  "cancelcolor": TakesInk(false),
+  "cancelrule": TakesAmount,
+  "codelang": TakesText,
+  "codetheme": TakesTheme,
+  "fboxrule": TakesAmount,
+  "fboxsep": TakesAmount,
+  "footline": TakesMacro,
+  "headline": TakesMacro,
+  "linkcolor": TakesInk(false),
+  "longtableclose": TakesMacro,
+  "longtablecontinued": TakesMacro,
+  "longtableopen": TakesMacro,
+  "longtabletobecontinued": TakesMacro,
+  "monobreaklimit": TakesAmount,
+  "monofont": TakesTypeface([]),
+  "monoscale": TakesScale,
+  "numerals": TakesOneOf(Numerals.byName.map(_.0)),
+  "outlinedepth": TakesAmount,
+  "rubystyle": TakesMacro,
+  "shapebreaklimit": TakesAmount,
+  "sortlanguage": TakesText,
+  "tabskip": TakesGlue,
+  "tabulardecimal": TakesText,
+  "thepage": TakesMacro,
+  "urlcolor": TakesInk(false),
+  "usfmintro": TakesAmount,
+}
 
 // The settings that are a length or a number before a document sets them, so that an expression may compute with them.
 private usualSettings() -> Vector[(string, Value)] = [
@@ -22,14 +75,104 @@ private usualSettings() -> Vector[(string, Value)] = [
 ]
 
 // Those of a listing, after `code` or `verbatim`.
-private val listingSettings: Vector[string] = [
-  "above", "background", "bar", "barwidth", "below", "blankpenalty", "features", "font", "frame",
-  "framewidth", "keeplines", "leading", "linepenalty", "markfill", "minlines", "numberfirst",
-  "numbers", "numbersep", "numberstep", "numberstyle", "padding", "size",
-]
+private val listingSettings: Map[string, SettingKind] = {
+  "above": TakesAmount,
+  "background": TakesInk(true),
+  "bar": TakesInk(true),
+  "barwidth": TakesAmount,
+  "below": TakesAmount,
+  "blankpenalty": TakesAmount,
+  "features": TakesFeatures,
+  "font": TakesTypeface(["mono"]),
+  "frame": TakesInk(true),
+  "framewidth": TakesAmount,
+  "keeplines": TakesAmount,
+  "leading": TakesAmount,
+  "linepenalty": TakesAmount,
+  "markfill": TakesInk(true),
+  "minlines": TakesAmount,
+  "numberfirst": TakesWhole(0, "file"),
+  "numbers": TakesOneOf(["none", "inside", "outside"]),
+  "numbersep": TakesAmount,
+  "numberstep": TakesWhole(1, ""),
+  "numberstyle": TakesMacro,
+  "padding": TakesAmount,
+  "size": TakesAmount,
+}
 
-// The names of all the variables that the typesetter reads by itself.
-val knownVariables: Set[string] = (settings
-  ++ ["code", "verbatim"].flatMap(prefix -> listingSettings.map(name -> prefix + name))
-  ++ Param.numbers.map(_.name)
-  ++ Param.glues.map(_.name)).toSet
+private val documentSettings: Map[string, SettingKind] = settings
+  ++ ["code", "verbatim"].flatMap(prefix ->
+    listingSettings.toVector.map((name, kind) -> (prefix + name, kind)))
+  ++ Param.numbers.map(param -> (param.name, TakesAmount))
+  ++ Param.glues.map(param -> (param.name, TakesGlue))
+
+// The names of all the variables that a document sets and the typesetter reads by itself.
+val knownVariables: Set[string] = documentSettings.keys.toSet
+
+// Those that what numbers a place sets for the `\label` after it are read too.
+private val settingKinds: Map[string, SettingKind] =
+  documentSettings ++ labelVariables.map(name -> (name, TakesText))
+
+impl Typesetting
+  // Fails where `value` is not what the setting `name` takes. A name that is no setting takes everything.
+  private checkSetting(name: string, value: Value) -> Outcome
+    if settingKinds.get(name) is not Some(kind) or value is Value.Undefined then return Ok(())
+    val isMacro = value is Value.Macro(_, _, _)
+    if kind is TakesMacro
+      return if isMacro then Ok(()) else Err(TexishError(readAsMacro(name)))
+    if isMacro
+      return Err(
+        TexishError(s"$name is a setting, and no macro is read there; write \\set $name {…}")
+      )
+    val written = value.toString.trim
+    if written.isEmpty
+      return if isParameter(name)
+        then Err(TexishError(s"$name is set to nothing, and always has a value"))
+        else Ok(())
+    refusal(name, kind, value, written).fold(Ok(()), why -> Err(TexishError(s"$name: $why")))
+
+  // Why the setting `name` does not take `value`, which shows as `written`, if it does not.
+  private refusal(
+      name: string,
+      kind: SettingKind,
+      value: Value,
+      written: string,
+  ) -> Option[string]
+    val shown = s"'$written'"
+    kind match
+      TakesAmount ->
+        Option.when(
+          amount(value).isEmpty,
+          s"$shown is not a number or a dimension${processor.insteadOfAmount(name, written)}",
+        )
+      TakesGlue ->
+        Option.when(
+          glueIn(processor.quantityOf(value)).isEmpty,
+          s"$shown is not a dimension or glue${processor.insteadOfAmount(name, written)}",
+        )
+      TakesInk(orNone) ->
+        if orNone and written == "none" then None else Color.parse(written).err
+      TakesTypeface(others) ->
+        Option.when(
+          not others.contains(written) and not fonts.hasTypeface(written),
+          fonts.notLoaded(written),
+        )
+      TakesScale ->
+        Option.when(
+          MonoScale.read(written) is Unscaled,
+          s"$shown is no number above 0, nor matchlowercase${meantBy(written, ["matchlowercase"])}",
+        )
+      TakesWhole(least, other) ->
+        Option.when(
+          written != other and not written.toIntOption.exists(_ >= least),
+          s"$shown is no whole number from $least"
+            + (if other.isEmpty then "" else s", nor $other${meantBy(written, [other])}"),
+        )
+      TakesOneOf(words) ->
+        Option.when(
+          not words.contains(written),
+          s"$shown is none of ${words.mkString(", ")}${meantBy(written, words)}",
+        )
+      TakesTheme -> themeNamed(written).err
+      TakesFeatures -> featuresIn(name, written, None).err.map(_.message.stripPrefix(s"$name: "))
+      TakesText | TakesMacro -> None

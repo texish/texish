@@ -93,6 +93,19 @@ In a formula the warning names the command too, where one asks for the character
 | `\ttdefault{jetbrains}` | the typeface whose monospaced letters serve a typeface that has none | `lmroman` |
 | `\sfdefault{noto}` | the same for sans-serif letters | `lmroman` |
 
+A typeface that is not here is an error where it is set:
+
+```texish error
+\set monofont {jetbrain}
+```
+
+```text
+monofont: typeface 'jetbrain' is not loaded (did you mean 'jetbrains'?) (line 1, column 1):
+\set monofont {jetbrain}
+```
+
+One of [`\loadfont`](#typeface-and-size) is loaded first.
+
 ## Measures of the font
 
 `em` is the size of the font and `ex` the height of its x, wherever a length is written. `\glyphwidth{lmroman}{10}{65}`,
