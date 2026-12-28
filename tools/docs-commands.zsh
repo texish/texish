@@ -63,18 +63,21 @@ for page in sorted(glob.glob(reference + "/*.md")):
     whole = open(page, encoding="utf-8").read()
     fenced = "\n".join(re.findall(r"^```.*?^```", whole, re.S | re.M))
     rest = re.sub(r"^```.*?^```", "", whole, flags=re.S | re.M)
+    # the first column of a table explains what its code begins with, but for `\set hsize {…}`, which explains the setting
+    first = "\n".join(code for cell in re.findall(r"^\| ((?:[^|\\]|\\.)*) \|", rest, re.M) for code in re.findall(r"`([^`\n]+)`", cell)
+                      if not ((held := re.match(r"\\\w+ ([a-z]+)", code)) and held[1] in settings))
     # what a table or a sentence says of a name counts before an example in which it stands
-    pages[os.path.basename(page)] = ("\n".join(a or b for a, b in re.findall(r"``(.+?)``|`([^`\n]+)`", rest)).replace("\\|", "|"), fenced)
+    pages[os.path.basename(page)] = (first, "\n".join(a or b for a, b in re.findall(r"``(.+?)``|`([^`\n]+)`", rest)).replace("\\|", "|"), fenced)
 
 def page_of(name, is_command):
     end = r"(?![A-Za-z@])"
     pattern = (r"\\" + re.escape(name) + (end if name[0].isalpha() else "")) if is_command else r"(?<![A-Za-z@\\])" + name + end
-    for part in (0, 1):
+    for part in (0, 1, 2):
         # a sign is on the page of signs, though the page of formulas has it in an example
         # and the pages of the language and of projects only use the commands that others explain
         last = "formulas.md" if name in symbols else None
         for page, code in sorted(pages.items(), key=lambda item: (item[0] in ("language.md", "projects.md"), item[0] == last, item[0] == "symbols.md", item[0])):
-            if re.search(pattern, code[part]): return page
+            if re.search("^" + pattern if part == 0 else pattern, code[part], re.M): return page
     return None
 
 rows, missing = [], []
