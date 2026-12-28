@@ -342,9 +342,10 @@ date: there is no day 2027-02-30 (line 1, column 11):
 
 ### Today
 
-`\today` in the text is the day the document is set, written as the language of the text writes it: "December 26, 2026", in
-British English "26 December 2026". Where the engine does not know the months of a language it is `2026-12-26`, with a
-warning. In an expression `today` is that date, and `\set d = {today}` keeps it. A macro can write it in another way:
+`\today` in the text is the day the document is set. In English it is "December 26, 2026", and "26 December 2026" where the language
+is `en-gb` or that of another country with the day first. Chinese and Japanese have 2026年12月26日, and Korean 2026년 12월 26일. The engine
+does not know the months of other languages: `\foreign{fr}{\today}` is 2026-12-26, with a warning. In an expression `today` is that
+date, and `\set d = {today}` keeps it. A macro can write it in another way:
 
 ```texish
 \today                                     // December 26, 2026

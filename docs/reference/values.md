@@ -168,7 +168,7 @@ A field that no item has is an error that names those there are:
 
 | Command | What it does |
 |---|---|
-| `\begin{name}…\end{name}` | sets what stands between in an environment, which is a group |
+| `\begin{name}` … `\end{name}` | sets what stands between in an environment, which is a group |
 | `\newenvironment name a [b:3] {begin} {end}` | makes one. Both codes have the parameters, as they were given to `\begin`; `endinpar:on` before the parameters lets the end code run in the last paragraph |
 | `\renewenvironment` | changes one there is |
 | `\newrawenvironment name {code}` | one whose body is not run: the code finds it as text in `rawbody`, and the directory of its file in `rawdir` |
