@@ -1,0 +1,79 @@
+module texish.lang
+
+// `\tablerows\r{items}{cells}`: a row of a table for each item of a list. It is a loop, whose turns are read in the text of
+// the table as those of a `\for` are, but for two things. The name stands for the item as a parameter of a macro does, so
+// it keeps its meaning in whatever is read later, as a footnote. And after each turn comes [itemEnd], which ends the row
+// that is open then, and is nothing where none is: where the row was ended by hand, a rule stands last, or an item has no
+// row at all.
+
+// The command that comes after what each item has made. No document can write it.
+itemEnd: string = "\u{0}end of an item"
+
+// The rows for `items`, each made by `cells`, in which the one parameter is the item.
+private class RowsLoop(name: string, items: Vector[Value], cells: Code, place: Option[Position]):
+    Loop(["forloop"], cells.whole())
+  private var turns = 0
+
+  override next() -> Result[Option[Vector[Value]], TexishError]
+    if turns == items.length then return Ok(None)
+    turns += 1
+    Ok(Some([placeInLoop(items(turns - 1), turns - 1, items.length)]))
+
+  override bodyOfTurn -> Span =
+    cells.whole([argumentHolding(Variable(name, items(turns - 1)), None)])
+
+  override ending -> Option[Token] = Some(ControlSeq(itemEnd, place))
+
+  // `error`, which came up in the turn that has begun, with the item it is about.
+  inItem(error: TexishError) -> TexishError =
+    if turns == 0 or items.length < 2 then error
+    else
+      error with {message = s"${error.message}; this is item $turns of \\tablerows${calledBy(items(turns - 1))}"}
+
+// What an item is known by, as an error says it: its first field with something in it, or itself. One that would be long
+// is left out.
+private calledBy(item: Value) -> string
+  shown(value: Value) -> Option[string] = value.plain match
+    Text(_, _) | Num(_) | Day(_, _) ->
+      val s = value.toString.trim
+      Option.when(0 < s.charCount <= 40, s)
+    _ -> None
+  item match
+    Mapping(entries) ->
+      entries.iterator()
+        .flatMap((name, value) -> shown(value).map(s -> s", $name $s"))
+        .nextOption()
+        .getOrElse("")
+    _ -> shown(item).fold("", s -> s", $s")
+
+impl Processor
+  // Reads the arguments of `\tablerows`, which is at `place` where a row of a table begins, and has the rows read next.
+  makeRows(place: Option[Position]) -> Outcome
+    val rows = readRows(place)?
+    openRows = openRows :+ rows
+    pushSource(TurnSource(rows, rows.names.map(handler.get)))
+    Ok(())
+
+  // Runs `\tablerows` in an array of a formula, whose rows are written out before it is parted into them.
+  private writeRows(place: Option[Position]) -> Outcome
+    if handler.sink.flatMap(_.recorder) is not Some(formula)
+      return failure(raw"\tablerows must come at the start of a row", place)
+    val rows = readRows(place)?
+    givingBack(rows.names, () ->
+      while rows.next()? is Some(values)
+        setAll(rows.names, values)?
+        val before = formula.length
+        processTurn(rows.bodyOfTurn).mapErr(rows.inItem)?
+        if formula.hasOpenRow(before) then formula.add(ControlSeq("cr", place))
+      Ok(()))
+
+  private readRows(place: Option[Position]) -> Result[RowsLoop, TexishError]
+    skipSpaces()
+    if peekToken() is not (ControlSeq(_, _) | Held(_, _))
+      return failure(
+        raw"\tablerows: the item has a name, as r in \tablerows\r{\stations}{\r.name & \r.sold}, since a _ stands for it only once",
+        place,
+      )
+    val name = readControlSeqName(place)?
+    val items = evalLoopItems(place)?
+    Ok(RowsLoop(name, items, Code(readBareArgument(place)?, [name]), place))
