@@ -185,8 +185,9 @@ Gives what a file of data holds, as a value to keep in a variable. The ending of
 | `.csv` `.tsv` | a sequence of maps, one for each row, by the names in the first row | texts |
 | `.json` | what the file holds | numbers, texts, truth values, sequences and maps; `null` is `none` |
 | `.jsonl` | a sequence of what the lines hold, each a value of JSON | as in JSON |
+| `.sift` | a sequence of maps, one for each record | as each is written: numbers, texts, truth values, [dates](#dates), sequences and maps; `null` is `none` |
 
-- **as:** says how a file with another ending is written: `as:csv`, `as:tsv`, `as:json` or `as:jsonl`.
+- **as:** says how a file with another ending is written: `as:csv`, `as:tsv`, `as:json`, `as:jsonl` or `as:sift`.
 - **header:** `off` for a CSV or TSV file whose first row is one like the others. Each row is then a sequence, `r[1]`. The default is `on`.
 - **types:** what the fields of some names have to be: `number`, `text`, `truth`, which is `true` or `false`, or `date`, a day such as
   `2027-05-04`. See below.
@@ -288,6 +289,22 @@ The message:
 ```text
 stations.csv: \readdata: 'line' is "Coast", not a number such as 412.5 (line 2, column 1):
 ```
+
+A file of [SIFT](https://github.com/avin-lang/sift) says itself what its values are, so `types:` is an error for it. A record names
+its fields, and one after it has the same ones without their names:
+
+```text
+name: "Ann Lee" joined: 2019-04-01 paid: 12.50d member: true
+"Ben Ode" 2008-09-15 9.00d false
+```
+
+```texish
+\for\m{\readdata{fees.sift}}{\m.name: \format{\m.joined}{D MMM YYYY}, \m.paid. }
+```
+
+This gives "Ann Lee: 1 Apr 2019, 12.50. Ben Ode: 15 Sep 2008, 9.00." An exact decimal such as `12.50d` is a text of its digits, which
+keeps the last zero and counts as a number. What a document has no values for, a time, a length of time or bytes, is the text that
+it is written as, and a tag before a value is passed over.
 
 ## Dates
 
