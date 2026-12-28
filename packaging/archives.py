@@ -8,7 +8,7 @@
     texish.rb, texish-fonts.rb           the formulas, with the version and the checksums filled in
 
 `--engine` is the command, built by `avin build -O2` with MACOSX_DEPLOYMENT_TARGET as packaging/README.md has it. `--fonts` is the directory that holds the repositories of the
-typefaces, `font-alegreya` and the others of github.com/texish, side by side. packaging/fonts.tsv says which typefaces go
+typefaces, `alegreya` and the others of github.com/texish, side by side. packaging/fonts.tsv says which typefaces go
 where, and which repository has each.
 
 Nothing is made where a typeface has no license text beside it, a file is missing, a font says of itself that it is
@@ -18,6 +18,7 @@ The same files give the same archives, byte for byte.
 """
 
 import argparse
+import filecmp
 import fnmatch
 import hashlib
 import io
@@ -37,10 +38,10 @@ SHARED = ["packages", "hyphenation", "grammars", "words"]
 
 
 def listing():
-    """The typefaces of fonts.tsv: folder, archive, license, file of its text, patterns, repository."""
+    """The typefaces of fonts.tsv: folder, archive, license, file of its text, patterns, repositories."""
     with open(os.path.join(HERE, "fonts.tsv"), encoding="utf-8") as lines:
         rows = [line.rstrip("\n").split("\t") for line in lines if line.strip() and not line.startswith("#")]
-    return [(folder, archive, license, text, patterns.split(), repository)
+    return [(folder, archive, license, text, patterns.split(), repository.split())
             for folder, archive, license, text, patterns, repository in rows]
 
 
@@ -63,8 +64,23 @@ def names_in(file):
     return " ".join(said)
 
 
-def typeface(folder, license, text, patterns, place, wrong):
-    """The files of the typeface whose folder is `place`, by their paths in the archive. What is wrong is added to `wrong`."""
+def typeface(folder, license, text, patterns, places, wrong):
+    """The files of the typeface whose folder is `places`, one or several with a part of it each, by their paths in the
+    archive. What is wrong is added to `wrong`."""
+    files = {}
+    for place in places:
+        for path, file in part(folder, license, text, patterns, place, wrong).items():
+            if path in files and not filecmp.cmp(files[path], file, shallow=False):
+                wrong.append(f"{path}: {files[path]} and {file} are not the same")
+            files.setdefault(path, file)
+    for pattern in patterns:
+        if not any(fnmatch.fnmatchcase(path, f"{folder}/{pattern}") for path in files):
+            wrong.append(f"{folder}: there is no font file {pattern}")
+    return files
+
+
+def part(folder, license, text, patterns, place, wrong):
+    """The files in the folder `place` that are of the typeface."""
     if not os.path.isdir(place):
         wrong.append(f"{folder}: there is no folder {place}")
         return {}
@@ -75,8 +91,8 @@ def typeface(folder, license, text, patterns, place, wrong):
         there = [name for name in os.listdir(within) if fnmatch.fnmatchcase(name, shape)] if os.path.isdir(within) else []
         for name in there:
             files[os.path.join(folder, inside, name)] = os.path.join(within, name)
-        if not there:
-            wrong.append(f"{folder}: there is no font file {pattern}")
+    if not files:
+        wrong.append(f"{folder}: there is no font file in {place}")
     for path, file in files.items():
         try:
             if re.search(r"\bA?GPL|GNU General", names_in(file)):
@@ -160,9 +176,10 @@ def main():
                          f"build it with MACOSX_DEPLOYMENT_TARGET={LEAST_MACOS}")
 
     archives = {"texish": {}, "texish-fonts": {}}
-    for folder, archive, license, text, patterns, repository in listing():
-        place = os.path.join(given.fonts, repository, "fonts", folder)
-        archives[archive].update(typeface(folder, license, text, patterns, place, wrong))
+    for folder, archive, license, text, patterns, repositories in listing():
+        places = [os.path.join(HERE if name == "-" else os.path.join(given.fonts, name), "fonts", folder)
+                  for name in repositories]
+        archives[archive].update(typeface(folder, license, text, patterns, places, wrong))
     if wrong:
         sys.exit("archives: nothing is made:\n  " + "\n  ".join(wrong))
 
