@@ -1,7 +1,8 @@
 # Packages
 
 The design of texish's packages: each in a repository of its own, named with its version in a manifest beside the
-document, and fetched by the `texish` command. Fetching and the commands are built; the order of work is at the end.
+document, and fetched by the `texish` command. Fetching, the commands and the first package with a repository of its own, `chess`, are
+built; the order of work is at the end.
 
 The rules for coordinates, versions, hashes and the cache are those of avin's packages (its spec, "Packages"), so there
 is one set of rules to know. Where texish differs, it says so here.
@@ -39,7 +40,9 @@ took one from the installation would change with the next `brew upgrade`. The me
 \use: the package 'music' is not in texish.hocon: add it with texish add music
 ```
 
-A file beside the document, as `\use{mymacros}` finds today, needs no entry.
+A file beside the document, as `\use{mymacros}` finds today, needs no entry, and neither does a package that
+[stays with the engine](#what-stays-with-the-engine). Which of the installed packages have to be named is said by the installation, in its
+`packages/texish.hocon`: those that are in this list.
 
 ## What a package is
 
@@ -111,8 +114,23 @@ The rest go to repositories of their own:
 A family is one repository because its members are built on one another and are released together.
 
 **The installation still brings all of them**, at the versions named in the engine's own `packages/texish.hocon` when it
-was released. So `brew install` gives everything and works with no network, and a release of `music` does not wait for
+was released. The archives are made from the tags of those versions, so that the installed package is the one that `texish add`
+fetches. So `brew install` gives everything and works with no network, and a release of `music` does not wait for
 one of the engine.
+
+In the engine's repository `packages/chess.texish` is a link to `../../chess/chess.texish`: the repositories of the packages
+lie beside the engine's, and whoever runs the engine from its source has `\use{chess}` as they stand there. A package that is
+being worked on is so tried at once by all that the engine has. One that is not there is told of by the tools with the command that clones it.
+
+## The page of a package
+
+It is the `README.md` of its repository, and there is no other: what the package is for, `texish add chess`, and all that it does. So the page of a
+version is at `github.com/texish/chess/blob/v1.0.0/README.md`. Its links to pages of the engine are to the version that
+the package asks for in `texish`. The files that its examples read are in `examples/`.
+
+The engine's [list of the packages](reference/packages/README.md) leads to all pages, and its
+[list of commands](reference/commands.md#commands-of-the-packages) too, at the versions in `packages/texish.hocon`. `tools/docs-commands.zsh --write`
+sets the links, and fails without `--write` where one is another, so the pages at a tag of the engine lead to those for that release.
 
 ## Typefaces
 
@@ -173,20 +191,44 @@ prints no words of its own.
 ## Tests
 
 A package's tests go with it. They are avin programs, as now, that set a document and look at its boxes, so a package's
-repository has a `tests/` directory that is an avin package depending on texish. What they share today in the engine's
-`tests/` (`Run`, `start`, `once`, `texts`, `assertNear` and the fixed fonts) becomes a module of texish, `texish.testing`,
-which anyone writing a package can use.
+repository has a `tests/` directory that is an avin package depending on texish, by its address and the version that the
+package asks for:
 
-The engine's gate still sets every package, at the versions it will be released with. A change in the engine that breaks
-one is found there and not by a user.
+```text
+chess/chess.texish
+chess/texish.hocon
+chess/README.md
+chess/tests/avin.hocon          texish { git = "github.com/texish/texish", version = "0.0.4" }
+chess/tests/chess/boards.avin   module chess
+```
+
+`avin test tests`, in the folder of the package, runs them. What they read documents with is the module `texish.testing`,
+which the engine's own tests use too and which anyone who writes a package can use. A test finds the package in the folder that it is
+run in, and `drawing` and what else is part of texish where `TEXISHHOME` says, or in the installed texish.
+
+| In `texish.testing` | |
+|---|---|
+| `once`, `using`, `attempt`, `attempted`, `settled`, `stopped`, `failing` | read a document to its end or its mistake, once or until its references settle; `files:` are there only for the test |
+| `Run`, `start` | a document that is read a piece at a time, with its boxes, pages, warnings and values |
+| `FixedFonts`, `StyledFonts`, `ChosenFonts` | fonts of known measures, which need no file |
+| `texts`, `inside`, `isLine`, `runsIn`, `runWith`, `sheetTexts`, `marksOn` | what is in a box or on a sheet |
+| `pagesOf`, `settledPages`, `Pages`, `Word` | the words of a document, each with its place and font |
+| `picturesOf`, `opsOf`, `labelsIn`, `stampsIn`, `patchesIn`; `diagram`, `Diagram` | pictures: their steps, texts, signs and rectangles; one with all its transformations carried out |
+| `looksIn`, `lookOf`, `penWidths`, `strokeInks` | the typeface, size and ink of texts, and the lines of pictures |
+| `assertNear`, `assertHas`, `assertLacks`, `assertInOrder`, `refuses` | checks |
+
+While the engine is worked on, `tools/packages.zsh` tries packages with it as it is: their tests, built with the
+working copy in place of the release that they name, and the examples of their pages. The engine's gate has it try every package, at the versions
+of the release, so a change in the engine that breaks one is found there and not by a user. Tests that hold several packages
+to one rule stay with the engine.
 
 ## Order of work
 
 1. The manifest read and checked, `path` packages, and the search they change.
 2. Fetching, the cache and `texish.sum`.
 3. The commands.
-4. `texish.testing`, then one package moved, `chess`, to prove the whole way from its repository to a page.
-5. The others moved, and the installation built from them.
+4. `texish.testing`, then one package moved, `chess`, to prove the whole way from its repository to a page. Built.
+5. The others moved, by `tools/move-package.zsh`, and the installation built from them.
 
 The moves come after text shaping, which touches the packages and their tests, and before the first release, so no
 document has to change where it finds a package.

@@ -296,7 +296,8 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 8, built | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field or a key; the old commands converted |
 | 9, built | Dates, with numbers and English names; SIFT |
 | 10, built | `\tablerows`, fields and keys in plots, axes of dates |
-| 11–13 | `chess` moved to its repository from end to end, then the other packages |
+| 11, built | `chess` moved to its repository from end to end |
+| 12, 13 | The other packages |
 
 **Later**, about a day each: YAML and HOCON as data; month names; `texish pack`; exact decimals (two
 days). Of the first release, 7 to 10 could follow it if time is short; the others could not, for they change where a

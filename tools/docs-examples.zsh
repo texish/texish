@@ -3,15 +3,17 @@
 #
 #   tools/docs-examples.zsh [--out <directory>] <engine> [<file>...]
 #
-# Without files it is all pages of docs/reference, docs/styling.md and docs/for-ai-models.md.
+# Without files it is all pages of docs/reference, docs/styling.md and docs/for-ai-models.md, and the README.md of each package that
+# has a repository of its own, which the links in packages/ lead to.
 #
 #   ```texish         a document, or what can stand in one: no error, no warning
 #   ```texish error   a mistake: the engine has to complain. A ```text block that follows it, with nothing but
 #                     words between, is the message, and each of its lines has to be in what the engine says.
 #
-# Any other block is not run. A page in a directory `packages` has `\use` of its package put before each block that does not
-# have it. A block that only sets variables or defines macros gives no page, and that is no fault. The files that examples
-# read, as stations.csv, are in docs/reference/files, which each block is set beside.
+# Any other block is not run. A page in a directory `packages`, and the README.md of a repository, has `\use` of its package put before each
+# block that does not have it. A block that only sets variables or defines macros gives no page, and that is no fault. The files that examples
+# read, as stations.csv, are in docs/reference/files, which each block is set beside; for a README.md they are in the folder
+# `examples` of its repository.
 #
 # A line for each failure, `file:line: message`, with the line of the block's fence. In a message the line numbers are those of
 # the block. --out keeps the pages as images, named after the page and the line. Exit status: 0 all good, 1 a failure, 2 usage.
@@ -30,7 +32,18 @@ if not os.access(engine, os.X_OK):
 docs = os.path.join(repo, "docs")
 pages = [os.path.abspath(a) for a in args[1:]] or sorted(
     glob.glob(docs + "/reference/**/*.md", recursive=True)
-    + [p for p in (docs + "/styling.md", docs + "/for-ai-models.md") if os.path.exists(p)])
+    + [p for p in (docs + "/styling.md", docs + "/for-ai-models.md") if os.path.exists(p)]
+    + [os.path.join(os.path.dirname(os.path.realpath(p)), "README.md") for p in glob.glob(repo + "/packages/*.texish") if os.path.islink(p)])
+
+def package_of(page):
+    """The package that a page is about, if it is about one, and the folder with the files that its examples read."""
+    folder, file = os.path.split(page)
+    manifest = os.path.join(folder, "texish.hocon")
+    if file == "README.md" and os.path.isfile(manifest):
+        with open(manifest, encoding="utf-8") as text: named = re.search(r'^\s*name = "([^"]+)"', text.read(), re.M)
+        return named and named[1], os.path.join(folder, "examples")
+    own = file[:-3] if os.path.basename(folder) == "packages" and file != "README.md" else None
+    return own, os.path.join(docs, "reference", "files")
 
 def shorter(page): return os.path.relpath(page) if page.startswith(os.getcwd() + os.sep) else page
 
@@ -59,14 +72,12 @@ def said_as_printed(text, shift):
     return [line for line in lines if line and not line.startswith("wrote ") and line != "^"]
 
 work = tempfile.mkdtemp(prefix="docs-examples.")
-data = os.path.join(docs, "reference", "files")
 
 def run(job):
     page, line, info, body, message = job
     shown = f"{shorter(page)}:{line}"
     if info == "unclosed": return f"{shown}: the block is not closed"
-    package = os.path.basename(page)[:-3] if os.path.basename(os.path.dirname(page)) == "packages" else None
-    if package == "README": package = None
+    package, data = package_of(page)
     source, shift = "\n".join(body) + "\n", 0
     if package and f"\\use{{{package}}}" not in source: source, shift = f"\\use{{{package}}}\n" + source, 1
     name = f"{package or os.path.basename(page)[:-3]}-{line}"

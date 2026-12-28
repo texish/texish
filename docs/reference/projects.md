@@ -137,9 +137,10 @@ packages {
 
 - **The document names all that it uses itself.** What its packages need is fetched too, but `\use{theorem}` in the document wants
   `theorem` in the manifest, though another package brought it.
-- **The packages that come with texish need no entry**: `document`, `book`, `music` and [the others](packages/README.md) are there as
-  installed. One that the manifest names is taken from where that says. They have no repositories of their own yet, so do not
-  name one of them with a version.
+- **The packages that are part of texish need no entry**: `document`, `drawing` and [others](packages/README.md) are there as
+  installed. Those that come with texish and have a repository of their own, as `chess` has, are for documents without a
+  manifest. A project names each that it uses, so that its pages stay as they are when a newer texish is installed:
+  `texish add chess`.
 - **Of each package there is one copy, the highest version that any manifest names**, and never a newer one that nobody
   named. Where the first numbers differ, as in 1.4.0 and 2.0.0, that is an error until the manifest of the document names the
   package: then its first number holds. A commit or a folder that it names holds in every case.
@@ -364,7 +365,7 @@ A package is named in one of these ways, and several can stand in one command:
 | `fonts/signs` | the same: what has a slash, and does not begin with a host such as `github.com`, is a folder |
 | `google:Lora`, `"google:Playfair Display"` | the family of [Google Fonts](#google-fonts) |
 
-A package that comes with texish has no release of its own yet, and `texish add` says that it needs no entry.
+Of a package that is part of texish, such as `document`, `texish add` says that it needs no entry.
 
 ```sh
 texish add github.com/someone/seating
@@ -440,7 +441,7 @@ signs in ../signs: named in texish.hocon
 Each line has the version that is used and who asks for it. The address follows the version where the package is not one
 of texish's own. Where one asks for another version than the one that is used, that version follows in parentheses, as
 `named in texish.hocon, needed by exam (1.0.0)`.
-A manifest without packages gives `texish.hocon names no packages; those that come with texish need no entry`.
+A manifest without packages gives `texish.hocon names no packages; those that are part of texish need no entry`.
 
 ### vendor
 
@@ -487,7 +488,7 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `music 1.0.3 is not what texish.sum says: …` | ask its author why. If you trust the new one, remove its line from `texish.sum` |
 | `music 1.0.3 was changed on this machine after it was fetched: remove …` | remove the folder that is named; texish fetches it again. To change a package, use a copy in a folder |
 | `music 1.0.3 is not on this machine, and github.com cannot be reached` | connect once; from then on it is there |
-| `music 1.0.3: there is no repository …` | correct the name or the address. A package that comes with texish is not named with a version |
+| `music 1.0.3: there is no repository …` | correct the name or the address. A package that is part of texish is not named with a version |
 | `packages.signs: version 0.2.0 is asked for, and the package in ../signs is 0.1.0` | correct the version, or remove it |
 | `packages.signs.path: there is no texish.hocon in …, so it is no package, and no .ttf or .otf file, so it is no typeface` | give the folder a manifest with a section `package`, or put the fonts in it |
 | `document is what texish.hocon says and cannot be set; \title changes the title` | choose another name for the variable |
@@ -520,7 +521,7 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `packages.lora.google stands alone, …` | leave out what stands beside it: `texish.sum` has the version |
 | `texish.sum: the lines of fonts.google.com/specimen/Lora do not go together: remove them` | do that; they are written anew |
 | `there is no repository github.com/texish/sings, or none that all may read` | correct the name or the address. Of a name alone the message says how to add it if it is a family of Google Fonts |
-| `book comes with texish and has no release of its own: \use{book} needs no entry in texish.hocon` | only `\use` it |
+| `book is part of texish and has no release of its own: \use{book} needs no entry in texish.hocon` | only `\use` it |
 | `lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon` | only choose it |
 | `gentium is a typeface that has no release of its own: brew install edadma/tap/texish-fonts` | install the typefaces |
 | `hindi is another name of the typeface devanagari: texish add devanagari, or brew install …` | add it by its own name, or install the typefaces |

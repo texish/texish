@@ -5,7 +5,7 @@
 #
 # The archives are unpacked in a new directory, which is removed at the end; KEEP=1 leaves it, with the pages. The program
 # runs there with an empty environment, and on a Mac it can read nothing in this repository, in the installed texish, or in
-# the directories that are given, as that of the typefaces' repositories, so that a typeface or a package found by chance does not hide one that the archive lacks.
+# the directories that are given, as those of the repositories of the typefaces and the packages, so that a typeface or a package found by chance does not hide one that the archive lacks.
 setopt no_unset pipe_fail
 (( $# >= 2 )) || { print -u2 "usage: smoke-test.zsh <texish archive> <texish-fonts archive> [<directory>...]"; exit 2 }
 archive=${1:A} fonts=${2:A}

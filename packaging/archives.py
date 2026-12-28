@@ -1,7 +1,7 @@
 #!/usr/bin/env python3 -I
 """Makes the two archives of a release, and the formulas that install them.
 
-    packaging/archives.py --engine <file> --fonts <dir> --out <dir> [--platform macos-arm64]
+    packaging/archives.py --engine <file> --fonts <dir> --packages <dir> --out <dir> [--platform macos-arm64]
 
     texish-<version>-<platform>.tar.xz   the command, with its packages, hyphenation, grammars, words and own typefaces
     texish-fonts-<version>.tar.xz        the other typefaces, the same on every machine
@@ -9,10 +9,11 @@
 
 `--engine` is the command, built by `avin build -O2` with MACOSX_DEPLOYMENT_TARGET as packaging/README.md has it. `--fonts` is the directory that holds the repositories of the
 typefaces, `alegreya` and the others of github.com/texish, side by side. packaging/fonts.tsv says which typefaces go
-where, and which repository has each.
+where, and which repository has each. `--packages` is the directory of the repositories of the packages, `chess` and the others that
+packages/texish.hocon names. Each is taken as it is at the tag of the version named there, whatever its folder has now.
 
 Nothing is made where a typeface has no license text beside it, a file is missing, a font says of itself that it is
-under the GPL, the engine is of another version than the package, or it is not for the macOS that the formula names. All that is wrong is named at once.
+under the GPL, a package has no such tag or another version in its manifest, the engine is of another version than the package, or it is not for the macOS that the formula names. All that is wrong is named at once.
 
 The same files give the same archives, byte for byte.
 """
@@ -29,6 +30,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -123,6 +125,38 @@ def shared():
     return [name for name in kept.stdout.decode().split("\0") if name]
 
 
+def released():
+    """The packages with repositories of their own, by packages/texish.hocon: name -> version."""
+    with open(os.path.join(ROOT, "packages", "texish.hocon"), encoding="utf-8") as manifest:
+        return dict(re.findall(r'^  ([a-z][\w-]*) = "([^"]+)"', manifest.read().split("packages {", 1)[1], re.M))
+
+
+def package(name, version, place, into, wrong):
+    """The files of the release `version` of a package, whose repository is `place`, by their paths in the installed tree. They
+    are written to the folder `into`. What is wrong is added to `wrong`."""
+    tag = f"refs/tags/v{version}"
+    packed = subprocess.run(["git", "-C", place, "archive", "--format=tar", tag], capture_output=True)
+    if packed.returncode:
+        wrong.append(f"{name}: {place} has no release {version}: {packed.stderr.decode().strip()}")
+        return {}
+    os.makedirs(into)
+    with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
+        tar.extractall(into, filter="data")
+    manifest = os.path.join(into, "texish.hocon")
+    said = open(manifest, encoding="utf-8").read() if os.path.isfile(manifest) else ""
+    for key, value in (("name", name), ("version", version)):
+        if not re.search(rf'^\s*{key} = "{re.escape(value)}"$', said, re.M):
+            wrong.append(f"{name}: the manifest at {tag} does not say {key} = \"{value}\"")
+    files = {f"packages/{file}": os.path.join(into, file) for file in os.listdir(into) if file.endswith(".texish")}
+    if not files:
+        wrong.append(f"{name}: there is no file .texish at {tag}")
+    for folder in ("fonts", *SHARED[1:]):
+        for here, _, names in os.walk(os.path.join(into, folder)):
+            for file in names:
+                files[os.path.relpath(os.path.join(here, file), into)] = os.path.join(here, file)
+    return files
+
+
 def write(archive, top, files, time):
     """Writes `files`, by their paths below `top`, and answers the checksum."""
     packed = io.BytesIO()
@@ -155,9 +189,10 @@ def formula(name, out, version, checksum):
 
 
 def main():
-    options = argparse.ArgumentParser(usage="archives.py --engine <file> --fonts <dir> --out <dir> [--platform <name>]")
+    options = argparse.ArgumentParser(usage="archives.py --engine <file> --fonts <dir> --packages <dir> --out <dir> [--platform <name>]")
     options.add_argument("--engine", required=True)
     options.add_argument("--fonts", required=True)
+    options.add_argument("--packages", required=True)
     options.add_argument("--out", required=True)
     options.add_argument("--platform", default="macos-arm64")
     given = options.parse_args()
@@ -180,11 +215,20 @@ def main():
         places = [os.path.join(HERE if name == "-" else os.path.join(given.fonts, name), "fonts", folder)
                   for name in repositories]
         archives[archive].update(typeface(folder, license, text, patterns, places, wrong))
+    own = {name: os.path.join(ROOT, name) for name in shared() if not os.path.islink(os.path.join(ROOT, name))}
+    unpacked = tempfile.TemporaryDirectory()
+    for name, version in released().items():
+        for path, file in package(name, version, os.path.join(given.packages, name), os.path.join(unpacked.name, name), wrong).items():
+            if path in own:
+                wrong.append(f"{name}: {path} is in another package or in texish too")
+            own[path] = file
+    links = {name for name in shared() if os.path.islink(os.path.join(ROOT, name))}
+    wrong += [f"{name} is a link, and packages/texish.hocon names no package that has it" for name in sorted(links - own.keys())]
     if wrong:
         sys.exit("archives: nothing is made:\n  " + "\n  ".join(wrong))
 
     engine = {f"share/texish/fonts/{path}": file for path, file in archives["texish"].items()}
-    engine.update({f"share/texish/{name}": os.path.join(ROOT, name) for name in shared()})
+    engine.update({f"share/texish/{path}": file for path, file in own.items()})
     engine["bin/texish"] = given.engine
     engine["share/texish/LICENSE"] = os.path.join(ROOT, "LICENSE")
     engine["share/texish/LICENSE-UNICODE"] = os.path.join(HERE, "LICENSE-UNICODE")

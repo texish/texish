@@ -9,7 +9,7 @@
 
 | File | |
 |---|---|
-| `fonts/` | the signs of `chess`, the one typeface that has no repository, since no project adds it |
+| `fonts/` | signs that few typefaces have, ticks, stars and chessmen: the typeface `chess`, the one that has no repository, since no project adds it |
 | `fonts.tsv` | which typefaces go in which archive, with the license, the files and the repository of each |
 | `link-fonts.zsh` | makes a `fonts` folder for a development copy, of links into the repositories of the typefaces |
 | `LICENSE-UNICODE` | the license of the data of Unicode in the program |
@@ -28,17 +28,27 @@ is not to stand in for the letters of other typefaces is named there under `sepa
 
 A font goes in only with the text of its license beside it, and never one under the GPL: `archives.py` stops and names it.
 
+## The packages
+
+`packages/` here has those that are part of texish. The others, `chess` and all that `packages/texish.hocon` names, have a
+repository each at [github.com/texish](https://github.com/texish), and a link in `packages/` leads to the one beside this
+repository. `archives.py` takes the directory that holds them, and packs each as it is at the tag of the version named, so that what is
+installed is what `texish add` fetches. Its `.texish` files go into `packages`, and what it has in `fonts`, `grammars`, `hyphenation` and `words` into the
+folders of these names. A new release of a package comes into the installation by its number in `packages/texish.hocon`.
+
 ## The steps
 
 1. Set the version in `avin.hocon` and in `texish/version.avin`.
 2. `MACOSX_DEPLOYMENT_TARGET=15.0 avin build . -O2 -o <file>`. Without the variable the program runs only on the macOS of the SDK
    that it was built with. 15.0 is the oldest that Homebrew supports; `archives.py` has it as `LEAST_MACOS`, stops where
    `vtool -show-build <file>` says another, and the formula must name the same.
-3. `packaging/archives.py --engine <file> --fonts <directory of the repositories> --out <directory>`
-4. `packaging/smoke-test.zsh <directory>/texish-*-macos-arm64.tar.xz <directory>/texish-fonts-*.tar.xz <directory of the repositories>`
-5. Tag the commit `v<version>`, and make the release at GitHub with both archives.
-6. Copy `<directory>/texish.rb` and `texish-fonts.rb` to `Formula/` in the tap, `edadma/homebrew-tap`, and push it.
-7. `brew update`, `brew upgrade texish`, `brew install edadma/tap/texish-fonts`, and `brew test` of both.
+3. `tools/packages.zsh --engine <file> <directory of the packages>`, which tries each package with this engine. Each has to be tagged with
+   the version that `packages/texish.hocon` names.
+4. `packaging/archives.py --engine <file> --fonts <directory of the typefaces> --packages <directory of the packages> --out <directory>`
+5. `packaging/smoke-test.zsh <directory>/texish-*-macos-arm64.tar.xz <directory>/texish-fonts-*.tar.xz <directory of the typefaces> <directory of the packages>`
+6. Tag the commit `v<version>`, and make the release at GitHub with both archives.
+7. Copy `<directory>/texish.rb` and `texish-fonts.rb` to `Formula/` in the tap, `edadma/homebrew-tap`, and push it.
+8. `brew update`, `brew upgrade texish`, `brew install edadma/tap/texish-fonts`, and `brew test` of both.
 
 A release that changes no typeface needs no new `texish-fonts`: its formula stays as it is.
 
@@ -48,8 +58,8 @@ A program that is tried from its build needs the typefaces too, in the `fonts` o
 
     packaging/link-fonts.zsh <directory of the repositories> <directory>/fonts
 
-makes such a folder, of links. Beside it go links to `packages`, `hyphenation`, `grammars` and `words` of the working copy, and
-`TEXISHHOME=<directory>` names the whole to texish.
+makes such a folder, of links. Beside it go links to `packages`, `hyphenation`, `grammars` and `words` of the working copy.
+The packages with repositories of their own are links there, so clone these beside texish's. `TEXISHHOME=<directory>` names the whole to texish.
 
 The tests that read real fonts look for them in `../../texish-old/fonts`, and pass without them, saying so.
 
