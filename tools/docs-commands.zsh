@@ -40,10 +40,12 @@ commands = [ordered[int(i)] for i in re.findall(r"KNOWN (\d+)", done.stdout + do
 
 # the symbols of formulas
 text = read("texish", "math", "symbols.avin")
-def table(name): return re.search(r"private val %s: .*?\{\n(.*?)\n\}" % name, text, re.S)[1]
-symbols = {name for group in ("ordinary", "binary", "relations", "largeOperators", "openers", "closers", "dots", "punctuation", "spaced", "spaces")
+def table(name): return re.search(r"^(?:private )?val %s: .*?\{\n(.*?)\n\}" % name, text, re.S | re.M)[1]
+symbols = {name for group in ("ordinary", "binary", "relations", "largeOperators", "openers", "closers", "dots", "punctuation", "spaced")
            for name in re.findall(r'^  "([^"]+)":', table(group), re.M)}
 symbols |= {name for group in ("sideOperators", "limitOperators") for name in re.findall(r'"([^"]+)"', table(group))}
+symbols |= set(re.findall(r'name == "(\w+)" then Some\(BinaryName', text))
+spaces = set(re.findall(r'^  "([^"]+)":', table("narrowSpaces"), re.M))
 
 # the settings
 parameters = re.findall(r'(?:Number|Glue)Param\("(\w+)"\)', read("texish", "engine", "parameters.avin"))
@@ -65,12 +67,15 @@ def page_of(name, is_command):
     end = r"(?![A-Za-z@])"
     pattern = (r"\\" + re.escape(name) + (end if name[0].isalpha() else "")) if is_command else r"(?<![A-Za-z@\\])" + name + end
     for part in (0, 1):
-        for page, code in sorted(pages.items(), key=lambda item: (item[0] == "language.md", item[0] == "symbols.md", item[0])):
+        # a sign is on the page of signs, though the page of formulas has it in an example
+        # and the pages of the language and of projects only use the commands that others explain
+        last = "formulas.md" if name in symbols else None
+        for page, code in sorted(pages.items(), key=lambda item: (item[0] in ("language.md", "projects.md"), item[0] == last, item[0] == "symbols.md", item[0])):
             if re.search(pattern, code[part]): return page
     return None
 
 rows, missing = [], []
-for name in sorted(set(commands) | symbols, key=lambda n: (n[0].isalpha(), n.lower(), n)):
+for name in sorted(set(commands) | symbols | spaces, key=lambda n: (n[0].isalpha(), n.lower(), n)):
     page = page_of(name, True)
     if page: rows.append((f"`\\{name}`" if name != "`" else "`` \\` ``", page))
     elif name not in settings: missing.append(f"\\{name}")
@@ -106,6 +111,6 @@ for name in missing: print(f"on no page: {name}")
 if write: open(index, "w", encoding="utf-8").write(made)
 elif not os.path.exists(index) or open(index, encoding="utf-8").read() != made:
     missing.append(""); print("docs/reference/commands.md is not as --write makes it")
-print(f"{len(commands)} commands, {len(symbols)} symbols, {len(settings)} settings")
+print(f"{len(commands)} commands, {len(symbols | spaces)} symbols, {len(settings)} settings")
 sys.exit(1 if missing else 0)
 END

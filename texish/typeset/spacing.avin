@@ -3,11 +3,13 @@ module texish.typeset
 import texish.engine.{HangingLabel, HorizontalMode, Param, glueIn}
 
 import texish.lang.{
-  Body, GivenOptions, Outcome, Position, Quantity, Sizes, TexishError, Value, failure
+  AfterOptions, Body, GivenOptions, Outcome, Position, Quantity, Sizes, TexishError, Token, Value,
+  failure
 }
 
-import texish.layout.{BlockSkip, Glue, HeadingSkip, LeaderKind, Leaders}
-import texish.layout.{fillGlue, hbox, hspace, rule, vrule}
+import texish.layout.{BlockSkip, Box, Glue, HeadingSkip, LeaderKind, Leaders}
+import texish.layout.{filGlue, fillGlue, hbox, hspace, infGlue, rule, vrule}
+import texish.math.narrowSpaces
 
 // The thickness of a rule that gives none.
 private val ruleThickness = 0.4
@@ -47,9 +49,9 @@ private registerSpacing(t: Typesetting)
   // `\kern`: fixed space along the list it is in.
   p.registerInLine("kern", [Quantity()], (_, place) -> engine.kern(t.length("kern", place)?))
 
-  // `\,`, `\:`, `\;` and `\!` are 3, 4, 5 and -3 eighteenths of the font's size. `\quad` is the size, `\qquad`
-  // twice that, and they begin a paragraph.
-  for (name, parts) in [(",", 3.0), (":", 4.0), (";", 5.0), ("!", -3.0)] do
+  // `\,`, `\:`, `\;` and `\!`, and the commands that have names for them, are so many eighteenths of the font's size, as many
+  // as they are in a formula. `\quad` is the size, `\qquad` twice that, and they begin a paragraph.
+  for (name, parts) in narrowSpaces do
     t.bindInLine(name, () -> engine.add(hspace(engine.font.size * parts / 18.0)))
   for (name, times) in [("quad", 1.0), ("qquad", 2.0)] do t.bindInLine(name, () ->
     engine.leaveVertical()
@@ -58,7 +60,7 @@ private registerSpacing(t: Typesetting)
   p.register("hrule", (_, place) -> horizontalRule(t, place))
   p.registerInLine("vrule", [Sizes(ruleSizes)], (_, place) -> verticalRule(t, place))
 
-  // `\leaders`, `\cleaders` and `\xleaders`: a box, and glue that is filled with copies of it.
+  // `\leaders`, `\cleaders` and `\xleaders`: a box or a rule, and glue that is filled with copies of the box, or with the rule.
   for (name, kind) in [
     ("leaders", LeaderKind.Aligned),
     ("cleaders", LeaderKind.Centered),
@@ -67,10 +69,12 @@ private registerSpacing(t: Typesetting)
     p.register(name, (_, place) -> setLeaders(t, kind, place))
 
   // `\dotfill` fills the line with dots, and `\hrulefill` with a rule, as `\hfill` does with nothing: with an infinity
-  // above that of the space at the end of a paragraph, so that what comes after them stands at the end of its last line.
+  // above that of the space at the end of a paragraph, so that what comes after them stands at the end of its last line. The dots of one line
+  // stand under those of another.
   t.bindInLine("dotfill", () ->
-    val piece = hbox([engine.textBox("."), hspace(engine.font.size * 0.4)])
-    engine.hskip(fillGlue with {leaders = Some(Leaders(piece, LeaderKind.Centered))}))
+    val side = hspace(engine.font.size * 0.2)
+    val piece = hbox([side, engine.textBox("."), side])
+    engine.hskip(fillGlue with {leaders = Some(Leaders(piece, LeaderKind.Aligned))}))
   t.bindInLine("hrulefill", () ->
     val piece = rule(0.0, ruleThickness, 0.0, engine.color)
     engine.hskip(fillGlue with {leaders = Some(Leaders(piece, LeaderKind.Aligned))}))
@@ -124,12 +128,19 @@ private glueOption(
 // as wide as the box it is in. It ends a paragraph. `ascent:` and `descent:` are other names for the height and
 // depth.
 private horizontalRule(t: Typesetting, place: Option[Position]) -> Outcome
-  val given = ruleOptions(t, place)?
+  val line = readHorizontalRule(t, place)?
+  t.engine.endParagraph()?
+  t.engine.add(line)
+
+private readHorizontalRule(
+    t: Typesetting,
+    place: Option[Position],
+) -> Result[Box, TexishError]
+  val given = ruleOptions(t, "hrule", place)?
   val width = t.amountOption("hrule", given, "width", place)?
   val height = ruleSize(t, "hrule", given, "height", "ascent", place)?
   val depth = ruleSize(t, "hrule", given, "depth", "descent", place)?
-  t.engine.endParagraph()?
-  t.engine.add(rule(
+  Ok(rule(
     width.getOrElse(t.engine.params.number(Param.hsize)),
     height.getOrElse(ruleThickness),
     depth.getOrElse(0.0),
@@ -140,25 +151,29 @@ private horizontalRule(t: Typesetting, place: Option[Position]) -> Outcome
 // `\vrule width:length height:length depth:length`: a rule in a line, 0.4pt thick. Without a height or a depth it
 // has that of the line. It begins a paragraph.
 private verticalRule(t: Typesetting, place: Option[Position]) -> Outcome
-  val given = ruleOptions(t, place)?
+  val line = readVerticalRule(t, place)?
+  t.engine.leaveVertical()
+  t.handler.flushSpace()?
+  t.engine.add(line)
+
+private readVerticalRule(
+    t: Typesetting,
+    place: Option[Position],
+) -> Result[Box, TexishError]
+  val given = ruleOptions(t, "vrule", place)?
   val thickness = t.amountOption("vrule", given, "width", place)?.getOrElse(ruleThickness)
   if thickness < 0.0 then return failure(raw"\vrule cannot have a negative width", place)
   val height = ruleSize(t, "vrule", given, "height", "ascent", place)?
   val depth = ruleSize(t, "vrule", given, "depth", "descent", place)?
-  t.engine.leaveVertical()
-  t.handler.flushSpace()?
-  t.engine.add(vrule(thickness, t.engine.color, height, depth))
+  Ok(vrule(thickness, t.engine.color, height, depth))
 
-// Reads the options of a rule. No argument comes after them, so a word like `Note:` after the rule is text.
+// Reads the options of the rule `command`. No argument comes after them, so a word like `Note:` after the rule is text.
 private ruleOptions(
     t: Typesetting,
+    command: string,
     place: Option[Position],
 ) -> Result[GivenOptions, TexishError] =
-  t.processor.readOptionalParams(
-    place,
-    ruleSizes.contains(_),
-    endsAtUnit = true,
-  )
+  t.optionsOf(command, ruleSizes, place, before = AfterOptions.TextFollows)
 
 // The size among the options `given` to a rule that goes by either of two names, the first of them before the other.
 private ruleSize(
@@ -172,8 +187,70 @@ private ruleSize(
   val called = if given.contains(name) then name else other
   t.amountOption(command, given, called, place)
 
+// Reads the box or the rule and the glue of `\leaders`, and fills the one with the other. The glue goes along the list that is
+// being built, down a vertical one, or where it is that of a command such as `\hfill` or `\vskip`, as that command puts
+// it: in a line, beginning a paragraph, or down the page, ending one.
 private setLeaders(t: Typesetting, kind: LeaderKind, place: Option[Position]) -> Outcome
-  val piece =
-    t.boxArgument(raw"leaders expect a box (\hbox or \vbox) followed by a glue", place)?
-  val glue = t.glue("leaders expect a glue after the unit box", place)?
-  t.engine.hskip(glue with {leaders = Some(Leaders(piece, kind))})
+  val engine = t.engine
+  if engine.mode is HorizontalMode then t.handler.flushSpace()?
+  val piece = leaderPiece(t, place)?
+  val (glue, along) = leaderGlue(t, place)?
+  val filled = glue with {leaders = Some(Leaders(piece, kind))}
+  along match
+    InLine -> engine.hskip(filled)
+    DownPage -> engine.vskip(filled)
+    AlongList -> engine.glue(filled)
+
+// Which way glue goes: in a line, down the page, or along the list that is being built.
+private data GlueCourse
+  InLine
+  DownPage
+  AlongList
+
+private leaderPiece(t: Typesetting, place: Option[Position]) -> Result[Box, TexishError]
+  val p = t.processor
+  if t.readBox(place)? is Some(box) then return Ok(box)
+  p.peekToken() match
+    Token.ControlSeq("hrule", _) ->
+      p.nextToken()
+      readHorizontalRule(t, place)
+    Token.ControlSeq("vrule", _) ->
+      p.nextToken()
+      readVerticalRule(t, place)
+    _ -> failure(
+      raw"leaders expect a box (\hbox or \vbox) or a rule (\hrule or \vrule), followed by a glue",
+      t.argumentPlace(place),
+    )
+
+// Reads the glue that leaders fill, macros being expanded on the way.
+private leaderGlue(
+    t: Typesetting,
+    place: Option[Position],
+) -> Result[(Glue, GlueCourse), TexishError]
+  val p = t.processor
+  val expected = "leaders expect a glue after the box or the rule"
+  p.skipSpaces()
+  while p.expandNextMacro()? do p.skipSpaces()
+  p.peekToken() match
+    Token.ControlSeq("hskip", _) ->
+      p.nextToken()
+      Ok((t.glue(raw"\hskip expects a dimension or glue", place)?, InLine))
+    Token.ControlSeq("vskip", _) ->
+      p.nextToken()
+      Ok((t.glue(raw"\vskip expects a dimension or glue", place)?, DownPage))
+    Token.ControlSeq(name, _) if endlessGlueOf(name) is Some(named) ->
+      p.nextToken()
+      Ok(named)
+    _ -> Ok((t.glue(expected, place)?, AlongList))
+
+// The glue that `\hfil`, `\vfill` and the like put in a list, and which way it goes there.
+private endlessGlueOf(name: string) -> Option[(Glue, GlueCourse)]
+  val glue = endlessGlue().find((rest, _) -> name.drop(1) == rest)?.1
+  name.head match
+    'h' -> Some((glue, InLine))
+    'v' -> Some((glue, DownPage))
+    _ -> None
+
+// The glue that stretches without limit, by the name it has after the letter of its direction: `\hfil` and `\vfil`.
+private endlessGlue() -> Vector[(string, Glue)] =
+  [("fil", filGlue), ("fill", fillGlue), ("ss", infGlue)]

@@ -95,6 +95,8 @@ and with `-` for the file, it reads what is piped to it and writes `out.pdf`.
   with [`\geometry`](pages.md#paper-and-margins), and that goes before the option.
 - With `--date` the same source gives the same file, byte for byte. The variable `SOURCE_DATE_EPOCH` of the environment, a
   number of seconds since the beginning of 1970, does the same; `--date` and the date of a [project](projects.md) go before it.
+  A PDF whose day is given by `--date` or by the project says that it was made at noon of that day in UTC, so that a reader
+  nearly anywhere shows that day, and one of `SOURCE_DATE_EPOCH` at that second.
 
 `texish --view bell.texish` is the usual way to work: set, and look.
 
@@ -136,6 +138,7 @@ The ones met most often:
 | `Unknown command: \section` | the package that has the command is not loaded; here `\use{document}` is missing. Or the name is misspelled |
 | `Unknown environment 'itemize'` | the same, for a `\begin{…}` |
 | `overfull \hbox (12.3pt too wide)` | something stands out of the line by that much: a long word, a wide box, or an address. Reword it, or give the line [more freedom](paragraphs.md#breaking-lines) |
+| `overfull line: a picture 600.00pt wide does not fit the 468.00pt measure in paragraph` | a picture, a box or a rule is wider than the text, in a line or as a paragraph of its own. Make it narrower |
 | `\begin{itemize} is never ended` | an `\end{itemize}` is missing |
 | `a formula cannot have a blank line in it` | a `$` that begins a formula has none that ends it. A dollar sign in the text is `\$` |
 | `there is no typeface '…' here` | install `texish-fonts` |

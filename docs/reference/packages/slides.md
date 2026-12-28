@@ -157,7 +157,7 @@ It may be set before the package is loaded. So the talk stays as it is, and a fi
 
 ```text
 \set slideoutput {handout}
-\include{talk}
+\include{talk.texish}
 ```
 
 `\arrange nup rows:3 cols:2` before the first slide of a handout puts six slides on a sheet.

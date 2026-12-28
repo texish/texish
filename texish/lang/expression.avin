@@ -255,11 +255,15 @@ impl Processor
   // The expression that `span` is, which is read the first time it is asked for.
   private expressionIn(span: Span) -> Result[Expression, TexishError] =
     span.known.expression.getOrElse
-      val read = ExpressionParser(span, handler.variables, isFunction).whole()
+      val read = ExpressionParser(span, handler.variables, isFunction, takesOptions).whole()
       span.known.expression = Some(read)
       read
 
   private isFunction(name: string) -> bool = primitives.get(name).exists(_.called.isDefined)
+
+  // Whether the name is that of a command, and of no function that is known to have no options.
+  private takesOptions(name: string) -> bool =
+    primitiveBefore(handler.get(name), name).exists(_.called.forall(_.options.nonEmpty))
 
   // Whether `span`, which is in parentheses, is something to compute, `(n + 1)`, and not the name of a point.
   isCalculation(span: Span) -> bool = expressionIn(span) match
@@ -464,6 +468,7 @@ private class Evaluation(processor: Processor, span: Span)
   private isAbsentIn(operand: Expression) -> Result[bool, TexishError]
     if operand.form is Field(map, key) and value(map)? is Mapping(entries)
       return Ok(entries.getOrElse(key, Nil) sameAs Nil)
+    if isGivenNothing(operand) then return Ok(true)
     Ok(value(operand)? sameAs Nil)
 
   // What may have been meant by a condition that is `value`, a text or a sequence.
@@ -492,9 +497,18 @@ private class Evaluation(processor: Processor, span: Span)
       Material(s, content, _) -> s.nonEmpty or content.nonEmpty
       other -> not other.isAbsent)
 
+  // Whether `operand` is a parameter that a macro was given a name for which there is not: a command that is not set, or an
+  // entry that its map does not have.
+  private isGivenNothing(operand: Expression) -> bool = operand.form match
+    Given(_, number) if not span.arguments.isEmpty ->
+      processor.namesNothing(span.arguments(number).now)
+    Passed(_, argument) -> processor.namesNothing(argument.now)
+    _ -> false
+
   private valueIfThere(operand: Expression) -> Result[Option[Value], TexishError] =
     operand.form match
       Named(name, variable, _) if meant(name, variable) is Undefined -> Ok(None)
+      _ if isGivenNothing(operand) -> Ok(None)
       Field(map, key) -> valueIfThere(map)? match
         Some(Mapping(entries)) -> Ok(entries.get(key))
         Some(held) -> fieldOf(map, held, key).map(Some)
@@ -687,29 +701,34 @@ private class Evaluation(processor: Processor, span: Span)
   ) -> Result[Value, TexishError]
     if processor.lookupPrimitive(name) is not Some(primitive) then return noFunction(name, place)
     if primitive.called is not Some(called) then return noFunction(name, place)
-    if given.byName is [(option, _), _*] then return noOptions(name, option, place)
-    if given.inOrder.length != called.count
+    if given.byName.find((option, _) -> not called.options.contains(option)) is Some((option, _))
+      return if called.options.isEmpty then noOptions(name, option, place)
+      else failure(unknownOption(name, option, called.options), place)
+    if not called.takes(given.inOrder.length)
       return Err(TexishError(
-        s"$name takes ${countOf(called.count, "argument")}, and ${givenAs(given.inOrder.length)}",
+        s"$name takes ${called.takenAs}, and ${givenAs(given.inOrder.length)}",
         place,
       ))
-    val tokens = Vector.newBuilder[Token]()
+    held(worth: Value) -> Vector[Token] =
+      [BeginGroup(place), Token.Held(Variable(name, worth), place), EndGroup(place)]
+    var options: Vector[Token] = []
+    for (option, argument) in given.byName
+      options = options ++ [Token.Text(option + ":", place)] ++ held(argumentValue(argument)?)
     var worths: Vector[Value] = []
-    for (argument, i) in given.inOrder.zipWithIndex
-      val worth = argumentValue(argument)?
-      worths = worths :+ worth
-      if i == 0 and called.first == AsName then tokens.addOne(Token.Text(worth.toString, place))
-      else
-        tokens.addAll([
-          BeginGroup(place),
-          Token.Held(Variable(name, worth), place),
-          EndGroup(place),
-        ])
-    processor.checkNesting()?
-    processor.nesting += 1
-    defer processor.nesting -= 1
-    (processor.valueOfCommand(primitive, tokens.result(), place).map(orNothing).mapErr(error ->
-      ofArgument(error, given.inOrder, worths)))
+    for argument in given.inOrder do worths = worths :+ argumentValue(argument)?
+    // what the command gives for `values`
+    outcome(values: Vector[Value]) -> Result[Value, TexishError]
+      val tokens = values.zipWithIndex.flatMap((worth, i) ->
+        if i == 0 and called.first == AsName then [Token.Text(worth.toString, place)]
+        else held(worth))
+      processor.valueOfCall(name, primitive, options ++ tokens, place)
+        .map(orNothing)
+        .mapErr(error -> ofArgument(error, given.inOrder, worths))
+    nested(() ->
+      if not called.joins then return outcome(worths)
+      var joined = Value.Text("")
+      for worth in worths do joined = outcome([joined, worth])?
+      Ok(joined))
 
   // `error`, which a command gave for the arguments `written` that are worth `worths`, said of the call of a macro where it
   // is about what that was given.
@@ -734,11 +753,12 @@ private class Evaluation(processor: Processor, span: Span)
     val said = s"there is no function or macro '$name'"
     if functionAdvice.get(name).orElse(insteadOfCommand(name)) is Some(advice)
       return failure(s"$said; $advice", place)
-    if processor.lookupPrimitive(name).isDefined
-      return failure(
-        s"\\$name is a command that gives no value, and cannot be called in an expression",
-        place,
-      )
+    if processor.lookupPrimitive(name) is Some(primitive)
+      val why =
+        if primitive.givesValue then
+          "is written in an expression as it is in the text, with its backslash and its arguments in braces"
+        else "is a command that gives no value, and cannot be called in an expression"
+      return failure(s"\\$name $why", place)
     failure(said + meantBy(name, processor.functionNames), place)
 
   // What `held`, the value of `map`, has under the name `key`, which it is to have: a wrong one is a slip of the pen.
@@ -749,13 +769,8 @@ private class Evaluation(processor: Processor, span: Span)
       key: string,
   ) -> Result[Value, TexishError] = held match
     Mapping(entries) -> entries.get(key).map(orNothing).okOrElse(() ->
-      val name = s"${nameOf(map)}.$key"
-      val advice = nearestTo(key, entries.keys.toVector)
-        .fold(
-          s"given($name) asks whether there is one",
-          near -> s"did you mean ${nameOf(map)}.$near?",
-        )
-      TexishError(s"'$name' is not set; $advice", map.place))
+      val near = nearestTo(key, entries.keys.toVector)
+      TexishError(noEntry(nameOf(map), key, near), map.place))
     other if other.isAbsent -> Ok(Nil)
     rows if rows.columnNames.nonEmpty or rows == Sequence([]) -> columnOf(map, rows, key)
     Native(host) if host.fields.find((name, _) -> name == key) is Some((_, field)) -> Ok(field)
@@ -778,11 +793,7 @@ private class Evaluation(processor: Processor, span: Span)
   // The column `name` of `rows`, which `written` gave.
   private columnOf(written: Expression, rows: Value, name: string) -> Result[Value, TexishError] =
     rows.column(name).okOrElse(() ->
-      val names = rows.columnNames
-      TexishError(
-        s"${nameOf(written)} has no column '$name'; there are ${names.mkString(", ")}",
-        written.place,
-      ))
+      TexishError(noColumn(nameOf(written), name, rows.columnNames), written.place))
 
   // A name that is no variable: a command that gives a value, or a constant.
   private unset(name: string, expression: Expression) -> Result[Value, TexishError]
@@ -790,7 +801,7 @@ private class Evaluation(processor: Processor, span: Span)
     if processor.lookupPrimitive(name) is Some(primitive)
       if primitive.called is Some(called) and called.count > 0
         return failure(
-          s"$name takes ${countOf(called.count, "argument")}, and none is given: $name(…)",
+          s"$name takes ${called.takenAs}, and none is given: $name(…)",
           place,
         )
       // one with a backslash may be a command that hands back what it has made and is no value by itself

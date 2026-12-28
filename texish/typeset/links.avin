@@ -2,14 +2,18 @@ module texish.typeset
 
 import avin.regex.Regex
 import texish.engine.AsRead
-import texish.lang.{Body, Setting}
-import texish.lang.{Outcome, Position, TexishError, Token, Value, failure}
+import texish.lang.{AfterOptions, Body, Options, Setting}
+import texish.lang.{Outcome, Position, TexishError, Token, Value, failure, meantBy}
 import texish.layout.{Color, LinkTarget, textOf}
 
 // Links in a document, the outline that is shown beside it, and what it says of itself.
 private registerLinks(t: Typesetting)
   val p = t.processor
-  p.registerInLine("hyperlink", [Setting, Body()], (_, place) -> setLink(t, place))
+  p.registerInLine(
+    "hyperlink",
+    [Options(["optional"], ["optional"]), Setting, Body()],
+    (_, place) -> setLink(t, place),
+  )
 
   // `\hypertarget{name}{…}`: content that a `\hyperlink` leads to.
   p.register("hypertarget", (_, place) ->
@@ -20,7 +24,7 @@ private registerLinks(t: Typesetting)
 
   // `\pdfbookmark level:n {title}`: an item of the outline that is in no list of contents.
   p.registerNote("pdfbookmark", (_, place) ->
-    val given = t.optionsOf("pdfbookmark", ["level"], place)?
+    val given = t.optionsOf("pdfbookmark", ["level"], place, before = AfterOptions.ContentFollows)?
     val level = t.amountOption("pdfbookmark", given, "level", place, "a number")?.fold(0, _.toInt)
     val title = t.titleArgument(place)?.plain
     if inOutline(t, level)? then t.addPoint(t.navigation.mark(OutlinePoint(level, title)))
@@ -30,10 +34,22 @@ private registerLinks(t: Typesetting)
 
 // `\hyperlink{destination}{…}`: content that is a link to a place in this document. As a value it is its text, taken
 // as it is written: `6-2` is a page and no subtraction.
+//
+// A destination that is nowhere in the document is warned of, unless `optional:on` before it says that it need not be
+// there.
 private setLink(t: Typesetting, place: Option[Position]) -> Outcome
+  val isOptional = t.optionsOf("hyperlink", ["optional"], place, switches = ["optional"])?
+    .isOn("optional")
   val destination = t.textArgument(place)?
   val body = t.contentArgument(place, braces = true)?
   if not t.handler.outputSuppressed and not t.handler.capturing
+    if not isOptional
+      t.warnIfNowhere(place, () ->
+        val there = t.navigation.destinations
+        Option.when(
+          not there.contains(destination) and not t.references.isEntryDest(destination),
+          s"\\hyperlink: there is no target '$destination'${meantBy(destination, there.keys.toVector)}",
+        ))
     return t.link(LinkTarget.Within(destination), () -> t.processor.processTokenList(body))
   val plain = body.forall(match
     Token.Text(_, _) | Token.Space(_, _) | Token.BeginGroup(_) | Token.EndGroup(_) -> true
@@ -42,13 +58,21 @@ private setLink(t: Typesetting, place: Option[Position]) -> Outcome
   if not plain then return t.processor.processTokenList(body)
   t.processor.outputResult(Value.Text(sourceText(body)))
 
+// What a document may say of itself.
+private val infoFields = ["title", "author", "subject", "keywords", "creator"]
+
 private val blanks = Regex(raw"\s+")
 
 // `\pdfinfo{field}{…}`: what the document says of itself: its `title`, `author`, `subject`, `keywords` or
 // `creator`. The content is set when the document has ended, in a box that is on no page, since setting it where it
 // is written would begin the pages; what it sets is the text.
 private recordInfo(t: Typesetting, place: Option[Position]) -> Outcome
-  val field = t.textArgument(place)?.trim.toLower
+  val written = t.textArgument(place)?.trim
+  val field = written.toLower
+  if not infoFields.contains(field)
+    val near = meantBy(written, infoFields)
+    val instead = if near.isEmpty then s"; there are ${infoFields.mkString(", ")}" else near
+    return failure(s"\\pdfinfo: there is no field '$written'$instead", place)
   val body = t.contentArgument(place)?
   val here = t.engine.position orElse place
   t.atEnd(() ->

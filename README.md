@@ -64,7 +64,7 @@ toPdf(file: string) -> Result[unit, string]
 ```
 
 The document has the size of its pages, the links on them, and each page as an image, besides what writes it to a file.
-`setDocument(…, time = startOf(date(2027, 5, 4)))` fixes the day it is set; otherwise that is the clock's. What it reads can
+`setDocument(…, time = noonOf(date(2027, 5, 4)))` fixes the day it is set; otherwise that is the clock's. What it reads can
 be told as it is read, and the work stops when the scope of its thread is cancelled. The fonts, packages and patterns come
 from an installed texish: from the directory that `TEXISHHOME` names, then from beside the program, then from beside the
 `texish` on the `PATH`; and then the typefaces of `texish-fonts`, from beside the same. The modules below `texish` are the

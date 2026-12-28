@@ -4,15 +4,15 @@ The commands that compute and that handle data. How they are used in macros, con
 [the page of the language](language.md); this one lists them all.
 
 Every command of this page that gives a value may be written as a command, `\nth{\xs}{2}`, and as a function in an expression,
-`nth(xs, 2)`. Items are counted from 1. In a
+`nth(xs, 2)`; `\filter` and its kin, whose last argument is worked out for each item, only as a command. Items are counted from 1. In a
 command a variable is written with its backslash, `{\xs}`. A list or a map may be named without it, `\nth{xs}{2}`; any other word is
-a text, which counts as the list of its characters. In an expression a variable is the bare name.
+a text, which counts as the list of its characters. A name with a backslash that is not set is an error. In an expression a variable is the bare name.
 
 ## Variables and macros
 
 | Command | What it does |
 |---|---|
-| `\set name {…}` `\set name = {…}` | keeps a text as it is written, or what an expression gives |
+| `\set name {…}` `\set name = {…}` | keeps a text as it is written, or what an expression gives; there need be no space around the `=` |
 | `\the{…}` | prints what an expression gives |
 | `\def name a b= [c:3] {…}` | a macro; see [macros](language.md#macros) |
 | `\keep` `\global` | before a `\set`, `\def`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
@@ -33,6 +33,11 @@ a text, which counts as the list of its characters. In an expression a variable 
 | `\ifx\a\b … \fi` | whether two names mean the same |
 | `\for\x{items}{…}` | the body for each item. `\forloop` says where the loop is: `forloop.index`, `.first`, `.last`, `.length`, and `.rindex` from the end |
 | `\while {condition} {…}` | for as long as it holds |
+
+A conditional has its `\fi`, and at most one `\else`: one that is never ended is an error at its `\if`, and so is an `\else` or a `\fi`
+with no `\if`. Macros may hold a part of one each, `\def whenbig n {\if {n > 5}}` and then `\whenbig{7}…\fi`; but the part that is not taken is passed over and not
+run, so the `\else` or `\fi` that ends it is written out. What an argument, a value or the body of a
+loop holds is whole.
 
 `\done` does nothing, and may close a loop for the eye.
 
@@ -59,7 +64,7 @@ a text, which counts as the list of its characters. In an expression a variable 
 | `\range{1}{5}` | the numbers from one to the other |
 | `\words{Ash and Birch}` | the words of a text |
 | `\size{\xs}` | how many |
-| `\nth{\xs}{2}` `\head{\xs}` `\last{\xs}` `\tail{\xs}` | an item, the first, the last, all but the first |
+| `\nth{\xs}{2}` `\head{\xs}` `\last{\xs}` `\tail{\xs}` | an item, the first, the last, all but the first; an item past the end is nothing |
 | `\slice{\xs}{2}{3}` | from the second, three |
 | `\append{\xs}{\x}` `\prepend{\xs}{\x}` `\put{\xs}{2}{\x}` | with one more at the end, at the beginning, or with the second replaced |
 | `\concat{\xs}{\ys}` `\reverse{\xs}` `\chunk{\xs}{2}` | two joined, backward, in groups of two |
@@ -81,7 +86,7 @@ a text, which counts as the list of its characters. In an expression a variable 
 
 | Command | What it does |
 |---|---|
-| `\map{Ash 4 Birch 5}` | gives a map of keys and values; `days["Ash"]` and `days.Ash` are an entry |
+| `\map{Ash 4 Birch 5}` | gives a map of keys and values; `days["Ash"]` and `days.Ash` are an entry, and `\days.Ash` prints it |
 | `\mapset days {Cedar} {6}` | adds or changes one |
 | `\mapdel days {Ash}` | takes one out |
 | `\keys{\days}` `\values{\days}` | the keys, and the values, as lists |
@@ -90,7 +95,7 @@ a text, which counts as the list of its characters. In an expression a variable 
 
 | Command | What it gives |
 |---|---|
-| `\cat{a}{b}` | two joined; in an expression any number, `cat("a", b, "c")` |
+| `\cat{a}{b}` | two joined; as a function any number, `cat("a", b, "c")` |
 | `\upcase{…}` `\downcase{…}` `\trim{…}` | in capitals, in small letters, without spaces at its ends |
 | `\split{a,b}{,}` | the parts between a sign |
 | `\replace{text}{from}{to}` | every place where a text occurs |
@@ -117,13 +122,13 @@ a text, which counts as the list of its characters. In an expression a variable 
 | Command | What it does |
 |---|---|
 | `\begin{name}…\end{name}` | sets what stands between in an environment, which is a group |
-| `\newenvironment name a [b:3] {begin} {end}` | makes one; `endinpar:1` before the parameters lets the end code run in the last paragraph |
+| `\newenvironment name a [b:3] {begin} {end}` | makes one. Both codes have the parameters, as they were given to `\begin`; `endinpar:on` before the parameters lets the end code run in the last paragraph |
 | `\renewenvironment` | changes one there is |
 | `\newrawenvironment name {code}` | one whose body is not run: the code finds it as text in `rawbody`, and the directory of its file in `rawdir` |
 | `\renewrawenvironment` | changes such a one |
 
 ```texish
-\newenvironment remark who {\par\bold{Note by \who.} } {\par}
+\newenvironment remark who {\par\bold{Note.} } { \italic{\who}\par}
 \begin{remark}{Ann}
 The gate does not close.
 \end{remark}

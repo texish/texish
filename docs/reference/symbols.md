@@ -1,7 +1,8 @@
 # Signs in formulas
 
 The signs that have a name, for use between `$` and `$`. How a formula is built is on [the page of formulas](formulas.md). A
-sign may also be typed as itself, `$α ≤ β$`. Any relation is denied with `\not` before it.
+sign may also be typed as itself, `$α ≤ β$`. Any relation is denied with `\not` before it. Every sign here is printed; a typed one that
+[no math font has](fonts.md#typeface-and-size) is warned of.
 
 ## Greek letters
 
@@ -29,6 +30,8 @@ The capitals that look like Latin ones are typed as those. `\varGamma` and the o
 `\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, `\sinh`, `\cosh`, `\tanh`, `\coth`, `\log`, `\ln`, `\lg`, `\exp`, `\deg`, `\arg`, `\dim`, `\ker`, `\hom` have their scripts beside them.
 
 `\lim`, `\limsup`, `\liminf`, `\max`, `\min`, `\sup`, `\inf`, `\det`, `\gcd`, `\Pr`, `\injlim`, `\projlim` have them below in a display.
+
+`\bmod` is the word mod between two things, `a \bmod b`; `\pmod`, `\mod` and `\pod` are with [the formulas](formulas.md#building-a-formula).
 
 ## Large operators
 

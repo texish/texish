@@ -87,7 +87,12 @@ works.
 | `cat("a", b)` `size(xs)` `given(x)` `attempt(…)` | texts joined, a count, whether there is something, and [a calculation that may fail](#calculations-without-a-result) |
 
 The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that gives a value is a function too: `nth(xs, 2)`, `head(xs)`,
-`wd("box")`.
+`wd("box")`, `pfoot(p, "0 0 10 10")`, `ref("bells")`. Its options go by their names, `numeral(15, in: "hebrew")`.
+
+Such a command may also stand in an expression as it does in the text, with its options: `\set n = {\numeral in:hebrew {15}}`. So may
+a macro. It is the only form for those with an argument that is no value: `\filter` and its kin, `\rehearse`, and `\pathlength` and the
+other commands that take a path. Where nothing in braces comes after the option, and a sign of the expression does, its value stands in
+braces: `size(\m width:{2})`.
 
 ## Lists and maps
 
@@ -109,18 +114,26 @@ The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that
 \the{size(\filter\x{xs}{x > 1})}   // 2
 ```
 
-A command of these that stands in the text by itself keeps its list and prints nothing; `\join{…}{, }` prints one, or a loop.
+A command that gives a value prints it where it stands in the text, `\contains{\xs}{3}` and `\padd{1 2}{3 4}` as well. One that gives a
+list or a map keeps it and prints nothing; `\join{…}{, }` prints one, or a loop.
 
 `\for`, `\filter`, `\transform`, `\sortby`, `\sortwords`, `\tablerows` and the other commands that go through items take one word that
 names a list or a map, `{xs}` or `{row.parts}`, for that list, as `{\xs}` is. So do the functions of lists and maps, `\nth{xs}{2}`
-and `\join{xs}{, }`. Any other word is a text, and `\nth{word}{2}` is its second letter.
+and `\join{rows.name}{, }`, which takes a column. Any other word is a text, and `\nth{word}{2}` is its second letter. One that is
+nearly the name of a list is warned of, `cots is a text here, since no list has that name; did you mean costs?`, and in braces
+of its own, `{{cots}}`, it is not.
+
+With its backslash a name has to be there, wherever a value is read. `\upcase{\cots}`, `\set x {\cots}`, `\for\c{\cots}{…}` and
+`\total{\cots}` are errors, `'cots' is not set; did you mean costs?`,
+and so are `\join{\row.prts}{, }` and an item of a list that is not set. A list that is set and empty, and an argument that is, have no
+items.
 
 Spaces part the items of a list, and nothing else does. `\for\x{1,2,3}{…}` has one turn, with a warning, for a comma is a part of the
 item it stands in; so does `\for\x{1..3}{…}`. Write `{1 2 3}` or `{\range{1}{3}}`. An item that is to have a comma stands in braces.
 
 A key written after a point has to be there: `row.nme` is an error, `'row.nme' is not set; did you mean row.name?`.
 `given(row.name)` asks for it, and so does `row.name = none`. A key in brackets may be missing, `row["name"]`, and is `none`
-then. The value of a counter that has not been declared is an error too.
+then. The same holds on the page, `\row.nme`, at any depth, `\row.price.net`. The value of a counter that has not been declared is an error too.
 
 Whole numbers are exact up to 9007199254740991. A result beyond that is an error, and never a wrong number.
 
@@ -246,7 +259,7 @@ of yours that is called `today` goes before the command. `texish --date 2027-05-
 ```
 
 An option goes before the arguments, by its name. One that the macro does not have is an error at that place:
-`\room: unknown option 'pda:' (it takes pad:)`.
+`\room: unknown option 'pda:' (it takes pad:); did you mean pad:?`.
 
 Options may stand in brackets as well, with a colon or an equals sign, and a comma or a space between two of them:
 
@@ -280,6 +293,20 @@ not fit this is an argument or text, as it always was:
 
 Where the word may be an argument and is nearly the name of an option, `\room pda:4`, there is a warning. An argument in
 braces, `\shout{a:b} {x}`, is never taken for an option.
+
+The commands of the engine read their options by one rule. One that a command does not have is an error, and after `\hrule` and
+`\vrule`, which text may follow, one that is nearly an option or has a length: `\vrule widht:3pt`. An option that is on or off
+takes one of these two words. The name of an option without its colon is an error too where it can be nothing else:
+
+| Written | What texish says |
+|---|---|
+| `\glyph ancor:left {0 0}{65}` | `\glyph: unknown option 'ancor:' (it takes anchor:); did you mean anchor:?` |
+| `\geometry landscape` | `\geometry: the option 'landscape' is written with a colon and its value, landscape:on` |
+| `\hbox to 3cm {…}` | `\hbox: the option 'to' is written with a colon and its value, to:3cm` |
+| `\geometry landscape:yes` | `\geometry: landscape: is on or off, not 'yes'` |
+
+Before content, which may be a word without braces, that word is an option only where an argument in braces comes after it on the
+line, with an amount between them or nothing: `\hbox to` sets the word "to". This holds for macros as well.
 
 **An option with the name of a command.** In a body `\name` is the parameter `name`, whatever else has that name, so new
 commands of the engine break no macro. Where the body needs the command, the option is declared with two names, that for the
@@ -373,6 +400,8 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\if {titel = "x"}` | `'titel' is not set; did you mean title?` |
 | `\if {title}` | `title is the text "Psalms", not true or false; given(title) asks whether there is one` |
 | `\if n > 2` | `a condition stands in braces: \if {n > 2} … \fi` |
+| `\if {n > 2}yes` | `\if without a matching \fi`, at the `\if` |
+| `yes\fi` | `\fi without a matching \if`; the same of `\else` |
 | `\the{stations.sould}` | `stations has no column 'sould'; there are name, line, sold` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}; …` |
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
@@ -382,7 +411,13 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
 | `\def f x= {\the{x * 2}}\f{"red"}` | `\f: x is the text "red", not a number`, at the argument |
 | `\the{costs.Boat}` | `'costs.Boat' is not set; did you mean costs.Boats?` |
-| `\value{figre}` | `there is no counter 'figre'; did you mean figure?` |
+| `\costs.Boat` | the same |
+| `\upcase{\titel}`, `\set x {\titel}` | `'titel' is not set; did you mean title?` |
+| `\def m a = {…}` | `the = of a parameter stands straight after its name, with no space: a=` |
+| `\for\c{\cots}{…}` | `'cots' is not set; did you mean costs?` |
+| `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, sold` |
+| `\def step-two {x}` | `\def: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |
+| `\value{figre}`, `\stepcounter{figre}` | `there is no counter 'figre'; did you mean figure?` |
 | `\the{10 ^ 21}` | `this number is too large: whole numbers are exact up to 9007199254740991` |
 | `\def a {\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |
 

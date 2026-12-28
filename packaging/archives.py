@@ -7,12 +7,12 @@
     texish-fonts-<version>.tar.xz        the other typefaces, the same on every machine
     texish.rb, texish-fonts.rb           the formulas, with the version and the checksums filled in
 
-`--engine` is the command, built by `avin build -O2`. `--fonts` is the directory that holds the repositories of the
+`--engine` is the command, built by `avin build -O2` with MACOSX_DEPLOYMENT_TARGET as packaging/README.md has it. `--fonts` is the directory that holds the repositories of the
 typefaces, `font-alegreya` and the others of github.com/texish, side by side. packaging/fonts.tsv says which typefaces go
 where, and which repository has each.
 
 Nothing is made where a typeface has no license text beside it, a file is missing, a font says of itself that it is
-under the GPL, or the engine is of another version than the package. All that is wrong is named at once.
+under the GPL, the engine is of another version than the package, or it is not for the macOS that the formula names. All that is wrong is named at once.
 
 The same files give the same archives, byte for byte.
 """
@@ -31,6 +31,8 @@ import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+# The oldest macOS that the program is to run on. The formula names the same.
+LEAST_MACOS = "15.0"
 SHARED = ["packages", "hyphenation", "grammars", "words"]
 
 
@@ -92,6 +94,13 @@ def typeface(folder, license, text, patterns, place, wrong):
     return files
 
 
+def least_macos(engine):
+    """The oldest macOS that a program says it runs on, or what is wrong where it says none."""
+    said = subprocess.run(["vtool", "-show-build", engine], capture_output=True, text=True)
+    found = re.findall(r"^\s*(?:minos|version) (\S+)$", said.stdout.split("ntools")[0], re.M)
+    return found[0] if found else said.stderr.strip() or "none"
+
+
 def shared():
     """The files of the installation that git keeps, so that nothing else goes along that lies in the folders."""
     kept = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--", *SHARED], check=True, capture_output=True)
@@ -143,6 +152,12 @@ def main():
     said = subprocess.run([given.engine, "--version"], capture_output=True, text=True).stdout.strip()
     if said != f"texish {version}":
         wrong.append(f"the engine is '{said}', and avin.hocon has {version}")
+
+    if given.platform.startswith("macos"):
+        least = least_macos(given.engine)
+        if least != LEAST_MACOS:
+            wrong.append(f"the engine is for macOS {least} and later, not {LEAST_MACOS}: "
+                         f"build it with MACOSX_DEPLOYMENT_TARGET={LEAST_MACOS}")
 
     archives = {"texish": {}, "texish-fonts": {}}
     for folder, archive, license, text, patterns, repository in listing():

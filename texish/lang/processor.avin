@@ -99,9 +99,13 @@ class Processor(
   // How many things that are set have been read.
   private var printed = 0
 
-  // The names of the environments open now, outermost first. The commands that open and close one keep it,
-  // and input that ends inside one is reported by its name.
-  val openEnvironments = Buffer[string]()
+  // The conditionals open now, outermost first, and how many of them were begun outside the run being processed.
+  private val conditionals = Buffer[OpenConditional]()
+  private var conditionalsBelow = 0
+
+  // The environments open now, outermost first. The commands that open and close one keep it, and input that ends
+  // inside one is reported by its name.
+  val openEnvironments = Buffer[OpenEnvironment]()
 
   // The names that `\newenvironment` has defined. A handler with an environment of its own by one of them may
   // leave it to the document's.
@@ -154,6 +158,9 @@ class Processor(
 
   private val counters = Counters()
 
+  // Makes a counter, at zero, that a document has without a `\newcounter`.
+  newCounter(name: string) = counters.make(name)
+
   // Where the values at random come from, while something is run that may be run again and is to have the same.
   private var draws: Option[Draws] = None
 
@@ -166,39 +173,28 @@ class Processor(
   register(name: string, command: Command, effect: Effect = Sets) =
     registerPrimitive(name, Primitive(command, effect = effect))
 
-  // Binds a command whose result is a value, one that stands for the text it writes.
+  // Binds a command whose result is a value and that cannot be called in an expression, since an argument of it is no value.
   registerValue(name: string, command: Command, effect: Effect = Sets) =
     registerPrimitive(name, Primitive(command, effect = effect, givesValue = true))
 
-  // As [registerValue], for a command that is a function in an expression too, `\nth{xs}{2}` and `nth(xs, 2)`. It takes
-  // `count` arguments, and reads the first as `first` says.
+  // Binds a command whose result is a value, and that is a function in an expression too, `\nth{xs}{2}` and `nth(xs, 2)`. It
+  // takes `count` arguments and `options`, and reads the first argument as `first` says. See [CalledWith].
   registerFunction(
       name: string,
       count: int,
       command: Command,
       first: FirstArgument = AsValue,
+      options: Vector[string] = [],
+      joins: bool = false,
   ) = registerPrimitive(
     name,
-    Primitive(command, givesValue = true, called = Some(CalledWith(count, first))),
+    Primitive(command, givesValue = true, called = Some(CalledWith(count, first, options, joins))),
   )
 
-  // Says that the command `name`, which has been bound and whose result is a value, is a function in an expression too, as
-  // [registerFunction] has it.
-  callAsFunction(name: string, count: int, first: FirstArgument = AsValue) =
-    if primitives.get(name) is Some(p)
-      registerPrimitive(
-        name,
-        Primitive(
-          p.run,
-          p.effect,
-          p.fixedText,
-          p.givesValue,
-          p.yields,
-          p.acts,
-          p.recording,
-          Some(CalledWith(count, first)),
-        ),
-      )
+  // Binds a command that sets something in the text, as a link, and whose text is its value in an expression. It takes
+  // `count` arguments there.
+  registerTextFunction(name: string, count: int, command: Command) =
+    registerPrimitive(name, Primitive(command, called = Some(CalledWith(count))))
 
   // Binds a command that only acts on the document's names or on what is read next, and sets nothing itself.
   registerAction(name: string, command: Command, effect: Effect = Notes) =
@@ -319,13 +315,19 @@ class Processor(
     val outerCode = command
     val outerRunning = handler.variables.running
     val below = sources.length
+    val outerConditionals = conditionalsBelow
     floor = below
+    conditionalsBelow = conditionals.length
     nesting += 1
     endedSince = -1
     defer
       floor = outerFloor
       expansions = outerExpansions
       nesting -= 1
+      // one that has failed may have left some open
+      if conditionals.length > conditionalsBelow
+        conditionals.trimEnd(conditionals.length - conditionalsBelow)
+      conditionalsBelow = outerConditionals
       dropSourcesAbove(below)
       closeEnded()
       endedSince = outerEnded.0
@@ -350,7 +352,7 @@ class Processor(
         else
           lines.locate(token, top.home, top.origin)
         dispatch(token)?
-    Ok(())
+    checkConditionalsEnded()
 
   // Closes the scope of the macro that ended with the last command.
   private closeEnded() =
@@ -570,8 +572,8 @@ class Processor(
   private checkGroupsClosed(base: int) -> Outcome
     if openGroups.length <= base then return Ok(())
     val message = openEnvironments.headOption match
-      Some(name) ->
-        s"\\begin{$name} is never ended: the input ends with its environment still open"
+      Some(open) ->
+        s"\\begin{${open.name}} is never ended: the input ends with its environment still open"
       None -> unclosedBrace
     failure(message, openGroups(base))
 
@@ -587,8 +589,12 @@ class Processor(
         runInText(name, primitive, place)
       None -> setInText(() ->
         if value is not Undefined then checkSign(name, place)
-        if value is Undefined then outputValue(handler.command(name, place)?)
-        elif value is Mapping(_) then outputVariable(value)
+        if value is Undefined
+          // a variable that is set to nothing prints nothing, unless its name is read as a built-in one
+          if handler.variables.isSet(name) and not handler.builtInNames.contains(name)
+            return Ok(())
+          outputValue(handler.command(name, place)?)
+        elif value is Mapping(_) then outputVariable(name, value, place)
         else handler.showVariable(self, name, value))
 
   // Runs `body`, which sets something, a value or what a command makes, and reads nothing that is in the text here.
@@ -600,12 +606,13 @@ class Processor(
   // Writes the value a token holds, or runs it where it has been made a macro since.
   private runHeld(variable: Variable, place: Option[Position]) -> Outcome = variable.value match
     Macro(params, body, _) -> expandMacro(variable.name, params, body, place)
-    value -> setInText(() -> outputVariable(value))
+    value -> setInText(() -> outputVariable(variable.name, value, place))
 
-  // Writes the value of a variable, or that of the field of it which is named next.
-  private outputVariable(value: Value) -> Outcome
-    if value is Mapping(entries) and takeField(peekToken()) is Some((field, rest))
-      outputValue(entries.getOrElse(field, Undefined))?
+  // Writes the value of the variable `name`, or that of the entry of it which is named next, at any depth.
+  private outputVariable(name: string, value: Value, place: Option[Position]) -> Outcome
+    if value is Mapping(_) and takeKeys(peekToken()) is Some(keys)
+      val (entry, rest) = entryIn(name, value, keys, place)?
+      outputValue(entry)?
       return if rest.isEmpty then Ok(()) else handler.text(rest)
     outputValue(value)
 
@@ -622,12 +629,11 @@ class Processor(
           hasPrinted()
           if c == '~' then handler.tie() else handler.text(c.toString)
 
-  // Takes the next token, which is `ahead`, if it is a `.name`, as in `\forloop.index`: the name, and the
-  // text after it in the same token.
-  private takeField(ahead: Token) -> Option[(string, string)] = ahead match
-    Text(s, _) if s.startsWith(".") ->
+  // Takes the next token, which is `ahead`, if it begins with a `.key`, as in `\forloop.index`, and answers it.
+  private takeKeys(ahead: Token) -> Option[string] = ahead match
+    Text(s, _) if namesKey(s) ->
       nextToken()
-      Some(splitField(s))
+      Some(s)
     _ -> None
 
   // Reads a macro's arguments and puts its expansion next in the input.
@@ -650,6 +656,15 @@ class Processor(
       body: Code,
       place: Option[Position],
       hasScope: bool,
+  ) -> Outcome =
+    expandSpan(name, body.whole(readMacroArgs(name, params, place)?), place, hasScope)
+
+  // As [expandCode], for code whose arguments have been read.
+  private expandSpan(
+      name: string,
+      body: Span,
+      place: Option[Position],
+      hasScope: bool,
   ) -> Outcome
     expansions += 1
     if expansions > expansionLimit
@@ -657,14 +672,13 @@ class Processor(
         s"\\$name: stopped after $expansionLimit expansions — the macro never comes to an end",
         place,
       )
-    val arguments = readMacroArgs(name, params, place)?
     while sources.length > floor and top.spent do dropSource()
     if sources.length >= stackLimit
       return failure(
         s"\\$name: macros are nested more than $stackLimit deep — one calls itself without end",
         place,
       )
-    val source = SpanSource(body.whole(arguments))
+    val source = SpanSource(body)
     if endedSince >= 0
       source.since = endedSince
       source.callerSince = endedCaller
@@ -700,6 +714,7 @@ class Processor(
       noteFolder(value)
       handler.material(self, text, content)
     Native(host) -> showObject(host)
+    Nil | Undefined -> Ok(())
     _ ->
       noteFolder(value)
       val shown = value.toString
@@ -760,13 +775,6 @@ class Processor(
       countTaken(top, false)
       openEntry = None
       pushSource(BoundedSource(after, token, () -> open.entry.entryEnds()))
-
-  // Runs `body`, which reads tokens only to pass over them, so that none ends the entry of a table.
-  private passingOver(body: () -> unit)
-    val outer = isPassingOver
-    isPassingOver = true
-    defer isPassingOver = outer
-    body()
 
   private dropSource()
     if openEntry is Some(open) and open.before === top then open.isWithin = true
@@ -850,18 +858,17 @@ class Processor(
     peekTokenAbove(floor)
 
   // Puts tokens back, to be read next. White space among them stands after what was read last, as it did.
-  pushBack(tokens: Vector[Token])
-    if tokens.isEmpty then return ()
-    val (word, count) = (top.wordAt, top.printedBefore)
-    pushSource(ListSource(tokens))
-    top.wordAt = word
-    top.printedBefore = count
+  pushBack(tokens: Vector[Token]) = if tokens.nonEmpty then pushInFront(ListSource(tokens))
 
   // Puts a part of a code back in front of `after`, as [pushBack] does.
   pushBack(span: Span, after: Vector[Token])
-    val (word, count) = (top.wordAt, top.printedBefore)
     pushBack(after)
-    pushSource(SpanSource(span))
+    pushInFront(SpanSource(span))
+
+  // Has `source` be read next. White space at its beginning stands after what was read last.
+  private pushInFront(source: TokenSource)
+    val (word, count) = (top.wordAt, top.printedBefore)
+    pushSource(source)
     top.wordAt = word
     top.printedBefore = count
 
@@ -936,6 +943,9 @@ private splitField(s: string) -> (string, string)
   val rest = s.sliceFrom(1)
   val end = rest.indexWhere(c -> not isNameChar(c))
   if end < 0 then (rest, "") else (rest.sliceUntil(end), rest.sliceFrom(end))
+
+// Whether `s` begins with a point and a key after it.
+private namesKey(s: string) -> bool = s.startsWith(".") and splitField(s).0.nonEmpty
 
 private isNameChar(c: char) -> bool = c.isLetterOrDigit or c == '_'
 

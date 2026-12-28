@@ -106,19 +106,27 @@ impl Processor
     then textFolder = value.folder.orElse(projectFolder)
 
   // Reads an argument that is a sequence or a map to look into. One word that names such a variable stands for it, `{xs}`
-  // or `{row.parts}`, as it does for `\for`; anything else is a value as everywhere.
+  // or `{row.parts}`, as it does for `\for`; a name that is not set is an error, and anything else is a value as everywhere.
   evalListArgument(place: Option[Position]) -> Result[Value, TexishError]
     val span = readBareSpan(place)?
-    listNamedBy(span).fold(evalSpan(span, place), held -> Ok(held))
+    evalListSpan(span, place, () -> evalSpan(span, place))
 
   // As [evalListArgument], where characters written out are those characters, as [evalStringArgument] has them.
   evalListOrTextArgument(place: Option[Position]) -> Result[Value, TexishError]
     val span = readBareSpan(place)?
-    listNamedBy(span).fold(evalStringSpan(span, place), held -> Ok(held))
+    evalListSpan(span, place, () -> evalStringSpan(span, place))
 
-  private listNamedBy(span: Span) -> Option[Value] =
-    namedList(Code(trimBlanks(span.tokens)).whole()).map(held ->
-      if keeping then held else held.plain)
+  // The list or the map that `span` names, or else what `evaluate` makes of it.
+  private evalListSpan(
+      span: Span,
+      place: Option[Position],
+      evaluate: () -> Result[Value, TexishError],
+  ) -> Result[Value, TexishError] = namedList(Code(trimBlanks(span.tokens)).whole()) match
+    Some(held) -> Ok(held)
+    None ->
+      checkNamed(span, place)?
+      warnOfNearList(span, place)
+      evaluate()
 
   evalStringSpan(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
     trimBlanks(span.tokens) match
@@ -139,7 +147,8 @@ impl Processor
   evalTokensExpr(tokens: Vector[Token], place: Option[Position]) -> Result[Value, TexishError] =
     evalSpan(Code(tokens).whole(), place)
 
-  // As `evalTokensExpr`, for a part of a code.
+  // As `evalTokensExpr`, for a part of a code. A name alone that nothing has set is an error, and so is an entry that its
+  // map does not have. `Undefined` is what a command gives that has no value and writes nothing.
   evalSpan(span: Span, place: Option[Position]) -> Result[Value, TexishError]
     val value = placed(() -> valueOf(span, place))?
     Ok(if keeping then value else value.plain)
@@ -147,58 +156,48 @@ impl Processor
   private valueOf(span: Span, place: Option[Position]) -> Result[Value, TexishError]
     // a group that is the whole of it is only an expression in parentheses
     val inner = span.bare.settled.bare
+    if inner.tokens is [head, Text(s, _), after*]
+        and head.isNamed
+        and s.startsWith(".")
+        and after.forall(_.isBlank)
+        and evalPath(inner, place)? is Some(value)
+      return Ok(value)
     inner.tokens match
       [] -> Ok(Nil)
-      [ControlSeq(name, at)] -> evalName(name, at)
+      [ControlSeq(name, at)] -> evalName(name, at, inner)
       [Held(variable, at)] -> evalHeld(variable, at)
-      [head, Text(s, _)] if namesField(head, s) -> Ok(fieldOf(head, s))
-      [head, Text(s, _), after*] if after.forall(_.isBlank) and isField(head, s) ->
-        Ok(fieldOf(head, s))
       [head, _*] if head.isNamed -> evalCall(head, inner, place)
       tokens if tokens.head.isBlank or tokens.last.isBlank -> evalSpaced(inner, place)
       _ -> evalMixedTokens(inner, place)
 
-  // Whether `written` after `head`, and no more, is a field of a map, a column of rows, or a field of a variable that is
-  // not set, which has none.
-  // After a command or a text it is text.
-  private namesField(head: Token, written: string) -> bool =
-    head.isNamed and written.startsWith(".") and (meaningOf(head) match
-      Mapping(_) -> true
-      Undefined -> commandNamed(head).isEmpty
-      rows -> rows.column(splitField(written).0).isDefined)
-
-  // Whether `written` after `variable` is a field of a map or a column of rows, and not a full stop after a text.
-  private isField(variable: Token, written: string) -> bool =
-    written.startsWith(".") and (meaningOf(variable) match
-      Mapping(_) -> true
-      rows -> rows.column(splitField(written).0).isDefined)
-
-  // The value under the key that `written`, `.key`, begins with in the map `variable`, or that column of the rows it is;
-  // `Undefined` where there is none.
-  private fieldOf(variable: Token, written: string) -> Value = meaningOf(variable) match
-    Mapping(entries) -> entries.getOrElse(splitField(written).0, Undefined)
-    rows -> rows.column(splitField(written).0).getOrElse(Undefined)
-
   // The value of tokens with white space at an end. It is part of a text, and around anything else means nothing.
   private evalSpaced(span: Span, place: Option[Position]) -> Result[Value, TexishError]
+    checkNamed(span, place)?
     var core = trimBlanks(span.tokens)
     while isWrappingGroup(core) do core = trimBlanks(core.slice(1, core.length - 1))
     val alone = core match
       [Text(_, _)] -> evalText(core)
       [head] -> meaningOf(head)
-      [head, Text(s, _)] if s.startsWith(".") -> fieldOf(head, s)
+      [head, Text(s, _)] if head.isNamed and s.startsWith(".") ->
+        evalPath(Code(core).whole(), place)?.getOrElse(Undefined)
       _ -> Undefined
     alone match
       Text(_, _) | Material(_, _, _) | Macro(_, _, _) | Nil | Undefined ->
         evalMixedTokens(span, place)
       value -> Ok(value)
 
-  // The value of a name that stands alone.
-  private evalName(name: string, place: Option[Position]) -> Result[Value, TexishError] =
+  // The value of a name that stands alone, as `written`.
+  private evalName(
+      name: string,
+      place: Option[Position],
+      written: Span,
+  ) -> Result[Value, TexishError] =
     valueNamed(name) match
       Macro(params, body, _) -> evalMacroExpr(name, params, body, Code([]).whole(), place)
       Undefined -> primitives.get(name) match
-        None -> Ok(handler.symbol(name, place).getOrElse(Undefined))
+        None ->
+          checkNamed(written, place)?
+          Ok(handler.symbol(name, place).getOrElse(Undefined))
         Some(primitive) -> primitive.fixedText match
           Some(text) -> Ok(Text(text))
           None if isConditional(name) -> evalConditional(name, place)
@@ -219,12 +218,16 @@ impl Processor
               Ok(value.getOrElse(if printed.isEmpty then Undefined else Value.Text(printed)))
       value -> Ok(value)
 
-  // What a command that gives a value gives for `arguments`, which it is to read, and nothing after them.
-  private valueOfCommand(
+  // What the command `name` gives for `arguments`, which it is to read, and nothing after them. One that also sets
+  // something is worth what it is where it is written in braces.
+  private valueOfCall(
+      name: string,
       primitive: Primitive,
       arguments: Vector[Token],
       place: Option[Position],
   ) -> Result[Value, TexishError]
+    if not primitive.givesValue
+      return evalSpan(Code([ControlSeq(name, place)] ++ arguments).whole(), place)
     clearResult()
     withKeeping(false, () ->
       handler.suppressing(true, () -> carryOut(primitive.run, arguments, place)))?

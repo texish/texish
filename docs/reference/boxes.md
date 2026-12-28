@@ -91,7 +91,8 @@ The sign is \the{wd("sign")} wide: \copy sign. Twice: \box sign.
 
 ## Measuring
 
-These give a value, for an expression or in the text, and set nothing:
+These give a value, and set nothing of their content. In the text they print it; in an expression all but `\rehearse` are functions too,
+`isoneline("Harbor")` and `inkleft(0pt, 10pt, "L")`:
 
 | Command | What it gives |
 |---|---|

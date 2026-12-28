@@ -11,7 +11,7 @@ a reader of PDF shows. The headings, captions and citations that use these are i
 | `\url{https://example.com/a_b}` | an address, printed and a link; it may go on on the next line |
 | `\href{https://example.com}{the site}` | words that are a link |
 | `\hypertarget{bell}{…}` | content that a link can lead to |
-| `\hyperlink{bell}{…}` | a link to it |
+| `\hyperlink{bell}{…}` | a link to it. Where nothing in the document has the name, texish warns, unless `optional:on` stands before the arguments |
 | `\breakaddress{…}` | text that is broken into lines as an address, and is no link |
 
 `urlcolor` is the color of addresses, a blue where it is not set, and `linkcolor` that of links in the document, the color of the text.
@@ -78,7 +78,9 @@ written by hand.
 | `\counterparent{rule}` | the one that sets it back |
 | `\counterexists{rule}` | whether there is one |
 
-A counter belongs to the whole document, whatever group it is changed in. `\arabic{4}`, `\roman{4}`, `\Roman{4}`, `\alph{4}`,
+A counter belongs to the whole document, whatever group it is changed in. All but `\newcounter` and `\counterexists` are an error where there
+is no such counter. The number of the page is none: `\global\set pageno {7}` sets it.
+`\arabic{4}`, `\roman{4}`, `\Roman{4}`, `\alph{4}`,
 `\Alph{4}` and `\fnsymbol{4}` print a number as 4, iv, IV, d, D and §: `\roman{\value{rule}}`.
 
 ## Lists made of the whole document
@@ -87,9 +89,9 @@ A counter belongs to the whole document, whatever group it is changed in. `\arab
 |---|---|
 | `\addcontentsline{contents}{1}{\value{rule}}{Nobody speaks}` | adds a line to a list: its level, number and title. The list may be one of your own |
 | `\contentsentry{1}{…}{…}` | the same for the list `contents` |
-| `\contentslist{rules}{ruleline}` | sets the lines of a list, each by a macro that is given the level, the number, the title and the page |
+| `\contentslist{rules}{ruleline}` | sets the lines of a list, each by a macro that is given the level, the number, the title and the page. Where nothing is ever filed in the list, texish warns, unless `optional:on` stands before the arguments |
 | `\listentries{contents}` | the same for a list of the package `document`, by its macro `contentsformat` |
-| `\indexlist{index}{format}` | the lines of a list in the order of the alphabet, each once with all its pages. `group:`, `continued:` and `levelsep:` name macros for the heading of a letter, for an entry that goes on in the next column, and for what parts an entry from its subentry; `ranges:marked` leaves pages in a row apart |
+| `\indexlist{index}{format}` | the lines of a list in the order of the alphabet, each once with all its pages. `group:`, `continued:` and `levelsep:` name macros for the heading of a letter, for an entry that goes on in the next column, and for what parts an entry from its subentry; `ranges:marked` leaves pages in a row apart; `optional:on` is as for `\contentslist` |
 | `\indexterm{…}` | what an entry of an index is filed as |
 
 ```texish
@@ -108,7 +110,7 @@ A document makes its table of contents with `\tableofcontents` and its index wit
 | Command | What it does |
 |---|---|
 | `\pdfbookmark level:2 {…}` | an item in the outline that a reader shows beside the pages. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
-| `\pdfinfo{title}{The Harbor Bell}` | the title that the file has; also `author`, `subject`, `keywords` and `creator`. In a [project](projects.md) the manifest gives the first two and the keywords |
+| `\pdfinfo{title}{The Harbor Bell}` | the title that the file has; also `author`, `subject`, `keywords` and `creator`, and nothing else. In a [project](projects.md) the manifest gives the first two and the keywords |
 
 The language that the PDF says it is in is that of most of its text, by [`\language`](fonts.md#languages).
 

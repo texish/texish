@@ -30,8 +30,8 @@ private registerEnvironments(processor: Processor)
 
 // An environment that a document or a package has defined.
 private data Environment
-  // What `\newenvironment` defines. The parameters are bound in the code that begins it only.
-  // `endsInParagraph` says that the code that ends it runs while the last paragraph of the body is still open.
+  // What `\newenvironment` defines. The code that ends it has the parameters too, as they are when the code that begins
+  // it is done. `endsInParagraph` says that the code that ends it runs while the last paragraph of the body is still open.
   Processed(
       params: Vector[MacroParam],
       begin: Code,
@@ -40,6 +40,10 @@ private data Environment
   )
   // What `\newrawenvironment` defines: the code run in place of the body, which is kept as written.
   Verbatim(code: Code)
+
+// An environment that is open: its name, the code that ends it with the arguments of its `\begin`, and whether that runs
+// in the last paragraph of the body.
+data OpenEnvironment(name: string, end: Span, endsInParagraph: bool)
 
 // `\addtohook name {code}`: adds code to what `\usehook name` runs, for good even in a group. The code is
 // kept as written, so it may use what is defined only later.
@@ -82,6 +86,8 @@ private defineEnvironment(
     read: (Processor, Option[Position]) -> Result[Environment, TexishError],
 ) -> Outcome
   processor.handler.reach = Here
+  // a star may be a part of the name
+  processor.partNameFrom(rest -> rest.startsWith("[") or rest.startsWith("<"))
   val name = processor.readEnvName(place)?
   val environment = read(processor, place)?
   val standing = processor.handler.standingOf(name)
@@ -114,20 +120,20 @@ private sameEnvironment(x: Environment, y: Environment) -> bool = (x, y) match
   (Verbatim(code), Verbatim(code2)) -> sameBody(code, code2)
   _ -> false
 
-// `\newenvironment name [endinpar:1] [param…] {begin} {end}`.
+// `\newenvironment name [endinpar:on] [param…] {begin} {end}`.
 private readEnvironment(
     processor: Processor,
     place: Option[Position],
 ) -> Result[Environment, TexishError]
-  val given = processor.readOptionalParams(place, known = ["endinpar"])?
-  if given.keys.find(_ != "endinpar") is Some(other)
-    return failure(s"\\newenvironment: unknown option '$other:' (it takes endinpar:)", place)
-  val inParagraph = given.get("endinpar").exists(_.truthy)
+  val given =
+    processor.optionsOf("newenvironment", ["endinpar"], place, switches = ["endinpar"])?
+  val inParagraph = given.isOn("endinpar")
   val params = processor.readMacroParams(place)?
   val begin = processor.moduleBody(processor.readBareArgument(place)?)
   val end = processor.moduleBody(processor.readBareArgument(place)?)
-  warnOfHidden(processor, "an environment", params, begin, place)
-  Ok(Processed(params, Code(begin, params.map(_.name)), Code(end), inParagraph))
+  warnOfHidden(processor, "an environment", params, [begin, end], place)
+  val names = params.map(_.name)
+  Ok(Processed(params, Code(begin, names), Code(end, names), inParagraph))
 
 // `\newrawenvironment name {code}`: an environment whose body is not processed where it stands. The body is put
 // as written in the variable `rawbody`, and the directory of its file in `rawdir`, and the code is run in a
@@ -165,14 +171,16 @@ private begin(
     processor.hasPrinted()
     return Ok(())
   environments.get(name) match
-    Some(Processed(params, begin, _, _)) ->
+    Some(Processed(params, begin, end, inParagraph)) ->
       if processor.openEnvironments.length >= environmentLimit
         return failure(
           s"\\begin{$name}: environments are nested more than $environmentLimit deep — one begins itself without end",
           place,
         )
-      processor.expandCode(s"begin{$name}", params, begin, place, hasScope = false)?
-      processor.openEnvironments.addOne(name)
+      val command = s"begin{$name}"
+      val arguments = processor.readMacroArgs(command, params, place)?
+      processor.expandSpan(command, begin.whole(arguments), place, hasScope = false)?
+      processor.openEnvironments += OpenEnvironment(name, end.whole(arguments), inParagraph)
       processor.pushBack([BeginGroup(place)])
       Ok(())
     _ -> failure(s"Unknown environment '$name'", place)
@@ -186,23 +194,22 @@ private end(
     environments: mutable.Map[string, Environment],
 ) -> Outcome
   val name = processor.readEnvName(place)?
-  val (code, endsInParagraph) = environments.get(name) match
-    Some(Processed(_, _, end, inParagraph)) -> (end, inParagraph)
-    _ -> return failure(s"Unknown environment '$name'", place)
+  if environments.get(name) is not Some(Processed(_, _, _, _))
+    return failure(s"Unknown environment '$name'", place)
   val open = processor.openEnvironments
   if open.isEmpty then return failure(s"\\end{$name} with no open environment", place)
   val innermost = open.remove(open.length - 1)
-  if innermost != name
-    return failure(s"\\end{$name} does not match \\begin{$innermost}", place)
+  if innermost.name != name
+    return failure(s"\\end{$name} does not match \\begin{${innermost.name}}", place)
   val closing =
-    if endsInParagraph
+    if innermost.endsInParagraph
       // a block that ends the body is done with, and one that the code ends with \endparenv goes on after the group
       processor.handler.closeBlockWatch()
       [ControlSeq(endParagraphName, place), EndGroup(place)]
     else
       endBody(processor)?
       [EndGroup(place)]
-  processor.pushBack(code.whole(), closing)
+  processor.pushBack(innermost.end, closing)
   Ok(())
 
 private endBody(processor: Processor) -> Outcome
