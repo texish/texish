@@ -1292,3 +1292,4 @@ ewtheorem*` has the same | new |
 | 2026-12-28 | Patterns of a date have D DD M MM MMM MMMM WWW WWWW Y YY YYYY. Another letter from A to Z is an error, words stand between bars, `\|of\|`, and `\|\|` is a bar | a word written plainly would be read as parts of the date | new |
 | 2026-12-28 | `\format` with names in a language that is not English gives `2027-05-04`, with one warning for each language; `\language{none}` gives English names | names by language belong in avin | new |
 | 2026-12-28 | `today` in an expression does not warn of unknown months; `\today` in the text does | an expression may only calculate with it | warnings |
+| 2026-12-28 | `eaddata` reads SIFT files, `.sift`, each value as it is written there. Decimals, and numbers that a real would round, are texts of their digits; times, durations and bytes are texts; tags are dropped, and `types:` is an error | the file says what each value is, and no digit of `4.50` may be lost | new |
