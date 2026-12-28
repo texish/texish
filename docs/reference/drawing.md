@@ -15,7 +15,7 @@ maps have packages that draw with it; see [the list](README.md#packages). Images
 ```
 
 Numbers are points, x to the right and y **up**, from the lower left corner. What is set, as a color, holds for the shapes after it, to the
-end of the `\group`. What is drawn later lies over what is drawn before.
+end of the `\group`. What is drawn later lies over what is drawn before. More numbers than a command takes are an error.
 
 | Option of `\picture` | What it is |
 |---|---|

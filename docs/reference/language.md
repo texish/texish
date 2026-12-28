@@ -253,7 +253,7 @@ of yours that is called `today` goes before the command. `texish --date 2027-05-
 ```
 
 An option goes before the arguments, by its name. One that the macro does not have is an error at that place:
-`\room: unknown option 'pda:' (it takes pad:)`.
+`\room: unknown option 'pda:' (it takes pad:); did you mean pad:?`.
 
 Options may stand in brackets as well, with a colon or an equals sign, and a comma or a space between two of them:
 
@@ -287,6 +287,20 @@ not fit this is an argument or text, as it always was:
 
 Where the word may be an argument and is nearly the name of an option, `\room pda:4`, there is a warning. An argument in
 braces, `\shout{a:b} {x}`, is never taken for an option.
+
+The commands of the engine read their options by one rule. One that a command does not have is an error, and after `\hrule` and
+`\vrule`, which text may follow, one that is nearly an option or has a length: `\vrule widht:3pt`. An option that is on or off
+takes one of these two words. The name of an option without its colon is an error too where it can be nothing else:
+
+| Written | What texish says |
+|---|---|
+| `\glyph ancor:left {0 0}{65}` | `\glyph: unknown option 'ancor:' (it takes anchor:); did you mean anchor:?` |
+| `\geometry landscape` | `\geometry: the option 'landscape' is written with a colon and its value, landscape:on` |
+| `\hbox to 3cm {…}` | `\hbox: the option 'to' is written with a colon and its value, to:3cm` |
+| `\geometry landscape:yes` | `\geometry: landscape: is on or off, not 'yes'` |
+
+Before content, which may be a word without braces, that word is an option only where an argument in braces comes after it on the
+line, with an amount between them or nothing: `\hbox to` sets the word "to". This holds for macros as well.
 
 **An option with the name of a command.** In a body `\name` is the parameter `name`, whatever else has that name, so new
 commands of the engine break no macro. Where the body needs the command, the option is declared with two names, that for the
