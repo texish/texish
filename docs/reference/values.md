@@ -144,7 +144,8 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 ```
 
 ```text
-_ stands for one item each time: name it, r -> r.sold / r.days
+_ stands for one item each time: name it, r -> r.sold / r.days (line 2, column 34):
+\set best {\maximum by:{_.sold * _["Unit price"]} {\stations}}
 ```
 
 A field that no item has is an error that names those there are:
