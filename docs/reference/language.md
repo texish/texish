@@ -491,3 +491,15 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 A macro of your own says what is wrong with `\error{…}`. One that reads a text as it is written, `<text>`, can show the
 place in it: `\errorat{\text}{5}{…}` is an error at its fifth character. For an ordinary argument the number counts
 the items that `\seq` makes of it. `\warningat{\text}{5}{…}` is a warning there.
+
+With an equals sign, `<text=>`, the commands in such a text are carried out, and all else is as it is written: `//`, `%`
+and `#` are themselves. The text may then come from another macro too. It is for addresses and data:
+
+```texish
+\def folder {tides}
+\def show <address=> {\mono{\address}}
+\show{https://example.com/\folder/%20#noon}
+```
+
+Where a macro runs `\ref`, `\pageref`, `\cutout` or `\wrapbox` and one of them has something to say, `\onbehalf{sight}{\ref{\key}}` has
+the message name `\sight`, the macro that was written.

@@ -19,7 +19,8 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 | `\vcenter{…}` | in a formula: the same, about the height of a minus sign |
 
 `\hbox`, `\vbox` and `\vtop` take `to:` a size, or `spread:` by so much more than their own. An `\hbox` also takes `within:`, a width
-beyond which there is a warning, and `order:line`, which has the first thing at the right in a text that is read from there.
+beyond which there is a warning, and `order:line`, which has the first thing at the right in a text that is read from there. With
+`reported:on` there is no warning where the box is wider than the text: it is for a macro that has given a better one itself.
 
 ```texish
 \hbox to:\hsize{left\hfil middle\hfil right}
@@ -63,8 +64,9 @@ title, over several pages, are in [the package `box`](packages/box.md).
 | `\resizebox{120pt}{!}{…}` | to a width and a height; `!` for one keeps the proportions |
 | `\reflectbox{…}` | as in a mirror |
 
-`\fadebox opacity:0.5 {…}` sets words faded: `toward:right` lets them grow clear to that side, `left`, `up` or `down`, and `blend:` mixes
-them with what is under them, in one of the [ways](drawing.md#groups-and-fading) of a drawing.
+`\fadebox opacity:0.5 {…}` sets words faded. `toward:right` lets them grow clear to that side, `left`, `up` or `down`: from opaque, from
+the one number of `opacity:` where it is given, or through all the numbers of `opacity:{1 0.8 0}`. `blend:` mixes them with
+what is under them, in one of the [ways](drawing.md#groups-and-fading) of a drawing.
 
 ## Keeping a box
 

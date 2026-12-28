@@ -1,0 +1,131 @@
+module tests.typeset
+
+// Texts that are read as they are written but for the commands in them: the address of `\href`, and what a macro reads
+// for a `<name=>`.
+import texish.layout.{Address, Box, Content, gathered}
+
+private addressesIn(box: Box) -> Vector[string] = box.content match
+  Content.Link(_, Address(uri)) -> [uri]
+  Content.HBox(boxes) -> gathered(boxes) flatMap addressesIn
+  Content.VBox(boxes) -> boxes flatMap addressesIn
+  _ -> []
+
+private hrefOf(address: string, before: string = "") -> string =
+  run(s"$before\\href{$address}{x}").items.flatMap(addressesIn).head
+
+@test("a macro or a variable in the address of \\href gives its text")
+filledAddress()
+  val define = raw"\def v {ab}\set folder {maps}\def n {007}\def twice x {\x\x}"
+  for (written, address) in [
+    (raw"https://a.org/\v", "https://a.org/ab"),
+    (raw"\v", "ab"),
+    (raw"https://a.org/\v/\folder.html", "https://a.org/ab/maps.html"),
+    (raw"https://a.org/\v{}c", "https://a.org/abc"),
+    (raw"https://a.org/\n", "https://a.org/007"),
+    (raw"https://a.org/\twice{x//%20}", "https://a.org/x//%20x//%20"),
+    (raw"https://a.org/\twice{\v}?q=1#top", "https://a.org/abab?q=1#top"),
+    (raw"https://a.org/\cat{\v}{c}", "https://a.org/abc"),
+    (raw"https://a.org/\hbox{b}", "https://a.org/b"),
+  ]
+    assertEq(hrefOf(written, define), address, written)
+
+@test("every other character of an address is itself, with a command beside it too")
+otherCharacters()
+  val define = raw"\def v {ab}"
+  for part in ["50%25", "a//b", "#here", "~bob", "a_b^c&d$e", "{x}", "[1]", "a  b", "//%//"]
+    assertEq(hrefOf(s"https://a.org/$part"), s"https://a.org/$part")
+    assertEq(hrefOf(s"https://a.org/$part/\\v/$part", define), s"https://a.org/$part/ab/$part")
+  // with a backslash before it a sign is that sign
+  assertEq(hrefOf(raw"https://a.org/50\%25\#a\&b\_c"), "https://a.org/50%25#a&b_c")
+
+@test("a conditional in an address is the branch that it chooses")
+conditionalAddress()
+  val address = raw"https://a.org/\if{n = 1}one\else other\fi/x"
+  assertEq(hrefOf(address, raw"\set n {1}"), "https://a.org/one/x")
+  assertEq(hrefOf(address, raw"\set n {2}"), "https://a.org/other/x")
+  // one that gives nothing is no mistake, and neither is a macro without a text
+  assertEq(hrefOf(raw"https://a.org/\if{n = 2}x\fi", raw"\set n {1}"), "https://a.org/")
+  assertEq(hrefOf(raw"https://a.org/\v", raw"\def v {}"), "https://a.org/")
+
+@test("a macro with a star or brackets in an address has them")
+optionsInAddress()
+  val define = raw"\def p [size:9] x {\size-\x}\def s * x {\star\x}"
+  assertEq(hrefOf(raw"a/\p{x}/b", define), "a/9-x/b")
+  assertEq(hrefOf(raw"a/\p[3]{x}/b", define), "a/3-x/b")
+  assertEq(hrefOf(raw"a/\s*{x}/b", define), "a/1x/b")
+  assertEq(hrefOf(raw"a/\s{x}*", define), "a/0x*")
+
+@test("a command in an address that gives no text is an error that names it")
+commandWithoutText()
+  for (written, says) in [
+    (raw"a/\bfseries", raw"\bfseries gives no text"),
+    (raw"a/\nosuch/b", raw"\nosuch is no command"),
+    (raw"a\\b", raw"\\ gives no text"),
+    (raw"a\;b", raw"\; gives no text"),
+    (raw"a/\vskip{3pt}", raw"\vskip gives no text"),
+  ]
+    val said = errorOf(s"\\href{$written}{x}").0
+    assertEq(
+      said,
+      s"\\href: $says; a backslash that is part of the text is written \\textbackslash{}",
+    )
+  assertEq(hrefOf(raw"a\textbackslash{}b"), raw"a\b")
+
+@test("an address may come from a macro, with what the macro was given in it")
+addressFromMacro()
+  val card = raw"\def card u {\href{https://a.org/\u/%20}{x}}"
+  linked(source: string) -> string = run(source).items.flatMap(addressesIn).head
+  assertEq(linked(card + raw"\card{map}"), "https://a.org/map/%20")
+  assertEq(linked("\\def card u= {\\href{\\u}{x}}\\card{\"https://a.org/b\"}"), "https://a.org/b")
+  assertEq(
+    linked(raw"\def card <u> {\href{\u}{x}}\card{https://a.org/%20//b#c}"),
+    "https://a.org/%20//b#c",
+  )
+  assertEq(linked(raw"\set u {https://a.org/b}\def card {\href{\u}{x}}\card"), "https://a.org/b")
+  // a text in a variable is no code
+  assertEq(linked(raw"\def card <u> {\href{\u}{x}}\card{a\nosuch}"), raw"a\nosuch")
+
+@test("two slashes in an address begin no comment, in a box and in the argument of a macro too")
+slashesInAddress()
+  for source in ["\\href{a// b\n c}{x}", "\\hbox{\\href{a// b\n c}{x}}"]
+    assertEq(run(source).items.flatMap(addressesIn), ["a// b\n c"], source)
+    assertEq(
+      run(s"\\def wrap x {\\hbox{\\x}}\\wrap{$source}").items.flatMap(addressesIn),
+      ["a// b\n c"],
+      source,
+    )
+
+@test("an address with a macro is settled where a value is made of it")
+recordedAddress()
+  val source = raw"\def v {one}\set link {\href{a/\v/%}{x}}\def v {two}\link"
+  assertEq(run(source).items.flatMap(addressesIn), ["a/one/%"])
+
+@test("\\url prints what is typed, and warns of a macro in it")
+typedUrl()
+  val done = run(raw"\def v {ab}\url{https://a.org/\v/\nosuch}")
+  assertEq(done.items.flatMap(addressesIn), [raw"https://a.org/\v/\nosuch"])
+  assertEq(
+    done.warnings,
+    [
+      raw"\url prints its address as it is typed, and \v with it; \href{…}{…} has what \v gives at line 1",
+    ],
+  )
+  assertEq(run(raw"\def v {ab}\url{https://a.org/v/%20#a~b}").warnings, [])
+  assertEq(run(raw"\url{C:\nosuch}").warnings, [])
+
+@test("a macro of the document reads such a text for a parameter <name=>")
+filledParameter()
+  value(source: string) -> string = run(raw"\def v {ab}\def keep <t=> {\global\set kept {\t}}"
+    + source)
+    .value("kept").toString
+  assertEq(value(raw"\keep{x//%\v~#}"), "x//%ab~#")
+  assertEq(value(raw"\def outer x {\keep{\x-\v}}\outer{q}"), "q-ab")
+  assertEq(
+    errorOf(raw"\def keep <t=> {\t}\keep{\bfseries}").0,
+    raw"\keep: \bfseries gives no text; a backslash that is part of the text is written \textbackslash{}",
+  )
+  // one without the equals sign is as it is typed
+  assertEq(
+    run(raw"\def v {ab}\def keep <t> {\global\set kept {\t}}\keep{\v}").value("kept").toString,
+    raw"\v",
+  )

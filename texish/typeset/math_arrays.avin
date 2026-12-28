@@ -10,7 +10,8 @@ import texish.layout.{Box, hbox}
 
 import texish.math.{
   ArrayBox, AllCentered, AllLeft, Alternating, ArrayPattern, ArraySpan, ColumnSpec, Gathered,
-  MathBuilder, MathClass, MathStyle, ScriptLeft, ScriptLines, SmallCentered, equationSep,
+  MathBuilder, MathClass, MathStyle, ScriptLeft, ScriptLines, SmallCentered, arrayRuleWidth,
+  equationSep
 }
 
 // A kind of array: how its columns are lined up, and the fences around it.
@@ -194,7 +195,7 @@ private columnArray(t: Typesetting, formula: FormulaMode, place: Option[Position
   val columns = sourceText(t.processor.readBareArgument(place)?)
   val spec = ColumnSpec.parse(columns).mapErr(message -> TexishError(message, place))?
   val body = writtenOut(t, t.processor.collectEnvBody("array", place)?, place)?
-  val (rows, hrules) = takeRules(everyRow(t, body))?
+  val (rows, hrules) = takeRules(t, everyRow(t, body))?
   val cells = eachCell(t, formula, rows, (cell, column, isLast) ->
     formula.cellParts(
       MathStyle.Text,
@@ -438,27 +439,57 @@ private splitAt(tokens: Vector[Token], ends: Token -> bool) -> Vector[Vector[Tok
   parts.addOne(part.result())
   parts.result()
 
-// The `rows` of an array without their `\hline`s, and how many there are above each row and below the last. A last row
+// The `rows` of an array without their `\hline`s, and how thick those are above each row and below the last. A last row
 // with nothing but those is none.
 private takeRules(
+    t: Typesetting,
     rows: Vector[SourceRow],
-) -> Result[(Vector[SourceRow], Vector[int]), TexishError]
-  val counts = Vector.newBuilder[int]()
+) -> Result[(Vector[SourceRow], Vector[Vector[real]]), TexishError]
+  val rules = Vector.newBuilder[Vector[real]]()
   val rest = Vector.newBuilder[SourceRow]()
   for row in rows
-    var count = 0
+    val above = Buffer[real]()
     var line = row.tokens
-    while line.dropWhile(_.isBlank).headOption is Some(Token.ControlSeq("hline", _))
-      count += 1
+    while line.dropWhile(_.isBlank).headOption is Some(Token.ControlSeq("hline", place))
+      val (thickness, rest) = takeThickness(t, line.dropWhile(_.isBlank).tail, place)?
+      above += thickness getOrElse arrayRuleWidth
       // the line that had a rule and nothing else on it is no blank line
-      line = line.dropWhile(_.isBlank).tail.dropWhile(_ is Token.Space(_, _))
+      line = rest.dropWhile(_ is Token.Space(_, _))
       if line.headOption is Some(Token.Newline(_)) then line = line.tail
     if ruleIn(line) is Some(at) then
       return failure(raw"\hline in an array must begin a row: put it right after a \\", at)
-    counts.addOne(count)
+    rules.addOne(above.toVector)
     rest.addOne(row with {tokens = line})
   val found = rest.result()
-  Ok((if found.last.isBlank then found.init else found, counts.result()))
+  Ok((if found.last.isBlank then found.init else found, rules.result()))
+
+// The `thickness:` that `tokens`, what comes after an `\hline`, begin with, if they do, and the rest of them.
+private takeThickness(
+    t: Typesetting,
+    tokens: Vector[Token],
+    place: Option[Position],
+) -> Result[(Option[real], Vector[Token]), TexishError]
+  if tokens.headOption is Some(Token.Text(s, at)) and s.startsWith("[")
+    return failure(ruleInBrackets("hline"), at)
+  val line = tokens.dropWhile(_ is Token.Space(_, _))
+  if line.headOption is not Some(Token.Text(s, at)) or not s.startsWith("thickness:")
+    return Ok((None, tokens))
+  val written = s.stripPrefix("thickness:")
+  val (length, rest) =
+    if written.nonEmpty then ([Token.Text(written, at)], line.tail) else firstOf(line.tail)
+  val thickness = t.lengthIn(length, raw"\hline thickness:", at orElse place)?
+  if thickness < 0.0 then failure(thinnerThanNothing("hline"), place)
+  else Ok((Some(thickness), rest))
+
+// What is in the group that `tokens` begin with, or the one token, and the rest of them.
+private firstOf(tokens: Vector[Token]) -> (Vector[Token], Vector[Token])
+  if tokens.headOption is not Some(Token.BeginGroup(_))
+    return (tokens.take(1), tokens.drop(1))
+  var depth = 0
+  for (token, i) in tokens.zipWithIndex
+    depth += token.nesting
+    if depth == 0 then return (tokens.slice(1, i), tokens.drop(i + 1))
+  (tokens.tail, [])
 
 // Where the first `\hline` outside every group and environment in `tokens` is.
 private ruleIn(tokens: Vector[Token]) -> Option[Option[Position]]

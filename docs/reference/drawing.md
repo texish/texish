@@ -15,7 +15,8 @@ maps have packages that draw with it; see [the list](README.md#packages). Images
 ```
 
 Numbers are points, x to the right and y **up**, from the lower left corner. What is set, as a color, holds for the shapes after it, to the
-end of the `\group`. What is drawn later lies over what is drawn before. More numbers than a command takes are an error.
+end of the `\group`. What is drawn later lies over what is drawn before. More numbers than a command takes are an error,
+and a word that stands by itself in a picture, and is not set, is warned of: `\at {10 10}{word}` places it.
 
 | Option of `\picture` | What it is |
 |---|---|
@@ -172,7 +173,7 @@ from a thing to itself; `shift:4`, beside where it would be; and `gap:`, room at
 | Command | What it does |
 |---|---|
 | `\group{…}` | colors, pen, coordinates and clip are afterwards as they were. `opacity:0.5` and `blend:multiply` make it one thing that is clear, or mixed with what is under it |
-| `\fade from:{0 0} to:{100 0} {…}` | a group that grows clear from one point to another, or with `center:` and `radius:` outward, and `focus:` where it begins; `opacity:{1 0.5 0}` along the way |
+| `\fade from:{0 0} to:{100 0} {…}` | a group that grows clear from one point to another, or with `center:` and `radius:` outward, and `focus:` where it begins; `opacity:{1 0.5 0}` along the way, and `opacity:0.9` from there to clear |
 | `\overlay{…}` `\underlay{…}` | the second draws under the first, which came before it |
 
 The ways of `blend:` are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`,

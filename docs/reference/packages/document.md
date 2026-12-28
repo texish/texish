@@ -639,7 +639,8 @@ heading, a list, a quotation, a displayed formula, a table, another initial. `\c
 ```
 
 Sets a small note in the margin beside the line it is written in. The text is set as if the note were not there. The note is at the right, and in a
-document printed on both sides at the outer margin. Notes that would overlap are moved apart.
+document printed on both sides at the outer margin. Notes that would overlap are moved apart. One that is wider
+than the room beside the text is [warned of](#messages).
 
 ```texish
 \geometry margin:1.5in
@@ -710,16 +711,17 @@ another order by its language tag.
 ## A list of references
 
 ```text
-\cite{key key …}
+\cite{key, key, …}
 \begin{thebibliography}
 \bibitem{key} text
 \end{thebibliography}
 ```
 
-`thebibliography` is a numbered list, under the heading "References", that you write by hand. `\cite` prints the numbers in brackets.
+`thebibliography` is a numbered list, under the heading "References", that you write by hand. `\cite` prints the numbers in brackets. Its keys
+are parted by commas, spaces or both.
 
 ```texish
-The tables are old \cite{lubbock}, and the theory is older \cite{newton lubbock}.
+The tables are old \cite{lubbock}, and the theory is older \cite{newton, lubbock}.
 
 \begin{thebibliography}
 \bibitem{newton} Isaac Newton. \italic{Principia}. 1687.
@@ -1019,14 +1021,25 @@ See \autoref{wlak}.
 Warning: \autoref: there is no label 'wlak' (line 1, column 5):
 ```
 
-**`\cutout must be used between paragraphs`**. `\dropcap` stands in the middle of a paragraph. Leave a blank line before it.
+**`\dropcap must be used between paragraphs`**. It stands in the middle of a paragraph. Leave a blank line before it.
 
 ```texish error
 Text \dropcap{T}{he} moon
 ```
 
 ```text
-\cutout must be used between paragraphs (line 1, column 6):
+\dropcap must be used between paragraphs (line 1, column 6):
+```
+
+**`\marginpar: the note is 54pt wide`**. The margin of the page has less room than that.
+
+```texish error
+\geometry paper:a5 margin:0.4in
+A float.\marginpar{Now in the harbor museum.}
+```
+
+```text
+Warning: \marginpar: the note is 54pt wide, and there is room for 18.8pt beside the text; a wider margin of the page, or a smaller marginparwidth, makes it fit (line 2, column 9):
 ```
 
 **`width: is missing`**. A `wrapfigure` has to be told its width.
