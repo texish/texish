@@ -52,6 +52,8 @@ loop holds is whole.
 | `\randomitem{\xs}` `\shuffle{\xs}` | an item at random, and all of them in an order at random |
 | `\randomseed{7}` | begins a series that is the same every time |
 
+[Dates](language.md#dates), `date("2027-05-04")`, are values of their own: `\format{\d}{D MMMM YYYY}` writes one.
+
 `\arabic`, `\roman` and the others that print a number in another way are with [the counters](references.md#counters), `\numeral` with
 [the languages](fonts.md#languages). The functions that only an expression has, as `round` and `sqrt`, are listed in
 [the language](language.md#numbers-and-lengths).
@@ -69,12 +71,12 @@ loop holds is whole.
 | `\append{\xs}{\x}` `\prepend{\xs}{\x}` `\put{\xs}{2}{\x}` | with one more at the end, at the beginning, or with the second replaced |
 | `\concat{\xs}{\ys}` `\reverse{\xs}` `\chunk{\xs}{2}` | two joined, backward, in groups of two |
 | `\contains{\xs}{\x}` `\indexof{\xs}{\x}` | whether it is there, and where; 0 is nowhere |
-| `\sort{\xs}` | in order, numbers as numbers |
-| `\sortby\x{xs}{key}` | by what an expression gives for each |
-| `\sortwords\x{xs}{key}` | in the order that words have in the language of the document |
-| `\sortedgroups\x{xs}{text}` | the same, in groups with a letter: a list of maps with `label`, `kind` and `items` |
-| `\filter\x{xs}{condition}` | those for which it holds |
-| `\transform\x{xs}{expression}` | what the expression gives for each |
+| `\sort{\xs}` | in order: numbers as numbers, words as the language of the document has them |
+| `\sort by:sold order:descending {\rows}` | in the order of a field, or of a key: [order and groups](#order-and-groups) |
+| `\groupby by:line {\rows}` | in groups that have the same there: a list of maps with `key` and `items` |
+| `\sortedgroups\x{xs}{text}` | in the order of words, in groups with a letter: a list of maps with `label`, `kind` and `items` |
+| `\filter\x{xs}{condition}` `\filter{xs}{_ > 1}` | those for which it holds; without a name the item is [`_`](#the-item-as-_) |
+| `\transform\x{xs}{expression}` `\transform{xs}{_ * 2}` | what the expression gives for each |
 | `\join{\xs}{, }` | one text, with something between |
 
 Each of these takes the items written out too, `\total{1 2 3}`, `\minimum{3 9 1}`, `\maximum{2pt 1in}`, `\nth{red green}{2}`, as `\for`
@@ -86,6 +88,76 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 ```texish
 \set xs {\seq{3 1 2}}
 \join{\sort{\xs}}{, }; \the{size(xs)} of them, \the{total(xs)} in all; \for\x{\reverse{\xs}}{\x\if {not forloop.last}--\fi}.
+```
+
+### Order and groups
+
+`by:` says what `\sort`, `\minimum`, `\maximum`, `\total` and `\groupby` go by. Without it that is the item itself.
+
+| Written | Goes by |
+|---|---|
+| `by:sold` | the field `sold` of each item, which is a map such as a row of a table |
+| `by:{line sold}` | the first field, and the second where the first is the same; a name with a space stands in braces, `by:{{Unit price}}` |
+| `by:{_.sold * 2}` | what the expression gives for each item, which is the `_` in it; without a space it needs no braces, `by:_.sold` |
+| `by:{r -> r.sold / r.days}` | the same, where the item has the name `r` |
+| `by:{line {-_.sold}}` | several of these, each with a space in it in braces of its own |
+
+```texish
+\set stations = {readdata("stations.csv")}
+\for\s{\sort by:{line sold} order:{ascending descending} {\stations}}{\s.name, \s.line: \s.sold \\ }
+\set best {\maximum by:{s -> s.sold * s["Unit price"]} {\stations}}
+\best.name\ takes the most. All sell \total by:sold {\stations}.
+\for\g{\groupby by:line {\sort by:name {\stations}}}{\the{g.key}: \join{\g.items.name}{, }. }
+```
+
+- `order:` of `\sort` is `ascending` or `descending`, one for all or one for each field. Equal items keep the order they had in
+  either, and those with nothing there come last.
+- What is compared are numbers if all are, a text of digits too; else truth values if all are, or dates if all are; else texts. So 9 is before 10, and
+  in a list with `1a` in it all three are texts. Texts go in the order of the language of the document, Évans beside Evans, or
+  of the one that `sortlanguage` names; `order:characters`, alone or beside a direction, takes them by their characters.
+- `\minimum` and `\maximum` give the item, the first of equals, and nothing of an empty list; `\the{best.sold}` is its field.
+- `\groupby` has its groups in the order in which their keys first come. The key of several fields is a list.
+- In an expression a field stands in quotes, `sort(rows, by: "sold")`, and a key as it is, `sort(rows, by: _.sold)`.
+
+#### The item as `_`
+
+`_` is the item in `by:`, and in `\filter`, `\transform` and `\sortedgroups` where they give it no name:
+
+```texish
+\set stations = {readdata("stations.csv")}
+\for\s{\sort by:{-_.sold} {\stations}}{\s.name }
+\join{\transform{\filter{\stations}{_.line = "Hill"}}{upcase(_.name)}}{, }
+\the{total(stations, by: _.sold)} in all.
+\for\g{\sort by:{total(_.items, by: _.sold)} {\groupby by:line {\stations}}}{\g.key }
+```
+
+- Each `_` is the next item, and there is one item, so it is written once. An expression that needs it twice names it,
+  `r -> r.sold / r.days`.
+- It belongs to the innermost function around it: above, the first `_` is a group and the second a station.
+- It may be an argument in parentheses, `by:{upcase(_.name)}`, and so a macro is called `by:{key(_)}`. The braces of a command may hold a
+  text, and there a `_` is no item: `by:{\key{_}}` is an error that says so, and `by:{r -> \key{\r}}` does it with a name.
+- In quotes, in a formula and within a name, `unit_price`, a `_` is what it always is.
+
+```texish error
+\set stations = {readdata("stations.csv")}
+\set best {\maximum by:{_.sold * _["Unit price"]} {\stations}}
+```
+
+```text
+_ stands for one item each time: name it, r -> r.sold / r.days (line 2, column 34):
+\set best {\maximum by:{_.sold * _["Unit price"]} {\stations}}
+```
+
+A field that no item has is an error that names those there are:
+
+```texish error
+\set stations = {readdata("stations.csv")}
+\set best {\maximum by:sould {\stations}}
+```
+
+```text
+\maximum: no item has a field 'sould'; there are name, line, opened, sold, Unit price (line 2, column 12):
+\set best {\maximum by:sould {\stations}}
 ```
 
 ## Maps
@@ -118,7 +190,7 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 | `\use{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document. `\use{./box}` looks beside the document first. A [project](projects.md#packages-in-a-folder) can have packages in folders |
 | `\include{chapter1.texish}` | reads a file as if it stood here |
 | `\whenused{box}{…}` | runs code when that package has been loaded, or never |
-| `\readdata{stations.csv}` | what a file of data holds, CSV, TSV, JSON or JSONL; see [data from a file](language.md#data-from-a-file) |
+| `\readdata{stations.csv}` | what a file of data holds, CSV, TSV, JSON, JSONL or SIFT; see [data from a file](language.md#data-from-a-file) |
 | `\datarows{\names}{fields}` | the same written in the document |
 | `\readbibtex{refs.bib}` | the works in a file of BibTeX, as a map, for the package [`bibliography`](packages/bibliography.md) |
 | `\usfm{john.usfm}` | sets a book of Scripture; it needs the package [`usfm`](packages/usfm.md). With `usfmintro` 0 its introduction is left out |
@@ -127,7 +199,7 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 
 | Command | What it does |
 |---|---|
-| `\begin{name}…\end{name}` | sets what stands between in an environment, which is a group |
+| `\begin{name}` … `\end{name}` | sets what stands between in an environment, which is a group |
 | `\newenvironment name a [b:3] {begin} {end}` | makes one. Both codes have the parameters, as they were given to `\begin`; `endinpar:on` before the parameters lets the end code run in the last paragraph |
 | `\renewenvironment` | changes one there is |
 | `\newrawenvironment name {code}` | one whose body is not run: the code finds it as text in `rawbody`, and the directory of its file in `rawdir` |

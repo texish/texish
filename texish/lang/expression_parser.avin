@@ -12,15 +12,18 @@ private val givenWord: string = "given"
 // The word that is a question whether a calculation has a result.
 private val attemptWord: string = "attempt"
 
+// The name that, called with a text, makes a date of it.
+private val dateWord: string = "date"
+
 // The commands that name the item which their last argument is worked out for, `\filter\x{xs}{x > 1}`.
 private val itemCommands: Set[string] = {
-  "filter", "transform", "sortby", "sortwords", "sortedgroups"
+  "filter", "transform", "sortedgroups"
 }
 
 // Reads an expression from the tokens of `span`, as they are written there: a parameter in it is a name, whatever its
 // argument is. `variables` has the variables that names are, and `isFunction` says of which commands
 // `\name{…}` may be written as `name(…)`, for what is said of a mistake, and `takesOptions` which commands may have
-// options after them.
+// options after them. `taking` says what a `_` is in it.
 //
 //     expression  = conjunction { "or" conjunction }
 //     conjunction = negation { "and" negation }
@@ -34,8 +37,10 @@ private val itemCommands: Set[string] = {
 //     atom        = number [unit] | number command | text | name | name "(" [arguments] ")"
 //                 | command { option } { group } | item command { group } | \if … \fi
 //                 | "(" expression ")" | "{" expression "}"
-//     item        = "\filter" | "\transform" | "\sortby" | "\sortwords" | "\sortedgroups"
-//     arguments   = [option ":"] expression { "," [option ":"] expression }
+//     item        = "\filter" | "\transform" | "\sortedgroups"
+//     arguments   = argument { "," argument }
+//     argument    = expression | option ":" ( expression | function )
+//     function    = name "->" expression | expression with "_" for the item
 //
 // The options of a command, `anchor:left` and `to:2\w`, are read there as in the text, and so end with their values.
 //
@@ -45,8 +50,13 @@ private class ExpressionParser(
     variables: Scopes,
     isFunction: (string) -> bool = _ -> false,
     takesOptions: (string) -> bool = _ -> false,
+    taking: ItemTaken = NoItem,
 )
   private val code: Code = span.code
+
+  // What a `_` is that comes next, and the token that is the one of the function being read, or -1.
+  private var itemTaken = taking
+  private var itemIndex = -1
 
   // The token to be read next, and the byte in its text.
   private var index = span.from
@@ -73,6 +83,13 @@ private class ExpressionParser(
     if atEnd then return wrong("an expression is missing here", None)
     val expression = disjunction()?
     if atEnd then Ok(expression) else unexpected()
+
+  // The tokens of the span as those of a function of an item, with [itemParameter] for the `_` in it, and `None` where there
+  // is none in it.
+  function() -> Result[Option[Vector[Token]], TexishError]
+    val (from, fromAt) = (index, at)
+    whole()?
+    Ok(Option.when(itemIndex >= 0, tokensSince(from, fromAt, None)))
 
   // Whether the span is written as a point: all of it in one pair of parentheses, or `+` or `++` and these. Where more
   // comes after them, they are a part of an expression, `(n + 1) * 2`, unless a `,` or `:` in them says that a point was
@@ -291,11 +308,13 @@ private class ExpressionParser(
     if index < span.until and code.parameterAt(index) >= 0
       val number = code.parameterAt(index)
       nextToken()
-      val given = read(code.parameters(number), Given(code.parameters(number), number), place)
+      val parameter = code.parameters(number)
+      val name = if parameter == itemParameter then "_" else parameter
+      val given = read(name, Given(name, number), place)
       return Ok(given with {isCommand = true})
     if not isMacron() and foreignSign() is Some(message) then return wrong(message, place)
     code.tokens(index) match
-      ControlSeq(name, _) -> Ok(command(name, place))
+      ControlSeq(name, _) -> command(name, place)
       Held(variable, _) ->
         nextToken()
         val held = read(variable.name, Named(variable.name, variable, false), place)
@@ -333,7 +352,7 @@ private class ExpressionParser(
   // A command, with the groups that stand directly after it, or a conditional up to its `\fi`. One of the
   // `itemCommands` has the name of the item before its groups, and there may be spaces between them, as there may
   // between those that come after options.
-  private command(name: string, place: Option[Position]) -> Expression
+  private command(name: string, place: Option[Position]) -> Result[Expression, TexishError]
     val from = index
     index = if isConditional(name) then pastConditional(code.tokens, from + 1) else from + 1
     if index > span.until then index = span.until
@@ -354,7 +373,54 @@ private class ExpressionParser(
         index = pastBlanks(end)
     val form = if index > from + 1 then Called(name, from, index) else named(name)
     bareCommand = Option.when(index == from + 1 or isWithOptions and index == beforeGroups, name)
-    read(s"\\$name", form, place) with {isCommand = true}
+    if itemTaken is EachItem and marksIn(code.tokens, from, index).command is Some(holder)
+      return wrong(itemInBraces(holder), place)
+    Ok(read(s"\\$name", form, place) with {isCommand = true})
+
+  // What is wrong with a `_` that is meant for the item and stands in the braces of the command `name`.
+  private itemInBraces(name: string) -> string
+    val isCallable = (not isConditional(name)
+      and (variables.variableOf(name).value is Macro(_, _, _) or isFunction(name)))
+    val cure =
+      if isCallable then s"write $name(_), or name the item, r -> \\$name{\\r}"
+      else "name the item, r -> r.sold"
+    s"a _ in the braces of \\$name is not the item: $cure"
+
+  // The item for which the function is that is being read, whose `_` is the token at `at`.
+  private item(token: int, place: Option[Position]) -> Result[Expression, TexishError] =
+    itemTaken match
+      NoItem ->
+        wrong(
+          "_ stands for an item where a function of it is taken, as in sort(rows, by: _.sold), and none is taken here",
+          place,
+        )
+      NamedItem(name) -> wrong(s"the item has the name $name here: write that, not _", place)
+      EachItem if itemIndex >= 0 ->
+        wrong("_ stands for one item each time: name it, r -> r.sold / r.days", place)
+      EachItem ->
+        val (keptIndex, keptAt) = (index, at)
+        if accept("->")
+          return wrong(
+            "before -> stands the name of the item, as in r -> r.sold; with _ for it there is no ->",
+            place,
+          )
+        index = keptIndex
+        at = keptAt
+        itemIndex = token
+        Ok(read("_", Constant(Nil), place))
+
+  // What `part` reads, in which a `_` is what `item` says.
+  private withItem[A](
+      item: ItemTaken,
+      part: () -> Result[A, TexishError],
+  ) -> Result[A, TexishError]
+    val (outer, outerIndex) = (itemTaken, itemIndex)
+    itemTaken = item
+    itemIndex = -1
+    defer
+      itemTaken = outer
+      itemIndex = outerIndex
+    part()
 
   // Whether options may come after the command `name`: a macro with parameters, or a command that has any.
   private hasOptions(name: string) -> bool = variables.variableOf(name).value match
@@ -435,6 +501,7 @@ private class ExpressionParser(
     val (wordIndex, wordAt) = (index, at)
     val call = code.tokens(index).position.flatMap(_.call)
     val name = takeWhile(isNameChar)
+    if name == "_" and code.tokens(wordIndex) is Active('_', _) then return item(wordIndex, place)
     name match
       "true" -> return Ok(read(name, Constant(Bool(true)), place))
       "false" -> return Ok(read(name, Constant(Bool(false)), place))
@@ -446,7 +513,7 @@ private class ExpressionParser(
       _ -> ()
     noted(name, place)
     if peek() == '('
-      val given = arguments()?
+      val given = arguments(name)?
       if name == givenWord
         if given is Arguments([operand], []) then return Ok(Expression(IsGiven(operand), place))
         return wrong(
@@ -459,6 +526,12 @@ private class ExpressionParser(
           s"attempt takes 1 argument, a calculation that may have no result, and ${givenAs(given.inOrder.length + given.byName.length)}",
           place,
         )
+      if name == dateWord
+        if given is Arguments([operand], []) then return Ok(Expression(DayOf(operand), place))
+        return wrong(
+          s"date takes 1 argument, a day such as \"2027-05-04\", and ${givenAs(given.inOrder.length + given.byName.length)}; the day the document is set is today",
+          place,
+        )
       return Ok(Expression(
         Applied(name, functions.get(name), variables.variableOf(name), given),
         place,
@@ -469,8 +542,8 @@ private class ExpressionParser(
       else call.flatMap(_.argument(name)).fold(named(name), Passed(name, _))
     Ok(Expression(form, place))
 
-  // The arguments of a function, whose opening parenthesis comes next.
-  private arguments() -> Result[Arguments, TexishError]
+  // The arguments of the function `function`, whose opening parenthesis comes next.
+  private arguments(function: string) -> Result[Arguments, TexishError]
     val place = here
     accept("(")
     if accept(")") then return Ok(Arguments([], []))
@@ -478,12 +551,62 @@ private class ExpressionParser(
     var byName: Vector[(string, Expression)] = []
     loop
       optionName() match
-        Some(name) -> byName = byName :+ (name, disjunction()?)
+        Some(name) -> byName = byName :+ (name, optionValue(function, name)?)
         None -> inOrder = inOrder :+ disjunction()?
       if not accept(",") then break
     if accept(")") then Ok(Arguments(inOrder, byName))
     elif atEnd then unclosed("(", place)
     else unexpected()
+
+  // The value of the option `option` of a function: an expression, or a function of each item of a list, `r -> r.sold` or
+  // `_.sold`.
+  private optionValue(function: string, option: string) -> Result[Expression, TexishError]
+    skipBlanks()
+    val place = here
+    val (keptIndex, keptAt) = (index, at)
+    val (keptLast, keptPlace) = (last, lastPlace)
+    val name = takeWhile(isNameChar)
+    if not isName(name) or not accept("->")
+      index = keptIndex
+      at = keptAt
+      noted(keptLast, keptPlace)
+      return if takesFunction(function, option) then ofEachItem(place) else disjunction()
+    val (from, fromAt, fromPlace) = (index, at, here)
+    _ = withItem(NamedItem(name), () -> disjunction())?
+    Ok(Expression(
+      ForItem(name, Code(tokensSince(from, fromAt, fromPlace), code.parameters)),
+      place,
+    ))
+
+  // Whether the option `option` of `function` may be a function of an item: `by:` is one, and what a macro does with its
+  // options is not known.
+  private takesFunction(function: string, option: string) -> bool =
+    option == "by" or variables.variableOf(function).value is Macro(_, _, _)
+
+  // The expression that comes next, which is a function where there is a `_` in it.
+  private ofEachItem(place: Option[Position]) -> Result[Expression, TexishError]
+    val (from, fromAt, fromPlace) = (index, at, here)
+    withItem(EachItem, () ->
+      val value = disjunction()?
+      if itemIndex < 0 then return Ok(value)
+      Ok(Expression(
+          ForItem(itemParameter, Code(tokensSince(from, fromAt, fromPlace), code.parameters)),
+          place,
+      )))
+
+  // The tokens from the byte `fromAt` of the token `from`, which is at `place`, up to what comes next, with [itemParameter]
+  // for the `_` of the function that is being read.
+  private tokensSince(from: int, fromAt: int, place: Option[Position]) -> Vector[Token]
+    val tokens = Vector.newBuilder[Token]()
+    for i in from..index
+      if i < span.until and (i < index or at > 0)
+        code.tokens(i) match
+          Text(s, own) ->
+            val start = if i == from then fromAt else 0
+            val end = if i == index then at else s.byteLength
+            tokens.addOne(Token.Text(s.slice(start, end), if start > 0 then place else own))
+          token -> tokens.addOne(if i == itemIndex then asItem(token) else token)
+    tokens.result()
 
   // The name of an option, if a name with a colon after it comes next. Both are taken.
   private optionName() -> Option[string]

@@ -113,7 +113,9 @@ braces: `size(\m width:{2})`.
 
 \filter\x{xs}{x > 1}               // 3, 2
 \transform\x{xs}{x * x}            // 9, 1, 4
-\sortby\x{xs}{-x}                  // 3, 2, 1
+\sort by:{-_} {\xs}                // 3, 2, 1: by what each item gives, which is the _ in it
+\sort by:{x -> x * x} {\xs}        // 1, 2, 3: the same with a name, which an item needs that is written twice
+\filter{xs}{_ > 1}                 // 3, 2: \filter and \transform have it too, where they give no name
 \for\i{\range{1}{4}}{\the{i * i} } // 1 4 9 16
 
 \set many = {\filter\x{xs}{x > 1}}  // a command that gives a list may stand in an expression
@@ -123,7 +125,7 @@ braces: `size(\m width:{2})`.
 A command that gives a value prints it where it stands in the text, `\contains{\xs}{3}` and `\padd{1 2}{3 4}` as well. One that gives a
 list or a map keeps it and prints nothing; `\join{…}{, }` prints one, or a loop.
 
-`\for`, `\filter`, `\transform`, `\sortby`, `\sortwords`, `\tablerows` and the other commands that go through items take one word that
+`\for`, `\filter`, `\transform`, `\sort`, `\groupby`, `\tablerows` and the other commands that go through items take one word that
 names a list or a map, `{xs}` or `{row.parts}`, for that list, as `{\xs}` is. So do the functions of lists and maps, `\nth{xs}{2}`
 and `\join{rows.name}{, }`, which takes a column. Any other word is a text, and `\nth{word}{2}` is its second letter. One that is
 nearly the name of a list is warned of, `cots is a text here, since no list has that name; did you mean costs?`, and in braces
@@ -185,10 +187,12 @@ Gives what a file of data holds, as a value to keep in a variable. The ending of
 | `.csv` `.tsv` | a sequence of maps, one for each row, by the names in the first row | texts |
 | `.json` | what the file holds | numbers, texts, truth values, sequences and maps; `null` is `none` |
 | `.jsonl` | a sequence of what the lines hold, each a value of JSON | as in JSON |
+| `.sift` | a sequence of maps, one for each record | as each is written: numbers, texts, truth values, [dates](#dates), sequences and maps; `null` is `none` |
 
-- **as:** says how a file with another ending is written: `as:csv`, `as:tsv`, `as:json` or `as:jsonl`.
+- **as:** says how a file with another ending is written: `as:csv`, `as:tsv`, `as:json`, `as:jsonl` or `as:sift`.
 - **header:** `off` for a CSV or TSV file whose first row is one like the others. Each row is then a sequence, `r[1]`. The default is `on`.
-- **types:** what the fields of some names have to be: `number`, `text` or `truth`, which is `true` or `false`. See below.
+- **types:** what the fields of some names have to be: `number`, `text`, `truth`, which is `true` or `false`, or `date`, a day such as
+  `2027-05-04`. See below.
 
 `stations.csv` is the file of the examples after it. `\datarows{names}{fields}` makes such rows of what is written in the document.
 
@@ -213,7 +217,8 @@ Quarry,Hill,2010,45,6.00
 \the{total(stations.sold)}                    // a column is a sequence: total, maximum, size, a loop
 \the{total(stations["Unit price"])}           // a name with a space
 \set coast {\filter\s{\stations}{s.line = "Coast"}}
-\for\s{\sortby\s{\coast}{-s.sold}}{\s.name, \s.sold }
+\for\s{\sort by:sold order:descending {\coast}}{\s.name, \s.sold }
+\for\g{\groupby by:line {\stations}}{\g.key: \total by:sold {\g.items}. }
 ```
 
 In a `\plot` the options of a series name the columns, and a loop draws one series for each value of a column:
@@ -272,6 +277,8 @@ its spaces, and the type after it:
 \the{stations[1]["Unit price"]}                // 4.5, a number, and no more the text 4.50
 ```
 
+With `date` the fields are [dates](#dates), and otherwise no text is taken for one.
+
 A field that does not fit is an error at its line in the file. An empty field, and a `null`, is as without a type. With `header:off`
 the columns go by their numbers, `types:{2:number}`.
 
@@ -285,24 +292,94 @@ The message:
 stations.csv: \readdata: 'line' is "Coast", not a number such as 412.5 (line 2, column 1):
 ```
 
-## The day
+A file of [SIFT](https://github.com/avin-lang/sift) says itself what its values are, so `types:` is an error for it. A record names
+its fields, and one after it has the same ones without their names:
 
-`\today` in the text is the day the document is set, written as the language of the text writes it: "December 26, 2026", in
-British English "26 December 2026". Where the engine does not know the months of a language it is `2026-12-26`, with a
-warning. In an expression the day has parts, which are numbers, so that a macro can write it in another way:
+```text
+name: "Ann Lee" joined: 2019-04-01 paid: 12.50d member: true
+"Ben Ode" 2008-09-15 9.00d false
+```
+
+```texish
+\for\m{\readdata{fees.sift}}{\m.name: \format{\m.joined}{D MMM YYYY}, \m.paid. }
+```
+
+This gives "Ann Lee: 1 Apr 2019, 12.50. Ben Ode: 15 Sep 2008, 9.00." An exact decimal such as `12.50d` is a text of its digits, which
+keeps the last zero and counts as a number. What a document has no values for, a time, a length of time or bytes, is the text that
+it is written as, and a tag before a value is passed over.
+
+## Dates
+
+A date is a value of its own. `date("2027-05-04")` makes one in an expression, `types:{opened:date}` makes them of the fields of
+[a file of data](#data-from-a-file), and `today` is the day the document is set. A day is written `YYYY-MM-DD` there and in no
+other way, for `04/05/2027` is two different days, and it has to be one of the calendar.
+
+```texish
+\set members {\readdata types:{joined:date} {members.csv}}
+\set first {\minimum by:joined {\members}}
+\first.name\ joined on \format{\first.joined}{D MMMM YYYY}, \the{today.year - first.joined.year} years ago.
+\set d = {date("2027-05-04")}
+\the{d + 30}, \the{d - 1}, \the{date("2027-12-25") - d} days                // 2027-06-03, 2027-05-03, 235 days
+\if {d < date("2027-06-01") and d.weekday <= 5}a working day of spring\fi
+```
+
+| Written | What it is |
+|---|---|
+| `d.year` `d.month` `d.day` `d.weekday` | numbers; the days of a week are counted from Monday, 1, to Sunday, 7 |
+| `d + 30` `d - 30` | the date so many days on or back, a whole number of them |
+| `f - d` | the number of days from `d` to `f`, below 0 where `f` is the earlier |
+| `d < f` `d <= f` `d = f` | which of two dates is earlier, and whether they are the same day; `=` is so of a text such as `2027-05-04` too |
+| `\format{\d}{D MMMM YYYY}` `format(d, "D MMMM YYYY")` | the date by a pattern: 4 May 2027 |
+| `date(today)` | a date without the words that it shows as |
+
+By itself a date is written `2027-05-04`. In a pattern a run of one letter is a part of the date, and every sign that is no letter
+from A to Z stands for itself. Words stand between bars, `D |of| MMMM`, and two bars are one.
+
+| Pattern | Writes 4 May 2027 as |
+|---|---|
+| `D` `DD` | 4, 04 |
+| `M` `MM` `MMM` `MMMM` | 5, 05, May, May; in August 8, 08, Aug, August |
+| `Y` `YY` `YYYY` | 2027, 27, 2027; the year 987 is 987, 87, 0987 |
+| `WWW` `WWWW` | Tue, Tuesday |
+
+The names are English. In a text of another language a pattern with a name in it gives `2027-05-04`, with a warning; one of numbers,
+`D.M.YYYY`, is written in every language.
+
+`\sort`, `\minimum`, `\maximum` and `\groupby` take dates, by the day. An empty field is no date, `given(r.opened)`. Any
+other calculation is an error, and so is a day that the calendar does not have:
+
+```texish error
+\the{date("2027-02-30")}
+```
+
+```text
+date: there is no day 2027-02-30 (line 1, column 11):
+\the{date("2027-02-30")}
+```
+
+`date(…)` with its parentheses is always this function; a macro or a variable of yours called `date` is beside it.
+
+### Today
+
+`\today` in the text is the day the document is set. In English it is "December 26, 2026", and "26 December 2026" where the language
+is `en-gb` or that of another country with the day first. Chinese and Japanese have 2026年12月26日, and Korean 2026년 12월 26일. The engine
+does not know the months of other languages: `\foreign{fr}{\today}` is 2026-12-26, with a warning. In an expression `today` is that
+date, and `\set d = {today}` keeps it. A macro can write it in another way:
 
 ```texish
 \today                                     // December 26, 2026
-\the{today.day}.\the{today.month}.\the{today.year}    // 26.12.2026
-\if {today.weekday > 5}the weekend\fi                // the days of a week are counted from Monday, 1, to Sunday, 7
+\format{\today}{D.M.YYYY}                  // 26.12.2026
+\the{date("2099-12-31") - today}           // the days until then
+\if {today.weekday > 5}the weekend\fi
 
 \set mois {janvier février mars avril mai juin juillet août septembre octobre novembre décembre}
 \def ledate d= {\the{d.day} \the{nth(words(mois), d.month)} \the{d.year}}
 \ledate{today}                             // 26 décembre 2026
 ```
 
-A part that a day does not have is an error. `\set d = {today}` keeps the day, with its parts. A macro, a variable or an option
-of yours that is called `today` goes before the command. `texish --date 2027-05-04` fixes the day.
+A part that a day does not have is an error. A macro, a variable or an option of yours that is called `today` goes before the
+command. `texish --date 2027-05-04` or the `date` of a [project](projects.md) fixes the day, and with it all that is calculated from
+it, so that a finished document is the same every time.
 
 ## Macros
 

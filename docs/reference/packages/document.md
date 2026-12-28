@@ -746,7 +746,8 @@ Text.
 `\firstsubmark` is the title of the first section on the page.
 
 `\thepage` is the number of the page as it is printed. `\folionumber` says in which numerals: `\def folionumber n {\roman{\n}}` numbers the pages
-i, ii, iii, and references and the contents follow.
+i, ii, iii, and references and the contents follow. `\folio` is the number in those numerals and nothing else, and `\thepage` is `\folio` until it is
+defined otherwise, as `\def thepage {A-\folio}`.
 
 ## Printing on both sides
 
@@ -794,6 +795,7 @@ Text.
 | `\footlinestyle` | the page number | `docfont` 10 regular |
 | `\headlinestyle` | a running head | `docfont` 9 italic |
 | `\folionumber n` | the numerals of the pages | those of the document |
+| `\folio`, `\thepage` | the number of this page, and what is printed and referred to | `\folionumber{\pageno}`; `\folio` |
 
 ### The title and the abstract
 
@@ -834,6 +836,17 @@ Text.
 
 `\sectionsnumbered` is 1, or 0 where sections have no numbers.
 
+In a layout, `\headinghang{…}` sets the number and what stands between it and the title, and the further lines of a long title begin
+where the title does, not under the number:
+
+```texish
+\def sectionlayout num title {
+  \leftpar{\inplace\sectionstyle\if {given(num)}\headinghang{\num\hskip\sectionnumbersep}\fi\title}
+}
+\section{The walk along the shore from the harbor to the old light and back again before the tide}
+Text.
+```
+
 ### The contents and the lists of figures, tables and listings
 
 | Name | What it is | `contentssection` | `contentssubsection` | `contentssubsubsection` | `figurelist` |
@@ -846,6 +859,18 @@ Text.
 
 `tablelist…` and `listinglist…` follow `figurelist…` until they are set. For all lines, `contentspagesep` is the space between the dots and the
 page (6), and `contentspagemargin` the width at the right that a title of several lines keeps clear (36).
+
+Each of these layouts is a `\contentsline{style}{indent}{numbersep}{num}{title}{page}`: the number and the title, dots, and the page. A long title goes on
+below itself. A layout of your own may use it too:
+
+```texish
+\def contentssectionlayout num title page {
+  \contentsline{\bfseries}{0pt}{12pt}{\num}{\title}{\page}
+}
+\tableofcontents
+\section{The walk}
+Text.
+```
 
 ### Lists, quotations, verse and alignment
 
@@ -891,6 +916,16 @@ and `centerbelow`.
 | `listingabove`, `listingbelow` | the space around a listing | 8pt plus 2pt minus 2pt |
 | `listingcaptionabove`, `listingcaptionbelow` | the space around its caption | 6 |
 | `\codenumberstyle`, `\verbatimnumberstyle` | line numbers | 0.8 of the size, gray |
+
+`\captionpar{…}` sets the whole of a caption as `\captionlayout` does, on one line in the middle, or as a paragraph where it is longer:
+
+```texish
+\def captionlayout name num title {\captionpar{\inplace\captionstyle\bold{\name~\num.} \title}}
+\begin{figure}[h]
+\centering \picture width:80pt height:20pt {\fill{lightblue}\rect{0 0 80 20}}
+\caption{The sand}
+\end{figure}
+```
 
 ### Initials, margin notes and the index
 
@@ -967,6 +1002,21 @@ printed, with that of the section or chapter it is counted within.
 Sweep the deck.
 \end{task}
 Begin with \autoref{sweep}.
+```
+
+A layout is given every piece of an element, and those the document did not write are empty. `\if {given(piece)}` asks, and
+`\ifwritten{piece}{yes}{no}` does where the piece may hold a footnote, as a subtitle may: it looks at what is written and does not
+set it, so that the footnote is there once.
+
+```texish
+\def titleblocklayout title subtitle author date {
+  \leftpar{\inplace\titlestyle\title}
+  \ifwritten{\subtitle}{\vskip\titlesep\leftpar{\inplace\subtitlestyle\subtitle}}{}
+  \ifwritten{\author}{\vskip\authorsep\leftpar{\inplace\authorstyle\author}}{}
+}
+\title{The Harbor}
+\subtitle{A walk\footnote{Nine mornings.}}
+\maketitle
 ```
 
 A heading of another kind is made with `\headinglabel`, `\headingset` and `\headingend`, which keep it with its text; the head of

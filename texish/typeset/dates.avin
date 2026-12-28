@@ -2,15 +2,23 @@ module texish.typeset
 
 import avin.collections.mutable
 import avin.time.Date
-import texish.lang.{CalledWith, HostObject, Primitive, Value, failure}
+import texish.data.readDay
+import texish.lang.{CalledWith, Primitive, TexishError, Value, failure}
+import texish.text.DatePattern
 
-// The day a document is set.
+// The day a document is set, and how a date is written.
 private registerDates(t: Typesetting)
   val lacking = mutable.Set[string]()
+  // Whether a day is only asked for to be written in some other way, so that nothing is lacking.
+  var isRead = false
+
+  // The day `date` as `\today` has it: it shows as the language of the text writes it, where that is known.
+  asToday(date: Date) -> Value =
+    Value.Day(date, t.engine.language.flatMap(tag -> writtenIn(tag, date)))
 
   // `\today`: the day the document is set, written as the language of the text writes a date. In an expression
   // `today.year`, `today.month`, `today.day` and `today.weekday` are its numbers, Monday being the first day of the
-  // week. A document may call a variable of its own `today`, which then goes before it.
+  // week, and it can be calculated with as any date can. A document may call a variable of its own `today`, which then goes before it.
   t.processor.registerPrimitive(
     "today",
     Primitive(
@@ -22,35 +30,69 @@ private registerDates(t: Typesetting)
               raw"\today: the program that sets this document does not say what day it is",
               place,
             )
-        val language = t.engine.language
-        val written = language.flatMap(tag -> writtenIn(tag, date))
-        if language is Some(tag) and written.isEmpty and not lacking.contains(tag)
+        val today = asToday(date)
+        if (not isRead
+            and today is Value.Day(_, None)
+            and t.engine.language is Some(tag)
+            and not lacking.contains(tag))
           t.handler.variables.noteMember(lacking, tag)
           lacking += tag
           t.handler.warning(
-            s"\\today: texish does not know the months of '$tag', so the date is written $date; \\the{today.day}, \\the{today.month} and \\the{today.year} are its numbers",
+            s"\\today: texish does not know the months of '$tag', so the date is written $date; \\format{\\today}{D.M.YYYY} writes it in numbers, and \\the{today.day}, \\the{today.month} and \\the{today.year} are those",
             place,
           )
-        p.outputResult(Value.Native(WrittenDate(date, written getOrElse date.toString))),
+        p.outputResult(today),
       givesValue = true,
       yields = true,
       called = Some(CalledWith(0)),
+      worth = () -> t.day.map(asToday),
     ),
   )
 
-// A date as a value: it shows as `written`, and has its numbers.
-private class WrittenDate(date: Date, val written: string): HostObject
-  override kind -> string = "a date"
-  override fields -> Vector[(string, Value)] =
-    [
-      ("year", Value.Num(date.year.toReal)),
-      ("month", Value.Num(date.month.toReal)),
-      ("day", Value.Num(date.day.toReal)),
-      ("weekday", Value.Num(date.weekday.isoNumber.toReal)),
-    ]
+  val withoutNames = mutable.Set[string]()
 
-impl Display for WrittenDate
-  display(out: Writer, spec: FormatSpec) = out.writeField(written, spec)
+  // `\format{date}{D MMMM YYYY}`, `format(d, "D MMMM YYYY")` in an expression: the date by a pattern (see [DatePattern]). The
+  // names in it are English. Where the text is in another language, one with names is written as `2027-05-04`, for an
+  // English date in it would look right and be wrong.
+  t.processor.registerFunction(
+    "format",
+    2,
+    (p, place) ->
+      val outer = isRead
+      isRead = true
+      val read = p.evalStringArgument(place)
+      isRead = outer
+      val given = read?
+      val written = p.evalStringArgument(place)?.toString
+      if given is not Value.Day(date, _)
+        return failure(s"\\format: ${whyNoDate(given)}", place)
+      val pattern = DatePattern.read(written).mapErr(message ->
+        TexishError(s"\\format: $message", place))?
+      val foreign = t.engine.language.filter(tag -> tag.split('-').head != "en")
+      val text = foreign match
+        Some(tag) if pattern.hasNames ->
+          if not withoutNames.contains(tag)
+            t.handler.variables.noteMember(withoutNames, tag)
+            withoutNames += tag
+            t.handler.warning(
+              s"\\format: texish does not know the names of the months and days in '$tag', so the date is written $date; a pattern of numbers, such as D.M.YYYY, is written in every language",
+              place,
+            )
+          date.toString
+        _ -> pattern.write(date)
+      p.outputResult(Value.Text(text)),
+  )
+
+// Why `value` is not a date that can be written.
+private whyNoDate(value: Value) -> string
+  if value.isAbsent
+    return "the date is empty; given(…) asks whether there is one"
+  val advice = if readDay(
+    "",
+    value.toString.trim,
+  ).isOk then s"; date(\"${value.toString.trim}\") makes one of it"
+    else ""
+  s"'$value' is not a date$advice"
 
 // `date` written out in the language `tag`; `None` for a language whose names of the months are not known. Chinese,
 // Japanese and Korean number them.

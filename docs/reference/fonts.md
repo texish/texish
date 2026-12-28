@@ -131,7 +131,8 @@ comes next.
 
 ## Languages
 
-The language says where words are parted at the end of a line, how `\today` and quotations are written, and the order of an index.
+The language says where words are parted at the end of a line, how quotations are written, and the order of an index. The day that
+[`\today`](language.md#today) gives is in words for English, Chinese, Japanese and Korean, and in digits for the others.
 
 | Command | What it does |
 |---|---|
@@ -164,7 +165,7 @@ Il était une fois un gardien. \foreign{en-us}{Nobody speaks.} Il écoutait.
 | Setting | What it is | Default |
 |---|---|---|
 | `numerals` | the numerals of the document | `arabic` |
-| `sortlanguage` | the language whose order an index and `\sortwords` go by, as `de-u-co-phonebk` | that of the text |
+| `sortlanguage` | the language whose order an index, `\sort` and `\sortedgroups` go by, as `de-u-co-phonebk` | that of the text |
 | `cjklatinspace` | the space between a Chinese or Japanese character and a Latin letter, as a part of the width of the former | 0.25 |
 | `hangulpenalty` | what it costs to end a line inside a Korean word: 0 is after any syllable, 10000 only at a space | 5000 |
 | `pardir` | 1 where the paragraph is read from the right; what `\rtl` sets | 0 |
@@ -172,5 +173,5 @@ Il était une fois un gardien. \foreign{en-us}{Nobody speaks.} Il écoutait.
 
 ## The day
 
-`\today` is the day the document is set, as its language writes it: December 26, 2026. In an expression `today.year`,
-`today.month`, `today.day` and `today.weekday` are its parts; see [the language](language.md#the-day).
+`\today` is the day the document is set: December 26, 2026, or 2026-12-26 in a language whose months the engine does not know. In
+an expression `today` is a date, with which you can calculate, and `\format` writes one by a pattern; see [the language](language.md#dates).

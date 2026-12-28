@@ -5,7 +5,7 @@ and sheets for a printer.
 
 ## Paper and margins
 
-`\geometry` says it all at once, before the first word of the document, and holds for all of it:
+`\geometry` says it all at once, and at the beginning of the document it holds for all of it:
 
 ```texish
 \geometry paper:a5 margin:18mm bottom:22mm
@@ -28,6 +28,21 @@ A small page.
 | `bleed:` `innerbleed:` `marks:` `turnpages:` | see [for a printer](#for-a-printer) |
 
 An option is written `name:value`, with no comma. Without any of this the paper is letter with margins of one inch.
+
+After the first word the paper, a bleed and marks can no longer change, which is an error, and the margins can. They hold from
+there to the end of the document, also where `\geometry` stands in a group. The place for it is the start of a page:
+
+```texish
+\geometry paper:a6 margin:15mm
+A page with narrow margins.
+\newpage
+\geometry left:30mm bottom:40mm
+This page and those after it have wider ones.
+```
+
+In the middle of a page it is for that whole page, which has one place on the paper: what is on it already moves to the new left and
+top margins with its lines as long as they were, the paragraph that `\geometry` stands in and those after it have the new width, and
+the page ends at the new bottom margin.
 
 The same as settings, which a macro may read: `paperwidth` 612pt, `paperheight` 792pt, `hoffset` and `voffset` (the left and the
 upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text, in a length also `\textwidth` and `\textheight`), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
