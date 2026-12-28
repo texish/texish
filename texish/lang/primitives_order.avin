@@ -1,0 +1,460 @@
+module texish.lang
+
+import avin.collections.mutable
+import dev.avinlang.collation.{SortKey as CollationKey}
+
+// Items in order and in groups: `\sort`, `\minimum`, `\maximum`, `\total` and `\groupby`. Their option `by:` says what of
+// an item they go by: a field of it, several fields, or a key that is worked out for it, and without it the item itself.
+//
+// What is compared is a column, the same thing of each item, and a column is of one kind, which is decided for the whole of
+// it. If each pair of items decided for itself, 9, 10 and `1a` would go in a circle: 9 before 10 as numbers, `10` before
+// `1a` and `1a` before `9` as texts.
+private registerOrder(processor: Processor)
+  processor.registerFunction("sort", 1, sortCommand, options = ["by", "order"])
+  processor.registerFunction("minimum", 1, extreme("minimum", isGreatest = false), options = ["by"])
+  processor.registerFunction("maximum", 1, extreme("maximum", isGreatest = true), options = ["by"])
+  processor.registerFunction("total", 1, totalCommand, options = ["by"])
+  processor.registerFunction("groupby", 1, groupByCommand, options = ["by"])
+
+// `\sort by:{line sold} order:{ascending descending} {items}`: the items in order, equals in the order they had, and those
+// that have nothing to go by last. Texts go in the order of the language of the document, or with `order:characters` by
+// their characters.
+private sortCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val given = optionsWithBy(processor, "sort", ["by", "order"], place)?
+  val sorting = Sorting("sort", processor, byOf(processor, "sort", given, place)?, place)
+  val items = itemsIn(processor.evalListArgument(place)?)
+  val columns = sorting.columns(items)?
+  val order = orderOf(given.get("order"), columns.length, place)?
+  val keys = sorting.keysOf(columns, order.byCharacters)?
+  val sorted = items.indices.toVector.sortWith((i, j) -> compareRows(keys, order.descending, i, j))
+  giveData(processor, Sequence(sorted.map(items)))
+
+// `\minimum by:sold {items}` and `\maximum by:sold {items}`: the item that has the least or the greatest, the first of
+// equals. One that has nothing to go by is passed over, and where there is no other the result is nothing.
+private extreme(command: string, isGreatest: bool) -> Command = (processor, place) ->
+  val given = optionsWithBy(processor, command, ["by"], place)?
+  val sorting = Sorting(command, processor, byOf(processor, command, given, place)?, place)
+  val items = itemsIn(processor.evalListArgument(place)?)
+  val keys = sorting.keysOf(sorting.columns(items)?, byCharacters = false)?
+  val descending = keys.map(_ -> isGreatest)
+  var best = 0
+  for i in 1..<items.length do if compareRows(keys, descending, i, best) < 0 then best = i
+  val isAny = items.nonEmpty and keys.exists(column -> column(best) is not Missing)
+  giveData(processor, if isAny then items(best) else Undefined)
+
+// `\total by:sold {items}`: the sum of numbers.
+private totalCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val given = optionsWithBy(processor, "total", ["by"], place)?
+  val by = byOf(processor, "total", given, place)?
+  if by is Fields(names) and names.length > 1
+    return failure(s"\\total: by: names ${names.length} fields, and one can be added", place)
+  val sorting = Sorting("total", processor, by, place)
+  val column = sorting.columns(itemsIn(processor.evalListArgument(place)?))?.head
+  var total = 0.0
+  for (value, i) in column.values.zipWithIndex
+    value.number match
+      Some(n) -> total += n
+      None if value.isAbsent ->
+        return failure(s"\\total: ${column.nameOf(i)} is empty, not a number", place)
+      None if by is Itself and value is not Mapping(_) ->
+        return failure(s"\\total: '$value' is not a number", place)
+      None ->
+        return failure(
+          s"\\total: ${column.nameOf(i)} is ${kindOf(value)}, not a number${sorting.advice(value)}",
+          place,
+        )
+  giveData(processor, Num(total))
+
+// `\groupby by:line {items}`: the items in groups that have the same there, in the order in which each first comes. A group
+// is a map: `key` is what its items have, a sequence for several fields, and `items` are those in it, in the order they
+// had. Items that have nothing there are a group too, whose key is nothing.
+private groupByCommand(processor: Processor, place: Option[Position]) -> Outcome
+  val given = optionsWithBy(processor, "groupby", ["by"], place)?
+  val sorting = Sorting("groupby", processor, byOf(processor, "groupby", given, place)?, place)
+  val items = itemsIn(processor.evalListArgument(place)?)
+  val columns = sorting.columns(items)?
+  val numbers = mutable.Map[Vector[string], int]()
+  val keys = Buffer[Value]()
+  val groups = Buffer[Buffer[Value]]()
+  for (item, i) in items.zipWithIndex
+    for column in columns do sorting.checkComparable(column, i)?
+    val values = columns.map(column -> if column.values(i).isAbsent then Nil else column.values(i))
+    val number = numbers.getOrElseUpdate(values.flatMap(sameness), keys.length)
+    if number == keys.length
+      keys += (if values is [only] then only else Sequence(values))
+      groups += Buffer[Value]()
+    groups(number) += item
+  giveData(
+    processor,
+    Sequence(keys.toVector.zip(groups.toVector).map((key, members) ->
+      Mapping({"key": key, "items": Sequence(members.toVector)}))),
+  )
+
+// What two values have in common that are the same key of a group: that they are shown alike, as the number 4 and the
+// text `4` of a field are.
+private sameness(value: Value) -> Vector[string] = value match
+  Sequence(parts) -> ("[" +: parts.flatMap(sameness)) :+ "]"
+  _ -> [value.toString]
+
+// The items of a list. A number alone is the only one, and not its digits.
+private itemsIn(list: Value) -> Vector[Value] = if list is Num(_) then [list] else list.elements
+
+// --- what the items go by
+
+// What `by:` says.
+private data By
+  Itself
+  Fields(names: Vector[string])
+  Key(key: ItemKey)
+
+// `r -> r.sold / r.days`: what is worked out for an item, which has the name `name` in it. `body` is the expression as it is
+// written, with `name` as the last of its parameters, and `arguments` are those of the others.
+//
+// It is a value where it is an argument of a function, `sort(rows, by: r -> r.sold)`, and so can be handed on by a macro.
+private class ItemKey(name: string, body: Code, arguments: Vector[Span]): HostObject
+  override kind -> string = "a key for each item"
+
+  // What it is for `item`.
+  of(item: Value, processor: Processor, place: Option[Position]) -> Result[Value, TexishError] =
+    val argument = argumentHolding(Variable(name, item), None)
+    processor.keepingContent(() ->
+      processor.evalExpression(body.whole(arguments :+ argument), place))
+
+impl Display for ItemKey
+  display(out: Writer, spec: FormatSpec) =
+    out.writeField(s"$name -> ${sourceText(body.tokens).trim}", spec)
+
+// The key that has `tokens` for its expression, which are written where `parameters` stand for `arguments`. The name of the
+// item goes before a parameter of the same name.
+private itemKey(
+    name: string,
+    tokens: Vector[Token],
+    parameters: Vector[string],
+    arguments: Vector[Span],
+) -> ItemKey =
+  if arguments.length == parameters.length then
+    ItemKey(name, Code(tokens, parameters :+ name), arguments)
+  else ItemKey(name, Code(tokens, [name]), [])
+
+// Reads the options of a command that takes `by:`, which is kept as it is written, since a key in it is worked out only when
+// there is an item.
+private optionsWithBy(
+    processor: Processor,
+    command: string,
+    known: Vector[string],
+    place: Option[Position],
+) -> Result[GivenOptions, TexishError]
+  val given = processor.optionsOf(command, known, place, asWritten = ["by"])?
+  if given.contains("by") and processor.peekToken() is Text(s, at) and s.startsWith("->")
+    return failure(s"\\$command: a key stands in braces, by:{r -> r.sold}", at.orElse(place))
+  Ok(given)
+
+// What the option `by:` of `command` says. One that is empty says nothing, as where a macro hands on what it was not given.
+private byOf(
+    processor: Processor,
+    command: string,
+    given: GivenOptions,
+    place: Option[Position],
+) -> Result[By, TexishError]
+  if given.written.get("by") is not Some(written) then return Ok(Itself)
+  val span = written.bareAsGiven
+  if keyIn(command, span, place)? is Some(key) then return Ok(Key(key))
+  val items = itemsOf(span)
+  var names: Vector[string] = []
+  for item in items
+    if not item.tokens.exists(_.isNamed)
+      names = names :+ sourceText(stripOuterBraces(item.tokens)).trim
+    else processor.evalStringSpan(item, place)?.plain match
+      Native(key: ItemKey) if items.length == 1 -> return Ok(Key(key))
+      value if value.isAbsent -> ()
+      Sequence(parts) if items.length == 1 -> names = parts.map(_.toString)
+      Text(s, _) if items.length == 1 and standForWords(items) -> names = splitWords(s)
+      value -> names = names :+ value.toString
+  if names.contains("->")
+    return failure(s"\\$command: a key is written in the option itself, by:{r -> r.sold}", place)
+  Ok(if names.isEmpty then Itself else Fields(names))
+
+// The key that `span` is, where there is a `->` in it.
+private keyIn(
+    command: string,
+    span: Span,
+    place: Option[Position],
+) -> Result[Option[ItemKey], TexishError]
+  var depth = 0
+  for i in span.from..<span.until
+    span.code.tokens(i) match
+      BeginGroup(_) -> depth += 1
+      EndGroup(_) -> depth -= 1
+      Text(s, at) if depth == 0 and s.splitOnce("->") is Some((before, after)) ->
+        val head = sourceText(span.code.tokens.slice(span.from, i)) + before
+        val name = head.trim
+        if name.contains(",")
+          return failure(
+            s"\\$command: by: takes a key for one item, r -> r.sold, and no comparison of two",
+            place,
+          )
+        if not isName(name)
+          val said = if name.isEmpty then "nothing" else s"'$name'"
+          return failure(
+            s"\\$command: before -> stands the name of the item, as in by:{r -> r.sold}, and not $said",
+            place,
+          )
+        val rest = if after.isEmpty then [] else [Token.Text(after, at)]
+        val tokens = rest ++ span.code.tokens.slice(i + 1, span.until)
+        return Ok(Some(itemKey(name, tokens, span.code.parameters, span.arguments)))
+      _ -> ()
+  Ok(None)
+
+// --- the columns
+
+// One thing of each item, `called` as an error says it: the item itself for an empty text.
+private data Column(called: string, values: Vector[Value])
+
+impl Column
+  // The value for the item at `i`, as an error names it.
+  private nameOf(i: int) -> string =
+    if called.isEmpty then s"item ${i + 1}" else s"$called of item ${i + 1}"
+
+// What `command` goes by in a list of items.
+private class Sorting(
+    command: string,
+    processor: Processor,
+    by: By,
+    place: Option[Position],
+)
+  // The names of the fields that the items have, once the columns have been read.
+  private var known: () -> Vector[string] = () -> []
+
+  // What each of the `items` has of each thing that they go by.
+  columns(items: Vector[Value]) -> Result[Vector[Column], TexishError]
+    known = () -> items.flatMap(fieldNames).distinct
+    by match
+      Itself -> Ok([Column("", items)])
+      Fields(names) ->
+        checkFields(items)?
+        var columns: Vector[Column] = []
+        for name in names do columns = columns :+ fieldColumn(items, name, names)?
+        Ok(columns)
+      Key(key) ->
+        val values = Vector.newBuilder[Value]()
+        for item in items do values.addOne(key.of(item, processor, place)?)
+        Ok([Column("the key", values.result())])
+
+  // Fails where one of the `items` can have no fields.
+  private checkFields(items: Vector[Value]) -> Outcome
+    val at = items.indexWhere(item ->
+      not (item is Mapping(_) or item.isAbsent or fieldNames(item).nonEmpty))
+    if at < 0 then Ok(())
+    else
+      failure(
+        s"\\$command: item ${at + 1} is ${kindOf(items(at))}, which has no fields for by:",
+        place,
+      )
+
+  private fieldColumn(
+      items: Vector[Value],
+      name: string,
+      names: Vector[string],
+  ) -> Result[Column, TexishError]
+    val found = items.map(fieldNamed(_, name))
+    if items.nonEmpty and not found.exists(_.isDefined)
+      val whole = names.mkString(" ")
+      val said = s"\\$command: no item has a field '$name'"
+      if names.length > 1 and known().contains(whole)
+        return failure(
+          s"$said; a name with a space in it stands in its own braces, by:{{$whole}}",
+          place,
+        )
+      return failure(said + thereAre, place)
+    Ok(Column(s"'$name'", found.map(_.getOrElse(Nil))))
+
+  private thereAre -> string =
+    if known().isEmpty then "" else s"; there are ${known().mkString(", ")}"
+
+  // What an error says further of `value`, which is an item where a field of it was meant.
+  advice(value: Value) -> string =
+    if by is Itself and value is Mapping(_) then s"; by: names a field of it$thereAre" else ""
+
+  // The columns as keys that can be compared.
+  keysOf(
+      columns: Vector[Column],
+      byCharacters: bool,
+  ) -> Result[Vector[Vector[SortKey]], TexishError]
+    var keys: Vector[Vector[SortKey]] = []
+    for column in columns do keys = keys :+ keysOf(column, byCharacters)?
+    Ok(keys)
+
+  // The keys of a column: of the first kind that all of its values are of, and texts where there is none. Where all are
+  // sequences the first items of them decide, then the second, and each of these is a column of its own.
+  private keysOf(column: Column, byCharacters: bool) -> Result[Vector[SortKey], TexishError]
+    val values = column.values
+    for kind in keyKinds
+      if values.forall(value -> value.isAbsent or kind.key(value).isDefined)
+        return Ok(values.map(value -> if value.isAbsent then Missing else kind.key(value).get))
+    if values.forall(value -> value.isAbsent or value is Sequence(_))
+      val width = values.map(partsOf(_).length).max
+      var parts: Vector[Vector[SortKey]] = []
+      for p in 0..<width
+        val called =
+          s"part ${p + 1} of ${if column.called.isEmpty then "the parts" else column.called}"
+        val part = Column(called, values.map(value -> partsOf(value).lift(p).getOrElse(Nil)))
+        parts = parts :+ keysOf(part, byCharacters)?
+      return Ok(values.zipWithIndex.map((value, i) ->
+        if value.isAbsent then Missing
+        else Several(Vector.tabulate(partsOf(value).length, p -> parts(p)(i)))))
+    for i in values.indices do checkText(column, i)?
+    if byCharacters then return Ok(values.map(value ->
+      if value.isAbsent then Missing else Letters(value.toString)))
+    val collator = processor.handler.alphabet(place).collator
+    // a column often has few words, each of them many times
+    val words = mutable.Map[string, SortKey]()
+    Ok(values.map(value ->
+      if value.isAbsent then Missing
+      else
+        val text = value.toString
+        words.getOrElseUpdate(text, Word(collator.key(text)))))
+
+  // Fails where the value for the item at `i` is nothing that a text can be told apart by.
+  private checkText(column: Column, i: int) -> Outcome = column.values(i) match
+    Sequence(_) ->
+      failure(
+        s"\\$command: ${column.nameOf(i)} is a sequence, and not all are, so they have no order",
+        place,
+      )
+    _ -> checkComparable(column, i)
+
+  // Fails where the value for the item at `i` can be compared with no other.
+  checkComparable(column: Column, i: int) -> Outcome
+    val value = column.values(i)
+    val isComparable = value.plain match
+      Mapping(_) | Macro(_, _, _) | Point(_, _) -> false
+      Native(host) -> not host.isSet
+      _ -> true
+    if isComparable then Ok(())
+    else
+      failure(
+        s"\\$command: ${column.nameOf(i)} is ${kindOf(value)}, which cannot be compared${advice(value)}",
+        place,
+      )
+
+private partsOf(value: Value) -> Vector[Value] = if value is Sequence(parts) then parts else []
+
+// The names of the fields that `item` has.
+private fieldNames(item: Value) -> Vector[string] = item match
+  Mapping(entries) -> entries.keys.toVector
+  Native(host) -> host.fields.map((name, _) -> name)
+  _ -> []
+
+private fieldNamed(item: Value, name: string) -> Option[Value] = item match
+  Mapping(entries) -> entries.get(name)
+  Native(host) -> host.fields.find((own, _) -> own == name).map((_, value) -> value)
+  _ -> None
+
+// --- the comparison
+
+// What a value is compared by. The keys of a column are all of one kind, or `Missing`.
+private data SortKey
+  // There is nothing to go by.
+  Missing
+  Amount(number: real)
+  Answer(holds: bool)
+  // A text by its place in the order of a language.
+  Word(key: CollationKey)
+  // A text by its code points.
+  Letters(text: string)
+  Several(parts: Vector[SortKey])
+
+// The kinds of values that have an order of their own. What is of none of them goes as the text it is shown as.
+private data KeyKind
+  Amounts
+  Truths
+
+impl KeyKind
+  // The key of `value`, where it is of this kind.
+  private key(value: Value) -> Option[SortKey] = (self, value) match
+    (Amounts, _) -> value.number.map(SortKey.Amount(_))
+    (Truths, Bool(holds)) -> Some(Answer(holds))
+    _ -> None
+
+// The kinds in the order they are tried for a column.
+private val keyKinds: Vector[KeyKind] = [Amounts, Truths]
+
+// Below 0, 0 or above as the item at `i` comes before, with or after that at `j`, by the first of the columns `keys` in which
+// they differ. An item that has nothing in a column comes last in both directions.
+private compareRows(
+    keys: Vector[Vector[SortKey]],
+    descending: Vector[bool],
+    i: int,
+    j: int,
+) -> int
+  for c in keys.indices
+    val order = (keys(c)(i), keys(c)(j)) match
+      (Missing, Missing) -> 0
+      (Missing, _) -> 1
+      (_, Missing) -> -1
+      (a, b) -> if descending(c) then compareKeys(b, a) else compareKeys(a, b)
+    if order != 0 then return order
+  0
+
+// Below 0, 0 or above as `a` orders before, with or after `b`. In a sequence nothing is before something, and a sequence
+// before every longer one that it begins.
+private compareKeys(a: SortKey, b: SortKey) -> int = (a, b) match
+  (Amount(x), Amount(y)) -> compareNumbers(x, y)
+  (Answer(x), Answer(y)) -> x.compare(y)
+  (Word(x), Word(y)) -> x.compare(y)
+  (Letters(x), Letters(y)) -> x.compare(y)
+  (Several(x), Several(y)) ->
+    for p in 0..<(x.length min y.length)
+      val order = compareKeys(x(p), y(p))
+      if order != 0 then return order
+    x.length - y.length
+  (Missing, Missing) -> 0
+  (Missing, _) -> -1
+  (_, Missing) -> 1
+  _ -> 0
+
+// Below 0, 0 or above as `a` is less than, equal to or greater than `b` where only the two are compared, `a < b`: as numbers
+// where both are numbers, and by their characters otherwise.
+private compareValues(a: Value, b: Value) -> int = (a.number, b.number) match
+  (Some(x), Some(y)) -> compareNumbers(x, y)
+  _ -> a.toString.compare(b.toString)
+
+// Numbers in a total order: -0 before 0, and what is not a number after every number.
+private compareNumbers(x: real, y: real) -> int
+compareNumbers(x, y)
+  | x < y = -1
+  | x > y = 1
+  | x.isNaN = if y.isNaN then 0 else 1
+  | y.isNaN = -1
+  | x == 0.0 = (1.0 / x).compare(1.0 / y)
+  | _ = 0
+
+// Which way each column goes, and whether texts go by their characters.
+private data SortOrder(descending: Vector[bool], byCharacters: bool)
+
+// What the option `order:` says for `count` columns: `ascending` or `descending`, one for all or one for each, and beside
+// them `characters`, which is for all texts.
+private orderOf(
+    given: Option[Value],
+    count: int,
+    place: Option[Position],
+) -> Result[SortOrder, TexishError]
+  val words = given.fold([], value -> value.plain match
+    Sequence(parts) -> parts.map(_.toString)
+    other if other.isAbsent -> []
+    other -> splitWords(other.toString))
+  val known = ["ascending", "descending", "characters"]
+  if words.find(not known.contains(_)) is Some(word)
+    return failure(
+      s"\\sort: order:$word is no order; there are ascending, descending and characters",
+      place,
+    )
+  val ways = words.filter(_ != "characters").map(_ == "descending")
+  if ways.length > 1 and ways.length != count
+    return failure(
+      s"\\sort: order: has ${countOf(ways.length, "direction")} for ${countOf(count, "key")}; write one for all, or one for each",
+      place,
+    )
+  val descending =
+    if ways.length > 1 then ways else Vector.fill(count, ways.headOption.getOrElse(false))
+  Ok(SortOrder(descending, words.contains("characters")))
