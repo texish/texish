@@ -159,7 +159,7 @@ A field that no item has is an error that names those there are:
 | `\use{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document. `\use{./box}` looks beside the document first. A [project](projects.md#packages-in-a-folder) can have packages in folders |
 | `\include{chapter1.texish}` | reads a file as if it stood here |
 | `\whenused{box}{…}` | runs code when that package has been loaded, or never |
-| `\readdata{stations.csv}` | what a file of data holds, CSV, TSV, JSON or JSONL; see [data from a file](language.md#data-from-a-file) |
+| `\readdata{stations.csv}` | what a file of data holds, CSV, TSV, JSON, JSONL or SIFT; see [data from a file](language.md#data-from-a-file) |
 | `\datarows{\names}{fields}` | the same written in the document |
 | `\readbibtex{refs.bib}` | the works in a file of BibTeX, as a map, for the package [`bibliography`](packages/bibliography.md) |
 | `\usfm{john.usfm}` | sets a book of Scripture; it needs the package [`usfm`](packages/usfm.md). With `usfmintro` 0 its introduction is left out |
