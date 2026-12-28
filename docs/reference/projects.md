@@ -243,6 +243,8 @@ A package is named in one of these ways, and several can stand in one command:
 | `github.com/someone/draft@` and 40 digits | one commit, by its whole id, for what has no release |
 | `../signs`, `./signs`, `/Users/ann/signs` | the package in that folder |
 
+A package that comes with texish has no release of its own yet, and `texish add` says that it needs no entry.
+
 ```sh
 texish add github.com/someone/seating
 ```
