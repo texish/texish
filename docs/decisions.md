@@ -1306,7 +1306,7 @@ ewtheorem*` has the same | new |
 | 2026-12-28 | Patterns of a date have D DD M MM MMM MMMM WWW WWWW Y YY YYYY. Another letter from A to Z is an error, words stand between bars, `\|of\|`, and `\|\|` is a bar | a word written plainly would be read as parts of the date | new |
 | 2026-12-28 | `\format` with names in a language that is not English gives `2027-05-04`, with one warning for each language; `\language{none}` gives English names | names by language belong in avin | new |
 | 2026-12-28 | `today` in an expression does not warn of unknown months; `\today` in the text does | an expression may only calculate with it | warnings |
-| 2026-12-28 | `eaddata` reads SIFT files, `.sift`, each value as it is written there. Decimals, and numbers that a real would round, are texts of their digits; times, durations and bytes are texts; tags are dropped, and `types:` is an error | the file says what each value is, and no digit of `4.50` may be lost | new |
+| 2026-12-28 | `\readdata` reads SIFT files, `.sift`, each value as it is written there. Decimals, and numbers that a real would round, are texts of their digits; times, durations and bytes are texts; tags are dropped, and `types:` is an error | the file says what each value is, and no digit of `4.50` may be lost | new |
 | 2026-12-28 | `_` is the item of a function: `by:{_.sold}` is `by:{r -> r.sold}`. Each `_` is the next parameter, so a second one in a function of one item is an error that gives the cure | as in Scala and avin; one item twice has a name | settled with the user |
 | 2026-12-28 | `f(_)` in a key calls `f` with the item, where avin wants `f` alone | a key is an expression, and a macro's name alone is no key | new |
 | 2026-12-28 | `_` in the braces of a command, `by:{\key{_}}`, is an error that offers `key(_)` | braces may hold a text, in which `_` is a character | new |
@@ -1327,3 +1327,11 @@ ewtheorem*` has the same | new |
 | 2026-12-28 | `\trend` over dates counts days, from 2000-01-01, so its slope is by the day | a day is what `f - d` gives | new |
 | 2026-12-28 | `isdate(x)` tells a date from a text | a package has to know which axis to make | new |
 | 2026-12-28 | The time of a table grows evenly with its rows: 10,000 rows in 1.7 s, which were 69 s | shades and rows were looked for from the start for each row | faster |
+| 2026-12-28 | The sets of a `\venn` have names, and expressions are written with them, `\shade{actors and not dancers}`; `labels:` is what is printed | letters that stand for a place have to be looked up | as asked |
+| 2026-12-28 | `\shade`, `\mark` and `\cross` all take an expression. There are no codes for regions; `only:on` leaves out the sets that are not named | two languages for one thing are confused: `AB` was without C, and `A and B` with it | first form dropped |
+| 2026-12-28 | A mark whose expression holds in two regions side by side stands on the line between them; in more, or in two that touch only at a point, it is an error | that is how logic shows that the premises leave it open | new |
+| 2026-12-28 | What `\venn` shades is one area, bordered by the arcs that have a shaded region on one side | pieces beside each other show a seam in viewers of PDF | no |
+| 2026-12-28 | Marks leave their place free in a hatching and in a line, and have no halo | a halo has one color, and what is under a mark may be a mixture | no |
+| 2026-12-28 | `\venn` reads its expressions itself, with `and`, `or`, `not` and parentheses | a variable cannot be set by a name that is worked out, and names of sets such as `line` or `hsize` stay free | no |
+| 2026-12-28 | `overlap:` is the part of a circle's width that lies in the next; with three sets it is more than 1 - √3/2 | below that no region is in all three | new |
+| 2026-12-28 | The circles of `\venn` are of one size and always overlap | a shaded region says that it is empty; areas by numbers cannot be right for three circles | no |

@@ -26,6 +26,7 @@ The links are set by `tools/docs-commands.zsh --write`; the words are written he
 | | [`calendar`](calendar.md) | a month or a year |
 | | [`barcode`](barcode.md) | bar codes, QR codes, Data Matrix codes |
 | Drawings | [`diagram`](diagram.md) | boxes and the lines between them: flowcharts, automata, trees |
+| | [`venn`](venn.md) | Venn diagrams: sets as circles, with regions shaded and marked |
 | | [`plot`](plot.md) | curves, points and bars on two axes |
 | | [`circuit`](circuit.md) | electronics and logic gates |
 | | [`timing`](timing.md) | signals over time |
