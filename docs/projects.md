@@ -197,7 +197,8 @@ for each item and ends it (**new**). In a plot, `x:` and `y:` name fields.
 
 **Dates** are a new kind of value. `date("2027-05-04")` or `types:` makes one; only `YYYY-MM-DD` is read, for
 `04/05/2027` is two different days. `d.year`, `d.month`, `d.day` and `d.weekday` are numbers; `d < f` compares; `f - d`
-is a number of days, `d + 30` a date; `format(d, "D MMMM YYYY")` writes it in the language of the text.
+is a number of days, `d + 30` a date; `format(d, "D MMMM YYYY")` writes it in the language of the text,
+of which only the English names are known until avin has others; a pattern of numbers is written in every language.
 
 **Exact decimals can wait.** Sums of money already come out right to the cent up to many billions, if printed with
 `fixed`. What is lost is the last zero of `4.50`. So at first a decimal of SIFT is a text of its digits, which prints as
@@ -216,8 +217,8 @@ written and counts as a number.
   `sort(stations, by: "sold")`, `sort(stations, by: r -> r.sold)`.
 - `order:` is one word for all fields, or one for each. In both directions equal items keep their order, and items
   without the field come last.
-- **What a column is, is decided once for the whole column**: numbers if all are, else truth values if all are, else texts;
-  dates will come before texts (piece 9). If each pair decided for itself, 9, 10 and `1a` would go in a circle: 9 before 10
+- **What a column is, is decided once for the whole column**: numbers if all are, else truth values if all are, else dates if
+  all are, else texts. If each pair decided for itself, 9, 10 and `1a` would go in a circle: 9 before 10
   as numbers, `10` before `1a` and `1a` before `9` as texts.
 - **Texts go in the order of the document's language**, so Évans is beside Evans; `order:characters` is the order of the
   code points. `\sortby` and `\sortwords` are gone; `\sortedgroups` stays for lists with letters as headings.
@@ -277,7 +278,7 @@ Each names the file and line, in the manifest or the source.
 - Its code for coordinates, versions, checksums and `vendor/` is inside the compiler, in sysl. As an avin library it
   would serve texish too, and shorten pieces 3 and 4.
 
-**In the macro language.** A value that cannot be set; dates, with `<` and `-` on them; `\tablerows`.
+**In the macro language.** A value that cannot be set; `\tablerows`.
 
 ## The order of work
 
@@ -293,7 +294,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 6 | The typeface repositories, the small installation, `texish-fonts` |
 | 7, built | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |
 | 8, built | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field or a key; the old commands converted |
-| 9 | Dates, with numbers and English names; SIFT |
+| 9, built | Dates, with numbers and English names; SIFT |
 | 10 | `\tablerows`, fields in plots |
 | 11–13 | `chess` moved to its repository from end to end, then the other packages |
 

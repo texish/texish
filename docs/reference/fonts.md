@@ -161,5 +161,5 @@ Il était une fois un gardien. \foreign{en-us}{Nobody speaks.} Il écoutait.
 
 ## The day
 
-`\today` is the day the document is set, as its language writes it: December 26, 2026. In an expression `today.year`,
-`today.month`, `today.day` and `today.weekday` are its parts; see [the language](language.md#the-day).
+`\today` is the day the document is set, as its language writes it: December 26, 2026. In an expression `today` is
+a date, with which you can calculate, and `\format` writes one by a pattern; see [the language](language.md#dates).

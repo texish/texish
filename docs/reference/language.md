@@ -188,7 +188,8 @@ Gives what a file of data holds, as a value to keep in a variable. The ending of
 
 - **as:** says how a file with another ending is written: `as:csv`, `as:tsv`, `as:json` or `as:jsonl`.
 - **header:** `off` for a CSV or TSV file whose first row is one like the others. Each row is then a sequence, `r[1]`. The default is `on`.
-- **types:** what the fields of some names have to be: `number`, `text` or `truth`, which is `true` or `false`. See below.
+- **types:** what the fields of some names have to be: `number`, `text`, `truth`, which is `true` or `false`, or `date`, a day such as
+  `2027-05-04`. See below.
 
 `stations.csv` is the file of the examples after it. `\datarows{names}{fields}` makes such rows of what is written in the document.
 
@@ -273,6 +274,8 @@ its spaces, and the type after it:
 \the{stations[1]["Unit price"]}                // 4.5, a number, and no more the text 4.50
 ```
 
+With `date` the fields are [dates](#dates), and otherwise no text is taken for one.
+
 A field that does not fit is an error at its line in the file. An empty field, and a `null`, is as without a type. With `header:off`
 the columns go by their numbers, `types:{2:number}`.
 
@@ -286,24 +289,77 @@ The message:
 stations.csv: \readdata: 'line' is "Coast", not a number such as 412.5 (line 2, column 1):
 ```
 
-## The day
+## Dates
+
+A date is a value of its own. `date("2027-05-04")` makes one in an expression, `types:{opened:date}` makes them of the fields of
+[a file of data](#data-from-a-file), and `today` is the day the document is set. A day is written `YYYY-MM-DD` there and in no
+other way, for `04/05/2027` is two different days, and it has to be one of the calendar.
+
+```texish
+\set members {\readdata types:{joined:date} {members.csv}}
+\set first {\minimum by:joined {\members}}
+\first.name\ joined on \format{\first.joined}{D MMMM YYYY}, \the{today.year - first.joined.year} years ago.
+\set d = {date("2027-05-04")}
+\the{d + 30}, \the{d - 1}, \the{date("2027-12-25") - d} days                // 2027-06-03, 2027-05-03, 235 days
+\if {d < date("2027-06-01") and d.weekday <= 5}a working day of spring\fi
+```
+
+| Written | What it is |
+|---|---|
+| `d.year` `d.month` `d.day` `d.weekday` | numbers; the days of a week are counted from Monday, 1, to Sunday, 7 |
+| `d + 30` `d - 30` | the date so many days on or back, a whole number of them |
+| `f - d` | the number of days from `d` to `f`, below 0 where `f` is the earlier |
+| `d < f` `d <= f` `d = f` | which of two dates is earlier, and whether they are the same day; `=` is so of a text such as `2027-05-04` too |
+| `\format{\d}{D MMMM YYYY}` `format(d, "D MMMM YYYY")` | the date by a pattern: 4 May 2027 |
+| `date(today)` | a date without the words that it shows as |
+
+By itself a date is written `2027-05-04`. In a pattern a run of one letter is a part of the date, and every sign that is no letter
+from A to Z stands for itself. Words stand between bars, `D |of| MMMM`, and two bars are one.
+
+| Pattern | Writes 4 May 2027 as |
+|---|---|
+| `D` `DD` | 4, 04 |
+| `M` `MM` `MMM` `MMMM` | 5, 05, May, May; in August 8, 08, Aug, August |
+| `Y` `YY` `YYYY` | 2027, 27, 2027; the year 987 is 987, 87, 0987 |
+| `WWW` `WWWW` | Tue, Tuesday |
+
+The names are English. In a text of another language a pattern with a name in it gives `2027-05-04`, with a warning; one of numbers,
+`D.M.YYYY`, is written in every language.
+
+`\sort`, `\minimum`, `\maximum` and `\groupby` take dates, by the day. An empty field is no date, `given(r.opened)`. Any
+other calculation is an error, and so is a day that the calendar does not have:
+
+```texish error
+\the{date("2027-02-30")}
+```
+
+```text
+date: there is no day 2027-02-30 (line 1, column 11):
+\the{date("2027-02-30")}
+```
+
+`date(…)` with its parentheses is always this function; a macro or a variable of yours called `date` is beside it.
+
+### Today
 
 `\today` in the text is the day the document is set, written as the language of the text writes it: "December 26, 2026", in
 British English "26 December 2026". Where the engine does not know the months of a language it is `2026-12-26`, with a
-warning. In an expression the day has parts, which are numbers, so that a macro can write it in another way:
+warning. In an expression `today` is that date, and `\set d = {today}` keeps it. A macro can write it in another way:
 
 ```texish
 \today                                     // December 26, 2026
-\the{today.day}.\the{today.month}.\the{today.year}    // 26.12.2026
-\if {today.weekday > 5}the weekend\fi                // the days of a week are counted from Monday, 1, to Sunday, 7
+\format{\today}{D.M.YYYY}                  // 26.12.2026
+\the{date("2099-12-31") - today}           // the days until then
+\if {today.weekday > 5}the weekend\fi
 
 \set mois {janvier février mars avril mai juin juillet août septembre octobre novembre décembre}
 \def ledate d= {\the{d.day} \the{nth(words(mois), d.month)} \the{d.year}}
 \ledate{today}                             // 26 décembre 2026
 ```
 
-A part that a day does not have is an error. `\set d = {today}` keeps the day, with its parts. A macro, a variable or an option
-of yours that is called `today` goes before the command. `texish --date 2027-05-04` fixes the day.
+A part that a day does not have is an error. A macro, a variable or an option of yours that is called `today` goes before the
+command. `texish --date 2027-05-04` or the `date` of a [project](projects.md) fixes the day, and with it all that is calculated from
+it, so that a finished document is the same every time.
 
 ## Macros
 

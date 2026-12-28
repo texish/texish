@@ -52,6 +52,8 @@ loop holds is whole.
 | `\randomitem{\xs}` `\shuffle{\xs}` | an item at random, and all of them in an order at random |
 | `\randomseed{7}` | begins a series that is the same every time |
 
+[Dates](language.md#dates), `date("2027-05-04")`, are values of their own: `\format{\d}{D MMMM YYYY}` writes one.
+
 `\arabic`, `\roman` and the others that print a number in another way are with [the counters](references.md#counters), `\numeral` with
 [the languages](fonts.md#languages). The functions that only an expression has, as `round` and `sqrt`, are listed in
 [the language](language.md#numbers-and-lengths).
@@ -108,7 +110,7 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 
 - `order:` of `\sort` is `ascending` or `descending`, one for all or one for each field. Equal items keep the order they had in
   either, and those with nothing there come last.
-- What is compared are numbers if all are, a text of digits too; else truth values if all are; else texts. So 9 is before 10, and
+- What is compared are numbers if all are, a text of digits too; else truth values if all are, or dates if all are; else texts. So 9 is before 10, and
   in a list with `1a` in it all three are texts. Texts go in the order of the language of the document, Évans beside Evans, or
   of the one that `sortlanguage` names; `order:characters`, alone or beside a direction, takes them by their characters.
 - `\minimum` and `\maximum` give the item, the first of equals, and nothing of an empty list; `\the{best.sold}` is its field.
