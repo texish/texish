@@ -121,8 +121,8 @@ Noto Sans, the signs and emoji of Noto, and Bravura. These are what a document s
 what stands in for another, and what the packages name. **A package names no other typeface outright**, so that it works in
 every installation; one that has a choice, as `music` has with `musicfont`, starts with one of these.
 
-The others are in `texish-fonts`, installed beside it, but for those under `separate` in `typefaces/list.hocon`, which a project
-adds one by one and which stand in for no other. Without it, a document that asks for one is told:
+The others are in `texish-fonts`, installed beside it. Those under `separate` in `typefaces/list.hocon` stand in for no other
+unless a project names them. Without `texish-fonts`, a document that asks for one is told:
 
 ```text
 there is no typeface 'gentium' here: brew install edadma/tap/texish-fonts

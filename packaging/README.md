@@ -24,7 +24,7 @@ calls it by, `alegreya` and so on: the package that `texish add alegreya` fetche
 Japanese and Korean are one folder in the archive, `NotoSerifCJK`, of which each repository has a part.
 
 A new typeface is a repository, a row in `fonts.tsv`, and a description in `typefaces/`, which `list.hocon` there names. One that
-only a package brings, and no archive, needs no row; it stands in the list under `separate`.
+is not to stand in for the letters of other typefaces is named there under `separate` too.
 
 A font goes in only with the text of its license beside it, and never one under the GPL: `archives.py` stops and names it.
 

@@ -439,10 +439,8 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `book comes with texish and has no release of its own: \use{book} needs no entry in texish.hocon` | only `\use` it |
 | `lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon` | only choose it |
 | `gentium is a typeface that has no release of its own: brew install edadma/tap/texish-fonts` | install the typefaces |
-| `charis is a typeface that has no release yet` | wait for one, or put its fonts in a folder of `fonts/` |
 | `hindi is another name of the typeface devanagari: texish add devanagari, or brew install …` | add it by its own name, or install the typefaces |
 | `there is no typeface 'gentium' here: texish add gentium, or brew install …` | do one of the two |
-| `there is no typeface 'charis' here: texish add charis` | do that; no installation promises to have it |
 | `there is no typeface 'harbor' here: the folder fonts/harbor has no .ttf or .otf file in it` | put the fonts in that folder itself, not below it |
 | `\use: 'signs' is a typeface, which \typeface{signs} chooses: it needs no \use` | leave the `\use` out |
 | `the typeface 'signs' is a package here, and the folder fonts/signs too: …` | rename the folder, or take the package out |
