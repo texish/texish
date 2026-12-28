@@ -132,7 +132,8 @@ packages {
 | `music = "1.0.3"` | release 1.0.3 of `github.com/texish/music`, one of texish's own |
 | `git` with `version` | a release of the repository at that address, its tag `v0.4.0` |
 | `git` with `commit` | one commit of it, by its whole id, for what has no release |
-| `path` | the package [in that folder](#packages-in-a-folder) |
+| `path` | the package [in that folder](#packages-in-a-folder), or the [fonts](#folders-of-fonts) |
+| `google` | a family of [Google Fonts](#google-fonts) |
 
 - **The document names all that it uses itself.** What its packages need is fetched too, but `\use{theorem}` in the document wants
   `theorem` in the manifest, though another package brought it.
@@ -147,7 +148,7 @@ packages {
 
 ### What is fetched, and where it is kept
 
-Packages are fetched with the program `git`, over `https`, from repositories that everybody may read. Texish says so in a line for each. No password
+Families of Google Fonts are fetched over `https`, and packages with the program `git`, over `https` too, from repositories that everybody may read. Texish says so in a line for each. No password
 is asked for or sent, and your settings of git are not used. A proxy is taken from the variable `https_proxy` of the environment.
 
 They are kept for all documents in `~/Library/Caches/texish/pkg`, and on Linux in `~/.cache/texish/pkg`. **What is there is used without
@@ -159,6 +160,8 @@ git too. When a release is fetched later and is not the same, texish stops. The 
 ```text
 github.com/someone/seating v0.4.0 sha256:6f1b…
 ```
+
+A family of Google Fonts has a line of its own for each font besides, with its address.
 
 A project that has a folder `vendor/` uses the packages in it and fetches nothing when it is set. [`texish vendor`](#vendor) makes
 that folder.
@@ -194,7 +197,60 @@ All this holds for a package that is fetched too: its repository is such a folde
 ## Typefaces
 
 `\typeface{harbor}` finds, besides [those that are installed](fonts.md#typeface-and-size), the typefaces of the project. None of
-them needs `\loadfont` or `\use`.
+them needs `\loadfont` or `\use`. There are four ways to have one more:
+
+| The typeface is | What to do |
+|---|---|
+| in [Google Fonts](#google-fonts) | `texish add "google:Lora"` |
+| in a folder of the machine, which other documents use too | [`texish add "../my fonts/Harbor"`](#add) |
+| to be kept with the document | put its folder in `fonts/` of the project |
+| a [package](#packages), with a section `typeface` | `texish add` and its name |
+
+### Google Fonts
+
+[Google Fonts](https://fonts.google.com) has more than a thousand families, free to use in print and in PDF. Look there for one that you like, and add it by its
+name, in the folder of the document:
+
+```sh
+texish add "google:Lora"
+```
+
+```text
+fetching lora 37 from Google Fonts
+made texish.hocon
+added lora 37 from Google Fonts: \typeface{lora} chooses it
+```
+
+The document then begins with `\typeface{lora}`, and `\bfseries` and `\itshape` find the bold and the italic of the family. No account is needed.
+
+- **In a document the name is in small letters and without spaces**, as the last line says: `texish add "google:Playfair Display"`
+  gives `\typeface{playfairdisplay}`. The quotes are for the spaces. The address of the page on the family, copied from the
+  browser, does as well as its name.
+- The name is that of Google Fonts with its capitals. For one in small letters the same with a capital for each word is tried.
+- **It is fetched once on a machine**, and all documents use it from then on, without the network. Only `texish add`, `texish update`
+  and the setting of a document whose manifest names the family ever fetch it; a `\typeface` does not.
+- **A document keeps the fonts that it began with.** `texish.sum` has the version of the family, 37 here, and a checksum of each
+  font. Another machine gets the same fonts or an error. [`texish update`](#update) takes the family as it is now.
+- Sent are the name of the family and the version of texish, and nothing of you or the document.
+- The license of the family is kept beside its fonts. One for which none is given is not taken.
+
+In the manifest the family has an entry like a package. The name on the left is the one for `\typeface`, and may be another:
+
+```hocon
+packages {
+  lora { google = "Lora" }
+  heading { google = "Playfair Display" }
+}
+```
+
+Of a family there are the weights that it has, each upright and italic. Where it also comes condensed or drawn for several sizes
+of type, the plain width is taken, and the size nearest to 10 points. For another cut, download the family there, and put the fonts that you want in a
+folder of `fonts/`.
+
+**Without `texish add`** any family can be downloaded in the browser, with "Get font" and "Download all". Unpack it, and put the folder
+in `fonts/` of the project, as below.
+
+### Folders of fonts
 
 **A folder in `fonts/` of the project is a typeface of that name.** It needs no manifest:
 
@@ -206,7 +262,19 @@ harbor-lines/
 ```
 
 Each `.ttf` and `.otf` file in the folder is a face, of the weight and slope that it says of itself. Files in folders below it
-are not read. Where two files are of one style, choosing the typeface is an error that names both.
+are not read, but for a folder `static`: a family downloaded from Google Fonts has its fonts there, and then those are taken, of the plain width
+and size as above. Where two files are of one style, choosing the typeface is an error that names both.
+
+**A folder that is somewhere else** is named by its path, and is a typeface in the same way, without a manifest of its own.
+`texish add "../my fonts/Harbor Signs"` writes the entry, whose name is that for `\typeface`:
+
+```hocon
+packages {
+  harborsigns { path = "../my fonts/Harbor Signs" }
+}
+```
+
+### Packages with a typeface
 
 **A package with a section `typeface` is a typeface**, under the name of the package. The document names it in `packages`, or
 another package brings it. In the package:
@@ -292,7 +360,9 @@ A package is named in one of these ways, and several can stand in one command:
 | `github.com/someone/seating` | the newest release of the repository at that address |
 | `github.com/someone/seating@0.4.0` | that release of it |
 | `github.com/someone/draft@` and 40 digits | one commit, by its whole id, for what has no release |
-| `../signs`, `./signs`, `/Users/ann/signs` | the package in that folder |
+| `../signs`, `./signs`, `~/signs`, `/Users/ann/signs` | the package in that folder, or the typeface, where it has fonts and no manifest |
+| `fonts/signs` | the same: what has a slash, and does not begin with a host such as `github.com`, is a folder |
+| `google:Lora`, `"google:Playfair Display"` | the family of [Google Fonts](#google-fonts) |
 
 A package that comes with texish has no release of its own yet, and `texish add` says that it needs no entry.
 
@@ -351,6 +421,8 @@ draft at commit 3f9a2c1 from github.com/someone/draft stays there
   ```
 
 - A commit and a folder stay as they are.
+- **Of a family of [Google Fonts](#google-fonts)** the fonts are taken that are there now: `lora 38 from Google Fonts, was 37`. Only `texish.sum`
+  is changed by that.
 
 ### packages
 
@@ -417,7 +489,7 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `music 1.0.3 is not on this machine, and github.com cannot be reached` | connect once; from then on it is there |
 | `music 1.0.3: there is no repository …` | correct the name or the address. A package that comes with texish is not named with a version |
 | `packages.signs: version 0.2.0 is asked for, and the package in ../signs is 0.1.0` | correct the version, or remove it |
-| `packages.signs.path: there is no texish.hocon in …, so it is no package` | give the folder a manifest with a section `package` |
+| `packages.signs.path: there is no texish.hocon in …, so it is no package, and no .ttf or .otf file, so it is no typeface` | give the folder a manifest with a section `package`, or put the fonts in it |
 | `document is what texish.hocon says and cannot be set; \title changes the title` | choose another name for the variable |
 | `there is no texish.hocon in … or above: texish add makes one` | go to the folder of the project, or add a package |
 | `texish add takes the packages to add, such as music, github.com/ann/signs@0.4.0 or ../signs` | say what to add |
@@ -425,16 +497,29 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `texish vendor is for all packages of the project, and takes no 'music'` | leave the name out; so for `texish packages` |
 | `texish add takes no -o` | leave the option out |
 | `'https://github.com/ann/signs': write the repository as github.com/ann/signs, without https:// and .git` | write it as the message does |
-| `'ann/signs' is no package: write its name, such as music, its repository, such as github.com/ann/signs, or its folder, such as ../signs` | give the name, the address or the folder |
+| `'ann signs' is no package: write its name, such as music, a family of Google Fonts, such as "google:Playfair Display", a repository, such as github.com/ann/signs, or a folder, such as ../signs` | do one of these |
 | `'1.0' is no version, such as 1.0.3, and no whole id of a commit, which is 40 digits from 0 to 9 and a to f` | write all three numbers, or all 40 digits |
 | `music is asked for twice` | name it once |
 | `signs has no release: name a commit of it, texish add github.com/ann/signs@ and its whole id` | add one commit |
 | `signs 1.0.0 has no texish.hocon, so github.com/ann/signs is no package` | the repository is not a package of texish |
 | `signs 1.0.0 calls itself 'a b', and the name of a package has letters, digits, - and _` | its author has to correct the name |
 | `there is no folder '../sings'` | correct the path |
+| `there is no folder 'ann/signs'; a repository is written with its host, such as github.com/ann/signs` | correct the path, or give the whole address |
 | `'.' is the folder of the project itself` | name another folder |
-| `there is no texish.hocon in …, so it is no package` | give the folder a manifest with a section `package` |
-| `there is no repository github.com/texish/sings, or none that all may read` | correct the name or the address |
+| `there is no texish.hocon in …, so it is no package, and no .ttf or .otf file, so it is no typeface` | the same; or name the folder within it that has the fonts |
+| `Google Fonts has no family 'playfair': …` | write the name as it is at [fonts.google.com](https://fonts.google.com), with its capitals and spaces |
+| `'google:a/b': write the name of the family as Google Fonts has it, …` | give the name, or the address of its page |
+| `font for typeface 'lora' not found; if it is a family of Google Fonts: texish add google:Lora` | correct the name, or type the command. Whether there is such a family is not known before |
+| `lora 37 is not what texish.sum says: its fonts were changed; for the family as it is now: texish update` | update, and look at the pages again |
+| `lora 37: Google Fonts has Lora-Bold.ttf no longer; for the family as it is now: texish update` | the same |
+| `lora is not on this machine, and cannot be fetched from fonts.google.com: …` | do it again; the reason is that of the connection |
+| `lora is not on this machine, and fonts.google.com has no time for it now (its answer is 503): …` | do it again later |
+| `lora: Google Fonts does not answer as texish … expects: …` | download the family in the browser and put its folder in `fonts/`; a newer texish may know the answer |
+| `lora 37: Google Fonts gives no license of the family, so it is not taken` | the same, if you know that you may use it |
+| `--offline asks Google Fonts for nothing` | leave `--offline` out |
+| `packages.lora.google stands alone, …` | leave out what stands beside it: `texish.sum` has the version |
+| `texish.sum: the lines of fonts.google.com/specimen/Lora do not go together: remove them` | do that; they are written anew |
+| `there is no repository github.com/texish/sings, or none that all may read` | correct the name or the address. Of a name alone the message says how to add it if it is a family of Google Fonts |
 | `book comes with texish and has no release of its own: \use{book} needs no entry in texish.hocon` | only `\use` it |
 | `lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon` | only choose it |
 | `gentium is a typeface that has no release of its own: brew install edadma/tap/texish-fonts` | install the typefaces |

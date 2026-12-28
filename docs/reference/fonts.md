@@ -60,8 +60,13 @@ New Computer Modern, {\fontsize{16}larger}, {\fontscale{0.8}{bold} smaller and b
 A document that changes the typeface of its text should change that of its headings too, which the package
 [`typefaces`](packages/typefaces.md) has the settings for.
 
-In a [project](projects.md#typefaces) a typeface can also be a package, or a folder of fonts in the project's `fonts/`; `\typeface`
-then finds it by its name.
+**Any family of Google Fonts** can be added, by one command in the folder of the document:
+
+```sh
+texish add "google:Lora"
+```
+
+`\typeface{lora}` then chooses it. A folder of fonts that you have does as well. [Typefaces of a project](projects.md#typefaces) has both.
 
 These typefaces come with texish:
 
@@ -80,7 +85,7 @@ These typefaces come with texish:
 `gurmukhi`, `kannada`, `telugu`, `tamil`, `ethiopic`, `thai`, `cjksc` (Chinese, simplified), `cjktc` (Chinese, traditional), `cjkjp` (Japanese)
 and `cjkkr` (Korean); and `petaluma`, for music that looks handwritten.
 
-More are added to a [project](projects.md#typefaces) one by one, as with `texish add charis`: `charis`, `petrona` and `playfair` for text,
+`texish-fonts` has besides `charis`, `petrona` and `playfair` for text,
 `greatvibes` and `montecarlo`, which are written with a pen, `roboto`, a sans-serif, and `galatia`, for Greek. A document may give one of these names to
 a font of its own with `\loadfont`.
 

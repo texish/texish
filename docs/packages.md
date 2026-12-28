@@ -128,6 +128,10 @@ unless a project names them. Without `texish-fonts`, a document that asks for on
 there is no typeface 'gentium' here: brew install edadma/tap/texish-fonts
 ```
 
+A project can name a family of Google Fonts, `lora { google = "Lora" }`. It is fetched over `https` and made a package in the cache, with a manifest that says
+its license and the style of each font, so that all else is as for any package. What Google's answers look like, which is described nowhere, is known in
+`texish/project/google.avin` alone. The files are held by `texish.sum`, with their addresses.
+
 In a [project](reference/projects.md#typefaces) a typeface can be a package too, and the message names `texish add gentium` first.
 
 The same is said with the first character of a script that no font here has, where texish knows a typeface for the script.
