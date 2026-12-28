@@ -120,7 +120,8 @@ comes next.
 
 ## Languages
 
-The language says where words are parted at the end of a line, how `\today` and quotations are written, and the order of an index.
+The language says where words are parted at the end of a line, how quotations are written, and the order of an index. The day that
+[`\today`](language.md#the-day) gives is in words for English, Chinese, Japanese and Korean, and in digits for the others.
 
 | Command | What it does |
 |---|---|
@@ -161,5 +162,5 @@ Il était une fois un gardien. \foreign{en-us}{Nobody speaks.} Il écoutait.
 
 ## The day
 
-`\today` is the day the document is set, as its language writes it: December 26, 2026. In an expression `today.year`,
+`\today` is the day the document is set: December 26, 2026, or 2026-12-26 in a language whose months the engine does not know. In an expression `today.year`,
 `today.month`, `today.day` and `today.weekday` are its parts; see [the language](language.md#the-day).

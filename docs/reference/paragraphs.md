@@ -92,7 +92,7 @@ texish chooses the breaks of a paragraph all at once, for the most even spaces. 
 |---|---|---|
 | `tolerance` | how uneven the spaces of a line may be, up to 10000 | 200 |
 | `pretolerance` | the same for the first attempt, without parting words | 100 |
-| `emergencystretch` | room that each line is lent where nothing else is found: `2em` cures most long lines | 0pt |
+| `emergencystretch` | room that each line is lent where nothing else is found: `2em` cures most long lines | 0pt; 3em with the package `base` or `document` |
 | `raggedfallback` | 1: a paragraph that cannot be made even is set uneven at the right, and not with wide gaps | 0 |
 | `raggedstretch` | how far a line that need not be even falls short before it is a bad one; 0 makes such lines as even as can be | 0pt |
 | `hyphenpenalty` | what it costs to part a word; 10000 forbids it | 50 |

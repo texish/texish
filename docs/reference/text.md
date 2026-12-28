@@ -17,7 +17,7 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
 |---|---|
 | `~` | a space at which no line ends: `Section~4` |
 | `\ ` (backslash and space) | a space between words, also where one would be left out; in a [formula](formulas.md#space) too |
-| `\space` | a space, for the body of a macro |
+| `\space` | a space, for the body of a macro. In a formula it is nothing, as every space there: write `\ ` |
 | `\,` `\:` `\;` | thin spaces: 3, 4 and 5 eighteenths of the size of the type; also `\thinspace`, `\medspace`, `\thickspace`. `\negthinspace`, `\negmedspace` and `\negthickspace` go back as far |
 | `\!` | takes away 3 eighteenths |
 | `\quad` `\qquad` | the size of the type, and twice that |

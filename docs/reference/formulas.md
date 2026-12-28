@@ -79,7 +79,7 @@ Each takes one sign, as `\hat` does, or what stands in braces: in `\mathbf ab` t
 ## Space
 
 `\,` `\:` `\;` (also `\thinspace`, `\medspace`, `\thickspace`), `\!` (also `\negthinspace`), `\negmedspace`, `\negthickspace`, `\quad`, `\qquad`
-and `\ ` as in the text; `\mspace{18mu}` is so many eighteenths of the size. `\phantom` and `\smash` are with [the boxes](boxes.md#moving-a-box).
+and `\ ` as in the text, but not `\space`, which is nothing here, as a typed space is; `\mspace{18mu}` is so many eighteenths of the size. `\phantom` and `\smash` are with [the boxes](boxes.md#moving-a-box).
 `\mathstrut` has the height of a parenthesis and is not seen.
 
 `\displaystyle`, `\textstyle`, `\scriptstyle` and `\scriptscriptstyle` choose the size of what comes after them, to the end of the group,

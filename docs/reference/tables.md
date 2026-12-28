@@ -93,7 +93,8 @@ the page, and `\nobreak` forbids it.
 
 `\caption` needs the package `document`. A package may define four macros that the table then runs: `longtableopen` before
 it, `longtableclose` after it, `longtablecontinued` for the line over the head on each page after the first, and
-`longtabletobecontinued` for that under the foot of each before the last.
+`longtabletobecontinued` for that under the foot of each before the last. `longtablecontinued` is run only for a table with a
+`\caption`, since what goes on is named by its number.
 
 ## Tables from a template
 
