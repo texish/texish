@@ -42,7 +42,7 @@ fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
 | `\typeface{ebgaramond}` | another typeface, in the size and style of the text |
 | `\fontsize{14}` | another size; `\fontsize{0.8em}` is a part of the size there is. The lines are 1.2 times that apart, or what `\set baselineskip {13pt}` after it says; the size is the only argument |
 | `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
-| `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
+| `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document, or in a [project](projects.md#naming-files) from its root, as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
 | `\fontfeatures{oldstyle ss01 -liga}` | features of the font: `oldstyle` or `lining`, and `proportional` or `tabular`, for figures, or any four letters that the font knows. A `-` leaves one out. It holds through changes of font |
 
 A font is set by its tables `GSUB` and `GPOS`, which nearly every font has. Some of those that come with a Mac have only Apple's own,

@@ -75,6 +75,36 @@ impl Processor
   evalStringArgument(place: Option[Position]) -> Result[Value, TexishError] =
     evalStringSpan(readBareSpan(place)?, place)
 
+  // Runs `body`, which evaluates one value. In a project a text that it gives has the folder of the file that the first of
+  // it was written in. One that nothing written in a file is part of, as a field of the manifest, counts as the project's.
+  private placed(body: () -> Result[Value, TexishError]) -> Result[Value, TexishError]
+    if projectFolder.isEmpty then return body()
+    val outer = textFolder
+    textFolder = None
+    val value = body()?
+    val isText = value is Text(_, _) or value is Material(_, _, _)
+    val folder = value.folder.orElse(textFolder).orElse(if isText then projectFolder else None)
+    textFolder = outer.orElse(folder)
+    Ok(value.writtenIn(folder))
+
+  // Notes that a text written at `place` is a part of the value that is being evaluated.
+  private notePlace(place: Option[Position]) =
+    if projectFolder.isDefined and textFolder.isEmpty then
+      textFolder = place.flatMap(_.source.folder)
+
+  // `value`, which is written out at `place`: in a project a text has the folder of the file that is in.
+  private writtenAt(value: Value, place: Option[Position]) -> Value =
+    if projectFolder.isEmpty or value is not Text(_, _) then value
+    else
+      notePlace(place)
+      value.writtenIn(place.flatMap(_.source.folder))
+
+  // As [notePlace], for the text of a value.
+  private noteFolder(value: Value) =
+    if projectFolder.isDefined and textFolder.isEmpty and not value.isAbsent
+        and (value is Text(_, _) or value is Material(_, _, _))
+    then textFolder = value.folder.orElse(projectFolder)
+
   // Reads an argument that is a sequence or a map to look into. One word that names such a variable stands for it, `{xs}`
   // or `{row.parts}`, as it does for `\for`; a name that is not set is an error, and anything else is a value as everywhere.
   evalListArgument(place: Option[Position]) -> Result[Value, TexishError]
@@ -98,13 +128,17 @@ impl Processor
       warnOfNearList(span, place)
       evaluate()
 
-  private evalStringSpan(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
+  evalStringSpan(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
     trimBlanks(span.tokens) match
-      [Text(_, _)] -> Ok(Text(span.tokens.map(match
-        Text(s, _) -> s
-        Space(s, _) -> s
-        Newline(_) -> "\n"
-        _ -> "").mkString("")))
+      [Text(_, at)] ->
+        val text = span.tokens.map(match
+          Text(s, _) -> s
+          Space(s, _) -> s
+          Newline(_) -> "\n"
+          _ -> "").mkString("")
+        placed(() ->
+          notePlace(at)
+          Ok(Value.Text(text)))
       _ -> evalSpan(span, place)
 
   // The value of a run of tokens: a variable's, a field's of a map, what a command or a macro gives for the
@@ -116,7 +150,7 @@ impl Processor
   // As `evalTokensExpr`, for a part of a code. A name alone that nothing has set is an error, and so is an entry that its
   // map does not have. `Undefined` is what a command gives that has no value and writes nothing.
   evalSpan(span: Span, place: Option[Position]) -> Result[Value, TexishError]
-    val value = valueOf(span, place)?
+    val value = placed(() -> valueOf(span, place))?
     Ok(if keeping then value else value.plain)
 
   private valueOf(span: Span, place: Option[Position]) -> Result[Value, TexishError]
@@ -148,7 +182,8 @@ impl Processor
         evalPath(Code(core).whole(), place)?.getOrElse(Undefined)
       _ -> Undefined
     alone match
-      Text(_) | Material(_, _) | Macro(_, _, _) | Nil | Undefined -> evalMixedTokens(span, place)
+      Text(_, _) | Material(_, _, _) | Macro(_, _, _) | Nil | Undefined ->
+        evalMixedTokens(span, place)
       value -> Ok(value)
 
   // The value of a name that stands alone, as `written`.
@@ -280,7 +315,9 @@ impl Processor
       given.write(if rest.first is Space(s, _) then s else "\n")
       rest = rest.rest.settled
     rest.tokens match
-      [Text(s, _)] -> given.write(s)
+      [Text(s, at)] ->
+        notePlace(at)
+        given.write(s)
       _ ->
         if rest.isGroup then given.openGroup()
         given.addValue(evalSpan(rest, place)?)
@@ -308,14 +345,18 @@ impl Processor
       token match
         BeginGroup(_) -> written.openGroup()
         EndGroup(_) -> written.closeGroup()
-        Text(s, _) -> written.write(s)
+        Text(s, at) ->
+          notePlace(at)
+          written.write(s)
         Space(s, _) -> written.write(s)
         Newline(_) -> written.write("\n")
         Active(c, _) -> written.write(c.toString)
         ControlSeq(" " | "\n" | "\r" | "\t", _) -> written.write(" ")
         ControlSeq(_, _) | Held(_, _) -> meaningOf(token) match
           Undefined | Nil | Macro(_, _, _) -> ()
-          value -> written.addValue(value)
+          value ->
+            noteFolder(value)
+            written.addValue(value)
         _ -> ()
     written.list
 
@@ -325,14 +366,14 @@ impl Processor
   private runs(token: Token) -> bool = token match
     ControlSeq(name, _) -> handler.get(name) match
       Macro(_, _, _) | Mapping(_) -> true
-      Material(_, content) -> not content.forall(_.isPlain)
+      Material(_, content, _) -> not content.forall(_.isPlain)
       Undefined -> primitives.get(name).fold(true, _.fixedText.isEmpty)
       Native(host) if host.isSet -> true
       // in content a command that does something comes before a variable of its name
       _ -> isCommand(name) and primitives.get(name).exists(_.fixedText.isEmpty)
     Held(variable, _) -> variable.value match
       Macro(_, _, _) | Mapping(_) -> true
-      Material(_, content) -> not content.forall(_.isPlain)
+      Material(_, content, _) -> not content.forall(_.isPlain)
       Native(host) -> host.isSet
       _ -> false
     _ -> false
@@ -362,20 +403,28 @@ impl Processor
   // or else their text, as `5.` is. An active character is itself, so the colour `#808080` is not taken for a number.
   // A variable is its value as shown, and a name with none is nothing.
   evalText(tokens: Vector[Token]) -> Value = stripOuterBraces(tokens) match
-    [Text(s, _)] -> parseWritten(s, handler.fontUnit)
+    [Text(s, at)] ->
+      notePlace(at)
+      parseWritten(s, handler.fontUnit)
     [token] if token.isNamed -> meaningOf(token)
     parts ->
       val out = StringWriter()
       for part in parts
         part match
-          Text(s, _) -> out.write(s)
+          Text(s, at) ->
+            notePlace(at)
+            out.write(s)
           Space(s, _) -> out.write(s)
           Newline(_) -> out.write("\n")
-          Active(c, _) -> out.writeChar(c)
+          Active(c, at) ->
+            notePlace(at)
+            out.writeChar(c)
           ControlSeq(" " | "\n" | "\r" | "\t", _) -> out.write(" ")
           ControlSeq(_, _) | Held(_, _) -> meaningOf(part) match
             Undefined | Nil | Macro(_, _, _) -> ()
-            value -> value.display(out, FormatSpec())
+            value ->
+              noteFolder(value)
+              value.display(out, FormatSpec())
           _ -> ()
       if out.isEmpty then Nil
       else parseWritten(out.text, handler.fontUnit)

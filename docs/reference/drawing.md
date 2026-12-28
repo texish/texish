@@ -208,7 +208,7 @@ In the text a point is printed, `(4, 6)`, and so is a number; a list is not:
 | `\defbitmap{mark}{8}{8}{1}{…}` | a small black image written in the document: its name, width and height in pixels, bits for each, and those in base64 |
 | `\usebitmap width:10pt {mark}` | sets it, in a width, a `height:` or both. `\imagessupported` is 0 where no image can be shown |
 
-A file is looked for beside the document.
+A file is looked for beside the file that names it and beside the document. In a [project](projects.md#naming-files) it is a path from the root, or from the chapter with `./`.
 
 ## Maps
 

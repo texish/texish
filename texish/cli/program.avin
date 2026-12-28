@@ -5,7 +5,11 @@ import avin.io
 import avin.process
 import avin.target
 import avin.time.{Zoned, epochSecondsOption, utc}
-import texish.{Document, currentTime, installedTrees, noPages, readDocument, setDocument, noonOf}
+
+import texish.{
+  Document, PackageCache, Project, currentTime, installedTrees, noPages, noonOf, projectOf,
+  readDocument, setDocument, userPackages, version
+}
 
 // What the program is started in.
 trait Surroundings
@@ -19,6 +23,9 @@ trait Surroundings
   // The trees that fonts, packages, patterns and grammars are installed in, the first to be looked in first.
   installed -> Vector[string]
 
+  // The folder it is started in, whose project is meant where no file is named.
+  directory -> string
+
   // The system, and what the environment has under a name.
   os -> process.Os
   variable(name: string) -> Option[string]
@@ -26,10 +33,14 @@ trait Surroundings
   // The time it is, in the zone of the machine.
   time() -> Zoned
 
+  // The fetched packages, which fetches what is missing if it `mayFetch`, and says so.
+  packages(mayFetch: bool) -> PackageCache
+
   // Starts a program that opens a file, and answers what went wrong, if anything did.
   open(start: Start) -> Result[unit, string]
 
-// The process itself. This is all that reads the environment.
+// The process itself. But for what the fetching of packages takes from it, this is all that reads the
+// environment.
 class ThisProcess: Surroundings
   override input() -> Option[string] =
     if isTerminal(standardInput) then None else Some(io.readAll())
@@ -40,9 +51,12 @@ class ThisProcess: Surroundings
   override installed -> Vector[string] =
     installedTrees(process.env("TEXISHHOME"), process.executable())
 
+  override directory -> string = "."
   override os -> process.Os = target.os
   override variable(name: string) -> Option[string] = process.env(name)
   override time() -> Zoned = currentTime()
+  override packages(mayFetch: bool) -> PackageCache =
+    userPackages(mayFetch, line -> complain(line + "\n"))
   override open(start: Start) -> Result[unit, string] = startProgram(start)
 
 private val standardInput = 0
@@ -73,34 +87,74 @@ run(arguments: Vector[string], around: Surroundings) -> int
 
 // Sets the document, writes it, and opens what was written where that is asked for.
 private typeset(options: Options, around: Surroundings) -> Result[unit, string]
-  val time = timeOf(options, around)?
-  val source = readSource(options.input, around)?
-  val base = outputBase(options.input, options.output)
+  val named = options.input.filter(_ != standardInputName)
+  val project =
+    projectOf(named, around.directory, options.root, around.packages(not options.isOffline))?
+  val time = timeOf(options, project, around)?
+  val file =
+    if options.input.isEmpty and project is Some(own) and own.main.isDefined
+      Some(nearPath(own.mainFile?))
+    else named
+  val source = readSource(file, options.input.isEmpty, project, around)?
+  val target = targetOf(file, options, project)
   val written = setDocument(
     source,
-    options.input,
+    file,
     around.installed,
     report ->
       for message in report.messages do around.complain(message + "\n")
       for warning in report.warnings do around.complain(s"Warning: $warning\n")
       report.document match
-        Ok(document) -> write(document, base, options, around)
+        Ok(document) -> write(document, target, options, around)
         Err(message) ->
           // An earlier PDF left there would pass for this document's.
-          if options.outputType == Pdf then
-            val stale = ensureExtension(base, "pdf")
+          if target.kind == Pdf then
+            val stale = ensureExtension(target.base, "pdf")
             if fs.isFile(stale) then _ = fs.remove(stale)
           Err(message),
     paper = options.paper,
     time = time,
+    project = project,
+    within = options.root,
   )?
   if options.view then view(written, around) else Ok(())
 
+// The name that standard input has among the arguments.
+private val standardInputName = "-"
+
+// Where a document is written: the path without the ending that it may lack, and what is written. `isOfProject` where the
+// manifest of the project names it, and then its folder is made if it is not there.
+private data Target(base: string, kind: OutputType, isOfProject: bool = false)
+
+// Where the document `file` is written: where the options say, or else for the main file of a project where its manifest
+// says, or else beside `file`.
+private targetOf(file: Option[string], options: Options, project: Option[Project]) -> Target
+  if options.output.isEmpty and project is Some(own) and file.exists(own.isMain)
+      and own.outputFile is Some(output)
+  then
+    val ofManifest = if endingOf(output).exists(_.toLower == "png") then Png else Pdf
+    return options.outputType match
+      Some(kind) if kind != ofManifest -> Target(nearPath(stripExtension(output)), kind, true)
+      _ -> Target(nearPath(output), ofManifest, true)
+  Target(outputBase(file, options.output), options.outputType getOrElse Pdf)
+
+// The absolute path `file` as it is said from the working directory, where it is in that or below.
+private nearPath(file: string) -> string =
+  fs.canonicalize(".")
+    .ok
+    .filter(here -> fs.startsWith(file, here))
+    .flatMap(here -> fs.relativeTo(file, here))
+    .getOrElse(file)
+
 // The time the document is set, which is asked for once. What is nearest to this run of the program goes first: its option
-// `--date`, then SOURCE_DATE_EPOCH, which builds that are to be repeated set in place of the clock, then the clock. A
-// date that a document's own project gives belongs between the first two.
-private timeOf(options: Options, around: Surroundings) -> Result[Zoned, string]
-  if options.date is Some(date) then return Ok(noonOf(date))
+// `--date`, then the date in the manifest of the document's project, then SOURCE_DATE_EPOCH, which builds that are to be
+// repeated set in place of the clock, then the clock.
+private timeOf(
+    options: Options,
+    project: Option[Project],
+    around: Surroundings,
+) -> Result[Zoned, string]
+  if options.date.orElse(project.flatMap(_.date)) is Some(date) then return Ok(noonOf(date))
   around.variable(epochVariable) match
     None | Some("") -> Ok(around.time())
     Some(value) -> readEpoch(value)
@@ -119,31 +173,39 @@ private readEpoch(value: string) -> Result[Zoned, string] =
       s"$epochVariable is a whole number of seconds since the beginning of 1970, and not '$value'"
     )
 
+// The text of `file`, or without one of standard input. Where nothing comes from there and the command line `isUnnamed`,
+// with no file and no `-`, it is the manifest of the project that lacks one.
 private readSource(
-    input: Option[string],
+    file: Option[string],
+    isUnnamed: bool,
+    project: Option[Project],
     around: Surroundings,
-) -> Result[string, string] = input match
-  None -> around.input().okOr("no input file given and standard input is a terminal")
-  Some(file) -> readDocument(file)
+) -> Result[string, string] = file match
+  Some(name) -> readDocument(name)
+  None ->
+    val lacking = project.filter(_ -> isUnnamed).flatMap(_.mainFile.err)
+    around.input().okOr(lacking getOrElse "no input file given and standard input is a terminal")
 
 // Writes the document, and answers the files that show its pages.
 private write(
     document: Document,
-    base: string,
+    target: Target,
     options: Options,
     around: Surroundings,
 ) -> Result[Vector[string], string]
   if document.pages.isEmpty then return Err(noPages)
+  if target.isOfProject and fs.parent(target.base) is Some(folder)
+    fs.createDirAll(folder).mapErr(e -> s"cannot make the folder $folder: ${e.kind.description}")?
   if options.labels is Some(file)
     fs.writeText(file, document.labels).mapErr(e -> s"cannot write $file: ${e.kind.description}")?
     around.say(s"wrote $file\n")
-  val files = options.outputType match
+  val files = target.kind match
     Pdf ->
-      val file = ensureExtension(base, "pdf")
+      val file = ensureExtension(target.base, "pdf")
       document.writePdf(file)?
       [file]
     Png ->
-      val files = imageFiles(base, document.pages.length)
+      val files = imageFiles(target.base, document.pages.length)
       document.writeImages(files, options.dpi)?
       files
   for file in files do around.say(s"wrote $file\n")

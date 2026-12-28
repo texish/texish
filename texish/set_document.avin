@@ -2,7 +2,9 @@
 // what it says, what is to be warned of, and its pages, to be looked at, drawn or written to a file.
 //
 // ```
-// setDocument(readDocument("paper.texish")?, Some("paper.texish"), installation(), report ->
+// val file = Some("paper.texish")
+// val project = projectOf(file)?
+// setDocument(readDocument("paper.texish")?, file, installation(), project = project, use = report ->
 //   for warning in report.warnings do eprintln(warning)
 //   report.document.flatMap(document -> document.writePdf("paper.pdf")))
 // ```
@@ -11,11 +13,12 @@ module texish
 import avin.collections.mutable
 import avin.fs
 import avin.time.{Date, Time, Zoned, localZone, now, utc}
-import texish.assets.{AssetSource, DiskStore, NotingStore, StoredAssets}
+import texish.assets.{AssetSource, ConfinedStore, DiskStore, NotingStore, StoredAssets}
 import texish.font.{DocumentFonts, FontFiles}
 import texish.hyphenation.{Hyphenator, PatternLibrary, PatternSource}
 import texish.lang.Position
 import texish.layout.Color
+import texish.project.{PackageCache, Project, findProject, userPackages}
 
 import texish.render.{
   CairoImages,
@@ -31,6 +34,7 @@ import texish.render.{
 
 import texish.typeset.{DocumentOptions, TypesetDocument, typesetDocument}
 
+export texish.project.{PackageCache, Project, userPackages}
 export texish.render.{LinkArea, PageImage, Photographs}
 
 // What came of setting a document. `messages` are what it said with `\message`, and `warnings` what may not be as its
@@ -83,6 +87,9 @@ val noPages = "the document has no pages"
 // images from one call to the next. `reading` is told the path of each file that is looked for or read, before it is, and
 // of those that are not there; `file` itself is not among them. `time` is when the document is set, in the zone whose
 // day it is: `\today` gives that day from the beginning to the end, and the PDF that time. `noonOf(date)` fixes it.
+// `project` is the one it is in, as `projectOf(file)` finds it, and its warnings are among those of the document. The day
+// that the project gives is for the caller to take or not. In a project each name is one of a file in it; without one, a
+// document names what files it likes, but with `within` only those in that folder, for a document that is not one's own.
 //
 // It works in the thread that calls it. To stop it, cancel the scope of that thread.
 setDocument[A](
@@ -94,15 +101,25 @@ setDocument[A](
     photographs: Photographs = Photographs(0),
     reading: string -> unit = _ -> (),
     time: Zoned = currentTime(),
+    project: Option[Project] = None,
+    within: Option[string] = None,
 ) -> A = FontLibrary.make() match
   Err(e) -> use(Report([], [], Err(e.message)))
   Ok(library) ->
     defer library.close()
-    val directory = file.flatMap(name -> fs.absolute(name).ok).flatMap(fs.parent).getOrElse(".")
-    val assets = StoredAssets(NotingStore(DiskStore(), reading), installed = installed)
+    val folder = folderOf(file)
+    if within is Some(top) and not isWithin(folder, top)
+      return use(Report([], [], Err(s"${file.getOrElse("the working directory")} is outside $top")))
+    val store = NotingStore(DiskStore(), reading)
+    val (assets, directory) = (project, within) match
+      (Some(own), _) -> (own.files(store, installed), fs.canonicalize(folder).getOrElse(folder))
+      (None, Some(top)) ->
+        (StoredAssets(ConfinedStore(store, top, installed), installed = installed), folder)
+      (None, None) -> (StoredAssets(store, installed = installed), folder)
     val fonts = FontFiles(assets, library)
     defer fonts.close()
     val warnings = Buffer[string]()
+    project.foreach(warnings addAll _.warnings)
     val set = typesetDocument(
       source,
       () -> DocumentFonts(fonts),
@@ -114,6 +131,7 @@ setDocument[A](
         patterns = patternsOf(assets, directory, text -> warnings += text),
         images = CairoImages(photographs),
         day = Some(time.date),
+        project = project,
       ),
     )
     val (messages, warned) = set match
@@ -127,6 +145,27 @@ setDocument[A](
         .map(done -> Document(done, time))
         .mapErr(failure -> described(failure.error, failure.error.position, file)),
     ))
+
+// The project that the document `file` is in, or without a file the folder `directory`: that of the nearest `texish.hocon`
+// there or above, though not above the folder `within`. `None` where there is none, and an error where that file is not as
+// it should be. The packages that its manifest names are taken from `cache`, and fetched into that where it has not got them.
+projectOf(
+    file: Option[string],
+    directory: string = ".",
+    within: Option[string] = None,
+    cache: PackageCache = userPackages(),
+) -> Result[Option[Project], string] =
+  findProject(if file.isDefined then folderOf(file) else directory, version, within, cache)
+
+// Whether `folder` is `top` or in it, also where links lead.
+private isWithin(folder: string, top: string) -> bool =
+  (fs.canonicalize(folder), fs.canonicalize(top)) match
+    (Ok(here), Ok(place)) -> fs.startsWith(here, place)
+    _ -> false
+
+// The folder of the document `file`, from which it names others.
+private folderOf(file: Option[string]) -> string =
+  file.flatMap(name -> fs.absolute(name).ok).flatMap(fs.parent).getOrElse(".")
 
 // The time it is now, in the zone of this machine.
 currentTime() -> Zoned = now().atZone(localZone())

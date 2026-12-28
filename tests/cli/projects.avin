@@ -1,0 +1,285 @@
+module tests.cli
+
+// Documents with a manifest, set by the program.
+import avin.fs
+import avin.process
+import tests.render.pdfText
+
+// Runs `body` with the real path of a new directory, which holds `files`.
+private inProject(files: Vector[(string, string)], body: string -> unit) = inDirectory(dir ->
+  for (name, text) in files do file(dir, name, text)
+  body(fs.canonicalize(dir).ok.get))
+
+private val manifest = raw"""
+document {
+  main = "main.texish"
+  output = "build/harbor.pdf"
+  title = "The $$x$$ of \\Harbor & Lines"
+  subtitle = "Three stations"
+  author = "Ann Lee"
+  date = "2027-05-04"
+  language = "en-GB"
+  keywords = [railways, harbors]
+  press { name = Quay, towns = [Ash, Elm] }
+  edition = 2
+}
+"""
+
+// What a document in a project says, with `say` in its text.
+private said(source: string, text: string = manifest) -> string
+  var err = ""
+  inProject(
+    [("texish.hocon", text), ("main.texish", source)],
+    dir -> err = texish([s"$dir/main.texish"]).err,
+  )
+  err
+
+@test("without a file the main one is set, from anywhere in the project, and goes where the manifest says")
+mainFile()
+  inProject([("texish.hocon", manifest), ("main.texish", "x"), ("a/b/c.texish", "y")], dir ->
+    for folder in [dir, s"$dir/a", s"$dir/a/b"]
+      // what is piped to it is not read
+      for input in [None, Some("piped")]
+        assertEq(
+          texish([], input, directory = folder),
+          Ran(0, s"wrote $dir/build/harbor.pdf\n", ""),
+        )
+        assert(fs.removeAll(s"$dir/build").isOk)
+    // the main file is the same one by its name
+    assertEq(texish([s"$dir/a/../main.texish"]).out, s"wrote $dir/build/harbor.pdf\n")
+    // and any other goes beside itself
+    assertEq(texish([s"$dir/a/b/c.texish"]).out, s"wrote $dir/a/b/c.pdf\n")
+    assertEq(texish(["-", "-o", s"$dir/piped"], Some("z"), directory = dir).out, s"wrote $dir/piped.pdf\n"))
+
+@test("options go before the manifest")
+optionsFirst()
+  inProject([("texish.hocon", manifest), ("main.texish", raw"\message{\today}x")], dir ->
+    assertEq(texish(["-o", s"$dir/other.pdf"], directory = dir).out, s"wrote $dir/other.pdf\n")
+    assertEq(texish(["-t", "png"], directory = dir).out, s"wrote $dir/build/harbor.png\n")
+    assertEq(
+      texish(["-o", s"$dir/plain", "-t", "png"], directory = dir).out,
+      s"wrote $dir/plain.png\n",
+    )
+    assertEq(texish(["--date", "2028-02-29"], directory = dir).err, "29 February 2028\n")
+    // the day of the manifest goes before that of the environment
+    val epoch = texishOn(
+      process.Linux,
+      [],
+      environment = {"SOURCE_DATE_EPOCH": "0"},
+      directory = dir,
+    )
+    assertEq(epoch.ran.err, "4 May 2027\n")
+    file(dir, "texish.hocon", "document { main = \"main.texish\", output = \"a.png\" }")
+    assertEq(texish([], directory = dir).out, s"wrote $dir/a.png\n")
+    assertEq(texish(["-t", "pdf"], directory = dir).out, s"wrote $dir/a.pdf\n")
+    // without an output it goes beside the main file
+    file(dir, "texish.hocon", "document { main = \"main.texish\" }")
+    assertEq(texish([], directory = dir).out, s"wrote $dir/main.pdf\n"))
+
+@test("a project without a main file, or whose main file is not there, says so")
+noMainFile()
+  inProject([("texish.hocon", "document {\n  main = \"mian.texish\"\n}"), ("main.texish", "x")], dir ->
+    assertEq(
+      texish([], directory = dir),
+      Ran(
+        1,
+        "",
+        s"texish: $dir/texish.hocon:2: main is 'mian.texish', and there is no such file in $dir\n",
+      ),
+    )
+    // which is nothing to a document that is named
+    assertEq(texish([s"$dir/main.texish"]).status, 0)
+    file(dir, "texish.hocon", "document {}")
+    assertEq(
+      texish([], directory = dir).err,
+      s"texish: $dir/texish.hocon names no file to set: write main = \"main.texish\" in its section document, or name a file\n",
+    )
+    // what is piped is then the document, as it is where there is no manifest
+    assertEq(
+      texish(
+        ["-o", s"$dir/o.pdf"],
+        Some(raw"\message{\the{given(document)}}x"),
+        directory = dir,
+      ).err,
+      "false\n",
+    )
+    assertEq(texish(["-"], directory = dir).err, "texish: no input file given and standard input is a terminal\n"))
+
+@test("a manifest that is wrong stops the document, and a doubt in it is a warning")
+wrongManifest()
+  assert(said(
+    "x", "document {\n  title = [a]\n}"
+  ) contains "texish.hocon:2: title is a text, such as")
+  assert(said("x", "document {") contains "texish.hocon:1:")
+  assert(said(
+    "x",
+    "document { texish = \"999.0.0\" }",
+  ) contains "texish.hocon:1: texish.hocon asks for texish 999.0.0, and this is ")
+  val warned = said("x", "document {\n  tilte = a\n}")
+  assert(warned.startsWith("Warning: "), warned)
+  assert(
+    warned contains "texish.hocon:2: 'tilte' is no field texish knows; did you mean title?",
+    warned,
+  )
+
+@test(
+  "a document reads the manifest: its texts are plain, its lists sequences and its sections maps"
+)
+reading()
+  assertEq(
+    said(raw"\message{\the{document.title}}\message{\the{document.press.name} \the{size(document.press.towns)} \the{document.press.towns[2]} \the{document.edition + 1}}\for\t{\the{document.keywords}}{\message{\t}}x"),
+    "The $x$ of \\Harbor & Lines\nQuay 2 Elm 3\nrailways\nharbors\n",
+  )
+  assertEq(
+    said(raw"\message{\if {given(document.isbn)}yes\else no\fi \if {given(document.press.name)}yes\else no\fi \if {given(document.press.city)}yes\else no\fi}x"),
+    "no yes no\n",
+  )
+  val missing = said(raw"\the{document.isbn}")
+  assert(
+    missing contains "'document.isbn' is not set; given(document.isbn) asks whether there is one",
+    missing,
+  )
+  assert(missing contains "main.texish: ", missing)
+  assert(said(raw"\the{document.tilte}") contains "did you mean document.title?")
+
+@test("a package reads it too, and a file that is included")
+readingElsewhere()
+  inProject(
+    [
+      ("texish.hocon", manifest),
+      ("own.texish", raw"\def press {\the{document.press.name}}"),
+      ("a/part.texish", raw"\message{\press, \the{document.author}}"),
+      ("main.texish", raw"\use{./own}\include{a/part.texish}x"),
+    ],
+    dir -> assertEq(texish([], directory = dir).err, "Quay, Ann Lee\n"),
+  )
+
+@test("document cannot be set, in no way, and a parameter may have its name")
+readOnly()
+  for source in [
+    raw"\set document {x}",
+    raw"\set document = {1}",
+    raw"\def document {x}",
+    raw"\gdef document {x}",
+    raw"\global\set document {x}",
+    raw"{\keep\set document {x}}",
+    raw"\def m {\set document {x}}\m",
+    raw"\let document today \def d {x}\let document d",
+    raw"\mapset document {title} {x}",
+    raw"\mapdel document {title}",
+    raw"\setbox document \hbox{x}",
+    raw"\for\document{\seq{a}{b}}{x}",
+  ]
+    val err = said(source)
+    assert(
+      err contains "document is what texish.hocon says and cannot be set; \\title changes the title",
+      s"$source: $err",
+    )
+  assertEq(
+    said(raw"\def m document {\message{\document}}\m{mine}\message{\the{document.author}}x"),
+    "mine\nAnn Lee\n",
+  )
+
+@test("without a manifest document is a name like any other")
+noManifest()
+  inProject([("main.texish", raw"\use{document}\message{\if {given(document)}yes\else no\fi}\set document {mine}\message{\document}x")], dir ->
+    assertEq(texish([s"$dir/main.texish"]), Ran(0, s"wrote $dir/main.pdf\n", "no\nmine\n"))
+    // nor is that of the folder the program is started in meant
+    file(dir, "in/texish.hocon", manifest)
+    assertEq(texish([s"$dir/main.texish"], directory = s"$dir/in").err, "no\nmine\n"))
+
+@test("the PDF says what the manifest does, with a package and without")
+information()
+  for start in [
+    "",
+    raw"\use{document}\maketitle ",
+    raw"\use{letter}",
+    raw"\use{resume}\name{Bo Ash}",
+  ]
+    inProject([("texish.hocon", manifest), ("main.texish", start + "x")], dir ->
+      val ran = texish([], directory = dir)
+      assertEq((ran.status, ran.err), (0, ""), start)
+      val body = pdfText(s"$dir/build/harbor.pdf")
+      for entry in [
+        raw"/Title (The $$x$$ of \\Harbor & Lines)",
+        "/Author (Ann Lee)",
+        "/Keywords (railways, harbors)",
+        "D:20270504",
+      ]
+        assert(body contains entry, s"$start: $entry"))
+
+@test("the title of the source holds, with a warning where its words are others")
+titleOverManifest()
+  val lines = "document { title = \"The Harbor Lines\" }"
+  for title in [
+    "The Harbor Lines",
+    raw"The Harbor \\ Lines",
+    raw"The Harbor\\Lines",
+    raw"The \italic{Harbor} \bold{Lines}",
+    "THE HARBOR  LINES",
+    raw"The Harbor Lines\footnote{A note.}",
+  ]
+    assertEq(said(s"\\use{document}\\title{$title}\\maketitle x", lines), "", title)
+  val err = said(
+    "\\use{document}\n\\title{The Harbour Lines}\\maketitle\\message{\\the{document.title}}x",
+    lines,
+  )
+  assert(
+    err contains "the title here is \"The Harbour Lines\", and the one in texish.hocon, which document.title gives, is \"The Harbor Lines\" (line 2",
+    err,
+  )
+  assert(err contains "The Harbor Lines\nWarning: ", err)
+  assertEq(said(raw"\use{document}\title{Any}x", "document { author = Ann }"), "")
+  inProject([("texish.hocon", lines), ("main.texish", raw"\use{document}\title{Other}x")], dir ->
+    assertEq(texish([s"$dir/main.texish"]).status, 0)
+    assert(pdfText(s"$dir/main.pdf") contains "/Title (Other)"))
+
+@test("the title block is the same page whether the manifest gives its lines or the document does")
+titleBlock()
+  val fields = "document { title = \"The Harbor Lines\", subtitle = \"Three stations\", author = \"Ann Lee\", date = \"2027-05-04\" }"
+  val given =
+    raw"\title{The Harbor Lines}\subtitle{Three stations}\author{Ann Lee}\date{May 4, 2027}"
+  page(text: string, source: string) -> Vector[byte]
+    var bytes: Vector[byte] = []
+    inProject([("texish.hocon", text), ("main.texish", source)], dir ->
+      assertEq(texish(["-t", "png", s"$dir/main.texish"]).err, "")
+      bytes = fs.readBytes(s"$dir/main.png").ok.get.toVector)
+    bytes
+  for (load, show) in [
+    (raw"\use{document}", raw"\maketitle x"),
+    (raw"\use{book}", raw"\thetitle, \thesubtitle, \theauthor, \thedate"),
+  ]
+    val wanted = page("document {}", load + given + show)
+    assert(page(fields, load + show) == wanted, load)
+    assert(page("document {}", load + show) != wanted, load)
+  // a manifest without a subtitle leaves no room for one, and what the document gives goes before it
+  val bare = page("document { title = A, author = B }", raw"\use{document}\date{C}\maketitle x")
+  assert(page("document {}", raw"\use{document}\title{A}\author{B}\date{C}\maketitle x") == bare)
+  assert(page(
+      "document { title = A, author = Z, subtitle = \"\" }",
+      raw"\use{document}\author{B}\date{C}\maketitle x",
+    )
+    == bare)
+
+@test("the language is that of the text from its beginning, and one that is none is an error in the manifest")
+language()
+  assertEq(said(raw"\message{\thelanguage, \today}x"), "en-gb, 4 May 2027\n")
+  assertEq(said(raw"\language{en-us}\message{\thelanguage}x"), "en-us\n")
+  val err = said("x", "document {\n  language = \"xq-none\"\n}")
+  assert(err contains "texish.hocon: \\language: 'xq-none' is no language texish knows", err)
+  assert(err contains "(line 2, column 14)", err)
+
+@test("in the working directory, paths are said from there, and mistakes too")
+nearPaths()
+  val err = texish([], directory = "tests/cli/harbor/chapters").err
+  assert(err.startsWith("texish: "), err)
+  assert(
+    err contains "chapters/lines.texish: Unknown command: \\nosuchcommand (line 2, column 1)",
+    err,
+  )
+  inDirectory(dir ->
+    file("tests/cli/harbor", "chapters/fine.texish", "x")
+    defer
+      _ = fs.remove("tests/cli/harbor/chapters/fine.texish")
+      _ = fs.remove("tests/cli/harbor/chapters/fine.pdf")
+    assertEq(texish(["tests/cli/harbor/chapters/fine.texish"]).out, "wrote tests/cli/harbor/chapters/fine.pdf\n"))

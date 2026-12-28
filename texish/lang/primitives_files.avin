@@ -2,7 +2,7 @@ module texish.lang
 
 import avin.collections.mutable
 import avin.io.{IoError, NotFound}
-import texish.assets.{Document, Package, whyUnread}
+import texish.assets.{Document, Package, isRefusal, whyUnread}
 import texish.usfm
 
 // How many files may be included inside one another before one is taken for including itself.
@@ -12,7 +12,8 @@ val includeLimit: int = 500
 //
 // A file that a document names, for any command, is looked for beside the file it is named in, then beside the document,
 // then in the working directory; and a package, a font, a grammar or a pattern file after that where texish is
-// installed. What the arguments of a macro name is named in the file that calls it.
+// installed. What the arguments of a macro name is named in the file that calls it. In a project the rules of
+// [texish.assets.ProjectAssets] hold instead, from the file that the name was written in.
 private registerFiles(processor: Processor)
   processor.register("include", includeCommand)
   val packages = PackageUses()
@@ -22,8 +23,7 @@ private registerFiles(processor: Processor)
 
 // `\include{file}`: reads a file as if its text stood here.
 private includeCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val from = processor.searchDirs
-  val name = readFileName(processor, place)?
+  val (name, from) = readFileName(processor, processor.searchDirs, place)?
   if name.isEmpty then return failure("\\include requires a file path", place)
   if processor.openFiles >= includeLimit
     return failure(
@@ -32,7 +32,7 @@ private includeCommand(processor: Processor, place: Option[Position]) -> Outcome
     )
   val cannotInclude = (error: IoError) -> unreadableFile("include", name, error, place)
   val file = processor.findFile(Document, name, from).mapErr(cannotInclude)?
-  val source = Source(file.text().mapErr(cannotInclude)?, Some(name))
+  val source = Source(file.text().mapErr(cannotInclude)?, Some(name), Some(file.directory))
   val tokenizer = Tokenizer(source, processor.activeChars, reportsPosition = true)
   processor.pushTokenizer(tokenizer, Some(file.directory))
   Ok(())
@@ -47,12 +47,12 @@ private useCommand(
     place: Option[Position],
     packages: PackageUses,
 ) -> Outcome
-  val from = processor.searchDirs
-  val name = readFileName(processor, place)?
+  val (name, from) = readFileName(processor, processor.searchDirs, place)?
   if name.isEmpty then return failure("\\use requires a module name", place)
   processor.findFile(Package, name, from) match
     Err(error) if error.kind is NotFound ->
       failure(s"\\use: module '$name' not found${whyUnread(error)}", place)
+    Err(error) if isRefusal(error) -> Err(unreadableFile("use", name, error, place))
     Err(error) -> cannotLoad(name, error, place)
     Ok(file) ->
       if not processor.claimModule(file.identity) then return Ok(())
@@ -70,7 +70,7 @@ private whenUsedCommand(
     place: Option[Position],
     packages: PackageUses,
 ) -> Outcome
-  val name = readFileName(processor, place)?
+  val (name, _) = readFileName(processor, processor.searchDirs, place)?
   if name.isEmpty then return failure("\\whenused requires a module name", place)
   val code = processor.moduleBody(processor.readBareArgument(place)?)
   if packages.isLoaded(packageName(name)) then runInPackage(processor, code)
@@ -111,9 +111,9 @@ private cannotLoad(name: string, error: IoError, place: Option[Position]) -> Out
 // With `chapters:` a part of the book is set, without its titles and its introduction: a chapter `15`, several `15-17`,
 // or verses, `15:11-32` and `15:11-16:5`. What is wrong with the file is warned of, by chapter and verse.
 private usfmCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val from = processor.searchDirs
+  val searched = processor.searchDirs
   val passage = readPassage(processor, place)?
-  val name = readFileName(processor, place)?
+  val (name, from) = readFileName(processor, searched, place)?
   if name.isEmpty then return failure("\\usfm requires a file path", place)
   val cannotRead = (error: IoError) -> unreadableFile("usfm", name, error, place)
   val file = processor.findFile(Document, name, from).mapErr(cannotRead)?
@@ -145,6 +145,12 @@ private readPassage(
       _ -> failure(s"\\usfm: unknown option '$written' (it takes chapters:)", place)
 
 // Reads the argument that names a file or a package: its text, in which variables and macros count as what
-// they are worth.
-readFileName(processor: Processor, place: Option[Position]) -> Result[string, TexishError] =
-  processor.evalStringArgument(place).map(_.toString.trim)
+// they are worth, and the folders to look for it in. These are `from`, the `searchDirs` from before the command read anything,
+// or in a project the one that the name was written in.
+readFileName(
+    processor: Processor,
+    from: Vector[string],
+    place: Option[Position],
+) -> Result[(string, Vector[string]), TexishError] = processor
+  .evalStringArgument(place)
+  .map(name -> (name.toString.trim, foldersFor(name, from)))

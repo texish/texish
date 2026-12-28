@@ -8,6 +8,7 @@ What texish does and how it is written. Every example is a whole document, or ca
 | Page | What is on it |
 |---|---|
 | [Start](start.md) | installing, a first document, the command and its options, messages |
+| [Projects](projects.md) | a manifest: the main file, the title, the language, the date; how files are named, and packages in folders |
 | [Text](text.md) | what is typed, signs and accents, spaces, notes at the foot |
 | [Fonts and languages](fonts.md) | typefaces, sizes, features; languages and scripts |
 | [Paragraphs](paragraphs.md) | indents, alignment, lines and hyphens |

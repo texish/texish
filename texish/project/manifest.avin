@@ -1,0 +1,347 @@
+module texish.project
+
+import avin.fs
+import avin.time.{Date, OutOfRange, parseDate}
+import dev.avinlang.hocon
+import texish.assets.{DiskStore, pathBelow}
+import texish.lang.{Position, Source, Value, nearestTo}
+
+// Reads the manifest `bytes` of the project in the folder `root`, which messages call `name`. `engine` is the version of
+// texish that reads it. What is wrong is told with the line it is on.
+readManifest(
+    bytes: Array[byte],
+    name: string,
+    root: string,
+    engine: string,
+) -> Result[Project, string]
+  val whole = hocon.parse(bytes, name).mapErr(e ->
+    if e.note.isEmpty then s"$e" else s"$e; ${e.note}")?
+  ManifestReader(name, root, engine, Source(string.fromUtf8Lossy(bytes), Some(name))).read(whole)
+
+// The day `value`, as ISO 8601 writes it, in four, two and two digits, which the calendar has. An error names `what` was
+// to be a day.
+readDay(what: string, value: string) -> Result[Date, string] = parseDate(value) match
+  Ok(date) if value.charCount == 10 -> Ok(date)
+  Err(OutOfRange(_, _)) if value.charCount == 10 -> Err(s"$what: there is no day $value")
+  _ -> Err(s"$what takes a day as YYYY-MM-DD, such as 2027-05-04, and not '$value'")
+
+// Reads the manifest `bytes` of the package in the folder `folder`, which messages call `file`.
+private readPackageManifest(
+    bytes: Array[byte],
+    file: string,
+    folder: string,
+    engine: string,
+) -> Result[PackageManifest, string]
+  val whole = hocon.parse(bytes, file).mapErr(_.toString)?
+  ManifestReader(file, folder, engine, Source(string.fromUtf8Lossy(bytes), Some(file)))
+    .readPackage(whole)
+
+// What the manifest of a package says: what it calls itself, where it does, and which files and packages it uses.
+private data PackageManifest(
+    name: Option[string],
+    version: Option[Version],
+    assets: Vector[string],
+    packages: Vector[PackageEntry],
+    warnings: Vector[string],
+)
+
+// The fields of `document` that texish acts on. Any other is the author's own.
+private val knownFields =
+  ["main", "output", "title", "subtitle", "author", "language", "date", "keywords", "texish"]
+
+// The sections of a manifest. `package` and `typeface` describe a package that is kept in the folder.
+private val knownSections = ["document", "packages", "assets", "package", "typeface"]
+
+// What the entry of a package may say.
+private val packageFields = ["version", "git", "commit", "path"]
+
+private class ManifestReader(name: string, root: string, engine: string, source: Source)
+  private val warnings = Buffer[string]()
+  private val packages = Buffer[PackageEntry]()
+  private val assets = Buffer[string]()
+
+  readPackage(whole: hocon.Value) -> Result[PackageManifest, string]
+    val sections = fieldsOf("a manifest", whole)?
+    val fields = sections.find(_.key == "package") match
+      Some(section) -> fieldsOf("package", section.value)?
+      None -> return Err(s"$name has no section package, so its folder is no package")
+    if fields.find(_.key == "texish") is Some(field) then checkEngine(field)?
+    val calledItself = fields.find(_.key == "name") match
+      Some(field) -> Some(textOf("package.name", field.value, "signs")?)
+      None -> None
+    val version = fields.find(_.key == "version") match
+      Some(field) -> Some(versionOf("package.version", field.value)?)
+      None -> None
+    // what else is there is for whoever works on the package
+    for section in sections if section.key == "packages" or section.key == "assets"
+      checkSection(section)?
+    Ok(PackageManifest(
+      calledItself,
+      version,
+      assets.toVector,
+      packages.toVector,
+      warnings.toVector,
+    ))
+
+  read(whole: hocon.Value) -> Result[Project, string]
+    val sections = fieldsOf("a manifest", whole)?
+    val fields = sections.find(_.key == "document") match
+      Some(section) -> fieldsOf("document", section.value)?
+      None -> []
+    // a manifest for a later engine may hold what this one does not know
+    if fields.find(_.key == "texish") is Some(field) then checkEngine(field)?
+    for section in sections do checkSection(section)?
+    warnOfNames(fields)
+    var document: SeqMap[string, Value] = {}
+    for field in fields do document = document.updated(field.key, valueOf(field)?)
+    written(key: string) -> Option[Written] =
+      fields.find(_.key == key).map(field ->
+        Written(field.value.asWritten getOrElse "", placeOf(field.value.place)))
+    val date = written("date") match
+      Some(day) -> Some(readDay("date", day.text).mapErr(e -> s"$name:${day.place.line}: $e")?)
+      None -> None
+    Ok(Project(
+      root,
+      name,
+      document,
+      written("main"),
+      written("output"),
+      written("language"),
+      date,
+      warnings.toVector,
+      assets.toVector,
+      packages.toVector,
+    ))
+
+  private wrong[A](place: hocon.Place, message: string) -> Result[A, string] =
+    Err(s"$name:${place.line}: $message")
+
+  private warn(place: hocon.Place, message: string)
+    warnings += s"$name:${place.line}: $message"
+
+  private placeOf(place: hocon.Place) -> Position =
+    source.lineStart(place.line).after(place.column - 1)
+
+  // The fields of the section `value`, without those that are null, which is to have none.
+  private fieldsOf(what: string, value: hocon.Value) -> Result[Vector[hocon.Field], string] =
+    value.asFields match
+      Some(fields) -> Ok(fields.filter(field -> not field.value.isNull))
+      None -> wrong(value.place, s"$what is a section, { … }, and not ${kindOf(value)}")
+
+  // The text of `value`. A number is one too, so that a title may be 1984.
+  private textOf(what: string, value: hocon.Value, example: string) -> Result[string, string] =
+    value.node match
+      hocon.Str(text) -> Ok(text)
+      hocon.Num(digits) -> Ok(digits)
+      _ -> wrong(value.place, s"$what is a text, such as \"$example\", and not ${kindOf(value)}")
+
+  private textsOf(
+      what: string,
+      value: hocon.Value,
+      example: string,
+  ) -> Result[Vector[string], string] = value.asVector match
+    Some(items) -> items.traverse(item -> textOf(s"each of $what", item, example))
+    None -> wrong(value.place, s"$what is a list, such as [\"$example\"], and not ${kindOf(value)}")
+
+  private checkEngine(field: hocon.Field) -> Result[unit, string]
+    val asked = textOf("texish", field.value, "0.1.0")?
+    readVersion(asked) match
+      None -> wrong(field.value.place, s"texish is a version, such as \"0.1.0\", and not '$asked'")
+      Some(least) if readVersion(engine).exists(_ < least) -> wrong(
+        field.value.place,
+        s"$manifestName asks for texish $asked, and this is $engine: brew upgrade texish",
+      )
+      _ -> Ok(())
+
+  private checkSection(section: hocon.Field) -> Result[unit, string]
+    val value = section.value
+    section.key match
+      "document" -> Ok(())
+      "package" | "typeface" -> fieldsOf(section.key, value).map(_ -> ())
+      "packages" ->
+        val entries = fieldsOf("packages", value)?
+        for entry in entries do checkPackage(entry)?
+        Ok(())
+      "assets" ->
+        for folder in textsOf("assets", value, "images")? do addAssets(folder, value.place)?
+        Ok(())
+      key ->
+        val advice = nearestTo(key, knownSections)
+          .fold("a field of the document goes in document", near -> s"did you mean $near?")
+        warn(section.keyPlace, s"'$key' is no section texish knows; $advice")
+        Ok(())
+
+  // Adds `folder` to those that a name without a folder is looked for in. One that is not there is warned of, since an empty
+  // folder is easily lost where a project is copied.
+  private addAssets(folder: string, place: hocon.Place) -> Result[unit, string]
+    val full = fs.normalize(fs.join(root, folder))
+    if not isInside(full) then return wrong(place, outside("assets", folder))
+    val names = fs.components(fs.relativeTo(full, root).getOrElse(".")).filter(_ != ".")
+    pathBelow(DiskStore(), root, names) match
+      Some(found) if not found.isExact ->
+        return wrong(place, s"assets: there is no '$folder'; there is ${fs.join(found.names)}")
+      Some(found) if fs.isDir(fs.join(root +: found.names)) -> assets += fs.join(found.names)
+      _ -> warn(place, s"assets: there is no folder '$folder' in $root")
+    Ok(())
+
+  // An entry of `packages`: a version, or a section that says where the package is and which one of it is meant.
+  private checkPackage(entry: hocon.Field) -> Result[unit, string]
+    val what = s"packages.${entry.key}"
+    if not isPackageName(entry.key)
+      return wrong(
+        entry.keyPlace,
+        s"the name of a package has letters, digits, - and _, and '${entry.key}' has something else",
+      )
+    if entry.value.asFields.isEmpty
+      val version = versionOf(what, entry.value)?
+      return addPackage(entry, entry.value.place, version = Some(version))
+    val fields = fieldsOf(what, entry.value)?
+    var (path, address, version, commit) =
+      (None: Option[string], None: Option[string], None: Option[Version], None: Option[string])
+    var place = entry.keyPlace
+    for field in fields
+      val called = s"$what.${field.key}"
+      field.key match
+        "version" -> version = Some(versionOf(called, field.value)?)
+        "path" -> path = Some(textOf(called, field.value, "../signs")?)
+        "git" ->
+          val text = textOf(called, field.value, "github.com/ann/signs")?
+          if not isAddress(text)
+            return wrong(
+              field.value.place,
+              s"$called is a repository, such as \"github.com/ann/signs\", which is read over https, and not '$text'",
+            )
+          address = Some(text)
+        "commit" ->
+          val text = textOf(called, field.value, "3f9a2c1…")?
+          if not isCommit(text)
+            return wrong(
+              field.value.place,
+              s"$called is the whole id of a commit, 40 digits from 0 to 9 and a to f, and not '$text'",
+            )
+          commit = Some(text)
+        _ ->
+          val advice =
+            nearestTo(field.key, packageFields).fold("", near -> s"; did you mean $near?")
+          return wrong(
+            field.keyPlace,
+            s"$what has version, git, commit and path, and no '${field.key}'$advice",
+          )
+      if field.key != "git" and (path.isEmpty or field.key == "path") then place = field.value.place
+    if version.isDefined and commit.isDefined
+      return wrong(entry.keyPlace, s"$what has a version or a commit, and not both")
+    if version.isEmpty and commit.isEmpty and path.isEmpty
+      return wrong(entry.keyPlace, s"$what needs a version, a commit or a path")
+    addPackage(entry, place, path, address, version, commit)
+
+  // Adds the package to those that are named, at `place`. Without an address it is one of texish's own.
+  private addPackage(
+      entry: hocon.Field,
+      place: hocon.Place,
+      path: Option[string] = None,
+      address: Option[string] = None,
+      version: Option[Version] = None,
+      commit: Option[string] = None,
+  ) -> Result[unit, string]
+    val from = address.getOrElse(ownAddress(entry.key))
+    if (version.isDefined or commit.isDefined) and not isAddress(from)
+      return wrong(
+        entry.keyPlace,
+        s"packages.${entry.key}: a package of texish's own has a name in plain letters: write its git, such as \"github.com/ann/signs\"",
+      )
+    packages += PackageEntry(entry.key, s"$name:${place.line}", path, from, version, commit)
+    Ok(())
+
+  private versionOf(what: string, value: hocon.Value) -> Result[Version, string]
+    val text = textOf(what, value, "1.0.3")?
+    readVersion(text) match
+      Some(version) -> Ok(version)
+      None -> wrong(value.place, s"$what is a version, such as \"1.0.3\", and not '$text'")
+
+  // Warns of each field of the author's own that is nearly one that texish knows. Where the manifest has that one too,
+  // both are meant.
+  private warnOfNames(fields: Vector[hocon.Field])
+    val given = fields.map(_.key)
+    val lacking = knownFields.filter(known -> not given.contains(known))
+    for field in fields if not knownFields.contains(field.key)
+      if nearestTo(field.key, lacking) is Some(meant)
+        warn(field.keyPlace, s"'${field.key}' is no field texish knows; did you mean $meant?")
+
+  // What the document reads under the name of `field`.
+  private valueOf(field: hocon.Field) -> Result[Value, string]
+    val value = field.value
+    text(example: string) -> Result[string, string] = textOf(field.key, value, example)
+    field.key match
+      "title" -> text("The Harbor Lines").map(Value.Text(_))
+      "subtitle" -> text("Three stations, one summer").map(Value.Text(_))
+      "author" -> text("Ann Lee").map(Value.Text(_))
+      "date" -> text("2027-05-04").map(Value.Text(_))
+      "texish" -> text("0.1.0").map(Value.Text(_))
+      "keywords" ->
+        textsOf("keywords", value, "railways")
+          .map(words -> Value.Sequence(words.map(Value.Text(_))))
+      "language" ->
+        val tag = text("en-US")?
+        if tag.trim.isEmpty then return wrong(value.place, "language is a tag, such as \"en-US\"")
+        Ok(Value.Text(tag))
+      "main" ->
+        val file = text("main.texish")?
+        checkInside("main", file, value.place)?
+        Ok(Value.Text(file))
+      "output" ->
+        val file = text("harbor-lines.pdf")?
+        if not fs.extension(file).exists(ending -> ["pdf", "png"].contains(ending.toLower))
+          return wrong(
+            value.place,
+            s"output ends in .pdf or .png, which says what is written, and '$file' does not",
+          )
+        checkInside("output", file, value.place)?
+        Ok(Value.Text(file))
+      _ -> Ok(plainValue(value))
+
+  // Checks that the path `file` is that of something in the project, also where links lead.
+  private checkInside(what: string, file: string, place: hocon.Place) -> Result[unit, string]
+    val full = fs.normalize(fs.join(root, file))
+    if full == root then wrong(place, s"$what names a file, and '$file' is none")
+    elif isInside(full) then Ok(())
+    else wrong(place, outside(what, file))
+
+  private isInside(full: string) -> bool =
+    fs.startsWith(full, root) and realPlace(full).exists(place -> fs.startsWith(place, root))
+
+  private outside(what: string, file: string) -> string =
+    s"$what: '$file' is outside the project, which is $root"
+
+// Where `file` is when the links in its path are followed, or for one that is not there the nearest folder above it that
+// is. `None` where a link leads to nothing.
+private realPlace(file: string) -> Option[string] =
+  fs
+    .canonicalize(file)
+    .ok
+    .orElse(if fs.isLink(file) then None else fs.parent(file).flatMap(realPlace))
+
+// A value of the manifest as one of a document: a section is a map, a list a sequence, and a text plain text. A number
+// that would lose digits, as 4.50 would, is the text of them.
+private plainValue(value: hocon.Value) -> Value = value.node match
+  hocon.Obj(fields) ->
+    var entries: SeqMap[string, Value] = {}
+    for field in fields if not field.value.isNull
+      entries = entries.updated(field.key, plainValue(field.value))
+    Value.Mapping(entries)
+  hocon.Arr(items) -> Value.Sequence(items.map(plainValue))
+  hocon.Str(text) -> Value.Text(text)
+  hocon.Num(digits) ->
+    digits.toRealOption
+      .map(Value.Num)
+      .filter(_.toString == digits)
+      .getOrElse(Value.Text(digits))
+  hocon.Bool(holds) -> Value.Bool(holds)
+  hocon.Null -> Value.Nil
+
+private kindOf(value: hocon.Value) -> string = value.node match
+  hocon.Obj(_) -> "a section"
+  hocon.Arr(_) -> "a list"
+  hocon.Str(_) -> "a text"
+  hocon.Num(_) -> "a number"
+  hocon.Bool(holds) -> s"$holds"
+  hocon.Null -> "null"

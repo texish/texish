@@ -1,0 +1,119 @@
+// Projects: a folder with a manifest, `texish.hocon`, which says what the document in it is and what it is made with.
+module texish.project
+
+import avin.fs
+import avin.time.Date
+
+import texish.assets.{
+  AssetSource, DiskStore, FileRoot, FileStore, ProjectAssets, pathBelow
+}
+
+import texish.lang.{Position, Value}
+
+// The name of a manifest.
+val manifestName = "texish.hocon"
+
+// What a manifest says in one of its fields, and where.
+data Written(text: string, place: Position)
+
+// A project, as its manifest describes it.
+data Project(
+    // The folder the manifest is in, without links in its path.
+    root: string,
+
+    // What messages call the manifest.
+    name: string,
+
+    // The fields of its section `document`, for the document to read.
+    document: SeqMap[string, Value] = {},
+
+    // The file that is set where none is named, and the one it is written to: paths from the root.
+    main: Option[Written] = None,
+    output: Option[Written] = None,
+
+    // The language that the text begins in.
+    language: Option[Written] = None,
+
+    // The day the document is of.
+    date: Option[Date] = None,
+
+    // What is to be warned of in the manifest.
+    warnings: Vector[string] = [],
+
+    // The folders in it that a name without a folder is looked for in too, as paths from the root.
+    assets: Vector[string] = [],
+
+    // The packages that it names.
+    packages: Vector[PackageEntry] = [],
+
+    // The packages that it uses, with all that these use themselves in turn.
+    used: Vector[UsedPackage] = [],
+)
+
+impl Project
+  // What the PDF is to say of itself, by the names that `\pdfinfo` has.
+  information -> Map[string, string]
+    val said = Buffer[(string, string)]()
+    for name in ["title", "author"]
+      if document.get(name) is Some(value) then said += (name, value.toString)
+    if document.get("keywords") is Some(value)
+      said += ("keywords", value.elements.map(_.toString).mkString(", "))
+    said.toVector.toMap
+
+  // The files that the document can name: its own and those of its packages, in `store`, and those of the
+  // `installed` trees.
+  files(store: FileStore, installed: Vector[string]) -> AssetSource = ProjectAssets(
+    store,
+    FileRoot(root, assets = assets, packages = packages.map(_.name)) +: used.map(_.root),
+    installed,
+  )
+
+  // The path of the main file, or why there is none to set.
+  mainFile -> Result[string, string] = main match
+    None ->
+      Err(s"$name names no file to set: write main = \"main.texish\" in its section document, or name a file")
+    Some(written) ->
+      val file = fs.normalize(fs.join(root, written.text))
+      val found =
+        pathBelow(DiskStore(), root, fs.components(fs.relativeTo(file, root).getOrElse("")))
+      found match
+        Some(there) if there.isExact -> Ok(fs.join(root +: there.names))
+        _ ->
+          val advice = found.fold("", there -> s"; there is ${fs.join(there.names)}")
+          Err(s"$name:${written.place.line}: main is '${written.text}', and there is no such file in $root$advice")
+
+  // Whether `file` is the main file, whatever path it is named by.
+  isMain(file: string) -> bool =
+    main.exists(written -> fs.isSameFile(fs.join(root, written.text), file).getOrElse(false))
+
+  // The path of the file that the main file is written to, where the manifest names one.
+  outputFile -> Option[string] =
+    output.map(written -> fs.normalize(fs.join(root, written.text)))
+
+// The project that a document in the folder `directory` is in, which is that of the nearest manifest there or above;
+// `None` where there is no manifest, and an error where it is not as it should be. `engine` is the version of texish. With
+// `within`, nothing outside that folder is read: no manifest above it, and no package in a folder. Packages that the manifest
+// names by a version or a commit are taken from `cache`, which fetches what it has not got.
+findProject(
+    directory: string,
+    engine: string,
+    within: Option[string] = None,
+    cache: PackageCache = userPackages(),
+) -> Result[Option[Project], string]
+  val limit = within.map(folder -> fs.canonicalize(folder).getOrElse(folder))
+  isAllowed(folder: string) -> bool = limit.forall(top -> fs.startsWith(folder, top))
+  var here = fs.canonicalize(directory).ok.filter(isAllowed)
+  while here is Some(folder)
+    val file = fs.join(folder, manifestName)
+    if fs.isFile(file)
+      return readProject(file, folder, engine)
+        .flatMap(project -> withPackages(project, engine, limit, cache))
+        .map(Some)
+    here = fs.parent(folder).filter(isAllowed)
+  Ok(None)
+
+private readProject(file: string, folder: string, engine: string) -> Result[Project, string]
+  val isHere = fs.canonicalize(".").ok == Some(folder)
+  val name = if isHere then manifestName else file
+  val bytes = fs.readBytes(file).mapErr(e -> s"cannot read $name: ${e.kind.description}")?
+  readManifest(bytes, name, folder, engine)

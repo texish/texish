@@ -1,0 +1,560 @@
+module tests.project
+
+// Packages that are fetched. No test reaches the network: the repositories are in a folder.
+import avin.fs
+import avin.process.Command
+import avin.threads
+
+import texish.project.{
+  Committed, NoRepository, PackageCache, Project, Released, Repositories, Version, findProject
+}
+
+private val signsAt = "github.com/ann/signs"
+
+private asking(name: string, version: string) -> string =
+  s"$name { git = \"github.com/ann/$name\", version = $version }"
+
+private naming(entries: string*) -> string = s"packages {\n${entries.toVector.mkString("\n")}\n}"
+
+// The packages of a project with their versions, in order.
+private usedIn(project: Project) -> Vector[string] =
+  project.used.map(used -> s"${used.name} ${used.source.shown}")
+
+@test("a package is fetched once, noted in texish.sum, and then used without its repository, by other projects too")
+fetching()
+  withShelf(shelf ->
+    _ = shelf.package(signsAt, "0.1.0")
+    _ = shelf.package(signsAt, "0.2.0")
+    val manifest = naming(asking("signs", "0.1.0"))
+    val used = shelf.project(manifest).get.used
+    assertEq(used.length, 1)
+    val root = used(0).root
+    assertEq(used(0).source, Released(signsAt, Version(0, 1, 0)))
+    assertEq(root.folder, s"${shelf.cacheFolder}/$signsAt/@v0.1.0")
+    assertEq((root.name, root.added), (Some("signs"), Some(s"$signsAt@0.1.0")))
+    assertEq(
+      fs.readText(s"${root.folder}/signs.texish").ok,
+      Some("\\def signs {\\message{signs 0.1.0}}"),
+    )
+    assertEq(shelf.said.toVector, [s"fetching signs 0.1.0 from $signsAt"])
+    assertEq(shelf.sums(), [s"$signsAt v0.1.0"])
+    // nothing else is left in the cache
+    assertEq(fs.listDir(fs.parent(root.folder).get).ok.get, ["@v0.1.0", "@v0.1.0.files"])
+    assertEq(fs.listDir(shelf.cacheFolder).ok.get, [".lock", "github.com"])
+    assert(fs.removeAll(shelf.folderOf(signsAt)).isOk)
+    val before = fs.readText(s"${shelf.root}/texish.sum").ok
+    assertEq(shelf.project(manifest).get.used, used)
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    assertEq(shelf.project(manifest, shelf.cache(mayFetch = false)).get.used, used)
+    assertEq((fs.readText(s"${shelf.root}/texish.sum").ok, shelf.said.length), (before, 1)))
+
+@test("the packages of packages are fetched too, and of each the highest version that is named")
+highest()
+  withShelf(shelf ->
+    _ = shelf.package("github.com/ann/theorem", "1.2.0")
+    _ = shelf.package("github.com/ann/theorem", "1.4.0")
+    _ = shelf.package("github.com/ann/theorem", "1.5.0")
+    _ = shelf.package("github.com/ann/solutions", "1.0.0", naming(asking("theorem", "1.4.0")))
+    val project = shelf
+      .project(naming(asking("theorem", "1.2.0"), asking("solutions", "1.0.0")))
+      .get
+    assertEq(usedIn(project), ["theorem 1.4.0", "solutions 1.0.0"])
+    assertEq(
+      project.used(0).askedBy.map((user, source) -> (user, source.shown)),
+      [
+        (None, "1.2.0"),
+        (Some("solutions"), "1.4.0"),
+      ],
+    )
+    assertEq(project.used(1).root.packages, ["theorem"])
+    assertEq(
+      shelf.sums(),
+      [
+        "github.com/ann/solutions v1.0.0",
+        "github.com/ann/theorem v1.2.0",
+        "github.com/ann/theorem v1.4.0",
+      ],
+    )
+    // the other way round it is the same, and what only a package names is there too
+    val turned = shelf.project(naming(asking("solutions", "1.0.0"), asking("theorem", "1.2.0"))).get
+    assertEq(usedIn(turned), ["solutions 1.0.0", "theorem 1.4.0"])
+    assertEq(usedIn(shelf.project(naming(asking("solutions", "1.0.0"))).get), ["solutions 1.0.0", "theorem 1.4.0"]))
+
+@test(
+  "two versions that do not fit together are an error until the project names one, which then holds"
+)
+majors()
+  withShelf(shelf ->
+    for version in ["1.4.0", "1.5.0", "2.0.0"] do _ = shelf.package(
+      "github.com/ann/theorem",
+      version,
+    )
+    _ = shelf.package("github.com/ann/solutions", "1.0.0", naming(asking("theorem", "2.0.0")))
+    _ = shelf.package("github.com/ann/exam", "1.0.0", naming(asking("theorem", "1.4.0")))
+    val (solutions, exam) = (asking("solutions", "1.0.0"), asking("exam", "1.0.0"))
+    assertEq(
+      shelf.problem(naming(solutions, exam)),
+      "exam 1.0.0/texish.hocon:3: solutions needs theorem 2.0.0 and exam needs 1.4.0: name the one to use in packages of project/texish.hocon",
+    )
+    for (named, held) in [("1.4.0", "1.4.0"), ("1.5.0", "1.5.0"), ("2.0.0", "2.0.0")]
+      val project = shelf.project(naming(solutions, exam, asking("theorem", named))).get
+      assertEq(usedIn(project), ["solutions 1.0.0", "exam 1.0.0", s"theorem $held"]))
+
+@test("a commit is fetched by its id; a commit and a release, and two addresses, are for the project to choose from")
+commits()
+  withShelf(shelf ->
+    val early = shelf.package(signsAt, "0.1.0")
+    val late = shelf.release(signsAt, "", [("texish.hocon", "package { name = signs }")])
+    _ = shelf.package(signsAt, "0.2.0")
+    pinned(commit: string) -> string = s"signs { git = \"$signsAt\", commit = $commit }"
+    val project = shelf.project(naming(pinned(late))).get
+    assertEq(project.used.map(_.source), [Committed(signsAt, late)])
+    assertEq(shelf.said.toVector, [s"fetching signs at commit ${late.take(7)} from $signsAt"])
+    assertEq(shelf.sums(), [s"$signsAt r$late"])
+    assertEq(project.used(0).root.folder, s"${shelf.cacheFolder}/$signsAt/@r$late")
+    val none = "0123456789012345678901234567890123456789"
+    assertEq(
+      shelf.problem(naming(pinned(none))),
+      s"project/texish.hocon:2: signs has no commit $none",
+    )
+    _ = shelf.package("github.com/ann/exam", "1.0.0", naming(pinned(early)))
+    assertEq(
+      usedIn(shelf.project(naming(asking("exam", "1.0.0"), asking("signs", "0.2.0"))).get),
+      ["exam 1.0.0", "signs 0.2.0"],
+    )
+    _ = shelf.package("github.com/ann/other", "1.0.0", naming(asking("signs", "0.2.0")))
+    assertEq(
+      shelf.problem(naming(asking("exam", "1.0.0"), asking("other", "1.0.0"))),
+      s"other 1.0.0/texish.hocon:3: exam needs signs at commit ${early.take(7)} from $signsAt and other needs it 0.2.0 from $signsAt: name the one to use in packages of project/texish.hocon",
+    ))
+
+@test("a release that was changed is not what texish.sum says")
+changedRelease()
+  withShelf(shelf ->
+    _ = shelf.package(signsAt, "0.1.0")
+    val manifest = naming(asking("signs", "0.1.0"))
+    assert(shelf.project(manifest).isOk)
+    val before = fs.readText(s"${shelf.root}/texish.sum").ok
+    _ = shelf.package(signsAt, "0.1.0", "// and more")
+    // what is here is used
+    assert(shelf.project(manifest).isOk)
+    assert(fs.removeAll(shelf.cacheFolder).isOk)
+    val refused = "project/texish.hocon:2: signs 0.1.0 is not what texish.sum says: its release was changed. If you trust it, remove the line"
+    assertEq(shelf.problem(manifest), refused)
+    assertEq(shelf.problem(manifest), refused)
+    assertEq(fs.readText(s"${shelf.root}/texish.sum").ok, before)
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    assert(shelf.project(manifest).isOk))
+
+@test("a package that was changed in the cache is refused, and one whose files were only written again is not")
+changedCache()
+  withShelf(shelf ->
+    _ = shelf.release(
+      signsAt,
+      "0.1.0",
+      [
+        ("texish.hocon", "package { name = signs }"),
+        ("signs.texish", "x"),
+        ("marks/a.txt", "a"),
+      ],
+    )
+    val manifest = naming(asking("signs", "0.1.0"))
+    val folder = shelf.project(manifest).get.used(0).root.folder
+    val copy = s"${shelf.root}/../copy"
+    assert(fs.copyAll(folder, copy).isOk)
+    val message = s"project/texish.hocon:2: signs 0.1.0 was changed on this machine after it was fetched: remove cache/pkg/$signsAt/@v0.1.0"
+    val changes: Vector[() -> bool] = [
+      () -> fs.writeText(s"$folder/signs.texish", "y").isOk,
+      () -> fs.writeText(s"$folder/new.texish", "y").isOk,
+      () -> fs.remove(s"$folder/marks/a.txt").isOk,
+      () -> fs.rename(s"$folder/signs.texish", s"$folder/sign.texish").isOk,
+      () -> fs.symlink("/etc/passwd", s"$folder/passwd.texish").isOk,
+      () -> fs.symlink("signs.texish", s"$folder/same.texish").isOk,
+      () -> Command("mkfifo", s"$folder/pipe.texish").run().get.isSuccess,
+      () -> fs.removeAll(folder).isOk and fs.symlink(copy, folder).isOk,
+    ]
+    for change in changes
+      assert(change())
+      assertEq(shelf.problem(manifest), message)
+      assert(fs.removeAll(folder).isOk and fs.copyAll(copy, folder).isOk)
+      assert(shelf.project(manifest).isOk)
+    assert(fs.writeText(s"$folder/.DS_Store", "x").isOk)
+    assert(shelf.project(manifest).isOk)
+    // where it is removed, as the message says, it is fetched again
+    assert(fs.removeAll(folder).isOk)
+    assert(shelf.project(manifest).isOk)
+    assertEq(shelf.said.length, 2))
+
+@test("what is said of a package that is not to be had")
+absent()
+  withShelf(shelf ->
+    _ = shelf.package(signsAt, "1.0.2")
+    _ = shelf.package(signsAt, "1.0.3")
+    shelf.git(signsAt, "tag", "v1.0.10-rc1")
+    shelf.git(signsAt, "tag", "2.0.0")
+    _ = shelf.release("github.com/ann/bare", "", [("a", "")])
+    _ = shelf.release("github.com/ann/plain", "1.0.0", [("a.texish", "")])
+    says(entry: string) -> string = shelf.problem(naming(entry)).stripPrefix("project/texish.hocon:2: ")
+    assertEq(says(asking("signs", "1.0.9")), "signs has no release 1.0.9; the latest is 1.0.3")
+    assertEq(says(asking("bare", "1.0.0")), "bare has no release 1.0.0, and no other")
+    assertEq(
+      says("music = 1.0.3"),
+      "music 1.0.3: there is no repository github.com/texish/music, or none that all may read",
+    )
+    assertEq(
+      says(asking("plain", "1.0.0")),
+      "plain 1.0.0 has no texish.hocon, so github.com/ann/plain is no package",
+    )
+    assertEq(
+      says(s"sings { git = \"$signsAt\", version = 1.0.3 }"),
+      "packages.sings: the package there calls itself signs, and has to be named so",
+    )
+    val offline = shelf.cache(mayFetch = false)
+    assertEq(
+      shelf.problem(naming(asking("signs", "1.0.2")), offline),
+      "project/texish.hocon:2: signs 1.0.2 is not on this machine, and --offline fetches nothing",
+    )
+    assertEq(
+      shelf.problem(naming(asking("signs", "1.0.2")), PackageCache(None)),
+      "project/texish.hocon:2: signs 1.0.2 cannot be kept: this machine names no folder for caches",
+    )
+    // the versions as `texish add` and `texish update` want them
+    assertEq(shelf.cache().releases(signsAt).get.map(_.toString), ["1.0.2", "1.0.3"])
+    assertEq(shelf.repositories().releases("github.com/ann/none").err, Some(NoRepository)))
+
+@test("a host that does not answer, by the settings that every user has")
+unreachable()
+  withShelf(shelf ->
+    // the way out is a door that is shut, on this machine
+    val shut = {"PATH": "/usr/bin:/bin", "https_proxy": "http://127.0.0.1:1"}
+    val cache = PackageCache(Some(shelf.cacheFolder), Repositories(environment = shut))
+    assertEq(
+      shelf.problem(naming("music = 1.0.3"), cache),
+      "project/texish.hocon:2: music 1.0.3 is not on this machine, and github.com cannot be reached",
+    )
+    assertEq(cache.releases(signsAt).err, Some("github.com cannot be reached"))
+    assertEq(fs.listDir(shelf.cacheFolder).ok.get, [".lock"])
+    // git speaks https alone there, whatever stands before the address
+    val other = Repositories(s"file://${shelf.folderOf("")}")
+    assert(other.releases(signsAt).isErr)
+    val without = PackageCache(
+      Some(shelf.cacheFolder),
+      Repositories(environment = {"PATH": "/nowhere"}),
+    )
+    assertEq(
+      shelf.problem(naming("music = 1.0.3"), without),
+      "project/texish.hocon:2: cannot fetch music 1.0.3 from github.com/texish/music: the program git, which texish fetches packages with, was not found",
+    ))
+
+@test("a release is the same bytes on every machine: no filter, no line ends, no links, no other repositories")
+sameBytes()
+  withShelf(shelf ->
+    val files = [
+      ("texish.hocon", "package { name = signs }"),
+      (
+        ".gitattributes",
+        "*.txt text eol=crlf\n*.bin filter=lfs\n*.id ident\nleft.txt export-ignore\n",
+      ),
+      ("a.txt", "one\ntwo\r\nthree\n"),
+      ("a.bin", "version https://git-lfs.github.com/spec/v1\n"),
+      ("a.id", "$Id$\n"),
+      ("left.txt", "left\n"),
+      ("empty", ""),
+      ("sub/deep/é ß.txt", "x"),
+    ]
+    _ = shelf.release(signsAt, "", files)
+    val folder = shelf.folderOf(signsAt)
+    assert(fs.symlink("/etc/passwd", s"$folder/out.texish").isOk)
+    assert(fs.symlink("a.txt", s"$folder/in.txt").isOk)
+    assert(fs.symlink("/etc", s"$folder/etc").isOk)
+    shelf.git(signsAt, "add", "out.texish", "in.txt", "etc")
+    val id = shelf.git(signsAt, "rev-parse", "HEAD").strip
+    shelf.git(signsAt, "update-index", "--add", "--cacheinfo", s"160000,$id,module")
+    _ = shelf.commit(signsAt, "0.1.0")
+    // the raw bytes that were committed, though attributes speak of others
+    val stored = files.map((name, _) -> (name, shelf.git(signsAt, "show", s"v0.1.0:$name")))
+    // a user whose git is told to change everything
+    _ = fs.writeText(
+      s"${shelf.root}/home/.gitconfig",
+      "[core]\n autocrlf = true\n[filter \"lfs\"]\n smudge = touch smudged\n required = true\n[url \"https://example.invalid/\"]\n insteadOf = file://\n",
+      createParents = true,
+    )
+    val odd = {
+      "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
+      "HOME": s"${shelf.root}/home",
+      "GIT_CONFIG_GLOBAL": s"${shelf.root}/home/.gitconfig",
+      "GIT_CONFIG_COUNT": "1",
+      "GIT_CONFIG_KEY_0": "core.autocrlf",
+      "GIT_CONFIG_VALUE_0": "true",
+      "GIT_DIR": "/nowhere",
+    }
+    val manifest = naming(asking("signs", "0.1.0"))
+    var sums = Buffer[Option[string]]()
+    for environment in [odd, {"PATH": "/usr/bin:/bin:/opt/homebrew/bin"}]
+      _ = fs.removeAll(shelf.cacheFolder)
+      _ = fs.removeAll(s"${shelf.root}/texish.sum")
+      val cache = PackageCache(Some(shelf.cacheFolder), shelf.repositories(environment))
+      val root = shelf.project(manifest, cache).get.used(0).root.folder
+      for (name, text) in stored do assertEq(fs.readText(s"$root/$name").ok, Some(text), name)
+      for name in ["out.texish", "in.txt", "etc", "module", ".git"]
+        assert(not fs.exists(s"$root/$name", followLinks = false), name)
+      sums += fs.readText(s"${shelf.root}/texish.sum").ok
+    assert(sums(0).isDefined)
+    assertEq(sums(0), sums(1))
+    // the checksum is that of a list of checksums, which anyone can make again
+    val listed = Command(
+      "sh",
+      "-c",
+      "find . -type f | sed 's/^..//' | LC_ALL=C sort | while read -r f; do shasum -a 256 \"$f\"; done | shasum -a 256",
+    )
+      .inDir(s"${shelf.cacheFolder}/$signsAt/@v0.1.0")
+      .output()
+      .ok
+      .get
+      .take(64)
+    assertEq(sums(0), Some(s"$signsAt v0.1.0 sha256:$listed\n")))
+
+@test("files of any size are fetched whole")
+largeFiles()
+  withShelf(shelf ->
+    val texts = [8000, 8192, 9000, 70000, 300000].map(size ->
+      (s"$size.txt", "0123456789".repeat(size div 10)))
+    _ = shelf.release(signsAt, "0.1.0", texts :+ ("texish.hocon", "package { name = signs }"))
+    val folder = shelf.project(naming(asking("signs", "0.1.0"))).get.used(0).root.folder
+    for (name, text) in texts do assertEq(fs.readText(s"$folder/$name").ok, Some(text), name))
+
+@test("names that would be one file on some machines, or none, are refused, and nothing is kept of the package")
+hostileNames()
+  withShelf(shelf ->
+    _ = shelf.release(signsAt, "", [("texish.hocon", "package { name = signs }"), ("a.texish", "")])
+    val blob = shelf.git(signsAt, "rev-parse", "HEAD:a.texish").strip
+    for (i, (names, message)) in [
+      (["A.texish"], "'A.texish' and 'a.texish' in it are one name on some machines"),
+      (["M/x", "m/y"], "'M/x' and 'm/y' in it are one name on some machines"),
+      (["b\nc"], "a file in it has a name that no file may have"),
+      (["b\u{1B}[2J"], "a file in it has a name that no file may have"),
+    ].zipWithIndex.map((case, i) -> (i, case))
+      shelf.git(signsAt, "read-tree", "HEAD")
+      for name in names
+        shelf.git(signsAt, "update-index", "--add", "--cacheinfo", s"100644,$blob,$name")
+      val tree = shelf.git(signsAt, "write-tree").strip
+      val made = shelf.git(signsAt, "commit-tree", tree, "-m", "x").strip
+      shelf.git(signsAt, "tag", s"v0.$i.0", made)
+      val said = shelf.problem(naming(asking("signs", s"0.$i.0")))
+      assert(
+        said.startsWith(s"project/texish.hocon:2: cannot fetch signs 0.$i.0 from $signsAt: "),
+        said,
+      )
+      val expected = message.replace("'M/x' and 'm/y'", "'M' and 'm'")
+      assert(said contains expected, said)
+      assertEq(fs.listDir(shelf.cacheFolder).ok.get, [".lock"]))
+
+@test("a package reads its own folder: a path in it leads nowhere else, and addresses are held to the same rules")
+hostilePackage()
+  withShelf(shelf ->
+    shelf.write("../secret/texish.hocon", "package { name = secret }")
+    says(entry: string) -> string
+      _ = fs.removeAll(shelf.cacheFolder)
+      _ = fs.removeAll(s"${shelf.root}/texish.sum")
+      _ = shelf.package(signsAt, "0.1.0", naming(entry))
+      shelf.problem(naming(asking("signs", "0.1.0")))
+    for path in ["../secret", "..", "/etc", s"${shelf.root}/../secret", "a/../../secret"]
+      assertEq(
+        says(s"secret { path = \"$path\" }"),
+        s"signs 0.1.0/texish.hocon:3: packages.secret.path: '$path' is outside the package, on the machine of its author: name secret in packages of project/texish.hocon".replace(s"'${shelf.root}/", "'project/"),
+      )
+    for address in [
+      "--upload-pack=touch x",
+      "ext::sh -c touch% x",
+      s"file://${shelf.root}/../secret",
+      "ssh://git@github.com/a/b",
+    ]
+      val said = says(s"secret { git = \"$address\", version = 1.0.0 }")
+      assert(said contains "signs 0.1.0/texish.hocon:3: packages.secret.git is a repository", said)
+    assert(says("\"--x\" = 1.0.0") contains "the name of a package has letters")
+    // one that names itself, and one in its own folder
+    _ = fs.removeAll(shelf.cacheFolder)
+    _ = fs.removeAll(s"${shelf.root}/texish.sum")
+    _ = shelf.release(
+      signsAt,
+      "0.1.0",
+      [
+        (
+          "texish.hocon",
+          s"package { name = signs }\n${naming(asking("signs", "0.1.0"), "marks { path = marks }")}",
+        ),
+        (
+          "marks/texish.hocon",
+          "package { name = marks }\npackages { signs { path = \"..\", version = 0.1.0 } }",
+        ),
+      ],
+    )
+    val made = shelf.project(naming(asking("signs", "0.1.0")))
+    assert(made.isErr or usedIn(made.get).head == "signs 0.1.0"))
+
+@test("packages that name one another in circles, in all versions, are each fetched once, and too many are an error")
+circles()
+  withShelf(shelf ->
+    val names = ["a", "b", "c", "d"]
+    val versions = ["1.0.0", "1.1.0", "1.2.0"]
+    for name in names
+      for version in versions
+        // a manifest names each package once, so each version leads to the next one of the others
+        val next = versions((versions.indexOf(version) + 1) mod 3)
+        _ = shelf.package(
+          s"github.com/ann/$name",
+          version,
+          naming(names.filter(_ != name).map(other -> asking(other, next))*),
+        )
+    val project = shelf.project(naming(asking("a", "1.0.0"))).get
+    assertEq(usedIn(project), names.map(name -> s"$name 1.2.0"))
+    assertEq(shelf.said.length, shelf.said.toVector.distinct.length)
+    assert(shelf.said.length <= 12)
+    // each leads to one more
+    for i in 0..500
+      shelf.write(
+        s"p/x$i/texish.hocon",
+        s"package { name = x$i }\npackages { x${i + 1} { path = ../x${i + 1} } }",
+      )
+    assertEq(
+      shelf.problem("packages { x0 { path = p/x0 } }"),
+      "project/texish.hocon: the packages it names lead to more than 500 others",
+    ))
+
+@test("what a stopped fetch left is cleared away, and programs that fetch at once each get whole packages")
+interrupted()
+  withShelf(shelf ->
+    _ = shelf.package(signsAt, "0.1.0", naming(asking("theorem", "1.0.0")))
+    _ = shelf.package("github.com/ann/theorem", "1.0.0")
+    val place = s"${shelf.cacheFolder}/$signsAt/@v0.1.0"
+    // stopped while git was at work, and between the record and the package
+    assert(fs
+      .writeText(s"${shelf.cacheFolder}/.fetching/files/texish.hocon", "half", createParents = true)
+      .isOk)
+    assert(fs.writeText(s"$place.files", "sha256:0\n", createParents = true).isOk)
+    val manifest = naming(asking("signs", "0.1.0"))
+    shelf.write("texish.hocon", manifest)
+    val (root, folder, repositories) = (shelf.root, shelf.cacheFolder, shelf.folderOf(""))
+    val runs = (0..<6).toVector.map(_ -> threads.spawn(() ->
+      findProject(
+        root,
+        "0.1.0",
+        cache = PackageCache(Some(folder), Repositories(s"file://$repositories", "file")),
+      ).map(_.get.used.length)))
+    for run in runs do assertEq(run.join(), Ok(2))
+    assertEq(fs.listDir(shelf.cacheFolder).ok.get, [".lock", "github.com"])
+    assertEq(shelf.sums(), [s"$signsAt v0.1.0", "github.com/ann/theorem v1.0.0"]))
+
+@test("a version beside a path is held against that of the folder")
+besidePath()
+  withShelf(shelf ->
+    shelf.write("lib/signs/texish.hocon", "package { name = signs, version = 1.2.0 }")
+    shelf.write("lib/plain/texish.hocon", "package { name = plain }")
+    for version in ["1.2.0", "1.1.9", "1.0.0"]
+      assert(shelf.project(naming(s"signs { path = lib/signs, version = $version }")).isOk, version)
+    for version in ["1.2.1", "2.0.0", "0.9.0"]
+      assertEq(
+        shelf.problem(naming(s"signs { path = lib/signs, version = $version }")),
+        s"project/texish.hocon:2: packages.signs: version $version is asked for, and the package in lib/signs is 1.2.0",
+      )
+    assertEq(
+      shelf.problem(naming("plain { path = lib/plain, version = 1.0.0 }")),
+      "project/texish.hocon:2: packages.plain: version 1.0.0 is asked for, and the package in lib/plain does not say its version",
+    )
+    // nothing of all this is fetched or noted
+    assertEq((shelf.said.length, fs.exists(s"${shelf.root}/texish.sum")), (0, false))
+    // in a fetched package the release is meant, and the folder of the project goes before both
+    _ = shelf.package("github.com/ann/theorem", "1.0.0")
+    _ = shelf.package(
+      "github.com/ann/solutions",
+      "1.0.0",
+      naming(
+        "theorem { path = \"../theorem\", git = \"github.com/ann/theorem\", version = 1.0.0 }"
+      ),
+    )
+    assertEq(
+      usedIn(shelf.project(naming(asking("solutions", "1.0.0"))).get),
+      ["solutions 1.0.0", "theorem 1.0.0"],
+    )
+    shelf.write("lib/theorem/texish.hocon", "package { name = theorem }")
+    val own = shelf
+      .project(naming(asking("solutions", "1.0.0"), "theorem { path = lib/theorem }"))
+      .get
+    assertEq(own.used.map(_.root.folder).last, s"${shelf.root}/lib/theorem"))
+
+@test("a project with a folder vendor uses the packages in it and fetches nothing")
+vendored()
+  withShelf(shelf ->
+    _ = shelf.package(signsAt, "0.1.0")
+    _ = shelf.package(signsAt, "0.2.0")
+    val manifest = naming(asking("signs", "0.1.0"))
+    assert(shelf.project(manifest).isOk)
+    val vendor = s"${shelf.root}/vendor"
+    assert(fs.copyAll(shelf.cacheFolder, vendor).isOk)
+    assert(fs.removeAll(shelf.cacheFolder).isOk)
+    val place = s"$vendor/$signsAt/@v0.1.0"
+    assertEq(shelf.project(manifest).get.used.map(_.root.folder), [place])
+    assertEq(
+      shelf.problem(naming(asking("signs", "0.2.0"))),
+      "project/texish.hocon:2: signs 0.2.0 is not in vendor/, and a project that has that folder fetches nothing: add it with texish vendor",
+    )
+    assertEq((shelf.said.length, fs.exists(shelf.cacheFolder)), (1, false))
+    assert(fs.writeText(s"$place/new.texish", "").isOk)
+    assertEq(
+      shelf.problem(manifest),
+      "project/texish.hocon:2: signs 0.1.0 in vendor/ is not what texish.sum says: copy it again with texish vendor",
+    )
+    assert(fs.remove(s"$place/new.texish").isOk)
+    assert(fs.symlink("/etc/passwd", s"$place/new.texish").isOk)
+    val linked = "project/texish.hocon:2: signs 0.1.0 in vendor/ is no copy of a package: it has a link, or something else that is no plain file"
+    assertEq(shelf.problem(manifest), linked)
+    assert(fs.remove(s"$place/new.texish").isOk)
+    // a link on the way to it
+    assert(fs.rename(s"$vendor/github.com", s"${shelf.root}/../away").isOk)
+    assert(fs.symlink("../../away", s"$vendor/github.com").isOk)
+    assertEq(shelf.problem(manifest), linked)
+    assert(fs.rename(vendor, s"${shelf.root}/../vendor").isOk)
+    assert(fs.symlink("../vendor", vendor).isOk)
+    assertEq(shelf.problem(manifest), "project/vendor is a link: the packages in it have to be in the project"))
+
+@test("texish.sum is read as it is, and what is no such file is told with its line")
+sumFile()
+  withShelf(shelf ->
+    _ = shelf.package(signsAt, "0.1.0")
+    _ = shelf.package("github.com/ann/Zoo", "1.0.0")
+    val manifest = naming(asking("signs", "0.1.0"))
+    assert(shelf.project(manifest).isOk)
+    val file = s"${shelf.root}/texish.sum"
+    val line = fs.readText(file).ok.get
+    // others' lines stay, in the order of the addresses, and nothing is written where there is nothing new
+    assert(fs.writeText(file, s"\nz.org/a/b v1.0.0 sha256:0\n$line").isOk)
+    assert(shelf.project(manifest).isOk)
+    assertEq(fs.readText(file).ok, Some(s"\nz.org/a/b v1.0.0 sha256:0\n$line"))
+    assert(shelf.project(naming(asking("signs", "0.1.0"), asking("Zoo", "1.0.0"))).isOk)
+    assertEq(shelf.sums(), ["github.com/ann/Zoo v1.0.0", s"$signsAt v0.1.0", "z.org/a/b v1.0.0"])
+    // a capital is no other folder on some machines
+    assert(fs.isDir(s"${shelf.cacheFolder}/github.com/ann/!zoo/@v1.0.0"))
+    val none = "a line is an address, a version and a checksum, and this is none: remove it"
+    for (text, message) in [
+      (s"$line<<<<<<< HEAD\n", s":2: $none"),
+      ("a b\n", s":1: $none"),
+      ("a b c\n", s":1: $none"),
+      (
+        s"$line$signsAt v0.1.0 sha256:0\n",
+        s":2: there is another checksum of $signsAt v0.1.0 above: remove the wrong one",
+      ),
+    ]
+      assert(fs.writeText(file, text).isOk)
+      assertEq(shelf.problem(manifest), s"project/texish.sum$message")
+    // neither a link nor a pipe is followed
+    for make in [
+      () -> fs.symlink("/etc/passwd", file).isOk,
+      () -> Command("mkfifo", file).run().get.isSuccess,
+    ]
+      assert(fs.remove(file).isOk and make())
+      assertEq(shelf.problem(manifest), "project/texish.sum is no plain file")
+    // it cannot be written: the document is set, with a warning
+    assert(fs.remove(file).isOk and fs.setPermissions(shelf.root, 0o500).isOk)
+    val warnings = findProject(shelf.root, "0.1.0", cache = shelf.cache()).get.get.warnings
+    assert(fs.setPermissions(shelf.root, 0o700).isOk)
+    assertEq(warnings, ["cannot write texish.sum, which guards the packages against changes: permission denied"]))

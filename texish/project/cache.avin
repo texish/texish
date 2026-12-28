@@ -1,0 +1,179 @@
+module texish.project
+
+import avin.crypto.{Sha256, sha256, toHex}
+import avin.fs
+import avin.io.IoError
+import avin.process
+
+// A fetched package on this machine: its folder, an absolute path without links, and the checksum of its files.
+data StoredPackage(folder: string, sum: string)
+
+// Where fetched packages are kept.
+trait PackageStore
+  // The package `name` in the state `source`, or why it is not to be had.
+  read(name: string, source: PackageSource) -> Result[StoredPackage, string]
+
+  // Why the package `about`, whose checksum is not that of `texish.sum`, is refused.
+  mismatch(about: string) -> string
+
+// The packages of all documents of a user, in `folder`, each in a folder of its own: `github.com/ann/signs/@v1.0.3`. One that
+// is not there is fetched from `repositories`, if `mayFetch`, and `say` is told so in a line. What is there is used without
+// asking the network.
+//
+// A package is there whole or not at all, whatever stops a fetch and however many programs fetch at once: it is put together
+// beside the others and moved to its place in one step, by one program at a time.
+class PackageCache(
+    folder: Option[string],
+    repositories: Repositories = Repositories(),
+    mayFetch: bool = true,
+    say: string -> unit = _ -> (),
+): PackageStore
+  override read(name: string, source: PackageSource) -> Result[StoredPackage, string]
+    val about = s"$name ${source.shown}"
+    val made =
+      folder.okOr(s"$about cannot be kept: this machine names no folder for caches")?
+    val base = fs.canonicalize(made).getOrElse(made)
+    if isThere(base, source) then return stored(base, source, about)
+    if not mayFetch then return Err(s"$about is not on this machine, and --offline fetches nothing")
+    fetch(made, name, source, about)
+
+  override mismatch(about: string) -> string =
+    s"$about is not what texish.sum says: its release was changed. If you trust it, remove the line"
+
+  // The versions that `address` has releases of, the lowest first.
+  releases(address: string) -> Result[Vector[Version], string] =
+    if not mayFetch then Err(s"--offline asks for no releases of $address")
+    else
+      repositories.releases(address).mapErr(why -> why match
+        Unreachable -> s"${hostOf(address)} cannot be reached"
+        Failed(reason) -> s"cannot read the releases of $address: $reason"
+        _ -> s"there is no repository $address, or none that all may read")
+
+  private isThere(base: string, source: PackageSource) -> bool =
+    fs.exists(placeIn(base, source), followLinks = false)
+
+  private fetch(
+      made: string,
+      name: string,
+      source: PackageSource,
+      about: string,
+  ) -> Result[StoredPackage, string]
+    val address = addressOf(source)
+    unkept(error: IoError) -> string = s"$about cannot be kept: $error"
+    fs.createDirAll(made).mapErr(unkept)?
+    val base = fs.canonicalize(made).mapErr(unkept)?
+    val lock = fs.lock(fs.join(base, ".lock")).mapErr(unkept)?
+    defer
+      _ = lock.close()
+    // another program may have fetched it meanwhile
+    if isThere(base, source) then return stored(base, source, about)
+    say(s"fetching $about from $address")
+    // what is there is left from a program that was stopped, for this one has the lock
+    val work = fs.join(base, ".fetching")
+    fs.removeIfExists(work).mapErr(unkept)?
+    defer
+      _ = fs.removeIfExists(work)
+    fs.createDirAll(work).mapErr(unkept)?
+    val files = fs.join(work, "files")
+    repositories.fetch(source, work, files).mapErr(why -> reasonOf(why, name, source))?
+    val place = placeIn(base, source)
+    val kept = keptIn(files).okOr(s"$about cannot be read after it was fetched")?
+    val sum = sumOf(files, kept).mapErr(unkept)?
+    // the record first: a package that is there has one
+    fs.writeTextAtomic(recordOf(place), record(sum, kept), createParents = true).mapErr(unkept)?
+    fs.rename(files, place).mapErr(unkept)?
+    Ok(StoredPackage(place, sum))
+
+  // The package that is there, if it is as it was fetched. The files are read again only where their sizes or times are
+  // others than they were.
+  private stored(
+      base: string,
+      source: PackageSource,
+      about: string,
+  ) -> Result[StoredPackage, string]
+    val place = placeIn(base, source)
+    val recorded = fs.readText(recordOf(place)).getOrElse("")
+    val sum = recorded.lines.headOption.getOrElse("")
+    keptIn(place) match
+      Some(kept) if record(sum, kept) == recorded -> Ok(StoredPackage(place, sum))
+      Some(kept) if sumOf(place, kept).ok == Some(sum) ->
+        // a record that cannot be written costs the next run the reading, and no more
+        _ = fs.writeTextAtomic(recordOf(place), record(sum, kept))
+        Ok(StoredPackage(place, sum))
+      _ -> Err(s"$about was changed on this machine after it was fetched: remove $place")
+
+// The packages that a project has with it, in its folder `vendor`, laid out as a cache is. Nothing is fetched for it.
+private class VendoredPackages(folder: string): PackageStore
+  override read(name: string, source: PackageSource) -> Result[StoredPackage, string]
+    val about = s"$name ${source.shown}"
+    val place = placeIn(folder, source)
+    if not fs.exists(place, followLinks = false)
+      return Err(s"$about is not in vendor/, and a project that has that folder fetches nothing: add it with texish vendor")
+    keptIn(place)
+      .flatMap(kept -> sumOf(place, kept).ok)
+      .map(sum -> StoredPackage(place, sum))
+      .okOr(s"$about in vendor/ is no copy of a package: it has a link, or something else that is no plain file")
+
+  override mismatch(about: string) -> string =
+    s"$about in vendor/ is not what texish.sum says: copy it again with texish vendor"
+
+// The cache of the user, in the folder that the system has for caches.
+userPackages(mayFetch: bool = true, say: string -> unit = _ -> ()) -> PackageCache = PackageCache(
+  process.cacheDir().map(caches -> fs.join([caches, "texish", "pkg"])),
+  mayFetch = mayFetch,
+  say = say,
+)
+
+// A file of a package that is kept: its path in it, its size, and when it was written, in microseconds since 1970.
+private data KeptFile(name: string, size: long, time: long)
+
+// What a file browser leaves in a folder that it shows, which is no part of a package.
+private val ignored = ".DS_Store"
+
+// The folder of a package below `base`. A capital is written as a small letter with `!` before it, since two addresses that
+// differ in capitals would be one folder on some machines.
+private placeIn(base: string, source: PackageSource) -> string
+  val address =
+    addressOf(source).flatMap(c -> if 'A' <= c <= 'Z' then s"!${c.toLower}" else c.toString)
+  fs.join([base, address, s"@${keyOf(source)}"])
+
+// The file that says what the package at `place` was when it was fetched.
+private recordOf(place: string) -> string = place + ".files"
+
+private record(sum: string, files: Vector[KeptFile]) -> string =
+  sum + "\n" + files.map(file -> s"${file.size} ${file.time} ${file.name}\n").mkString("")
+
+// The files of the package at `place` in the order of their paths, or `None` where that is reached by a link, or anything in it
+// is no plain file or folder: nothing of the kind is ever put there.
+private keptIn(place: string) -> Option[Vector[KeptFile]]
+  if fs.canonicalize(place).ok != Some(place) or not fs.isDir(place) then return None
+  val files = Buffer[KeptFile]()
+  for entry in fs.walk(place).ok?
+    if entry.error.isDefined or entry.isLink or entry.relative.exists(_.isControl) then return None
+    if not entry.isDir and fs.fileName(entry.path) != Some(ignored)
+      val about = fs.linkMetadata(entry.path).ok?
+      if not about.isFile then return None
+      files += KeptFile(entry.relative, about.size, about.modified.epochMicros)
+  Some(files.toVector.sortBy(_.name))
+
+// The checksum of a package: that of a list with the checksum and the path of each file.
+private sumOf(place: string, files: Vector[KeptFile]) -> Result[string, IoError]
+  val whole = Sha256()
+  for file in files
+    val bytes = fs.readBytes(fs.join(place, file.name))?
+    whole.update(s"${toHex(sha256(bytes.toVector))}  ${file.name}\n")
+  Ok(s"sha256:${toHex(whole.finish())}")
+
+// Why the package `name` in the state `source` was not fetched.
+private reasonOf(why: Unfetched, name: string, source: PackageSource) -> string
+  val about = s"$name ${source.shown}"
+  val address = addressOf(source)
+  why match
+    Unreachable -> s"$about is not on this machine, and ${hostOf(address)} cannot be reached"
+    NoRepository -> s"$about: there is no repository $address, or none that all may read"
+    NoRelease(Some(latest)) -> s"$name has no release ${source.shown}; the latest is $latest"
+    NoRelease(None) -> s"$name has no release ${source.shown}, and no other"
+    NoCommit -> s"$name has no commit ${keyOf(source).drop(1)}"
+    Failed(reason) -> s"cannot fetch $about from $address: $reason"
+
+private hostOf(address: string) -> string = address.split('/').head

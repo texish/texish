@@ -95,6 +95,7 @@ on to `t.handler.active` what it does not take.
 | 4 | Cairo PDF and PNG, command line, page comparison over the script corpus | done |
 | 5 | math, pictures, references, index, Scripture, code listings, packages | done |
 | 6 | documentation, release | done: 0.0.1 and 0.0.2 are of 2026-12-27 |
+| 7 | projects, as [projects.md](projects.md) has them | begun: the manifest, files, packages in folders |
 
 ## After the port
 

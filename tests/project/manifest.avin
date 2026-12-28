@@ -1,0 +1,448 @@
+module tests.project
+
+// What a manifest says, and what is said of one that is not as it should be.
+import avin.fs
+import avin.time.date
+import texish.lang.Value
+
+import texish.project.{
+  Committed, InFolder, Project, Released, Version, addedAs, findProject, isAddress, isPackageName,
+  readManifest, readVersion
+}
+
+// The folder of the project, which is there. The manifests are not.
+private val root = fs.canonicalize("tests/project").ok.get
+
+private read(text: string, engine: string = "0.4.2") -> Result[Project, string] =
+  readManifest(text.utf8, "texish.hocon", root, engine)
+
+private projectIn(text: string) -> Project = read(text) match
+  Ok(project) -> project
+  Err(message) -> fail(message)
+
+private errorIn(text: string) -> string = read(text) match
+  Ok(_) -> fail(s"no error in $text")
+  Err(message) -> message
+
+private documentIn(text: string) -> Value =
+  Value.Mapping(projectIn(s"document { $text }").document)
+
+private val whole = """
+document {
+  main = "main.texish"
+  output = "build/harbor-lines.PDF"
+  title = "The Harbor Lines"
+  subtitle = "Three stations, one summer"
+  author = "Ann Lee"
+  language = "en-US"
+  date = "2027-05-04"
+  edition = 2
+  isbn = "978-0-306-40615-7"
+  keywords = ["railways", "harbors"]
+  texish = "0.1.0"
+  press = "Quay Street Press"          // a field of the author's own
+}
+"""
+
+@test("a manifest says what the document is, which file it is in and where it goes")
+wholeManifest()
+  val project = projectIn(whole)
+  assertEq(project.warnings, [])
+  assertEq(project.main.map(_.text), Some("main.texish"))
+  assertEq(project.output.map(_.place.line), Some(3))
+  assertEq(project.outputFile, Some(s"$root/build/harbor-lines.PDF"))
+  assertEq(
+    project.language.map(tag -> (tag.text, tag.place.line, tag.place.column)),
+    Some(("en-US", 7, 14)),
+  )
+  assertEq(project.date, Some(date(2027, 5, 4)))
+  assertEq(
+    project.information,
+    {"title": "The Harbor Lines", "author": "Ann Lee", "keywords": "railways, harbors"},
+  )
+  assertEq(project.document.keys.toVector.length, 12)
+  assertEq(project.document("press").toString, "Quay Street Press")
+
+@test("a list is a sequence, a section a map, and a number keeps the digits it is written with")
+values()
+  assertEq(
+    documentIn("press { name = \"Quay\", places = [Ash, Elm] }, edition = 2, price = 4.50, half = 0.5, code = 12345678901234567890, sold = true, gone = null"),
+    Value.Mapping({
+      "press": Value.Mapping({
+        "name": Value.Text("Quay"),
+        "places": Value.Sequence([Value.Text("Ash"), Value.Text("Elm")]),
+      }),
+      "edition": Value.Num(2.0),
+      "price": Value.Text("4.50"),
+      "half": Value.Num(0.5),
+      "code": Value.Text("12345678901234567890"),
+      "sold": Value.Bool(true),
+    }),
+  )
+  assertEq(documentIn("title = 1984"), Value.Mapping({"title": Value.Text("1984")}))
+
+@test("a manifest may say nothing")
+empty()
+  for text in ["", "document {}", "document = null", "// only this"]
+    val project = projectIn(text)
+    assertEq(
+      (project.document.size, project.warnings, project.main.isDefined),
+      (0, [], false),
+      text,
+    )
+    assertEq(project.information.size, 0, text)
+    assertEq(
+      project.mainFile.err,
+      Some("texish.hocon names no file to set: write main = \"main.texish\" in its section document, or name a file"),
+    )
+
+@test("a name that is nearly one texish knows is warned of with its line, and any other is the author's own")
+nearNames()
+  warnings(text: string) -> Vector[string] = projectIn(text).warnings
+  assertEq(
+    warnings("document {\n  main = \"a.texish\"\n\n  tilte = \"The Harbor Lines\"\n}"),
+    ["texish.hocon:4: 'tilte' is no field texish knows; did you mean title?"],
+  )
+  assertEq(
+    warnings("document { Author = Ann }"),
+    ["texish.hocon:1: 'Author' is no field texish knows; did you mean author?"],
+  )
+  assertEq(warnings("document { press = Quay, series = 3, isbn = x }"), [])
+  // where both are there, both are meant
+  assertEq(warnings("document { title = A, titles = [A, B] }"), [])
+  assertEq(
+    warnings("document {}\npackage {}\npakages {}\n"),
+    ["texish.hocon:3: 'pakages' is no section texish knows; did you mean packages?"],
+  )
+  assertEq(
+    warnings("title = Harbor"),
+    [
+      "texish.hocon:1: 'title' is no section texish knows; a field of the document goes in document",
+    ],
+  )
+
+@test("a value of the wrong kind is an error with its line")
+wrongKinds()
+  for (text, message) in [
+    ("title = [a]", "title is a text, such as \"The Harbor Lines\", and not a list"),
+    (
+      "subtitle { a = 1 }",
+      "subtitle is a text, such as \"Three stations, one summer\", and not a section",
+    ),
+    ("author = true", "author is a text, such as \"Ann Lee\", and not true"),
+    ("main = 1.5 [a]", ""),
+    ("main = [a]", "main is a text, such as \"main.texish\", and not a list"),
+    ("output = false", "output is a text, such as \"harbor-lines.pdf\", and not false"),
+    ("language = []", "language is a text, such as \"en-US\", and not a list"),
+    ("language = \" \"", "language is a tag, such as \"en-US\""),
+    ("date = []", "date is a text, such as \"2027-05-04\", and not a list"),
+    ("date = \"2027-02-30\"", "date: there is no day 2027-02-30"),
+    (
+      "date = \"May 2027\"",
+      "date takes a day as YYYY-MM-DD, such as 2027-05-04, and not 'May 2027'",
+    ),
+    ("keywords = \"a, b\"", "keywords is a list, such as [\"railways\"], and not a text"),
+    ("keywords = [a, [b]]", "each of keywords is a text, such as \"railways\", and not a list"),
+    ("texish = 0.1", "texish is a version, such as \"0.1.0\", and not '0.1'"),
+    ("texish = new", "texish is a version, such as \"0.1.0\", and not 'new'"),
+    (
+      "output = harbor",
+      "output ends in .pdf or .png, which says what is written, and 'harbor' does not",
+    ),
+    (
+      "output = harbor.doc",
+      "output ends in .pdf or .png, which says what is written, and 'harbor.doc' does not",
+    ),
+    ("main = \".\"", "main names a file, and '.' is none"),
+    (
+      "main = \"../a.texish\"",
+      s"main: '../a.texish' is outside the project, which is $root",
+    ),
+    (
+      "output = \"a/../../b.pdf\"",
+      s"output: 'a/../../b.pdf' is outside the project, which is $root",
+    ),
+    (
+      "output = \"/tmp/b.pdf\"",
+      s"output: '/tmp/b.pdf' is outside the project, which is $root",
+    ),
+    (
+      s"output = \"${root}s/b.pdf\"",
+      s"output: '${root}s/b.pdf' is outside the project, which is $root",
+    ),
+  ]
+    val error = errorIn(s"document {\n  $text\n}")
+    if message.nonEmpty then assertEq(error, s"texish.hocon:2: $message")
+    else assert(error.startsWith("texish.hocon:2:"), error)
+  assertEq(
+    errorIn("\ndocument = 3"),
+    "texish.hocon:2: document is a section, { … }, and not a number",
+  )
+  assertEq(errorIn("package = 3"), "texish.hocon:1: package is a section, { … }, and not a number")
+
+@test("a manifest that is no HOCON is an error with its line")
+syntax()
+  for (text, line) in [
+    ("document {\n  title = \"A\n}", 2),
+    ("document {\n title = A", 1),
+    (s"a = $${HOME}", 1),
+  ]
+    val error = errorIn(text)
+    assert(error.startsWith("texish.hocon:"), error)
+    assert(error.split(':')(1).toIntOption.exists(_ >= line), error)
+
+@test("an older engine than the manifest asks for says so before anything else")
+engines()
+  val asked = "document {\n  title = [later, kind]\n  texish = \"0.10.0\"\n}"
+  assertEq(
+    read(asked, "0.9.3").err,
+    Some(
+      "texish.hocon:3: texish.hocon asks for texish 0.10.0, and this is 0.9.3: brew upgrade texish"
+    ),
+  )
+  for engine in ["0.10.0", "0.10.1", "1.0.0"]
+    assert(read("document { texish = \"0.10.0\" }", engine).isOk, engine)
+
+@test("the packages that a manifest names, where they are from, and what is wrong with an entry")
+packages()
+  val commit = "3f9a2c1d5e8b4a6f7c0d1e2f3a4b5c6d7e8f9a0b"
+  val fine = projectIn(s"""
+document {}
+packages {
+  book = "1.2.0"
+  plot = 1.0.3
+  signs { git = "github.com/ann/signs", version = "0.1.0" }
+  exam { git = "github.com/Ann/x_1.y", commit = "$commit" }
+  own { path = "../own" }
+  both {
+    path = "../both"
+    version = "0.2.0"
+  }
+}
+""")
+  assertEq(fine.warnings, [])
+  assertEq(
+    fine.packages.map(entry -> (entry.name, entry.place)),
+    [
+      ("book", "texish.hocon:3"),
+      ("plot", "texish.hocon:4"),
+      ("signs", "texish.hocon:5"),
+      ("exam", "texish.hocon:6"),
+      ("own", "texish.hocon:7"),
+      ("both", "texish.hocon:9"),
+    ],
+  )
+  assertEq(
+    fine.packages.map(_.source("/p", false)),
+    [
+      Released("github.com/texish/book", Version(1, 2, 0)),
+      Released("github.com/texish/plot", Version(1, 0, 3)),
+      Released("github.com/ann/signs", Version(0, 1, 0)),
+      Committed("github.com/Ann/x_1.y", commit),
+      InFolder("/p/../own"),
+      InFolder("/p/../both"),
+    ],
+  )
+  // the folders of whoever wrote a package are not here
+  assertEq(
+    fine.packages.last.source("/p", true),
+    Released("github.com/texish/both", Version(0, 2, 0)),
+  )
+  assertEq(
+    fine.packages.map(entry -> addedAs(entry.name, entry.source("/p", false))),
+    [
+      Some("book@1.2.0"),
+      Some("plot@1.0.3"),
+      Some("github.com/ann/signs@0.1.0"),
+      None,
+      None,
+      None,
+    ],
+  )
+  assertEq(projectIn("packages {}").packages.length, 0)
+  for (entry, message) in [
+    (
+      s"book { version = 1.0.0, commit = $commit }",
+      "packages.book has a version or a commit, and not both",
+    ),
+    (
+      "book { commit = 3f9a2c1 }",
+      "packages.book.commit is the whole id of a commit, 40 digits from 0 to 9 and a to f, and not '3f9a2c1'",
+    ),
+    (
+      "\"été\" = 1.0.0",
+      "packages.été: a package of texish's own has a name in plain letters: write its git, such as \"github.com/ann/signs\"",
+    ),
+    ("book = new", "packages.book is a version, such as \"1.0.3\", and not 'new'"),
+    ("book = 1.2", "packages.book is a version, such as \"1.0.3\", and not '1.2'"),
+    ("book = [a]", "packages.book is a text, such as \"1.0.3\", and not a list"),
+    ("book { version = x }", "packages.book.version is a version, such as \"1.0.3\", and not 'x'"),
+    ("book { path = [] }", "packages.book.path is a text, such as \"../signs\", and not a list"),
+    ("book { git = \"github.com/a/b\" }", "packages.book needs a version, a commit or a path"),
+    ("book {}", "packages.book needs a version, a commit or a path"),
+    (
+      "book { verson = 1.0.0 }",
+      "packages.book has version, git, commit and path, and no 'verson'; did you mean version?",
+    ),
+  ]
+    assertEq(errorIn(s"packages {\n  $entry\n}"), s"texish.hocon:2: $message")
+  assertEq(
+    errorIn("packages = [book]"),
+    "texish.hocon:1: packages is a section, { … }, and not a list",
+  )
+
+@test("an address is that of a repository read over https, and nothing that git or the shell takes for something else")
+addresses()
+  for good in ["github.com/ann/signs", "gitlab.com/group/sub/x-1_y.z", "git.sr.ht/~ann/signs"]
+    assert(isAddress(good), good)
+  for bad in [
+    "",
+    "signs",
+    "ann/signs",
+    "github.com/ann",
+    "github.com//signs",
+    "github.com/ann/signs/",
+    "https://github.com/ann/signs",
+    "http://github.com/ann/signs",
+    "file:///tmp/a/b",
+    "/tmp/a/b",
+    "git@github.com:ann/signs",
+    "ssh://git@github.com/ann/signs",
+    "ext::sh -c touch% /tmp/x",
+    "--upload-pack=touch x/a/b",
+    "-c/a/b",
+    "github.com/--upload-pack=x/b",
+    "github.com/ann/-signs",
+    "github.com/ann/signs.git",
+    "github.com/ann/signs.GIT",
+    "github.com/../signs",
+    "github.com/ann/..",
+    "github.com/ann/.git",
+    "github.com/ann/a b",
+    "github.com/ann/a\nb",
+    "github.com/ann/a?b",
+    "github.com/ann/a#b",
+    "github.com/ann/a%2e",
+    "github.com/ann/é",
+    "github.com:443/ann/signs",
+    "ann@github.com/ann/signs",
+    "GitHub.com/ann/signs",
+    "localhost/ann/signs",
+    "127.0.0.1/ann/signs",
+    "0x7f.0.0.0x1/ann/signs",
+    "2130706433/ann/signs",
+    "[::1]/ann/signs",
+    "-x.com/ann/signs",
+    "github.com./ann/signs",
+  ]
+    assert(not isAddress(bad), bad)
+    val quoted = bad.replace("\n", "\\n")
+    assert(
+      errorIn(
+        s"packages { signs { version = 1.0.0, git = \"$quoted\" } }"
+      ) contains "packages.signs.git is a repository",
+      bad,
+    )
+
+@test("the names and versions of packages")
+namesAndVersions()
+  for good in ["signs", "x", "a-b_c", "Signs2", "été"] do assert(isPackageName(good), good)
+  for bad in [
+    "",
+    "-x",
+    "--upload-pack",
+    "_x",
+    "a b",
+    "a/b",
+    "..",
+    "a.b",
+    "a\nb",
+    "a\u{1B}[2J",
+    "a@b",
+    "a:b",
+  ]
+    assert(not isPackageName(bad), bad)
+  assert(
+    errorIn("packages { \"../x\" = 1.0.0 }") contains "the name of a package has letters, digits"
+  )
+  assert(errorIn(
+    "packages { \"--x\" { path = x } }"
+  ) contains "the name of a package has letters, digits")
+  assertEq(readVersion("1.10.3"), Some(Version(1, 10, 3)))
+  for bad in [
+    "",
+    "1",
+    "1.2",
+    "1.2.3.4",
+    "1.2.x",
+    "v1.2.3",
+    "-1.2.3",
+    "1.2.3-rc1",
+    "1..3",
+    "1.2.99999999999",
+    "1.2.3 ",
+    "١.٢.٣",
+  ]
+    assertEq(readVersion(bad), None, bad)
+  assert(Version(1, 10, 0) > Version(1, 9, 9) and Version(2, 0, 0) > Version(1, 99, 99))
+  assertEq(Version(1, 0, 3).toString, "1.0.3")
+
+@test("the folders of assets are in the project, by their own names, and one that is missing is warned of")
+assets()
+  val here = fs.canonicalize("tests").ok.get
+  within(text: string) -> Result[Project, string] =
+    readManifest(text.utf8, "texish.hocon", here, "0.4.2")
+  val fine = within("assets = [images, ./cli/harbor/, fonts/../lang]").ok.get
+  assertEq((fine.assets, fine.warnings), (["images", "cli/harbor", "lang"], []))
+  val lacking = within("assets = [\n images,\n pictures ]").ok.get
+  assertEq(
+    (lacking.assets, lacking.warnings),
+    (["images"], [s"texish.hocon:1: assets: there is no folder 'pictures' in $here"]),
+  )
+  for (folder, message) in [
+    ("Images", "assets: there is no 'Images'; there is images"),
+    ("../docs", s"assets: '../docs' is outside the project, which is $here"),
+    ("/tmp", s"assets: '/tmp' is outside the project, which is $here"),
+  ]
+    assertEq(within(s"assets = [\"$folder\"]").err, Some(s"texish.hocon:1: $message"))
+  assertEq(projectIn("assets = []").warnings, [])
+  assertEq(
+    errorIn("assets = images"),
+    "texish.hocon:1: assets is a list, such as [\"images\"], and not a text",
+  )
+  assertEq(
+    errorIn("assets = [images, 3, {}]"),
+    "texish.hocon:1: each of assets is a text, such as \"images\", and not a section",
+  )
+
+@test("the nearest manifest in a folder or above it is the one, and the paths in it do not leave its folder by a link")
+finding()
+  val made = fs.createTempDir("texish-project").ok.get
+  val root = fs.canonicalize(made).ok.get
+  defer
+    _ = fs.removeAll(root)
+  write(name: string, text: string) =
+    assert(fs.writeText(s"$root/$name", text, createParents = true).isOk)
+  write("a/b/c/x.texish", "x")
+  rootOf(folder: string) -> Option[string] =
+    findProject(s"$root/$folder", "0.1.0").ok.get.map(_.root)
+  assertEq(rootOf("a/b/c"), None)
+  write("texish.hocon", "document { title = far }")
+  assertEq(rootOf("a/b/c"), Some(root))
+  assertEq(rootOf("."), Some(root))
+  assertEq(rootOf("a/none"), None)
+  write("a/b/texish.hocon", "document { title = near }")
+  assertEq(rootOf("a/b/c"), Some(s"$root/a/b"))
+  assertEq(rootOf("a/b/c/../.."), Some(root))
+  // a folder of that name is no manifest
+  assert(fs.createDir(s"$root/a/b/c/texish.hocon").isOk)
+  assertEq(rootOf("a/b/c"), Some(s"$root/a/b"))
+  // links that lead out, and one that leads nowhere
+  assert(fs.symlink(s"$root/a", s"$root/a/b/out").isOk)
+  assert(fs.symlink(s"$root/nowhere.pdf", s"$root/a/b/lost.pdf").isOk)
+  for file in ["out/new.pdf", "lost.pdf"]
+    write("a/b/texish.hocon", s"document { output = \"$file\" }")
+    assertEq(
+      findProject(s"$root/a/b", "0.1.0").err,
+      Some(s"$root/a/b/texish.hocon:1: output: '$file' is outside the project, which is $root/a/b"),
+    )

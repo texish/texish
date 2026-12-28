@@ -1,10 +1,9 @@
 module texish.cli
 
-import avin.time.{Date, OutOfRange, parseDate}
-import texish.{letter, readPaper}
-
-// The program's own version, which is that of the package.
-val version = "0.0.2"
+import avin.fs
+import avin.time.Date
+import texish.project.readDay
+import texish.{letter, readPaper, version}
 
 // What the program writes a document as.
 data OutputType
@@ -13,12 +12,13 @@ data OutputType
 
 // What to typeset, and how, as the command line says.
 data Options(
-    // The document's file, or standard input.
+    // The document's file, `-` for standard input. Without one it is the main file of the project, or standard input.
     input: Option[string] = None,
     output: Option[string] = None,
 
-    // What is written: what the ending of `output` says, where it has one, and otherwise what was asked for.
-    outputType: OutputType = Pdf,
+    // What is written: what the ending of `output` says, where it has one, and otherwise what was asked for, if anything
+    // was.
+    outputType: Option[OutputType] = None,
 
     // The width and height of the paper, in points.
     paper: (real, real) = letter,
@@ -31,6 +31,12 @@ data Options(
 
     // The day the document is set, where that is not the day it is.
     date: Option[Date] = None,
+
+    // The folder outside of which the document names no file.
+    root: Option[string] = None,
+
+    // Whether only those packages are used that are on this machine.
+    isOffline: bool = false,
 
     // Whether to open what has been written in the program that shows such files.
     view: bool = false,
@@ -56,7 +62,7 @@ private val options: Vector[Taking] = [
   Taking(["-o", "--output"], (given, value) -> Ok(given with {output = Some(value)})),
   Taking(
     ["-t", "--type"],
-    (given, value) -> readType(value).map(read -> given with {outputType = read}),
+    (given, value) -> readType(value).map(read -> given with {outputType = Some(read)}),
   ),
   Taking(
     ["-p", "--paper"],
@@ -66,7 +72,14 @@ private val options: Vector[Taking] = [
     ["-r", "--resolution"],
     (given, value) -> readDpi(value).map(dpi -> given with {dpi = dpi}),
   ),
-  Taking(["--date"], (given, value) -> readDate(value).map(date -> given with {date = Some(date)})),
+  Taking(
+    ["--date"],
+    (given, value) -> readDay("--date", value).map(date -> given with {date = Some(date)}),
+  ),
+  Taking(
+    ["--root"],
+    (given, value) -> readRoot(value).map(folder -> given with {root = Some(folder)}),
+  ),
   Taking(["--write-labels"], (given, value) -> Ok(given with {labels = Some(value)})),
 ]
 
@@ -75,18 +88,18 @@ readType("pdf") = Ok(Pdf)
 readType("png") = Ok(Png)
 readType(_) = Err("only 'pdf' or 'png' are allowed as output types")
 
+private readRoot(value: string) -> Result[string, string] =
+  if fs.isDir(value)
+    Ok(value)
+  else
+    Err(s"--root takes a folder, and there is none called '$value'")
+
 private readDpi(value: string) -> Result[real, string]
 readDpi("sd") = Ok(96.0)
 readDpi("hd") = Ok(150.0)
 readDpi("fhd") = Ok(300.0)
 readDpi(value) = value.trim.toRealOption.filter(dpi ->
   dpi > 0.0 and dpi.isFinite).okOr("resolution must be 'sd', 'hd', 'fhd', or a positive DPI number")
-
-// A day as ISO 8601 writes it, in four, two and two digits, which the calendar has.
-private readDate(value: string) -> Result[Date, string] = parseDate(value) match
-  Ok(date) if value.charCount == 10 -> Ok(date)
-  Err(OutOfRange(_, _)) if value.charCount == 10 -> Err(s"--date: there is no day $value")
-  _ -> Err(s"--date takes a day as YYYY-MM-DD, such as 2027-05-04, and not '$value'")
 
 // Whether `argument` is the option `name`, alone or with a value after `=` or `:`.
 private isOption(argument: string, name: string) -> bool =
@@ -113,6 +126,7 @@ readArguments(arguments: Vector[string]) -> CommandLine
     else if isOption(argument, "--help") then return CommandLine(problems.toVector, ShowHelp)
     else if isOption(argument, "--version") then return CommandLine(problems.toVector, ShowVersion)
     else if argument == "--view" then given = given with {view = true}
+    else if argument == "--offline" then given = given with {isOffline = true}
     else
       left.find(_.names.exists(name -> isOption(argument, name))) match
         None -> problems += s"Unknown option $argument"
@@ -132,28 +146,29 @@ readArguments(arguments: Vector[string]) -> CommandLine
               read(given, text) match
                 Ok(options) -> given = options
                 Err(problem) -> problems += problem
-  val typeAsked = not left.exists(_.names contains "--type")
   if given.output is Some(output) and endingOf(output) is Some(ending)
     readType(ending.toLower) match
       Err(_) ->
         problems += s"an output file ends in .pdf or .png, which says what is written, and '$output' in .$ending"
-      Ok(named) if typeAsked and named != given.outputType ->
+      Ok(named) if given.outputType.exists(_ != named) ->
         problems += s"'$output' ends in .$ending, and --type asks for something else"
-      Ok(named) -> given = given with {outputType = named}
+      Ok(named) -> given = given with {outputType = Some(named)}
   CommandLine(problems.toVector, Typeset(given))
 
 // What `--help` prints.
 val help: string = s"texish $version\n" + raw"""
   Usage: texish [options] [<input file>]
 
-    <input file>             texish source to typeset; reads standard input if omitted
-    -o, --output <file>      output path, whose ending, .pdf or .png, says what is written (default: the input file's path with that ending, or out)
+    <input file>             texish source to typeset, or - for standard input. If omitted, the main file of the project, or standard input outside a project. The project is that of the nearest texish.hocon in the folder of the document, or the working directory, or above
+    -o, --output <file>      output path, whose ending, .pdf or .png, says what is written (default: for the main file of a project the output that texish.hocon names, or else the input file's path with that ending, or out)
     -t, --type <pdf | png>   what is written where -o does not say (default: pdf)
     -p, --paper <name | WxH>
                              paper size (default: letter)
     -r, --resolution <sd | hd | fhd | dpi>
                              PNG device resolution: a named size or a DPI number (72 = one pixel per point; default: hd)
-    --date <YYYY-MM-DD>      the day that \today gives and the PDF names as the day it was made, so that a finished book comes out the same every time (default: the day of SOURCE_DATE_EPOCH, in seconds since 1970, or else today)
+    --date <YYYY-MM-DD>      the day that \today gives and the PDF names as the day it was made, so that a finished book comes out the same every time (default: the date in texish.hocon, or the day of SOURCE_DATE_EPOCH, in seconds since 1970, or else today)
+    --root <folder>          read no file outside this folder, but for those that come with texish and the packages that texish.hocon names by a version, whatever the document names: for a document that is not your own
+    --offline                fetch no package: use those that are on this machine
     --write-labels <file>    also write every label the document declares, as \newlabel lines, to <file> — for a document holding part of the work (a fascicle) to \include, so its references to the rest still print
     --view                   then open what has been written in the program that the system shows such files in
     --help                   prints this usage text

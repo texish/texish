@@ -17,6 +17,10 @@ class DiskStore: FileStore
   // The path from the root. Links are not followed, so a file reached through one belongs where the link is.
   override identity(path: string) -> string = fs.absolute(path).getOrElse(fs.normalize(path))
 
+  override entriesIn(dir: string) -> Vector[string] = fs.listDir(dir).getOrElse([])
+
+  override realPath(path: string) -> string = fs.canonicalize(path).getOrElse(identity(path))
+
 // Files held in memory, by their paths.
 class MemoryStore(contents: Map[string, Array[byte]]): FileStore
   private val files: Map[string, Array[byte]] = contents.map((path, bytes) ->
@@ -40,6 +44,15 @@ class MemoryStore(contents: Map[string, Array[byte]]): FileStore
     string.fromUtf8(readBytes(path)?).mapErr(e -> IoError(InvalidUtf8(e.offset), "read", path))
 
   override identity(path: string) -> string = fs.normalize(path)
+
+  override entriesIn(dir: string) -> Vector[string]
+    val place = identity(dir)
+    files
+      .keys
+      .toVector
+      .filter(file -> file != place and fs.startsWith(file, place))
+      .flatMap(file -> fs.relativeTo(file, place).flatMap(rest -> fs.components(rest).headOption))
+      .distinct
 
 // Assets on disk. Without `installed` trees only a document's own files and those of the working directory
 // are found.
@@ -73,3 +86,41 @@ class NotingStore(store: FileStore, note: string -> unit): FileStore
     store.readText(path)
 
   override identity(path: string) -> string = store.identity(path)
+
+  override entriesIn(dir: string) -> Vector[string] = store.entriesIn(dir)
+
+  override realPath(path: string) -> string = store.realPath(path)
+
+  override keptBack(path: string) -> Option[string] = store.keptBack(path)
+
+// The files of `store` that are in `folder`, also where links lead, and those of the trees `installed`, for a document that
+// is not to read any other.
+class ConfinedStore(store: FileStore, folder: string, installed: Vector[string] = []): FileStore
+  private val place = store.realPath(folder)
+  private val trees = installed.map(store.identity)
+
+  private isShown(path: string) -> bool =
+    fs.startsWith(store.realPath(path), place)
+      or trees.exists(tree -> fs.startsWith(store.identity(path), tree))
+
+  private shown(path: string) -> Result[string, IoError] =
+    if isShown(path) then Ok(path) else Err(IoError(NotFound, "read", path))
+
+  override hasFile(path: string) -> bool = store.hasFile(path) and isShown(path)
+
+  override filesIn(dir: string) -> Vector[string] =
+    store.filesIn(dir).filter(file -> isShown(fs.join(dir, file)))
+
+  override entriesIn(dir: string) -> Vector[string] =
+    store.entriesIn(dir).filter(name -> isShown(fs.join(dir, name)))
+
+  override readBytes(path: string) -> Result[Array[byte], IoError] = store.readBytes(shown(path)?)
+
+  override readText(path: string) -> Result[string, IoError] = store.readText(shown(path)?)
+
+  override identity(path: string) -> string = store.identity(path)
+
+  override realPath(path: string) -> string = store.realPath(path)
+
+  override keptBack(path: string) -> Option[string] =
+    Option.when(store.hasFile(path) and not isShown(path), place)

@@ -1,0 +1,121 @@
+module tests.cli
+
+// Documents with packages that are fetched, and projects and packages that mean harm, set by the program.
+import avin.fs
+import avin.process.Command
+import tests.project.{Shelf, withShelf}
+
+private val signsPackage = raw"packages { signs { git = \"github.com/ann/signs\", version = 0.1.0 } }"
+  .replace("\\\"", "\"")
+
+// What setting `main` in the project of the shelf comes to, `D` in a message being the project's folder.
+private setOn(
+    shelf: Shelf,
+    main: string,
+    manifest: string = signsPackage,
+    options: Vector[string] = [],
+) -> Ran
+  shelf.write("texish.hocon", manifest)
+  shelf.write("main.texish", main)
+  val ran = texish(options :+ s"${shelf.root}/main.texish", packages = shelf.cache)
+  ran with {err = ran.err.replace(shelf.root, "D")}
+
+@test("a document uses the packages of its manifest, and one that only another package needs has to be named")
+fetchedPackages()
+  withShelf(shelf ->
+    _ = shelf.release(
+      "github.com/ann/signs",
+      "0.1.0",
+      [
+        (
+          "texish.hocon",
+          "package { name = signs }\npackages { theorem { git = \"github.com/ann/theorem\", version = 1.2.0 } }",
+        ),
+        ("signs.texish", raw"\use{theorem}\def sign {\theorem\include{marks/a.texish}}"),
+        ("marks/a.texish", raw"\message{mark}"),
+        ("reach.texish", raw"\include{../../../../../project/secret.texish}"),
+      ],
+    )
+    _ = shelf.package("github.com/ann/theorem", "1.2.0")
+    shelf.write("secret.texish", raw"\message{secret}")
+    val ran = setOn(shelf, raw"\use{signs}\sign x")
+    assertEq((ran.status, ran.err), (0, "theorem 1.2.0\nmark\n"))
+    assertEq(
+      shelf.said.toVector,
+      [
+        "fetching signs 0.1.0 from github.com/ann/signs",
+        "fetching theorem 1.2.0 from github.com/ann/theorem",
+      ],
+    )
+    assertEq(
+      setOn(shelf, raw"\use{signs}\sign x", options = ["--offline"]).err,
+      "theorem 1.2.0\nmark\n",
+    )
+    assertEq(
+      setOn(shelf, raw"\use{theorem}").err.lines.head,
+      raw"texish: D/main.texish: \use: 'theorem' is here only because signs needs it: add it with texish add github.com/ann/theorem@1.2.0 (line 1, column 1):",
+    )
+    // it does not read the project's files, which it might guess the place of
+    val reached = setOn(shelf, raw"\use{reach}").err
+    assert(reached contains "is outside the package signs, which is", reached)
+    // what comes with texish needs no entry
+    assertEq(setOn(shelf, raw"\use{box}\use{document}\use{signs}x").err, ""))
+
+@test(
+  "nothing in a document has a package fetched, nor does an entry with an address of another kind"
+)
+nothingElse()
+  withShelf(shelf ->
+    _ = shelf.package("github.com/ann/signs", "0.1.0")
+    _ = shelf.package("github.com/texish/signs", "0.1.0")
+    for source in [
+      raw"\use{signs}",
+      raw"\use{github.com/ann/signs}",
+      raw"\use{https://github.com/ann/signs}",
+      raw"\use{signs@0.1.0}",
+      raw"\include{https://github.com/ann/signs/signs.texish}",
+    ]
+      assertEq(setOn(shelf, source, "").status, 1, source)
+    assert(setOn(
+      shelf,
+      raw"\use{signs}",
+      "",
+    ).err contains raw"\use: the package 'signs' is not in texish.hocon: add it with texish add signs")
+    val mark = s"${shelf.root}/touched"
+    for address in [
+      s"--upload-pack=touch $mark",
+      s"ext::sh -c touch% $mark",
+      s"file://${shelf.folderOf("github.com/ann/signs")}",
+      shelf.folderOf("github.com/ann/signs"),
+      "ssh://git@github.com/ann/signs",
+      "git@github.com:ann/signs",
+      "http://github.com/ann/signs",
+    ]
+      val ran = setOn(shelf, "x", s"packages { signs { git = \"$address\", version = 0.1.0 } }")
+      assertEq(ran.status, 1, address)
+      assert(ran.err contains "D/texish.hocon:1: packages.signs.git is a repository", ran.err)
+    assert(setOn(
+      shelf,
+      "x",
+      "packages { \"--upload-pack=x\" = 0.1.0 }",
+    ).err contains "the name of a package has letters")
+    assert(not fs.exists(mark) and not fs.exists(shelf.cacheFolder))
+    assertEq(shelf.said.length, 0)
+    assertEq(
+      setOn(shelf, "x", options = ["--offline"]).err,
+      "texish: D/texish.hocon:1: signs 0.1.0 is not on this machine, and --offline fetches nothing\n",
+    ))
+
+@test("a pipe or a device in a project is no file, and is not waited for")
+pipes()
+  withShelf(shelf ->
+    shelf.write("a.txt", "")
+    assert(Command("mkfifo", s"${shelf.root}/pipe.texish").run().get.isSuccess)
+    assert(fs.symlink("/dev/zero", s"${shelf.root}/zero.texish").isOk)
+    for name in ["pipe", "zero"]
+      for command in [raw"\include", raw"\use", raw"\readdata"]
+        assertEq(setOn(shelf, s"$command{./$name.texish}", "").status, 1, name)
+    // nor is a pipe a manifest: the document has none then
+    assert(fs.remove(s"${shelf.root}/texish.hocon").isOk)
+    assert(Command("mkfifo", s"${shelf.root}/texish.hocon").run().get.isSuccess)
+    assertEq(texish([s"${shelf.root}/main.texish"]).status, 1))

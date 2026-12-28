@@ -109,11 +109,12 @@ impl Processor
   // The value of the expression that `span` is.
   evalExpression(span: Span, place: Option[Position]) -> Result[Value, TexishError]
     val expression = expressionIn(span).mapErr(_.at(place))?
-    (Evaluation(self, span)
-      .value(expression)
-      .flatMap(value -> counted(value, expression))
-      .map(orNothing)
-      .mapErr(_.at(place)))
+    placed(() ->
+      Evaluation(self, span)
+        .value(expression)
+        .flatMap(value -> counted(value, expression))
+        .map(orNothing)
+        .mapErr(_.at(place)))
 
   // `value`, which `expression` gives, unless it is no number, or too large a one to be told from those beside it. What a function of
   // bits gives is as it is.
@@ -136,6 +137,9 @@ impl Processor
   // Whether the condition that `span` is holds.
   evalCondition(span: Span, place: Option[Position]) -> Result[bool, TexishError]
     val expression = expressionIn(span).mapErr(_.at(place))?
+    // a text that is compared is no part of one that is put together
+    val outer = textFolder
+    defer textFolder = outer
     Evaluation(self, span).holds(expression).mapErr(_.at(place))
 
   // The number, length or glue that the argument `span` writes. `asWritten` reads one that is written out, `12pt plus
@@ -150,7 +154,7 @@ impl Processor
     if span.known.isAmount then return asWritten()
     if span.until == span.from + 1 and span.first is Text(s, _)
       val value = quantityOf(asWritten()?)
-      if value is not Text(_) or not (isName(s.trim) or computes(s)) then return Ok(value)
+      if value is not Text(_, _) or not (isName(s.trim) or computes(s)) then return Ok(value)
       return if isName(s.trim) then amountNamed(s.trim, span, value, place, isPiece)
         else quantityAt(span, place, isPiece)
     val inner = span.bareAsGiven
@@ -214,7 +218,7 @@ impl Processor
     // several numbers are a list, and no expression that has gone wrong
     if splitWords(sourceText(span.tokens)).forall(_.toRealOption.isDefined) then return Ok(None)
     amountIn(span, place, () -> Ok(Text(sourceText(span.tokens))))? match
-      Text(_) | Nil | Undefined -> Ok(None)
+      Text(_, _) | Nil | Undefined -> Ok(None)
       value -> Ok(Some(value))
 
   // What stands for the amount `span` in a command that is recorded, where it is an expression: its value, or where it has
@@ -227,9 +231,10 @@ impl Processor
     val inner = span.bareAsGiven
     if inner.isEmpty then return Ok(None)
     if inner.until == inner.from + 1 and inner.first is Text(s, _)
-      if parseScalar(s, handler.fontUnit) is not Text(_) or not (isName(s) or computes(s))
+      if parseScalar(s, handler.fontUnit) is not Text(_, _) or not (isName(s) or computes(s))
         return Ok(None)
-      if isName(s) and amountNamed(s, inner, Text(s), place, false)? is Text(_) then return Ok(None)
+      if isName(s) and amountNamed(s, inner, Text(s), place, false)? is Text(_, _)
+        return Ok(None)
     // what is wrong with it is said when it is read as an amount written out has been tried
     if expressionIn(inner) is not Ok(expression) or expression.isWrittenAmount then return Ok(None)
     Evaluation(self, inner).settled(expression).mapErr(_.at(place)).map(Some)
@@ -283,7 +288,7 @@ impl Processor
 private class Evaluation(processor: Processor, span: Span)
   // What `expression` is worth. It is `Nil` where it is worth nothing.
   value(expression: Expression) -> Result[Value, TexishError] = expression.form match
-    Constant(value) -> Ok(value)
+    Constant(value) -> Ok(processor.writtenAt(value, expression.place))
     Named(name, variable, isLength) -> meant(name, variable) match
       Num(points) if isLength -> Ok(Dimen(points))
       Undefined -> unset(name, expression)
@@ -301,7 +306,7 @@ private class Evaluation(processor: Processor, span: Span)
     Passed(_, argument) -> processor.evalGiven(argument.now, expression.place)
     Quoted(code) ->
       processor.evalBodyExpr(code.whole(span.arguments), expression.place).map(value ->
-        if value is Material(_, _) then value else Text(value.toString))
+        if value is Material(_, _, _) then value else Text(value.toString))
     Called(_, from, until) ->
       processor.walled(() -> processor.evalSpan(span.part(from, until), expression.place))
     Field(map, key) -> fieldOf(map, value(map)?, key)
@@ -374,7 +379,7 @@ private class Evaluation(processor: Processor, span: Span)
         Dimen(points) -> Ok(Measured(points, true))
         Glue(natural, _, _, _, _) -> Ok(Measured(natural, true))
         // a run of digits too long to be held exactly is kept as a text, and counted with all the same
-        Text(s) -> s.trim.toRealOption match
+        Text(s, _) -> s.trim.toRealOption match
           Some(amount) -> Ok(Measured(amount, false))
           None -> Err(noNumber(expression, other))
         _ -> Err(noNumber(expression, other))
@@ -450,8 +455,8 @@ private class Evaluation(processor: Processor, span: Span)
       Dimen(points) -> Ok(points != 0.0)
       Glue(natural, _, _, _, _) -> Ok(natural != 0.0)
       other if other.isAbsent -> Ok(false)
-      Text(s) if s.trim == "true" -> Ok(true)
-      Text(s) if s.trim == "false" -> Ok(false)
+      Text(s, _) if s.trim == "true" -> Ok(true)
+      Text(s, _) if s.trim == "false" -> Ok(false)
       other -> processor.quantityOf(other).number match
         Some(amount) -> Ok(amount != 0.0)
         None -> Err(mistaken(
@@ -472,7 +477,7 @@ private class Evaluation(processor: Processor, span: Span)
       val name = writtenNameOf(written)
       val question = s"; given($name) asks whether there is one"
       value match
-        Text(s) if processor.isCondition(s) -> written.form match
+        Text(s, _) if processor.isCondition(s) -> written.form match
           Given(_, _) | Passed(_, _) -> s"; a parameter written $name= takes a value"
           Named(_, _, _) -> s"; \\set $name = {$s} computes it"
           _ -> question
@@ -489,7 +494,7 @@ private class Evaluation(processor: Processor, span: Span)
     Ok(found match
       Sequence(items) -> items.nonEmpty
       Mapping(entries) -> not entries.isEmpty
-      Material(s, content) -> s.nonEmpty or content.nonEmpty
+      Material(s, content, _) -> s.nonEmpty or content.nonEmpty
       other -> not other.isAbsent)
 
   // Whether `operand` is a parameter that a macro was given a name for which there is not: a command that is not set, or an
@@ -525,7 +530,7 @@ private class Evaluation(processor: Processor, span: Span)
     Within -> isIn(left, right, rightWritten)
     NotWithin -> isIn(left, right, rightWritten).map(found -> not found)
     _ -> (left.plain, right.plain) match
-      (x @ Text(_), y @ Text(_)) ->
+      (x @ Text(_, _), y @ Text(_, _)) ->
         Ok(comparison.accepts(compareKeys(sortKey(x), sortKey(y))))
       _ ->
         val x = numberOf(left, leftWritten)?
@@ -544,7 +549,7 @@ private class Evaluation(processor: Processor, span: Span)
     Sequence(items) -> Ok(items.exists(_ sameAs wanted))
     other if other.isAbsent -> Ok(false)
     // digits are a text too, `"1" in year`
-    other @ (Text(_) | Num(_)) -> Ok(other.toString contains wanted.toString)
+    other @ (Text(_, _) | Num(_)) -> Ok(other.toString contains wanted.toString)
     other -> Err(mistaken(
       written,
       s"${nameOf(written)} is ${kindOf(other)}, and nothing can be in it; 'in' asks about a list, a map or a text",
@@ -561,7 +566,7 @@ private class Evaluation(processor: Processor, span: Span)
       Mapping(entries) -> Ok(orNothing(entries.getOrElse(value(key)?.toString, Nil)))
       Sequence([Mapping(_), _*]) if columnAsked(held, value(key)?) is Some(name) ->
         columnOf(holder, held, name)
-      Sequence(_) | Text(_) | Material(_, _) | Num(_) ->
+      Sequence(_) | Text(_, _) | Material(_, _, _) | Num(_) ->
         val number = value(key)?
         processor.quantityOf(number) match
           Num(n) -> Ok(itemAt(held, wholePart(n) - 1).getOrElse(Nil))
@@ -782,7 +787,7 @@ private class Evaluation(processor: Processor, span: Span)
 
   // The column of `rows` that `key` asks for: a text that is the name of one, or else is no number of a row.
   private columnAsked(rows: Value, key: Value) -> Option[string] = key.plain match
-    Text(name) if rows.column(name).isDefined or key.number.isEmpty -> Some(name)
+    Text(name, _) if rows.column(name).isDefined or key.number.isEmpty -> Some(name)
     _ -> None
 
   // The column `name` of `rows`, which `written` gave.
@@ -826,12 +831,12 @@ private class Evaluation(processor: Processor, span: Span)
   private noNumber(written: Expression, value: Value) -> TexishError
     val said = s"${nameOf(written)} is ${kindOf(value)}, not a number"
     val advice = value.plain match
-      Text(s) if processor.isSum(s) -> written.form match
+      Text(s, _) if processor.isSum(s) -> written.form match
         Given(_, _) | Passed(_, _) ->
           "; a parameter written " + writtenNameOf(written) + "= takes a value"
         Named(name, _, _) -> s"; \\set $name = {$s} computes it"
         _ -> ""
-      Text(s) -> written.form match
+      Text(s, _) -> written.form match
         Given(_, _) | Passed(_, _) if processor.namesInExpressions.contains(s) ->
           "; a parameter written " + writtenNameOf(written) + "= takes a value"
         Constant(_) -> "; cat(…) joins texts"
@@ -1006,9 +1011,9 @@ private writtenNameOf(expression: Expression) -> string = expression.form match
 
 // A value as an error says what it is.
 private kindOf(value: Value) -> string = value match
-  Text("") | Nil | Undefined -> "empty"
-  Text(s) -> s"the text \"$s\""
-  Material(s, _) -> s"the text \"$s\""
+  Text("", _) | Nil | Undefined -> "empty"
+  Text(s, _) -> s"the text \"$s\""
+  Material(s, _, _) -> s"the text \"$s\""
   Bool(holds) -> holds.toString
   Sequence(_) -> "a sequence"
   Mapping(_) -> "a map"

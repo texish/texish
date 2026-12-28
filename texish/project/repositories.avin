@@ -1,0 +1,212 @@
+module texish.project
+
+import avin.collections.mutable
+import avin.fs
+import avin.io.{IoError, NotFound}
+import avin.process
+import avin.process.Command
+
+// Why a package is not to be had from its repository.
+data Unfetched
+  // The host does not answer.
+  Unreachable
+
+  // There is no such repository, or none that all may read.
+  NoRepository
+
+  // It has no such release, and `latest` is the last it has; or no such commit.
+  NoRelease(latest: Option[Version])
+  NoCommit
+
+  // Something else, in the words of `reason`.
+  Failed(reason: string)
+
+// The repositories of packages, which `git` reads. `prefix` stands before an address to make it a URL, and git speaks no
+// other protocol than `protocol`, wherever a server sends it. A manifest has no say in either.
+//
+// Git is run so that a release is the same bytes on every machine and nothing of the user goes out: it reads no
+// configuration but what is given here, no saved passwords, and asks no questions. Of the `environment` it has the way to
+// its own programs and to a proxy. Files are taken as the repository holds them, so no filter and no change of line ends
+// comes between.
+class Repositories(
+    prefix: string = "https://",
+    protocol: string = "https",
+    environment: Map[string, string] = process.environment(),
+)
+  // The versions that the repository has releases of, tags such as `v1.0.3`, the lowest first.
+  releases(address: string) -> Result[Vector[Version], Unfetched]
+    val work = fs.tempDir("texish-releases").mapErr(unwritten)?
+    defer
+      _ = work.close()
+    startIn(work.path)?
+    releasesFrom(address, work.path)
+
+  // Writes the files of `source` into the new folder `files`, with `work` as an empty folder to work in. Only plain files are
+  // written: links and the repositories in it are left out.
+  private fetch(source: PackageSource, work: string, files: string) -> Result[unit, Unfetched]
+    val address = addressOf(source)
+    startIn(work)?
+    val (wanted, state) = source match
+      Committed(_, commit) -> (commit, commit)
+      _ -> (s"refs/tags/${keyOf(source)}", "refs/texish/release")
+    val target = if source is Committed(_, _) then wanted else s"+$wanted:$state"
+    val said = git(
+      work,
+      "fetch",
+      ["--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", prefix + address, target],
+    )?
+    if said is Some(problem)
+      if not isAbsent(problem) then return Err(causeOf(problem))
+      if source is Committed(_, _) then return Err(NoCommit)
+      return Err(NoRelease(releasesFrom(address, work)?.lastOption))
+    val listing = ask(work, "ls-tree", ["-r", "-z", "-l", "--full-tree", state])?
+    writeFiles(readListing(listing)?, work, files)
+
+  private releasesFrom(address: string, work: string) -> Result[Vector[Version], Unfetched]
+    val listing = ask(work, "ls-remote", ["--quiet", "--tags", "--refs", prefix + address])?
+    val tags = fs.readText(listing).mapErr(unwritten)?.lines.map(_.split('\t').last)
+    Ok(tags.flatMap(
+      tag -> Option.when(tag.startsWith(releaseTag), tag.stripPrefix(releaseTag))
+        .flatMap(readVersion)
+    ).distinct.sorted)
+
+  private startIn(work: string) -> Result[unit, Unfetched] =
+    ask(work, "init", ["--quiet", "--bare", "--template="]).map(_ -> ())
+
+  // Writes `files`, whose contents git gives one after the other, each after a line about it.
+  private writeFiles(files: Vector[Blob], work: string, folder: string) -> Result[unit, Unfetched]
+    fs.createDirAll(folder).mapErr(unwritten)?
+    val ids = fs.join(work, "ids")
+    fs.writeLines(ids, files.map(_.id)).mapErr(unwritten)?
+    val contents = fs.open(ask(work, "cat-file", ["--batch"], Some(ids))?).mapErr(unwritten)?
+    defer
+      _ = contents.close()
+    for file in files
+      val about = contents.readLine().mapErr(unwritten)?
+      if about != Some(s"${file.id} blob ${file.size}")
+        return Err(Failed(s"${file.name} cannot be read from it"))
+      val bytes = contents.read(file.size).mapErr(unwritten)?
+      _ = contents.read(1).mapErr(unwritten)?
+      if bytes.length != file.size
+        return Err(Failed(s"${file.name} cannot be read from it"))
+      fs.writeBytes(fs.join(folder, file.name), bytes, createParents = true).mapErr(unwritten)?
+    Ok(())
+
+  // Runs a command of git that is to succeed, and answers the file with what it writes.
+  private ask(
+      work: string,
+      command: string,
+      arguments: Vector[string],
+      input: Option[string] = None,
+  ) -> Result[string, Unfetched] = git(work, command, arguments, input)? match
+    None -> Ok(fs.join(work, "out"))
+    Some(problem) -> Err(causeOf(problem))
+
+  // Runs a command of git, and answers what it says where it fails. Its output is in the file `out` of the folder `work`.
+  private git(
+      work: string,
+      command: string,
+      arguments: Vector[string],
+      input: Option[string] = None,
+  ) -> Result[Option[string], Unfetched]
+    val problems = fs.join(work, "problems")
+    val whole = settings.flatMap(setting -> ["-c", setting]) ++ [command] ++ arguments
+    val run = Command("git", whole*)
+      .withEnvironment(surroundings(work))
+      .inDir(work)
+      .toFile(fs.join(work, "out"))
+      .errorsToFile(problems)
+    val fed = input.fold(run.withInput(""), file -> run.fromFile(file))
+    val state = fed.run().mapErr((e: IoError) ->
+      if e.kind is NotFound then Failed(
+        "the program git, which texish fetches packages with, was not found"
+      )
+      else Failed(s"git cannot be run: ${e.kind.description}"))?
+    if state.isSuccess then Ok(None)
+    else Ok(Some(fs.readBytes(problems).map(string.fromUtf8Lossy(_)).getOrElse("")))
+
+  private surroundings(work: string) -> Map[string, string] =
+    environment.filter((name, _) -> passedOn.contains(name))
+      ++ {
+        "GIT_DIR": fs.join(work, "git"),
+        "HOME": work,
+        "LC_ALL": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ALLOW_PROTOCOL": protocol,
+      }
+
+// What the name of a release's tag has before its version.
+private val releaseTag = "refs/tags/v"
+
+// What git has of the environment.
+private val passedOn = [
+  "PATH", "TMPDIR", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO",
+]
+
+// How git works here. A server that sends next to nothing for half a minute is given up.
+private val settings = [
+  "credential.helper=", "core.askPass=", "core.hooksPath=/dev/null", "gc.auto=0",
+  "maintenance.auto=false", "http.lowSpeedLimit=1000", "http.lowSpeedTime=30",
+]
+
+// A file in a repository.
+private data Blob(id: string, size: int, name: string)
+
+// The most that a package may hold, in bytes. The fonts of Chinese, Japanese and Korean together are a third of it.
+private val largest: long = 256 * 1024 * 1024
+
+// The plain files that the output of `git ls-tree` in the file `listing` names. What cannot be the same package on every
+// machine is refused: names that differ only in the case of letters or in how an accent is written, and names that are
+// not text.
+private readListing(listing: string) -> Result[Vector[Blob], Unfetched]
+  val text = fs.readText(listing).mapErr(_ -> Failed("the name of a file in it is no text"))?
+  val files = Buffer[Blob]()
+  val met = mutable.Map[string, string]()
+  var total: long = 0
+  for line in text.split('\0') if line.nonEmpty
+    val (about, name) = line.splitOnce("\t").getOrElse((line, ""))
+    val (mode, id, size) = about.split(' ').filter(_.nonEmpty) match
+      [mode, _, id, size] -> (mode, id, size)
+      _ -> return Err(Failed("the list of its files cannot be read"))
+    val steps = name.split('/')
+    if mode.startsWith("100") and steps.last != ignored
+      if (steps.exists(step -> ["", ".", ".."].contains(step) or step.toLower == ".git")
+          or name.exists(_.isControl))
+        return Err(Failed("a file in it has a name that no file may have"))
+      for i in 1..steps.length
+        val path = steps.take(i).mkString("/")
+        val other = met.getOrElseUpdate(path.normalize(Nfc).toLower, path)
+        if other != path
+          return Err(Failed(s"'$other' and '$path' in it are one name on some machines"))
+      total += size.toLongOption.getOrElse(largest + 1)
+      if total > largest
+        return Err(Failed(s"it holds more than ${largest div (1024 * 1024)} megabytes"))
+      files += Blob(id, size.toInt, name)
+  Ok(files.toVector)
+
+// Whether git says that the repository is there and what was asked for is not in it.
+private isAbsent(problem: string) -> bool =
+  ["couldn't find remote ref", "not our ref"].exists(sign -> problem.contains(sign))
+
+// What went wrong, from what git says of it. Lines from the server, which begin with `remote:`, are left out.
+private causeOf(problem: string) -> Unfetched
+  val lines = problem.lines.filter(line -> line.startsWith("fatal: ") or line.startsWith("error: "))
+  says(signs: Vector[string]) -> bool =
+    lines.exists(line -> signs.exists(sign -> line.contains(sign)))
+  if says([
+    "could not read Username", "could not read Password", "' not found", "does not appear to be",
+    "error: 403", "error: 404"
+  ])
+    NoRepository
+  elif says(["unable to access"]) and not says(["returned error", "SSL", "certificate"])
+    Unreachable
+  else
+    val reason = lines.lastOption.getOrElse("git failed")
+    Failed(reason.stripPrefix("fatal: ").stripPrefix("error: ").filter(c -> not c.isControl))
+
+private unwritten(error: IoError) -> Unfetched = Failed(error.toString)
