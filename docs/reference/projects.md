@@ -26,7 +26,7 @@ document {
 }
 ```
 
-The manifest is written in [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md). `//` and `#` begin a comment.
+[`texish add`](#the-commands) makes a manifest where there is none. The manifest is written in [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md). `//` and `#` begin a comment.
 
 ## Setting a project
 
@@ -116,7 +116,7 @@ the folder does not count.
 ## Packages
 
 A package is a set of macros with its files, in a repository of its own. The manifest names each that the document uses, and texish
-fetches it when the document is set:
+fetches it when the document is set. [`texish add`](#the-commands) writes the entry for you:
 
 ```hocon
 packages {
@@ -160,7 +160,8 @@ git too. When a release is fetched later and is not the same, texish stops. The 
 github.com/someone/seating v0.4.0 sha256:6f1b…
 ```
 
-A project that has a folder `vendor/`, laid out as the cache is, uses the packages in it and fetches nothing.
+A project that has a folder `vendor/` uses the packages in it and fetches nothing when it is set. [`texish vendor`](#vendor) makes
+that folder.
 
 **Only the manifests have packages fetched**, that of the project and those of its packages; nothing in a document does. A fetched package reads the files in its own folder
 and no others. Links in its repository, and other repositories within it, are left out.
@@ -190,9 +191,158 @@ signs/
 
 All this holds for a package that is fetched too: its repository is such a folder.
 
+## The commands
+
+Five commands change and show which packages a project has. Each is typed where the file would stand, and works on the
+project of the working directory: the nearest `texish.hocon` in it or above.
+
+| Command | What it does |
+|---|---|
+| `texish add <package>...` | names packages in the manifest and fetches them |
+| `texish remove <name>...` | takes packages out of the manifest |
+| `texish update [<name>...]` | names newer releases of these packages, or of all |
+| `texish packages` | lists the packages that are used, and why each is there |
+| `texish vendor` | copies the fetched packages into the folder `vendor/` of the project |
+
+- **The only option they take is `--offline`.**
+- A file that has the name of a command is set with `./` before it, as in `texish ./add`, or after `--`.
+- **A command that fails changes nothing**: the manifest, `texish.sum` and `vendor/` stay as they were.
+- **The manifest stays as you wrote it.** Only the entry that a command is about is changed; comments, the order and the
+  layout stay. A comment on a line that is taken out goes with it, and one above it stays.
+
+### add
+
+Start with a package in a folder beside the project, as [above](#packages-in-a-folder):
+
+```sh
+texish add ../signs
+```
+
+```text
+made texish.hocon
+added signs in ../signs
+```
+
+The first line is there only where there was no manifest, which is then made in the working directory. The manifest now
+has:
+
+```hocon
+packages {
+  signs { path = "../signs" }
+}
+```
+
+A package is named in one of these ways, and several can stand in one command:
+
+| Written | Is |
+|---|---|
+| `music` | the newest release of one of texish's own, `github.com/texish/music` |
+| `music@1.0.3` | that release of it |
+| `github.com/someone/seating` | the newest release of the repository at that address |
+| `github.com/someone/seating@0.4.0` | that release of it |
+| `github.com/someone/draft@` and 40 digits | one commit, by its whole id, for what has no release |
+| `../signs`, `./signs`, `/Users/ann/signs` | the package in that folder |
+
+```sh
+texish add github.com/someone/seating
+```
+
+```text
+fetching seating 0.4.0 from github.com/someone/seating
+added seating 0.4.0 from github.com/someone/seating
+```
+
+- A release is a tag such as `v1.0.3`. An address is written without `https://` and `.git`.
+- The entry has the name that the package gives itself in its own manifest.
+- A package that is in the manifest already gets the state that you ask for: `seating 0.4.0 from github.com/someone/seating, was 0.3.0`. Where nothing
+  would change, `texish` says `seating 0.4.0 from github.com/someone/seating is in texish.hocon already`.
+- **A name alone means the repository that the manifest has for it.** To change the repository, give the address.
+- What the packages need is fetched too, and not named in your manifest.
+
+### remove
+
+A package is named by its name or its address:
+
+```sh
+texish remove signs
+```
+
+```text
+removed signs in ../signs
+```
+
+`remove` asks no network, and works also where another package cannot be read. Where a package that you take out is still
+needed by another, the command says so, as `theorem 1.0.0 is still fetched, for solutions`. An emptied `packages { }`
+stays.
+
+### update
+
+```sh
+texish update
+```
+
+```text
+seating 0.4.0 from github.com/someone/seating, was 0.3.0
+badges 1.0.0 from github.com/someone/badges is the newest
+signs is in ../signs, and stays as it is there
+draft at commit 3f9a2c1 from github.com/someone/draft stays there
+```
+
+`texish update seating` does the same for one package.
+
+- **Only the first number stays fixed.** `update` takes the newest release with the same first number as the one you have.
+  Where there is one with another, it tells you, since its macros may mean something else:
+
+  ```text
+  seating 1.0.0 is there too, and is not taken by itself, since its first number is another and its macros may mean something else: texish add github.com/someone/seating@1.0.0
+  ```
+
+- A commit and a folder stay as they are.
+
+### packages
+
+```sh
+texish packages
+```
+
+```text
+exam 1.0.0: named in texish.hocon
+solutions 1.1.0: named in texish.hocon
+theorem 1.0.0: needed by solutions
+signs in ../signs: named in texish.hocon
+```
+
+Each line has the version that is used and who asks for it. The address follows the version where the package is not one
+of texish's own. Where one asks for another version than the one that is used, that version follows in parentheses, as
+`named in texish.hocon, needed by exam (1.0.0)`.
+A manifest without packages gives `texish.hocon names no packages; those that come with texish need no entry`.
+
+### vendor
+
+```sh
+texish vendor
+```
+
+```text
+copied seating 0.4.0 to vendor/github.com/someone/seating/@v0.4.0
+signs in ../signs is not copied, since it is in a folder of yours
+```
+
+`vendor/` then has all that is fetched for the project, and the project needs neither the network nor the cache. Keep it
+with the document, for an archive or a publisher.
+
+- Run it again after `add` or `update`. Those two fetch into the cache, and say what `vendor/` has not got:
+  `vendor/ has not got seating 0.4.0, and nothing is fetched for a project with that folder: copy it with texish vendor`.
+- It copies what is missing or was changed, and removes what is used no more: `removed vendor/github.com/someone/seating/@v0.3.0`.
+  Where nothing is to do, it says `vendor/ has all packages that are fetched for this project`.
+- Where nothing is fetched it says `no package is fetched for this project, so there is none to copy`.
+- `vendor/` holds such copies and nothing else. With anything else in it the command stops and touches nothing.
+
 ## Messages
 
-Each names the manifest and the line, or the document and the line.
+Each names the manifest and the line, or the document and the line. A message about a
+command names no line unless it is about one. Where the working directory is outside the project, a message that tells
+you to type a command ends in `, in the folder` and the folder of the project.
 
 | Message | What to do |
 |---|---|
@@ -216,3 +366,35 @@ Each names the manifest and the line, or the document and the line.
 | `packages.signs: version 0.2.0 is asked for, and the package in ../signs is 0.1.0` | correct the version, or remove it |
 | `packages.signs.path: there is no texish.hocon in …, so it is no package` | give the folder a manifest with a section `package` |
 | `document is what texish.hocon says and cannot be set; \title changes the title` | choose another name for the variable |
+| `there is no texish.hocon in … or above: texish add makes one` | go to the folder of the project, or add a package |
+| `texish add takes the packages to add, such as music, github.com/ann/signs@0.4.0 or ../signs` | say what to add |
+| `texish remove takes the names of the packages to take out` | say what to remove |
+| `texish vendor is for all packages of the project, and takes no 'music'` | leave the name out; so for `texish packages` |
+| `texish add takes no -o` | leave the option out |
+| `'https://github.com/ann/signs': write the repository as github.com/ann/signs, without https:// and .git` | write it as the message does |
+| `'ann/signs' is no package: write its name, such as music, its repository, such as github.com/ann/signs, or its folder, such as ../signs` | give the name, the address or the folder |
+| `'1.0' is no version, such as 1.0.3, and no whole id of a commit, which is 40 digits from 0 to 9 and a to f` | write all three numbers, or all 40 digits |
+| `music is asked for twice` | name it once |
+| `signs has no release: name a commit of it, texish add github.com/ann/signs@ and its whole id` | add one commit |
+| `signs 1.0.0 has no texish.hocon, so github.com/ann/signs is no package` | the repository is not a package of texish |
+| `signs 1.0.0 calls itself 'a b', and the name of a package has letters, digits, - and _` | its author has to correct the name |
+| `there is no folder '../sings'` | correct the path |
+| `'.' is the folder of the project itself` | name another folder |
+| `there is no texish.hocon in …, so it is no package` | give the folder a manifest with a section `package` |
+| `there is no repository github.com/texish/sings, or none that all may read` | correct the name or the address |
+| `book comes with texish and has no release of its own: \use{book} needs no entry in texish.hocon` | only `\use` it |
+| `lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon` | only choose it |
+| `gentium is a typeface, and typefaces are not fetched: brew install edadma/tap/texish-fonts` | install the typefaces |
+| `--offline asks for no releases of github.com/texish/music` | name a version that is on this machine, or leave `--offline` out |
+| `github.com cannot be reached` | connect, and do it again |
+| `texish.hocon names no package 'sings'; there is signs` | correct the name |
+| `texish.hocon says of music what texish cannot change without changing more: write it there yourself, music = "1.0.3"` | write the entry yourself |
+| `texish.hocon says of music what texish cannot take out without changing more: take it out yourself` | edit the manifest yourself |
+| `texish.hocon was changed meanwhile, and is left as it is: do it again` | run the command again |
+| `cannot write texish.sum: permission denied` | make the file or folder writable |
+| `…/vendor/notes.txt is no package, and texish vendor keeps nothing else in vendor/: move it somewhere else` | move the file |
+| `…/vendor is a file, and has to be a folder` | rename the file |
+| `…/vendor is a link: the packages in it have to be in the project` | remove the link |
+| `music 1.0.3 is not in vendor/, and a project that has that folder fetches nothing: add it with texish vendor` | run `texish vendor` |
+| `music 1.0.3 in vendor/ is not what texish.sum says: copy it again with texish vendor` | run `texish vendor` |
+| `music 1.0.3 is not on this machine, and --offline fetches nothing` | leave `--offline` out once |

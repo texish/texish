@@ -70,10 +70,16 @@ What is in it:
 
 ```text
 texish [options] [<input file>]
+texish add <package>... | remove <name>... | update [<name>...] | packages | vendor
 ```
 
 Without an input file it sets the main file of the [project](projects.md) that the working directory is in. Outside of a project,
-and with `-` for the file, it reads what is piped to it and writes `out.pdf`.
+and with `-` for the file, it reads what is piped to it and writes `out.pdf`. Typed there with nothing piped to it, it stops with
+`there is nothing to set: name a file, as in texish main.texish, or go to the folder of a project, which has a texish.hocon. texish --help says more`.
+
+The second form is for the [packages](projects.md#the-commands) of a project: `add` and `remove` change which it has,
+`update` takes newer releases, `packages` lists them and `vendor` copies them into the project. The only option that these
+commands take is `--offline`. A file that has the name of a command is set with `./` before it, as in `texish ./add`.
 
 | Option | What it does | Default |
 |---|---|---|

@@ -1,7 +1,7 @@
 # Projects
 
 How a texish document of more than one file is put together: its manifest, packages, typefaces, files and data. A
-design, decided on 2026-12-26. **Built: pieces 1 to 3 of [the order of work](#the-order-of-work)**, which
+design, decided on 2026-12-26. **Built: pieces 1 to 4 of [the order of work](#the-order-of-work)**, which
 [the reference](reference/projects.md) describes; nothing else is. [packages.md](packages.md) holds for versions, the cache and the commands,
 except where section 2 changes it. What the language or the engine has not got is marked **new**.
 
@@ -101,10 +101,11 @@ folder; the highest version that any manifest names is used, one copy of each. A
 - **A new major version is not taken in silence.** Highest wins is safe from 1.2 to 1.4, not from 1.4 to 2.0, where
   macros may mean something else. Where the first numbers differ, it is an error until the document's own manifest names
   the version, which then holds. Loading both, as Cargo does, is impossible: macros share one set of names.
-- `commit = "3f9a2c1…"` pins a package that has no release. avin calls it `rev`.
+- `commit`, with the whole id of 40 digits, pins a package that has no release. avin calls it `rev`.
 - `license`, a name such as `MIT`, joins `description` in the `package` block.
 
-**Offline.** What is in the cache is used and the network not asked. A project with a `vendor/` never fetches. Only
+**Offline.** What is in the cache is used and the network not asked. A project with a `vendor/` never fetches when it is
+set; `texish add` and `texish update` still read and fill the cache, and say what `vendor/` has not got. Only
 packages that a manifest names are fetched; nothing in a source can cause it.
 
 ## 3. Typefaces
@@ -239,7 +240,7 @@ Each names the file and line, in the manifest or the source.
 | not in the manifest | `\use: the package 'music' is not in texish.hocon: add it with texish add music` |
 | brought by another | `\use: 'theorem' is here only because solutions needs it: add it with texish add theorem@1.2.0` |
 | no such version | `music has no release 1.0.9; the latest is 1.0.3` |
-| two major versions | `solutions needs theorem 2.0.0 and exam needs 1.4.0: name the one to use in packages` |
+| two major versions | `solutions needs theorem 2.0.0 and exam needs 1.4.0: name the one to use in packages of texish.hocon` |
 | checksum | `music 1.0.3 is not what texish.sum says: its release was changed. If you trust it, remove the line` |
 | changed in the cache | `music 1.0.3 was changed on this machine after it was fetched: remove <folder>` |
 | offline | `music 1.0.3 is not on this machine, and github.com cannot be reached` |
@@ -277,7 +278,7 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 1, built | The manifest: finding and checking it, `document`, `main`, `output`, `\title` over it |
 | 2, built | Files: root, `./`, `assets`, letter case, nothing outside; packages with a root of their own, `path` |
 | 3, built | Fetching: cache, versions, `texish.sum`, offline, a hostile project as a test |
-| 4 | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |
+| 4, built | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |
 | 5 | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |
 | 6 | The typeface repositories, the small installation, `texish-fonts` |
 | 7 | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |

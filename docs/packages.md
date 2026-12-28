@@ -1,7 +1,7 @@
 # Packages
 
 The design of texish's packages: each in a repository of its own, named with its version in a manifest beside the
-document, and fetched by the `texish` command. Not built yet; the order of work is at the end.
+document, and fetched by the `texish` command. Fetching and the commands are built; the order of work is at the end.
 
 The rules for coordinates, versions, hashes and the cache are those of avin's packages (its spec, "Packages"), so there
 is one set of rules to know. Where texish differs, it says so here.
@@ -29,14 +29,14 @@ packages {
 - **`texish`** is the least version of the engine it is set with.
 - **A name with a version** is one of texish's own packages: `music = "1.0.3"` is `github.com/texish/music` at the tag
   `v1.0.3`. A package of anyone else's gives its coordinate in full.
-- **`path`** is a directory, for a package being written beside the document. **`rev`** is a commit, as in avin.
+- **`path`** is a directory, for a package being written beside the document. **`commit`** is a commit by its whole id, avin's `rev`.
 - The manifest is the nearest one above the document's own file, so the chapters of a book, set alone, use the book's.
 
 **With a manifest, a package it does not name is not found**, though the installation has it. A document that quietly
 took one from the installation would change with the next `brew upgrade`. The message says what to type:
 
 ```text
-\use: the package 'music' is not in texish.hocon: add it with `texish add music`
+\use: the package 'music' is not in texish.hocon: add it with texish add music
 ```
 
 A file beside the document, as `\use{mymacros}` finds today, needs no entry.
@@ -87,13 +87,14 @@ network. The cache is shared by all documents: `~/Library/Caches/texish/pkg/<coo
 
 | Command | |
 |---|---|
-| `texish add music` | names the package's latest release in the manifest, which it makes if there is none; `music@1.0.3` and `github.com/someone/seating` work too |
-| `texish remove music` | takes it out |
-| `texish update [name]` | raises the versions in the manifest to the latest releases, saying from what to what |
+| `texish add music` | names the newest release of the package in the manifest, which it makes if there is none, and fetches it; `music@1.0.3`, `github.com/someone/seating`, a commit by its whole id and a folder work too |
+| `texish remove music` | takes it out, by its name or address |
+| `texish update [name...]` | names the newest releases with the same first number, saying from what to what; one with another first number is only told of |
 | `texish packages` | what the document uses, at which versions, and who asked for them |
-| `texish vendor` | copies the packages into `vendor/` beside the manifest, which is then used and nothing fetched: for an archive, or a publisher |
+| `texish vendor` | copies the fetched packages into `vendor/` beside the manifest, which is then used and nothing fetched: for an archive, or a publisher. Packages in folders are not copied |
 
 `--offline` refuses to fetch. A file that has the name of a command is set with `texish ./add`.
+[The reference](reference/projects.md#the-commands) says what each command prints.
 
 ## What stays with the engine
 
