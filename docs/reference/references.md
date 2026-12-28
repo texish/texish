@@ -22,7 +22,7 @@ In an address `%`, `#`, `~` and `//` are themselves. That of `\href` may have co
 \href{\harbor/tides?day=1#noon}{The tides} and the \notice{ferry}.
 ```
 
-A command there that gives no text is an error. A backslash of the address itself is written `\textbackslash{}`. `\url` prints
+A command there that gives no text is an error. A backslash of the address itself is [written as in a text](text.md). `\url` prints
 its address as it is typed, so nothing in it is carried out, and a macro in it is warned of.
 
 `urlcolor` is the color of addresses, a blue where it is not set, and `linkcolor` that of links in the document, the color of the text.

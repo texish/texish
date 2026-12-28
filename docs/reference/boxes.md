@@ -65,7 +65,8 @@ title, over several pages, are in [the package `box`](packages/box.md).
 | `\reflectbox{…}` | as in a mirror |
 
 `\fadebox opacity:0.5 {…}` sets words faded. `toward:right` lets them grow clear to that side, `left`, `up` or `down`: from opaque, from
-the one number of `opacity:` where it is given, or through all the numbers of `opacity:{1 0.8 0}`. `blend:` mixes them with what is under them, in one of the [ways](drawing.md#groups-and-fading) of a drawing.
+the one number of `opacity:` where it is given, or through all the numbers of `opacity:{1 0.8 0}`. `blend:` mixes them with
+what is under them, in one of the [ways](drawing.md#groups-and-fading) of a drawing.
 
 ## Keeping a box
 
