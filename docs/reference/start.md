@@ -149,7 +149,7 @@ The ones met most often:
 | `overfull line: a picture 600.00pt wide does not fit the 468.00pt measure in paragraph` | a picture, a box or a rule is wider than the text, in a line or as a paragraph of its own. Make it narrower |
 | `\begin{itemize} is never ended` | an `\end{itemize}` is missing |
 | `a formula cannot have a blank line in it` | a `$` that begins a formula has none that ends it. A dollar sign in the text is `\$` |
-| `there is no typeface '…' here` | install `texish-fonts` |
+| `there is no typeface '…' here` | do what the message says: install `texish-fonts`, or add the typeface to a [project](projects.md#typefaces) |
 | `the document has no pages` | nothing in it is set |
 
 ## Where to go next
