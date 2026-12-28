@@ -228,7 +228,6 @@ typeface {
 | `license` | the file with the text of the license. It has to be there: a typeface without it is refused |
 | `faces` | the font files, by their paths in the package. Without it they are all the `.ttf` and `.otf` files in `fonts/` itself |
 | `script` | the script it is made for, by its code in ISO 15924, as `Grek`; where another typeface lacks letters of that script, this one is asked for them first. A typeface for Latin letters is asked last |
-| `baseline` | what stands in for the baseline that the files say, as a part of the size: `0.8` |
 | `ligatures` | what is formed as it is typed, where the font has it: `usual`, quotes, dashes and letters joined as in fi; `marks`, without the letters, which then stay apart even where the font itself would join them; `all`, with arrows too; `none`. It is `usual` otherwise |
 
 In `faces`, `file` is the font. `style` is for what the file does not say, as small capitals, or says wrongly; it replaces the whole
