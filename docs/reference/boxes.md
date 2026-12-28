@@ -106,8 +106,8 @@ These give a value, and set nothing of their content. In the text they print it;
 | `\rehearse{…}{value}` | what the value would be after the content was set |
 
 `\rehearse` sets its content and works the value out while all is as the content has left it: what it sets with `\set`, `\keep` or
-`\global\set`, its macros and its counters. Then everything is as it was before, the labels, notes and marks in it too, and nothing in
-it is warned of. In an expression it is `rehearse("…", value)`.
+`\global\set`, its macros and its counters. Then everything is as it was before, the labels, notes, marks and random numbers in it too, and
+nothing in it is warned of. In an expression it is `rehearse("…", value)`.
 
 ```texish
 \set n {0}
