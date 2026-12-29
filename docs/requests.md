@@ -7,3 +7,32 @@ change is on `dev`.
 |---|---|
 | texish | The ISBN price add-on has not been read by a real scanner |
 | "What We Meant" | SVG drawings: `\includegraphics` reads a plain SVG as vectors (all path commands, rect with rx, circle, ellipse, line, polyline, polygon, `g` with what it hands down, transform, viewBox), scaled by width: and height:, and the same drawing can be placed inside a `\picture` at a point and a scale. Until then the message for an SVG says that the format is not read, and not that a PNG is broken |
+
+## LaTeX's names for what comes from plain TeX or LaTeX
+
+Decided 2026-12-29, not begun. **A command or feature that comes from plain TeX or LaTeX gets LaTeX's name**, since that is
+the one most users of TeX know. It goes before the decision of the earlier engine (`da67146` there) to take LaTeX's names
+of the text commands away. What is texish's own keeps its own name.
+
+Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-ai-models.md). It is a start and no full list: all of
+[the commands](reference/commands.md), the settings and the packages are to be gone through.
+
+| Now | LaTeX's |
+|---|---|
+| `\bold` `\italic` `\slanted` `\smallcaps` | `\textbf` `\textit` `\textsl` `\textsc` |
+| `\mono` `\sans` `\serif` | `\texttt` `\textsf` `\textrm` |
+| `\vskip` `\hskip` | `\vspace` `\hspace` |
+| `\vrule width:… height:…` for a box of ink | `\rule{…}{…}` |
+| `\include{part.texish}` | `\input{part}`; LaTeX's `\include` begins a new page |
+| `\use{name}` | `\usepackage{name}` |
+| `\def name …` | `\newcommand`, `\renewcommand` |
+| no command | `\clearpage`, `\framebox`, `\pagestyle`, `\definecolor`, `\DeclareMathOperator`, `\bm` |
+
+To be settled first:
+
+- whether the present names go, or stay beside LaTeX's;
+- whether a command takes LaTeX's way of writing its arguments with its name, as `\newcommand{\greet}[1]{…}` and `\setlength` do,
+  or the name alone;
+- what is done where plain TeX's command and LaTeX's are not the same, as `\vskip` and `\vspace`, or `\def` and `\newcommand`.
+
+With the names go the packages, the reference, `for-ai-models.md`, the examples, the grammars and the tests.
