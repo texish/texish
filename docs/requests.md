@@ -21,6 +21,11 @@ of the text commands away. What is texish's own keeps its own name.
 options in brackets, with `=` and commas, for built-in commands, most of which take `name:value` without brackets; and
 `#1` in the body of a `\newcommand`, while `#` is printed in text.
 
+**Where plain TeX and LaTeX each have a command, LaTeX's is the one** (decided 2026-12-29), with what it does there: `\vspace` and
+not `\vskip`, `\newcommand` and `\renewcommand` and not `\def`. A command of plain TeX for which LaTeX has none of its own, as `\kern`
+or `\hbox`, has the same name in both and keeps it. To be looked at in the design: `\def` has parameters with names and options
+with defaults, which `\newcommand` has not.
+
 Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-ai-models.md). It is a start and no full list: all of
 [the commands](reference/commands.md), the settings and the packages are to be gone through.
 
@@ -34,9 +39,5 @@ Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-
 | `\use{name}` | `\usepackage{name}` |
 | `\def name …` | `\newcommand`, `\renewcommand` |
 | no command | `\clearpage`, `\framebox`, `\pagestyle`, `\definecolor`, `\DeclareMathOperator`, `\bm` |
-
-To be settled first:
-
-- what is done where plain TeX's command and LaTeX's are not the same, as `\vskip` and `\vspace`, or `\def` and `\newcommand`.
 
 With the names go the packages, the reference, `for-ai-models.md`, the examples, the grammars and the tests.
