@@ -14,6 +14,9 @@ Decided 2026-12-29, not begun. **A command or feature that comes from plain TeX 
 the one most users of TeX know. It goes before the decision of the earlier engine (`da67146` there) to take LaTeX's names
 of the text commands away. What is texish's own keeps its own name.
 
+**This is a renaming, to make the way from LaTeX to texish easier. It does not recreate LaTeX**: what a command does and can do
+in texish stays, and commands of LaTeX that texish has nothing for are no part of it.
+
 **The present names go** (decided 2026-12-29): `\bold` and the others are removed, not kept beside LaTeX's.
 
 **A command takes LaTeX's way of writing its arguments with its name** (decided 2026-12-29), so `\newcommand{\greet}[2][Ann]{…}`,
@@ -21,10 +24,9 @@ of the text commands away. What is texish's own keeps its own name.
 options in brackets, with `=` and commas, for built-in commands, most of which take `name:value` without brackets; and
 `#1` in the body of a `\newcommand`, while `#` is printed in text.
 
-**Where plain TeX and LaTeX each have a command, LaTeX's is the one** (decided 2026-12-29), with what it does there: `\vspace` and
-not `\vskip`, `\newcommand` and `\renewcommand` and not `\def`. A command of plain TeX for which LaTeX has none of its own, as `\kern`
-or `\hbox`, has the same name in both and keeps it. To be looked at in the design: `\def` has parameters with names and options
-with defaults, which `\newcommand` has not.
+**Where plain TeX and LaTeX each have a name, LaTeX's is the one** (decided 2026-12-29): `\vspace` and not `\vskip`, `\newcommand`
+and not `\def`. What `\def` can do beyond LaTeX, parameters with names and options with defaults, `\newcommand` can do then.
+A command of plain TeX for which LaTeX has no other name, as `\kern` or `\hbox`, keeps its name.
 
 Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-ai-models.md). It is a start and no full list: all of
 [the commands](reference/commands.md), the settings and the packages are to be gone through.
@@ -38,6 +40,5 @@ Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-
 | `\include{part.texish}` | `\input{part}`; LaTeX's `\include` begins a new page |
 | `\use{name}` | `\usepackage{name}` |
 | `\def name …` | `\newcommand`, `\renewcommand` |
-| no command | `\clearpage`, `\framebox`, `\pagestyle`, `\definecolor`, `\DeclareMathOperator`, `\bm` |
 
 With the names go the packages, the reference, `for-ai-models.md`, the examples, the grammars and the tests.
