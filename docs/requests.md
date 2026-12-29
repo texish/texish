@@ -14,6 +14,8 @@ Decided 2026-12-29, not begun. **A command or feature that comes from plain TeX 
 the one most users of TeX know. It goes before the decision of the earlier engine (`da67146` there) to take LaTeX's names
 of the text commands away. What is texish's own keeps its own name.
 
+**The present names go** (decided 2026-12-29): `\bold` and the others are removed, not kept beside LaTeX's.
+
 Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-ai-models.md). It is a start and no full list: all of
 [the commands](reference/commands.md), the settings and the packages are to be gone through.
 
@@ -30,7 +32,6 @@ Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-
 
 To be settled first:
 
-- whether the present names go, or stay beside LaTeX's;
 - whether a command takes LaTeX's way of writing its arguments with its name, as `\newcommand{\greet}[1]{…}` and `\setlength` do,
   or the name alone;
 - what is done where plain TeX's command and LaTeX's are not the same, as `\vskip` and `\vspace`, or `\def` and `\newcommand`.
