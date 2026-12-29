@@ -12,7 +12,7 @@ The links are set by `tools/docs-commands.zsh --write`; the words are written he
 | For | Package | What it is |
 |---|---|---|
 | Whole documents | [`document`](document.md) | an article or a report: title, sections, lists, figures, contents, index |
-| | [`book`](book.md) | chapters and parts, front matter, covers, running heads |
+| | [`book`](https://github.com/texish/book/blob/v1.0.0/README.md) | chapters and parts, front matter, covers, running heads |
 | | [`letter`](https://github.com/texish/letter/blob/v1.0.0/README.md) | a letter for a window envelope |
 | | [`resume`](https://github.com/texish/resume/blob/v1.0.0/README.md) | what someone has done, on a page or two |
 | | [`slides`](https://github.com/texish/slides/blob/v1.0.0/README.md) | a talk |

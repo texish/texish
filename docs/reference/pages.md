@@ -90,7 +90,7 @@ document has outside every group, and so are the spaces and margins of the lines
 
 `pageno` is the number of the page as a variable: `\global\set pageno {7}` numbers this page 7. A document that prints its
 numbers in another way defines `\def thepage {\roman{pageno}}`; [`document`](packages/document.md) and
-[`book`](packages/book.md) have a page number and a running head ready made.
+[`book`](https://github.com/texish/book/blob/v1.0.0/README.md) have a page number and a running head ready made.
 
 **Marks** tell a head what is on its page. `\mark{…}` leaves a text, and the head reads `\firstmark`, the first on the page,
 `\botmark`, the last, `\topmark`, the last of the page before, or `\headmark`, the one that holds at the top. `\submark{…}` is a second

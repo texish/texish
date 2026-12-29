@@ -229,6 +229,6 @@ every anchor, point of a border and loop: `\at anchor:above-right`, `(a.below 24
 ## Where the names are listed
 
 The page of each package in [`reference/packages`](reference/packages) has a table of its styles, layouts and settings, with their defaults. Those of sections, lists, quotations, captions, the contents and the index are on the page of
-[`document`](reference/packages/document.md#settings-and-styles), and those of chapters, parts and covers on that of [`book`](reference/packages/book.md#settings-and-styles).
+[`document`](reference/packages/document.md#settings-and-styles), and those of chapters, parts and covers on that of [`book`](https://github.com/texish/book/blob/v1.0.0/README.md#settings-and-styles).
 
 A name that LaTeX has too is kept where it fits the pattern, as `marginparsep` and `\chaptername`, and not otherwise.

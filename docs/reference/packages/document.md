@@ -10,7 +10,7 @@ listings, a table of contents, references and an index.
 The text is in Latin Modern Roman at 10 points, with 12 points from line to line, a first-line indent and a page number at the
 foot of each page. All of it can be changed.
 
-For chapters and parts, use [`book`](book.md), which builds on this package. For a talk, use [`slides`](https://github.com/texish/slides/blob/v1.0.0/README.md); for a letter,
+For chapters and parts, use [`book`](https://github.com/texish/book/blob/v1.0.0/README.md), which builds on this package. For a talk, use [`slides`](https://github.com/texish/slides/blob/v1.0.0/README.md); for a letter,
 [`letter`](https://github.com/texish/letter/blob/v1.0.0/README.md).
 
 - [A small document](#a-small-document)
@@ -1122,7 +1122,7 @@ be hyphenated.
 
 ## What it does not do
 
-- It has no `\chapter` and no `\part`. They are in [`book`](book.md).
+- It has no `\chapter` and no `\part`. They are in [`book`](https://github.com/texish/book/blob/v1.0.0/README.md).
 - `\maketitle` makes no page of its own. Write `\eject` after it for one.
 - `\maketitle` prints no date of its own. Write `\date{\today}` for that of the day.
 - It has one column. `\columns` sets text in several.

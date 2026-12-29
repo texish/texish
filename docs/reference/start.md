@@ -158,6 +158,6 @@ The ones met most often:
 - [Projects](projects.md): a document of several files, and one place for its title, author and date.
 - [The language](language.md): macros, variables, conditions, loops, and data from files.
 - [The package `document`](packages/document.md) has headings, lists, figures, tables and the table of contents, and
-  [`book`](packages/book.md) what a book has besides.
+  [`book`](https://github.com/texish/book/blob/v1.0.0/README.md) what a book has besides.
 - [All pages of this reference](README.md), by what you want to do.
 - [How a document's look is changed](../styling.md).
