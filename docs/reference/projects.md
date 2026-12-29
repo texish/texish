@@ -521,7 +521,7 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `packages.lora.google stands alone, …` | leave out what stands beside it: `texish.sum` has the version |
 | `texish.sum: the lines of fonts.google.com/specimen/Lora do not go together: remove them` | do that; they are written anew |
 | `there is no repository github.com/texish/sings, or none that all may read` | correct the name or the address. Of a name alone the message says how to add it if it is a family of Google Fonts |
-| `book is part of texish and has no release of its own: \use{book} needs no entry in texish.hocon` | only `\use` it |
+| `document is part of texish and has no release of its own: \use{document} needs no entry in texish.hocon` | only `\use` it |
 | `lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon` | only choose it |
 | `gentium is a typeface that has no release of its own: brew install edadma/tap/texish-fonts` | install the typefaces |
 | `hindi is another name of the typeface devanagari: texish add devanagari, or brew install …` | add it by its own name, or install the typefaces |
