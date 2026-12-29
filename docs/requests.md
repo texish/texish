@@ -16,6 +16,11 @@ of the text commands away. What is texish's own keeps its own name.
 
 **The present names go** (decided 2026-12-29): `\bold` and the others are removed, not kept beside LaTeX's.
 
+**A command takes LaTeX's way of writing its arguments with its name** (decided 2026-12-29), so `\newcommand{\greet}[2][Ann]{…}`,
+`\geometry{margin=1in}` and `\rule{60pt}{1pt}` work as written. This probably needs changes in the engine, to be designed first:
+options in brackets, with `=` and commas, for built-in commands, most of which take `name:value` without brackets; and
+`#1` in the body of a `\newcommand`, while `#` is printed in text.
+
 Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-ai-models.md). It is a start and no full list: all of
 [the commands](reference/commands.md), the settings and the packages are to be gone through.
 
@@ -32,8 +37,6 @@ Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-
 
 To be settled first:
 
-- whether a command takes LaTeX's way of writing its arguments with its name, as `\newcommand{\greet}[1]{…}` and `\setlength` do,
-  or the name alone;
 - what is done where plain TeX's command and LaTeX's are not the same, as `\vskip` and `\vspace`, or `\def` and `\newcommand`.
 
 With the names go the packages, the reference, `for-ai-models.md`, the examples, the grammars and the tests.
