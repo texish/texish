@@ -59,7 +59,7 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 | `\makeroom{60pt}` | the same, taking a heading along and going ahead of figures that wait |
 | `\keeptogether{…}` | no page ends inside, unless it is longer than a page |
 | `\nobreak` `\allowbreak` `\penalty{…}` | between two paragraphs, how bad it is that the page ends there |
-| `\addpenalty{…}` | the same, before the space that stands there already |
+| `\addpenalty{…}` | the same, before the space that stands there already. Where it ends the page, the space is gone with the end |
 | `\enlargethispage{2}` | this page is two lines higher; also a length, or less than 0 |
 | `\pageroom` | how high a box may be and still go on this page; in `\keeptogether`, on a page with what it stands right below |
 | `\mayendpage` | whether a page may end here |
@@ -132,7 +132,7 @@ hour, the wind, and the name of the boat.}
 
 `\columns gap:… {n}{…}` sets its content in `n` columns, an em apart where `gap:` is not given, and ends them at one height; with
 `balance:off` each is filled before the next begins. Where a page has room for only one line of each they begin on the next, and a
-column leaves no row of a `longtable` alone where it can end elsewhere. `\columnbreak` ends a column. `\carryover level:1 {…}` says what a column repeats
+column has no row of a `longtable` alone, be it the first, the last or one between them, where it can end elsewhere. `\columnbreak` ends a column. `\carryover level:1 {…}` says what a column repeats
 at its head when a list goes on in it, as an index does.
 
 ## Figures that float
@@ -165,7 +165,8 @@ A figure with a number and a caption is an environment of [`document`](packages/
 | `\beginwrap{circle}{right}{120pt}` … `\endwrap` | the same, for an environment |
 | `\clearwrap` | goes down past the figure |
 | `\clearinitial` | goes down past the rest of an initial that is higher than its paragraph, and past no figure |
-| `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down |
+| `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down. Whatever comes next stands beside it: text, a formula, a list, a box |
+| `\cutout from:line for:initial {width}{height}{left}` | the place of a large letter of your own, set in the first line that comes next, as `\dropcap` makes it. Only lines of text stand beside it; what is anything else begins under it, and a `\vbox` is as high as the letter |
 | `\cutshape{circle}{width}{height}{left}` | a gap of another outline |
 
 `wrapsep` is the distance from the text, 12pt, and `wrappenalty`, 10000, how bad it is to end a page beside a figure.

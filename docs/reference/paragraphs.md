@@ -13,7 +13,7 @@ and the space or the line end after it sets nothing: `a\hskip 6pt b` has no othe
 |---|---|
 | a blank line, or `\par` | ends the paragraph |
 | `\\` | ends the line, and the paragraph goes on; `\\[4pt]` leaves so much more space below it. In a table it ends the row |
-| `\newline` | ends the line, in a table too |
+| `\newline` | ends the line, in a table too. In a box of one line, as `\hbox`, it is a space, with a warning, and so is `\\` |
 | `\noindent` | begins a paragraph without an indent |
 | `\indent` | begins one with an indent, also where there would be none |
 | `\leavevmode` | begins one as it falls, for a macro that starts with a box |

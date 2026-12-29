@@ -19,7 +19,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\gdef` | is `\global\def` |
 | `\let new old` | another name for a command |
 | `\addto name {…}` | puts code at the end of a macro |
-| `\usename{name}` | runs the command whose name is worked out |
+| `\usename{name}` | runs the command whose name is worked out, in a formula a sign too, `\usename{alpha}` |
 | `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it; nothing where there is no such macro, as `\inplace{name}` with a name worked out |
 | `\newlength{gap}` `\setlength{gap}{6pt}` `\addtolength{gap}{2pt}` | a length, set and added to; `\set gap = {gap + 2pt}` does the same |
 | `\detokenize{…}` | its argument as it is written, nothing in it run |

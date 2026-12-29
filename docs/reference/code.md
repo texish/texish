@@ -36,7 +36,7 @@ the braces, without commas:
 | `first:` | the number of the first line, or `file` for those the lines have in their file | 1 |
 | `step:` | only every so many numbers are printed | 1 |
 | `mark:{3,5-7}` | lines that are set apart by a color, by their numbers | |
-| `notes:` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code |
+| `notes:` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code; for `\verbatimfile` where it is given |
 
 The numbers of the lines are drawn, and are no text of the PDF: who copies the listing has the code alone.
 

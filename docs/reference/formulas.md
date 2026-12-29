@@ -71,10 +71,14 @@ These arrows are as long as the words over them, and under them in brackets, `\x
 | Command | What it gives |
 |---|---|
 | `\mathbb{R}` `\mathcal{L}` `\mathfrak{g}` | double, script and Fraktur letters, capital and small |
+| `\mathscr{L}` | script letters of another hand, rounder than those of `\mathcal` |
 | `\mathbf{x}` `\boldsymbol{\alpha}` | bold upright, and bold as the letter is |
 | `\mathrm{d}` `\mathit{ab}` `\mathsf{A}` `\mathtt{A}` | upright, italic as a word, sans-serif, monospaced |
 
 Each takes one sign, as `\hat` does, or what stands in braces: in `\mathbf ab` the a is bold.
+
+The letters of `\mathscr` are from New Computer Modern Math, as Latin Modern Math has one script alphabet only; where the first is not
+installed, `\mathscr` gives those of `\mathcal`. In a text that is copied the two are the same letters.
 
 ## Space
 

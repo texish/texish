@@ -4,7 +4,8 @@ import avin.math
 import texish.layout.{Box, Float, Here, Kept, Metrics, Penalty, Seam, VBox}
 
 import texish.layout.{
-  closeCut, columnAscent, floatMark, forceBreak, hbox, hspace, lonelyRow, seamEnds, vspace, vtop
+  Aligned, Rule, closeCut, columnAscent, floatMark, forceBreak, hbox, hspace, lonelyRow, seamEnds,
+  vspace, vtop
 }
 
 private val tolerance = 0.000001
@@ -65,7 +66,7 @@ private isForced(box: Box) -> bool = box.content match
 // that is never set.
 //
 // A column does not leave one row of a table alone where it may end at another place that fits. With `keepsRows` it does not
-// where there is none either: then nothing fits in it.
+// where there is none either: then nothing fits in it. With `pairsRows` it leaves no row alone in the column itself either.
 fillColumns(
     items: Vector[Box],
     count: int,
@@ -73,12 +74,13 @@ fillColumns(
     force: bool = false,
     style: PageStyle = PageStyle(),
     keepsRows: bool = false,
+    pairsRows: bool = false,
 ) -> Option[ColumnFill]
   var rest = items
   val columns = Buffer[Vector[Box]]()
 
   while columns.length < count and rest.nonEmpty
-    fillColumn(rest, depth, force and columns.isEmpty, style, keepsRows) match
+    fillColumn(rest, depth, force and columns.isEmpty, style, keepsRows, pairsRows) match
       Some((column, left)) ->
         columns += column
         rest = left
@@ -94,6 +96,7 @@ private fillColumn(
     force: bool,
     style: PageStyle,
     keepsRows: bool,
+    pairsRows: bool,
 ) -> Option[(Vector[Box], Vector[Box])]
   var text = items.map(unplaced)
   var waiting = Vector[Box]()
@@ -103,7 +106,8 @@ private fillColumn(
   loop
     val ends = columnEnds(text, style)
     val within = ends.filter(end -> end.depth <= depth + tolerance)
-    val fitting = within.findLast(end -> not isLonely(text, end.at))
+    val fitting = within
+      .findLast(end -> not isLonely(text, end.at) and not (pairsRows and isRowAlone(text, end.at)))
       .orElse(if keepsRows then None else within.lastOption)
       .map(_.at)
       .filter(_ > 0 or text.isEmpty)
@@ -159,6 +163,24 @@ private isLonely(items: Vector[Box], at: int) -> bool = items.lift(at).exists(bo
   Seam(_, _, _, cost) -> cost >= lonelyRow
   _ -> false)
 
+// Whether a column that begins `items` and ends at item `at` has one row of a table in it and no more, but for the head
+// that is there again. The rows between two places where a column may end are one group, and so is the head.
+private isRowAlone(items: Vector[Box], at: int) -> bool
+  val column = items.take(at)
+  val groups = column.filter(isSet).map(_.content).flatMap(match
+    Kept(boxes) -> Some(boxes)
+    _ -> None)
+  (items.lift(at).exists(_.content is Seam(_, _, _, _))
+    and not column.exists(_.content is Seam(_, _, _, _))
+    and groups.length == column.count(isSet)
+    and groups.lastOption.exists(boxes -> boxes.count(isRow) == 1))
+
+// Whether this, in a group of rows, is one of them, and not a rule or a color behind them.
+private isRow(box: Box) -> bool = box.content match
+  Rule(_, _) -> false
+  Aligned(inner, _) -> isRow(inner)
+  _ -> box.isMaterial and box.height > 0.0
+
 // Whether `columns`, which begin `items` and are as deep as the room lets them, are one line deep, where more room would have
 // the first of them deeper. So they leave the first row of what stands in rows across them alone at the foot of a page.
 isOneRow(columns: Vector[Vector[Box]], items: Vector[Box], style: PageStyle) -> bool =
@@ -177,31 +199,41 @@ private isOneLine(column: Vector[Box]) -> bool = column.filter(isSet) match
 // one, below their first baselines. None where it does not fit.
 //
 // The columns are as short as they can be, and each is filled before the next, so what an uneven
-// division leaves over is in the earlier ones and the last is the shortest.
+// division leaves over is in the earlier ones and the last is the shortest. They are longer than that where a row of a table
+// would else be alone in one of them, if there is room.
 balanceColumns(
     items: Vector[Box],
     count: int,
     limit: Option[real] = None,
     style: PageStyle = PageStyle(),
 ) -> Option[Vector[Vector[Box]]]
-  fill(depth: real) -> Option[ColumnFill] =
-    fillColumns(items, count, depth, style = style, keepsRows = true)
-  holdsAll(depth: real) -> bool = fill(depth).exists(_.rest.isEmpty)
-
   if items.isEmpty then Some([])
   else
-    val whole = deepest(items, style)
-    var high = limit.map(l -> math.min(l, whole)).getOrElse(whole)
-    if not holdsAll(high) then None
-    else
-      var low = -tolerance
+    leveled(items, count, limit, style, pairsRows = true)
+      .orElse(leveled(items, count, limit, style, pairsRows = false))
 
-      // Halving forty times brings any list to the tolerance.
-      for _ in 0..<40 do
-        if high - low > tolerance
-          val middle = (low + high) / 2.0
-          if holdsAll(middle) then high = middle else low = middle
-      fill(high).map(_.columns)
+private leveled(
+    items: Vector[Box],
+    count: int,
+    limit: Option[real],
+    style: PageStyle,
+    pairsRows: bool,
+) -> Option[Vector[Vector[Box]]]
+  fill(depth: real) -> Option[ColumnFill] =
+    fillColumns(items, count, depth, style = style, keepsRows = true, pairsRows = pairsRows)
+  holdsAll(depth: real) -> bool = fill(depth).exists(_.rest.isEmpty)
+  val whole = deepest(items, style)
+  var high = limit.map(l -> math.min(l, whole)).getOrElse(whole)
+  if not holdsAll(high) then None
+  else
+    var low = -tolerance
+
+    // Halving forty times brings any list to the tolerance.
+    for _ in 0..<40 do
+      if high - low > tolerance
+        val middle = (low + high) / 2.0
+        if holdsAll(middle) then high = middle else low = middle
+    fill(high).map(_.columns)
 
 // As deep as a column of `items` can be: all of them in one, though it is ended by hand before that.
 private deepest(items: Vector[Box], style: PageStyle) -> real =
