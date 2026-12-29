@@ -15,7 +15,7 @@ the one most users of TeX know. It goes before the decision of the earlier engin
 of the text commands away. What is texish's own keeps its own name.
 
 **This is a renaming, to make the way from LaTeX to texish easier. It does not recreate LaTeX**: what a command does and can do
-in texish stays, and commands of LaTeX that texish has nothing for are no part of it.
+in texish stays, and commands of LaTeX that texish has nothing for are a matter of their own, [below](#features-of-latex-that-texish-has-not).
 
 **The present names go** (decided 2026-12-29): `\bold` and the others are removed, not kept beside LaTeX's.
 
@@ -42,3 +42,19 @@ Known cases, from the table "What differs from LaTeX" in [for-ai-models.md](for-
 | `\def name …` | `\newcommand`, `\renewcommand` |
 
 With the names go the packages, the reference, `for-ai-models.md`, the examples, the grammars and the tests.
+
+## Features of LaTeX that texish has not
+
+Wished 2026-12-29, not begun. Those that could arguably be in the engine are to be reconsidered, one by one. **The engine is
+largely agnostic of style, so only a command that is very general goes into it.** One that brings a look or a kind of document
+with it belongs in a package, or is left out.
+
+First candidates, with a proposal for each, not decided:
+
+| Feature | Proposal |
+|---|---|
+| `\definecolor` | engine: a name for a color, in any document |
+| `\framebox` with a width and a position | engine: `\fbox` and `\makebox` are there |
+| `\DeclareMathOperator` | engine: a name for an operator, beside `\operatorname` |
+| `\clearpage` | engine: a new page after all floats that wait |
+| `\pagestyle`, `\thispagestyle` | the package `document`: they choose the look of heads and feet |
