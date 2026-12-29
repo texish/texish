@@ -24,9 +24,11 @@ before that, by its name, with a colon and no space after it: `\columns gap:18pt
 There are \the{n + 1} songs.       // There are 4 songs.
 ```
 
-A variable is printed by its name, `\title`, and its name ends where the letters do: `\title{}s` puts an s after it. A name may
-have digits after its first letter, and `_` between them, where it stays without a backslash: `\set unit_price {5}` is printed by
-`\the{unit_price}`, and `\row.unit_price` is a field of a map. In a formula a `_` after a command begins a subscript.
+A variable is printed by its name, `\title`, and its name ends where the letters do: `\title{}s` puts an s after it. A
+variable's name may have `_` between its letters, where it stays without a backslash: `\set unit_price {5}` is printed by
+`\the{unit_price}`, and `\row.unit_price` is a field of a map. In a formula a `_` after a command begins a subscript. It has no
+digits, for `\a2` is `\a` and a 2: `\set a2 {5}` is an error. A field of a map, a counter and a box may have them after the
+first letter: `\row.q2`, `\value{c2}`, `\box a2`.
 
 A variable may have any name, but a name that is something else does nothing as a variable. `\set margin {1in}` is an option of
 `\geometry`, `\set color {red}` the name of a command, and `\set parindnet {0pt}` a slip: where nothing uses the variable there is a
