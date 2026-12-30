@@ -201,7 +201,7 @@ other.
 | `math` | theorems, proofs | `\begin{theorem}[Euclid]\label{e} There are infinitely many primes. \end{theorem} \begin{proof} Multiply, and add 1. \end{proof}` |
 | `exercises` | exercises and solutions | `\begin{exercise} Reverse a list. \end{exercise} \begin{solution} Fold it. \end{solution} \printsolutions` |
 | `glossary` | terms and abbreviations | `\newacronym{doi}{DOI}{digital object identifier} A \term{doi}. \printacronyms` |
-| `units` | quantities | `\quantity{1.5}{V} and \quantity{-10..50}{°C}` |
+| `units` | quantities | `\qty{1.5}{V} and \qty{-10..50}{°C}` |
 | `calendar` | months | `\calendar[mark=3 10, weekstart=monday]{2027}{6}` |
 | `barcode` | codes to scan | `\qrcode[width=1in]{https://example.com}` |
 | `diagram` | flowcharts, automata, trees | `\flowchart{\start{a}{Train passes} \decision{b}{Tail lamp?} \process{c}{Close} \arrow{a b} \arrow[yes]{b c}}` |
