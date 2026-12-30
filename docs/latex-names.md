@@ -200,11 +200,12 @@ value with spaces needs no braces, and a word of the text is never an option by 
 
 **The rules:**
 
-1. **A comma parts two options**, and only a comma. A comma in braces or in parentheses parts nothing, `max(a, b)`. One that no name and `=` follow belongs to the value
-   before it, so `title=Bells, and how they ring` is one title. One may stand after the last option.
+1. **A comma parts two options**, and only a comma. A comma in braces, in parentheses, in brackets or in a formula `$…$` parts nothing, `max(a, b)`. A parenthesis
+   without its partner counts for nothing, `label=a), start=3`. A comma that neither a name with `=` nor the name of a switch follows belongs to the value
+   before it, so `title=Bells, and how they ring` is one title, and `margin=1in, landscape` is two options. One may stand after the last option.
 2. **The first `=` ends the name.** The rest is the value, `by=r -> r.line = "Coast"`. White space around name and value does not count. A line may end anywhere; a blank line in brackets is
    an error at the `[`.
-3. **Braces around a whole value hold what would be misread**: a comma before a name with `=`, a bracket or parenthesis without its partner, an empty value. They are no part of it.
+3. **Braces around a whole value hold what would be misread**: a comma before a name with `=`, a bracket without its partner, an empty value. They are no part of it.
 4. **Brackets in brackets are counted**, so `xs[1]` and `\sqrt[3]{x}` may stand in a value. Today the first `]` ends it all.
 5. **The option says how it is read, not the sign.** One for a number or a length takes a calculation, with braces or without: `width=0.5\linewidth`, `width=hsize / 2`. One
    for a text takes the text. So the `=` in brackets does not mean "computed", as it does in `\set n = {…}`; it only parts name and value.
@@ -213,7 +214,8 @@ value with spaces needs no braces, and a word of the text is never an option by 
 
 **What has no name is the value of the first option**, `\section[Short]{…}`, `\toprule[2pt]`, `\begin{figure}[ht]`. It stands first in the brackets, and options may follow it: `\beginfloat[ht, kind=figure]`. Several
 brackets fill several options in their order, `\makebox[60pt][r]{…}`. Text that begins like an option is put in braces: `\item[{width=3}]`. A command says whether
-it has such an option at all. If not, or where the name is nearly one of its options, a name that it does not know is an error with what it takes.
+it has such an option at all. If not, or where the name is nearly one of its options, a name that it does not know is an error with what it takes. A first option that is free text, as a macro's is, takes
+`x = 3` as that text; where the macro has no other option it takes all that is in the brackets, `\begin{enumerate}[label=(\alph*), start=3]`. An option given twice is an error, in one bracket or in two.
 
 **Where brackets stand.** Named options stand after the name of the command; those that a command declares after an argument, stand there: `\newtheorem{lemma}[theorem]{Lemma}`, `\setmainfont{…}[…]`.
 There named options may stand in either place.
@@ -222,8 +224,10 @@ There named options may stand in either place.
 
 - Before an argument in braces, a `[` after spaces or a line end is an option, as in LaTeX. No text can stand there.
 - After the last argument it is one only if it stands straight after the brace, so `\bell{Ash} [sic]` is text. After a command that sets nothing, as `\setmainfont`, there may be white space before it.
-- After a command without arguments (`\item`, `\\`, `\hline`, `\printindex`) white space may stand before it, as in LaTeX and as today. `\item {[x]}` sets a bracket.
-- **Where an argument is wanted and the command takes no options, a `[` is an error**: `\marginpar takes no options in brackets; a bracket itself is written {[}`. LaTeX's `\marginpar[left]{right}` and
+- After a command without arguments (`\item`, `\\`, `\toprule`, `\printindex`) white space may stand before it, as in LaTeX. `\item {[x]}` sets a bracket. A bracket is read only while an option without a
+  name is left for it: `\item[a] [b]` sets `[b]`.
+- **`\hline` has its bracket straight after it**, `\hline[2pt]`, since the row that comes next may begin with one, `\hline [a] & b`. So has `\\` in a formula, where a row may begin with an interval, `\\ [0, 1]`.
+- **Where an argument is wanted and the command takes no options, a `[` is an error**: `\marginpar takes no options in brackets here; a bracket itself is written {[}`. LaTeX's `\marginpar[left]{right}` and
   `\framebox[60pt]{x}` print a bracket today, and say nothing.
 
 **`\begin{name}[…]{…}`** follows the same rules, as the command `\name` would.
@@ -231,7 +235,7 @@ There named options may stand in either place.
 **Packages** take no options: `\usepackage[draft]{box}` is an error that says that the settings stand after it. The options of a package's commands are those of its macros, by these rules.
 
 **In an expression an option is written with a colon in the parentheses of a function**, `numeral(15, in: "hebrew")`, `sort(rows, by: _.sold)`. It is the one place where the form in brackets cannot
-work: `=` compares there. A command in an expression has its brackets, `{\numeral[in=hebrew]{15}}`. After a variable, and after a macro that takes no options, `[1]` stays the index.
+work: `=` compares there. A command in an expression has its brackets, `{\numeral[in=hebrew]{15}}`. After a variable, and after a macro that takes no options, `[1]` stays the index. What follows the brackets of a macro without arguments has a space before it, `\gap[2] + 1`.
 
 **The colons that go otherwise.** `\newenvironment name endinpar:on …` is `\newenvironment[endinpar]{name}…`. `\scantokens dir:…` is `\scantokens[dir=…]`.
 
