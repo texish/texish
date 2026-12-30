@@ -43,7 +43,38 @@ end
 """
 
 
-def tex_source(paragraphs, font, patterns):
+def amounts_met(folder):
+    """The amounts that marks have where they stand, each `char left right`, as the runs of LuaTeX so far have met them."""
+    name = os.path.join(folder, "amounts.txt")
+    if not os.path.exists(name):
+        return []
+    with open(name) as f:
+        return sorted({line.strip() for line in f if line.strip()})
+
+
+def protrusion(met):
+    """What has LuaTeX hang marks whole. An amount belongs to a character of a font there, and that of a mark depends on what
+    is beside it: so there are copies of the font, and in each a mark has another of its amounts."""
+    with open(os.path.join(HERE, "letter-amounts.tex")) as f:
+        letters = f.read()
+    count, copies = {}, []
+    for amount in met:
+        char, left, right = amount.split()
+        count[char] = count.get(char, 0) + 1
+        copies.append((amount, count[char], char, left, right))
+    out = "\\protrudechars=2 " + letters + "\n"
+    for k in range(1, max(count.values(), default=0) + 1):
+        out += f"\\expandafter\\copyfont\\csname copy{k}\\endcsname=\\body\n"
+    for _, k, char, left, right in copies:
+        out += f"\\lpcode\\csname copy{k}\\endcsname{char}={left} \\rpcode\\csname copy{k}\\endcsname{char}={right}\n"
+    table = lambda side: "{" + ",".join(
+        f"[{char}]={amount}" for char, amount in re.findall(rf"\\{side}pcode\\body(\d+)=(\d+)", letters)) + "}"
+    wanted = "{" + ",".join(f"['{amount}']={k}" for amount, k, *_ in copies) + "}"
+    return out + (f"\\directlua{{wanted = {wanted} lcode = {table('l')} rcode = {table('r')} "
+                  f"dofile('{os.path.join(HERE, 'protrusion.lua')}')}}\n")
+
+
+def tex_source(paragraphs, font, patterns, hanging=""):
     pages = []
     for way, n, measure in cases(paragraphs):
         sets = "".join(f"\\{name}={value} " for name, value in WAYS[way])
@@ -55,17 +86,19 @@ def tex_source(paragraphs, font, patterns):
         f"\\directlua{{dofile('patterns.lua')('{patterns}')}}\n"
         "\\nopagenumbers \\raggedbottom \\parindent=0pt \\frenchspacing \\body \\baselineskip=12pt\n"
         "\\tolerance=200 \\pretolerance=100 \\hyphenpenalty=50 \\exhyphenpenalty=50 \\hbadness=10000 \\hfuzz=100pt\n"
+        + hanging +
         "\\def\\one#1#2#3{{\\language=\\count200 \\lefthyphenmin=2 \\righthyphenmin=3 \\hsize=#1 #2\\noindent #3\\par}\\vfil\\eject}\n"
         + "\n".join(pages) + "\n\\bye\n")
 
 
-def texish_source(paragraphs):
+def texish_source(paragraphs, hangs=False):
     pages = []
     for way, n, measure in cases(paragraphs):
         sets = "".join(f"\\{name}={value} " for name, value in OURS.get(way, WAYS[way]))
         pages.append(f"{{\\set hsize {{{measure * 72:.1f}}}{sets}\\noindent {paragraphs[n]}\\par}}\\newpage")
     return ("\\set paperwidth {600}\\set paperheight {2000}\\set vsize {1800}\\raggedbottom"
-            "\\setmainfont{lmroman}\\fontsize{10}\\set frenchspacing {1}\\set hbadness {10000}\\selectlanguage{en-us}\n"
+            "\\setmainfont{lmroman}\\fontsize{10}\\set frenchspacing {1}\\set hbadness {10000}\\selectlanguage{en-us}"
+            + ("\\microtypesetup{protrusion=true}\n" if hangs else "\n")
             + "\n".join(pages) + "\n")
 
 
@@ -85,6 +118,7 @@ def main():
     parser.add_argument("--font", required=True, help="lmroman10-regular.otf, as that texish has it")
     parser.add_argument("--corpus", default=os.path.join(HERE, "corpus.txt"))
     parser.add_argument("--show", action="store_true", help="print the lines of each that differs")
+    parser.add_argument("--protrusion", action="store_true", help="have marks hang in the margins in both")
     options = parser.parse_args()
     with open(options.corpus) as f:
         paragraphs = [" ".join(p.split()) for p in f.read().split("\n\n") if p.strip()]
@@ -94,9 +128,18 @@ def main():
                 f.write(source)
         patterns = os.path.join(ROOT, "hyphenation", "hyph-en-us.tex")
         write("patterns.lua", PATTERNS)
-        write("tex.tex", tex_source(paragraphs, os.path.abspath(options.font), patterns))
-        write("ours.texish", texish_source(paragraphs))
-        done = subprocess.run(["luatex", "-interaction=nonstopmode", "tex.tex"], cwd=folder, capture_output=True, text=True)
+        write("ours.texish", texish_source(paragraphs, options.protrusion))
+
+        def run_tex():
+            hanging = protrusion(amounts_met(folder)) if options.protrusion else ""
+            write("tex.tex", tex_source(paragraphs, os.path.abspath(options.font), patterns, hanging))
+            return subprocess.run(
+                ["luatex", "-interaction=nonstopmode", "tex.tex"], cwd=folder, capture_output=True, text=True)
+
+        # a first run finds the amounts that marks have where they stand
+        if options.protrusion:
+            run_tex()
+        done = run_tex()
         if not os.path.exists(os.path.join(folder, "tex.pdf")):
             raise SystemExit(done.stdout[-3000:])
         env = dict(os.environ, **({"TEXISHHOME": options.home} if options.home else {}))

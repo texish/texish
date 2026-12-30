@@ -308,6 +308,7 @@ typeface {
 | `kind` | what it is itself, `sans` or `mono`, or `serif`; for one whose font files do not say so. A sans-serif has no `sans`, nor a monospaced a `mono` |
 | `math` | what formulas beside it are set in: a typeface by one of its names, or a font file of the package, `"fonts/Signs-Math.otf"`, which is none of its `faces`. Without it that is Latin Modern Math |
 | `mathcal` `mathscr` | for a typeface that is itself a math font: its feature with the letters of `\mathcal` or `\mathscr`, as `"ss01"`, or `none` where it has them not ([the math font](formulas.md#the-math-font)) |
+| `protrusion` | how far characters go past [the margin](paragraphs.md#marks-in-the-margin), where that is not to be what is reckoned from the font: the left and the right in thousandths of the width of the character, `protrusion { A = [50, 50], "," = [null, 500] }`, with `null` where nothing is said and marks in quotes; or `false` where nothing hangs. The [option of a document](fonts.md#files-and-features) holds over it |
 | `license` | the file with the text of the license. It has to be there: a typeface without it is refused |
 | `faces` | the font files, by their paths in the package. Without it they are all the `.ttf` and `.otf` files in `fonts/` itself |
 | `script` | the script it is made for, by its code in ISO 15924, as `Grek`; where another typeface lacks letters of that script, this one is asked for them first. A typeface for Latin letters is asked last |

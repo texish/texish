@@ -1,0 +1,456 @@
+module tests.layout
+
+// Lines whose marks hang in the margins: where the breaker ends them, and where their letters stand.
+//
+// In the font [Shapes] a letter is 6 wide and hangs by nothing, but for T, which is 8 wide and hangs by 0.3 at both sides,
+// a full stop is 3 wide and a comma, a hyphen and a quotation mark 4.
+import texish.layout.{Box, Color, Fil, Fill, Font, Glue, Glyphs, HBox, LineBreaker, LineHang, Link}
+
+import texish.layout.{
+  Address, HSpace, ParagraphStyle, TextLine, Underline, WidePart, discretionary
+}
+
+import texish.layout.{filGlue, flex, forceBreak, formulaEdge, hbox, hspace, inhibitBreak}
+import texish.layout.{interwordGlue, landmark, link, openRoom, overline, penalty, rule, strut}
+import texish.layout.{EdgeAmounts, SideAmounts, textRun, underline}
+
+private val protruding = ParagraphStyle(tolerance = 10000.0, preTolerance = -1.0, protrusion = 1.0)
+
+private inShapes(text: string, font: Font = shapes, color: Color = Color.black) -> Box =
+  textRun(font, text, color)
+
+// The glue between words: 3 wide, and it stretches by 1.5 and shrinks by 1.
+private val wordGap = flex(interwordGlue(3.0))
+
+private phrase(text: string, font: Font = shapes) -> Vector[Box] =
+  text.split(' ').toVector.map(word -> inShapes(word, font)).flatMap(box -> [wordGap, box]).drop(1)
+
+private lineBreaker(hsize: real, style: ParagraphStyle = protruding) -> LineBreaker =
+  LineBreaker(hsize, style, _ -> Some(english))
+
+// What hangs at the ends of the lines of `boxes`.
+private hangs(
+    boxes: Vector[Box],
+    hsize: real,
+    style: ParagraphStyle = protruding,
+) -> Vector[LineHang] =
+  lineBreaker(hsize, style).lines(boxes).map(_.hang)
+
+private assertHangs(found: LineHang, start: real, end: real)
+  assertNear(found.start, start)
+  assertNear(found.end, end)
+
+// The characters of a line that are drawn, each with where it begins and ends from the left margin.
+private glyphsAt(box: Box, from: real = 0.0) -> Vector[(char, real, real)] = box.content match
+  Glyphs(run) ->
+    run.glyphs.map(g ->
+      val left = from + g.x
+      (char(g.glyph), left, left + run.fontOf(g).glyphExtents(g.glyph).advance))
+  Link(inner, _) -> glyphsAt(inner, from)
+  Underline(inner, _, _) -> glyphsAt(inner, from)
+  HBox(boxes) ->
+    var x = from
+    boxes.flatMap(inner ->
+      val found = glyphsAt(inner, x)
+      x += inner.width
+      found)
+  _ -> []
+
+private setIn(boxes: Vector[Box], hsize: real, style: ParagraphStyle = protruding) -> Vector[Box] =
+  setAndWarnings(lineBreaker(hsize, style), boxes).0
+
+// Where the last `c` of a line ends.
+private endOf(line: Box, c: char) -> real = glyphsAt(line).findLast(_.0 == c).get.2
+
+private startOf(line: Box, c: char) -> real = glyphsAt(line).find(_.0 == c).get.1
+
+@test("the letters of a full line end at the margin, whatever marks come after them")
+flushEnds()
+  for (end, last, beyond) in [
+    ("n", 'n', 0.0),
+    ("n,", 'n', 0.0),
+    ("n.", 'n', 0.0),
+    ("n.”", 'n', 0.0),
+    ("n,”’", 'n', 0.0),
+    ("T,", 'T', 0.3),
+    ("T", 'T', 0.3),
+    ("n?’”", '?', 0.0),
+    ("n.)", ')', 0.0),
+    ("n—", '—', 1.0),
+    ("n—”", '—', 1.0),
+    ("n…", '…', 1.0),
+    ("n...", '.', 1.0),
+  ]
+    // as wide as the letters
+    val tail = end.chars.reverse.dropWhile(_ != last).reverse.mkString("")
+    val hsize = 15.0 + inShapes(tail).width - beyond
+    val line = setIn(phrase(s"nn $end nnnnnnn"), hsize)(0)
+    assertEq(glyphsAt(line).map(_.0).mkString(""), s"nn$end")
+    assertNear(endOf(line, last), hsize + beyond)
+    // no space had to give
+    assertEq(line.setting, None, end)
+
+@test("the letters of a line begin at the margin, whatever marks come before them")
+flushStarts()
+  for (start, first, beyond) in [
+    ("nn", 'n', 0.0),
+    ("“nn", 'n', 0.0),
+    ("“‘nn", 'n', 0.0),
+    ("Tn", 'T', 0.3),
+    ("“Tn", 'T', 0.3),
+    ("“—", '—', 0.5),
+    ("(n", '(', 0.0),
+    ("“(n", '(', 0.0),
+  ]
+    val lines = setIn(phrase(s"$start nnnnnnn $start nnnnnnn"), 60.0)
+    assertEq(lines.length, 2)
+    for line in lines do assertNear(startOf(line, first), -beyond)
+
+@test("a line that would be too long with its marks in it takes the word")
+fitsByMark()
+  // 6 and 3 and 6 are 15, and the comma 4 more
+  val boxes = phrase("n n, n n, nn")
+  val counts = (style: ParagraphStyle) ->
+    lineBreaker(15.0, style).lines(boxes).map(line -> lineText(line.boxes))
+  assertEq(counts(protruding), ["nn,", "nn,", "nn"])
+  // the comma has to have its room, and a space gives 1
+  assertEq(counts(protruding with {protrusion = 0.0}), ["n", "n,", "n", "n,", "nn"])
+
+@test("what is reckoned and what is set come to the same, so that a full line has its spaces as they are")
+reckonedAsSet()
+  val text = "“nnn nn,” TT nnnn n.” “nn’ nnnn—” nnn, nnn “T nn; nnnnn n.’” nn"
+  for hsize in [40.0, 47.0, 55.0, 63.5, 80.0]
+    val breaker = lineBreaker(hsize)
+    val lines = breaker.lines(phrase(text))
+    for (line, n) in lines.dropRight(1).zipWithIndex
+      val natural = line.boxes.map(_.width).sum - line.hang.total
+      val box = breaker.set(line, n, false, _ -> ())
+      val spaces = row(box).map(_.content).flatMap(match
+        HSpace(_, Some(glue)) if glue.natural > 0.0 -> Some(glue)
+        _ -> None)
+      if not box.setting.exists(_.misfit != 0.0)
+        assertNear(row(box).map(_.width).sum, hsize)
+        val change = hsize - natural
+        val given = row(box).map(b -> b.content match
+          HSpace(_, Some(glue)) if glue.natural > 0.0 -> b.width - glue.natural
+          _ -> 0.0).sum
+        assertNear(given, if spaces.isEmpty then 0.0 else change)
+
+@test(
+  "marks in another font, another color, a link or an underlined text hang with those beside them"
+)
+marksInOtherBoxes()
+  val red = inShapes(",”", color = Color(1.0, 0.0, 0.0))
+  val large = inShapes("”", Shapes(size = 20.0))
+  for (marks, width) in [
+    ([red], 8.0),
+    ([inShapes(","), red], 12.0),
+    ([inShapes(","), large], 12.0),
+    ([link(inShapes(",”"), Address("x"))], 8.0),
+    ([underline(hbox([inShapes(","), red]), Color.black)], 12.0),
+    (
+      [landmark("here"), inShapes(","), penalty(inhibitBreak), landmark("there"), inShapes("”")],
+      8.0,
+    ),
+  ]
+    val hang = hangs([inShapes("nnnT")] ++ marks ++ [wordGap, inShapes("nnnnn")], 34.0)(0)
+    assertHangs(hang, 0.0, width + 0.3)
+  // and before a letter
+  val opening = [wordGap, inShapes("“"), red, link(inShapes("T"), Address("x"))]
+  assertHangs(hangs([inShapes("nnn")] ++ opening, 20.0)(1), 12.3, 0.3)
+
+@test("letters with a line under them or in a link hang as others do")
+decoratedLetters()
+  for decorated in [
+    link(inShapes("“T,"), Address("x")),
+    underline(inShapes("“T,"), Color.black),
+    overline(inShapes("“T,"), 0.4, 1.0, Color.black),
+  ]
+    assertHangs(hangs([decorated, wordGap, inShapes("nnn")], 20.0)(0), 4.3, 4.3)
+
+@test(
+  "a kern between a mark and its letter goes out with the mark, and one at the end of a line stays"
+)
+kerns()
+  val kerned = [inShapes("nT"), hspace(-1.0), inShapes(","), hspace(0.5), inShapes("”")]
+  assertHangs(hangs(kerned ++ [wordGap, inShapes("nnn")], 20.0)(0), 0.0, 7.8)
+  assertHangs(hangs([inShapes("nT"), hspace(2.0), wordGap, inShapes("nnn")], 20.0)(0), 0.0, 0.3)
+
+@test("a space that no line can end at goes out with the mark outside of it, and what it stretches by stays")
+heldSpace()
+  val held = flex(Glue(2.0, 1.0, noBreak = true))
+  val boxes = [
+    inShapes("nn"),
+    wordGap,
+    inShapes("nn"),
+    held,
+    inShapes("”"),
+    wordGap,
+    inShapes("nnnnn"),
+  ]
+  assertHangs(hangs(boxes, 27.0)(0), 0.0, 6.0)
+  assertNear(endOf(setIn(boxes, 27.0)(0), 'n'), 27.0)
+  // 2.5 more for glue that stretches by 1.5 and by 1
+  assertNear(endOf(setIn(boxes, 29.5)(0), '”'), 29.5 + 6.0)
+  assertNear(endOf(setIn(boxes, 29.5)(0), 'n'), 29.5 - 1.0)
+  val opening = [inShapes("nn"), wordGap, inShapes("“"), held, inShapes("Tn")]
+  assertHangs(hangs(opening, 15.0)(1), 6.3, 0.0)
+
+@test("a mark that is a word by itself does not hang, nor does a line of nothing but marks")
+markAlone()
+  assertHangs(hangs(phrase("nn nn ” nnnn"), 23.0)(0), 0.0, 0.0)
+  assertHangs(hangs(phrase("nnnn “ nn"), 25.0)(1), 0.0, 0.0)
+  for boxes in [phrase(".”"), [inShapes("n"), penalty(forceBreak), inShapes(".”")]]
+    assertHangs(hangs(boxes, 30.0).last, 0.0, 0.0)
+
+@test(
+  "a place where a line can end, but where there is no space, does not part a mark from its letter"
+)
+placesWithoutSpace()
+  for place in [penalty(50), flex(Glue(0.0, 0.2))]
+    val boxes = [inShapes("nT"), place, inShapes(","), wordGap, inShapes("nnnn")]
+    assertHangs(hangs(boxes, 14.0)(0), 0.0, 4.3)
+
+@test("a hyphen of hyphenation hangs whole, and the letters end at the margin")
+hyphenHangs()
+  // `i` is 5 wide, and the others 6
+  val lines = setIn([inShapes("hyphenation")], 36.0)
+  assertEq(lines.map(line -> glyphsAt(line).map(_.0).mkString("")), ["hyphen-", "ation"])
+  assertNear(endOf(lines(0), 'n'), 36.0)
+  assertNear(endOf(lines(0), '-'), 40.0)
+  // without it there is no room for the hyphen, and the word is broken before
+  val before = setIn([inShapes("hyphenation")], 36.0, protruding with {protrusion = 0.0})
+  assertEq(glyphsAt(before(0)).map(_.0).mkString(""), "hy-")
+
+@test("a hyphen of hyphenation hangs by what is said of the hyphen, and not where nothing of the font hangs")
+hyphenBySaying()
+  val half = EdgeAmounts(named = {"-": SideAmounts(None, Some(0.5))})
+  for (edges, hsize, end) in [(half, 38.0, 2.0), (EdgeAmounts(hangs = Some(false)), 40.0, 0.0)]
+    val found = hangs([inShapes("hyphenation", Shapes(edges = edges))], hsize)(0)
+    assertHangs(found, 0.0, end)
+
+@test("a line that is full by an amount that is said has its spaces as they are")
+fullBySaying()
+  val font = Shapes(edges = EdgeAmounts(named = {",": SideAmounts(None, Some(0.5))}))
+  // two words of two letters, the space of 3, and half of the comma
+  val line = setIn(phrase("nn nn, nnnnnnn", font), 29.0)(0)
+  assertEq(line.setting, None)
+  assertNear(endOf(line, ','), 31.0)
+
+@test("a hyphen that the text has hangs, one of a discretionary too, and what that begins the next line with")
+writtenHyphens()
+  assertHangs(hangs([inShapes("nnn-nnn")], 18.0)(0), 0.0, 4.0)
+  val boxes = [
+    inShapes("nT"),
+    discretionary([inShapes("-")], [inShapes("“T")], []),
+    inShapes("nnnn"),
+  ]
+  val found = hangs(boxes, 32.0, protruding with {hyphenPenalty = 0.0})
+  assertHangs(found(0), 0.0, 4.3)
+  assertHangs(found(1), 4.3, 0.0)
+  // unbroken it is what stands there
+  val whole = [inShapes("nT"), discretionary([inShapes("-")], [], [inShapes("T,")])]
+  assertHangs(hangs(whole ++ [wordGap, inShapes("nnnnn")], 22.0)(0), 0.0, 4.3)
+
+@test(
+  "after a break in a ligature the hyphen hangs, and the rest of the ligature begins the next line"
+)
+brokenLigature()
+  for (text, first, hung) in [("oﬃce", "of-", 0.0), ("“oﬃce", "“of-", 4.0)]
+    val lines = setIn([inShapes(text)], 12.0)
+    assertEq(lines.map(line -> glyphsAt(line).map(_.0).mkString("")), [first, "ﬁce"])
+    assertNear(startOf(lines(0), 'o'), 0.0)
+    assertNear(endOf(lines(0), 'f'), 12.0)
+    val found = hangs([inShapes(text)], 12.0)
+    assertHangs(found(0), hung, 4.0)
+    assertHangs(found(1), 0.0, 0.0)
+
+@test("a box, a rule and a formula end at the margin, and a comma after them hangs")
+otherThings()
+  val block = rule(10.0, 8.0, 0.0, Color.black)
+  for thing in [
+    [block],
+    [hbox([inShapes("nT")])],
+    [formulaEdge(true), inShapes("T"), formulaEdge(false)],
+  ]
+    val more = [wordGap, inShapes("nnnnnn")]
+    assertHangs(hangs([inShapes("nn"), wordGap] ++ thing ++ more, 30.0)(0), 0.0, 0.0)
+    assertHangs(
+      hangs([inShapes("nn"), wordGap] ++ thing ++ [inShapes(",")] ++ more, 30.0)(0),
+      0.0,
+      4.0,
+    )
+    assertHangs(hangs([inShapes("“")] ++ thing ++ more, 20.0)(0), 4.0, 0.0)
+
+@test("a box in which marks stand keeps them")
+boxedMarks()
+  val boxes = [hbox([inShapes("“nn,”")]), wordGap, inShapes("nnnnnn")]
+  assertHangs(hangs(boxes, 30.0)(0), 0.0, 0.0)
+
+@test("nothing in a monospaced font hangs, and a mark in another font beside it does")
+monospacedText()
+  val mono = Shapes(fixedWidth = true)
+  assertHangs(hangs(phrase("nn, nnnn", mono), 20.0)(0), 0.0, 0.0)
+  assertHangs(
+    hangs([inShapes("n,", mono), inShapes("”"), wordGap, inShapes("nnn")], 20.0)(0),
+    0.0,
+    4.0,
+  )
+
+@test("Chinese and its marks stay, and a Latin word in such text hangs")
+chineseText()
+  val wide = Shapes(missing = "")
+  assertHangs(hangs([inShapes("一一一。", wide), wordGap, inShapes("一一", wide)], 42.0)(0), 0.0, 0.0)
+  assertHangs(hangs(phrase("nnn, 一一一", wide), 20.0)(0), 0.0, 4.0)
+
+@test("after an indent or a kern the first line does not hang, and the lines after it do")
+indentedLine()
+  for space in [
+    hspace(10.0, indent = true),
+    hspace(5.0),
+    flex(Glue(5.0)),
+    flex(Glue(5.0, noBreak = true)),
+  ]
+    val found = hangs(space +: phrase("“nn, “nn nnn"), 32.0)
+    assertHangs(found(0), 0.0, 4.0)
+    assertHangs(found(1), 4.0, 0.0)
+
+@test("beside a label that hangs in the margin nothing hangs at the beginning of that line")
+labelledLine()
+  val label = hbox([hspace(-9.0), inShapes("*"), hspace(3.0)])
+  val lines = setIn(label +: phrase("“nn “nn nnn"), 26.0)
+  assertNear(startOf(lines(0), '“'), 0.0)
+  assertNear(startOf(lines(1), '“'), -4.0)
+
+@test("the kern at the beginning of a line is beside the first thing that shows, inside of what has no width")
+kernInside()
+  val points = [landmark("a"), strut(8.0, 2.0), penalty(inhibitBreak), hbox([])]
+  val line = setIn(points ++ phrase("“nn nnn"), 200.0)(0)
+  val content = row(line)
+  val at = content.indexWhere(box -> box.content is HSpace(_, None))
+  assertNear(content(at).width, -4.0)
+  assertEq(texts([content(at + 1)]), ["“nn"])
+  assertNear(content.take(at).map(_.width).sum, 0.0)
+
+@test("a line with something in it that stretches without limit hangs at neither end")
+rowOfThings()
+  val parts = phrase("“nn") ++ [flex(filGlue)] ++ phrase("nn,")
+  assertHangs(hangs(parts, 100.0)(0), 0.0, 0.0)
+  assertHangs(hangs(flex(Glue(0.0, 1.0, stretchOrder = Fill)) +: phrase("nn,"), 100.0)(0), 0.0, 0.0)
+  // the lines of the paragraph that have none of it hang
+  val found = hangs(phrase("“nn nn, n") ++ [flex(filGlue)] ++ phrase("nn,"), 27.0)
+  assertHangs(found(0), 4.0, 4.0)
+  assertHangs(found(1), 0.0, 0.0)
+
+@test("what only fills up a line that is left short does not keep its beginning from protruding")
+endedLine()
+  val ended = phrase("“nn nn,") ++ [flex(filGlue), penalty(forceBreak)] ++ phrase("“nn")
+  val found = hangs(ended, 100.0)
+  assertHangs(found(0), 4.0, 4.0)
+  assertHangs(found(1), 4.0, 0.0)
+
+@test("a ragged line has its straight side at the letters, and a centered one is centered by them")
+raggedLines()
+  val fil = Glue(0.0, 1.0, stretchOrder = Fil)
+  val boxes = phrase("“nn nnn, nnn")
+  // 6 and 3 and 9 letters
+  val centered =
+    setIn(boxes, 45.0, protruding with {leftSkip = fil, rightSkip = fil, parFillSkip = Glue(0.0)})
+  assertNear(startOf(centered(0), 'n'), 45.0 - endOf(centered(0), 'n'))
+  val toTheRight = setIn(boxes, 45.0, protruding with {leftSkip = fil, parFillSkip = Glue(0.0)})
+  assertNear(endOf(toTheRight(0), 'n'), 45.0)
+  val toTheLeft = setIn(boxes, 45.0, protruding with {rightSkip = fil})
+  assertNear(startOf(toTheLeft(0), 'n'), 0.0)
+
+@test("nothing hangs where less than the size of the type is free beside the line, its margin counted with it")
+roomBeside()
+  val boxes = phrase("“nn nn, “nn nnn")
+  found(left: real, right: real, style: ParagraphStyle = protruding) -> LineHang =
+    LineBreaker(30.0 + style.leftSkip.natural, style, beside = _ -> (left, right))
+      .lines(boxes)(0)
+      .hang
+  assertHangs(found(10.0, 10.0), 4.0, 4.0)
+  assertHangs(found(9.9, 10.0), 0.0, 4.0)
+  assertHangs(found(10.0, 9.9), 4.0, 0.0)
+  assertHangs(found(3.0, 3.0), 0.0, 0.0)
+  assertHangs(found(3.0, 3.0, protruding with {leftSkip = Glue(7.0)}), 4.0, 0.0)
+  // it is the type at the edge that counts
+  val small = Shapes(size = 5.0)
+  val tail = [inShapes("nnn"), wordGap, inShapes("nn,", small), wordGap, inShapes("nnnnnnn")]
+  val narrow = LineBreaker(30.0, protruding, beside = _ -> (5.0, 5.0))
+  assertHangs(narrow.lines(tail)(0).hang, 0.0, 2.0)
+
+@test("a line below another that has less room beside it has its own")
+roomByLine()
+  val boxes = phrase("“nn nn, “nn nn, “nn nn,")
+  val breaker =
+    LineBreaker(30.0, protruding, beside = n -> if n == 1 then (3.0, 3.0) else (openRoom, openRoom))
+  val lines = breaker.lines(boxes)
+  assertEq(lines.map(line -> lineText(line.boxes)).take(2), ["“nnnn,", "“nn"])
+  assertHangs(lines(0).hang, 4.0, 4.0)
+  assertHangs(lines(1).hang, 0.0, 0.0)
+  assertNear(lines(2).hang.end, 4.0)
+
+@test("the factor is of all that hangs together, and of the letters")
+factorOfAll()
+  val half = protruding with {protrusion = 0.5}
+  assertHangs(hangs(phrase("“‘nnT,” nnnnnnn"), 40.0, half)(0), 5.0, 4.15)
+  assertHangs(hangs(phrase("Tnn nnnnnnn"), 30.0, half)(0), 0.15, 0.0)
+
+@test(
+  "a word that has room by its marks alone stands beside a figure, and an indent stays before it"
+)
+wordsAlone()
+  val word = inShapes("“nnn,”")
+  val part = WidePart([word], 0)
+  assert(lineBreaker(18.0).hasRoomFor(part, 0))
+  assert(not (lineBreaker(17.9).hasRoomFor(part, 0)))
+  assert(not (lineBreaker(18.0, protruding with {protrusion = 0.0}).hasRoomFor(part, 0)))
+  assert(not (LineBreaker(18.0, protruding, beside = _ -> (3.0, 3.0)).hasRoomFor(part, 0)))
+  // the quotation mark does not hang after an indent
+  indents(hsize: real, style: ParagraphStyle = protruding) -> bool =
+    lineBreaker(hsize, style).lines([hspace(10.0, indent = true), word])(0).boxes.length == 2
+  assert(indents(32.0))
+  assert(not indents(31.9))
+  assert(not indents(32.0, protruding with {protrusion = 0.0}))
+
+@test("a line that is too long is warned of by what its letters are too long")
+tooLongLine()
+  assertEq(setAndWarnings(lineBreaker(18.0), [inShapes("“nnn,”")]).1, [])
+  val (_, warnings) = setAndWarnings(lineBreaker(17.0), [inShapes("“nnn,”")])
+  assertEq(warnings.length, 1)
+
+@test("in text read from the right the marks hang at its left, and a word from the left has its last letter elsewhere")
+textFromTheRight()
+  val fromRight = protruding with {rightToLeft = true}
+  assertHangs(hangs(phrase("“אב גד. אבגד"), 30.0, fromRight)(0), 4.0, 3.0)
+  assertHangs(hangs(phrase("אב nT אבגדה"), 25.0, fromRight)(0), 0.0, 0.0)
+  // the full stop is at the edge, and the number inside of it
+  assertHangs(hangs(phrase("אב 12. אבגדה"), 27.0, fromRight)(0), 0.0, 3.0)
+  assertHangs(
+    hangs(
+      [inShapes("אב"), inShapes(","), inShapes("”"), wordGap, inShapes("אבגדה")],
+      20.0,
+      fromRight,
+    )(0),
+    0.0,
+    8.0,
+  )
+
+@test("a comma between words from the right is not at the edge of a line that ends there")
+turnedMarks()
+  assertHangs(hangs(phrase("nn אב, גדהו nn"), 27.0)(0), 0.0, 0.0)
+  // after the last of them it goes the way of the paragraph
+  assertHangs(hangs(phrase("nn אב, nnnnn"), 27.0)(0), 0.0, 4.0)
+  assertHangs(hangs(phrase("nnn אב-גד"), 33.0)(0), 0.0, 0.0)
+
+@test("with nothing to hang the lines are what they were")
+turnedOff()
+  val style = protruding with {protrusion = 0.0}
+  val lines = lineBreaker(40.0, style).lines(phrase("“nnn nn,” TT nnnn n.” “nn’ nnnn—” nnn, nnn"))
+  for line in lines do assertHangs(line.hang, 0.0, 0.0)
+  val given = TextLine(phrase("“nn nn,"))
+  assertEq(
+    row(lineBreaker(40.0, style).set(given, 0, false, _ -> ())).count(_.content is HSpace(_, None)),
+    0,
+  )

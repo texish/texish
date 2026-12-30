@@ -10,5 +10,11 @@ with no word hyphenated, with a tolerance of 9999, without the first pass, and r
 ragged2e. `--show` prints the lines of those that differ, side by side.
 
 `--home` is the directory that has texish's `packages` and `hyphenation`. `--font` is the font file, the same for both.
+
+`--protrusion` has the marks at the ends of lines hang in the margins in both ([the design](../../docs/protrusion.md)), LuaTeX
+with `\protrudechars=2` and the amounts of texish for this font: those of letters are in `letter-amounts.tex`, and
+`protrusion.lua` finds those of marks where they stand. `--corpus tools/line-shakedown/corpus-marks.txt` has paragraphs with
+many quotation marks. They end without a full stop, since LuaTeX does not count what the last mark of a paragraph hangs by.
+
 It needs LuaLaTeX on the path. `tests/layout/tex_breaks.avin` has paragraphs of plain blocks with the lines TeX gives them,
 which need nothing.

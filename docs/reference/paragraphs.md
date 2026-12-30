@@ -109,6 +109,37 @@ The measurements that the electroencephalograph had made were transmitted all th
 
 These settings may also be written the short way, `\hsize=150pt`, for one plain length or number.
 
+## Marks in the margin
+
+A comma, a full stop, a hyphen or a quotation mark at the end of a line, or at its beginning, may stand in the margin, so that the letters alone make the
+edge of the text and the column looks even. This is also called optical margin alignment, hanging punctuation, or protrusion.
+It is off by itself, and `\microtypesetup{protrusion=true}` turns it on.
+
+```texish
+\microtypesetup{protrusion=true}
+\hsize=180pt \parindent=0pt \set emergencystretch {2em}
+“The bell rang at four,” said Ash, “and at five, and nobody came to the gate.” Birch wrote it down, hour by hour.
+```
+
+| Option | What it is | Default |
+|---|---|---|
+| `protrusion` | `true` or `false` | `false` |
+| `factor` | how much of what a mark or a letter would go out by, in thousandths: `factor=500` is half, a calmer page with the edge half way. At most 1000 | 1000 |
+
+It holds for the document, or to the end of the group. A paragraph has what holds where it ends: `{\microtypesetup{protrusion=false} … \par}`.
+
+- **Light marks stand wholly outside**, `. , : ; -` and quotation marks, all that are together. `!`, `?`, dashes and an ellipsis are as large as letters and stay
+  in. Letters with much white at their side, as A, T and V, go out by a hair. The amounts are reckoned from the letters of each font; a document
+  gives a character another with [the option `Protrusion`](fonts.md#files-and-features) of the font.
+- Marks go out in text, headings, notes, lists and columns, ragged and centered text too. **Nothing hangs where there is less room beside the text than the type is
+  large**: in a frame, in a cell of a table or beside an initial, as they are by themselves. Nor does anything hang in a box of one line, in a line with `\hfill`, in a monospaced font, or in Chinese and Japanese.
+- Lines break elsewhere, since a line that ends in a mark has more room.
+- The names are those of LaTeX's package microtype. There is nothing to load, and its other options are errors that say why.
+
+**For packages:** `protrusionroom` is how much room there is beside the text. A package that sets text in paragraphs with something close beside it, a frame or a
+ground, says so in the group of the text, `\set protrusionroom {\boxpad}`, or a mark may stand on the frame. The commands of texish itself, as `\fbox`, tables and `\columns`, do it by themselves.
+Without it that is the margin of the page.
+
 ## Space between paragraphs
 
 | Command | What it does |
