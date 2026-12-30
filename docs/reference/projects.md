@@ -53,7 +53,7 @@ All are optional.
 | `output` | the file that it is written to, a path that ends in `.pdf` or `.png` |
 | `title`, `subtitle`, `author` | stand in the title block of [`document`](packages/document.md#the-title) and `book` until the document gives them itself; the PDF has the title and the author among its properties |
 | `date` | the day of the document, `YYYY-MM-DD`. [`\today`](fonts.md#languages) gives it, `document.date` is it as a [date](language.md#dates), the title block prints it, and the PDF names it as the day it was made, so that the same source gives the same file on any day |
-| `language` | the language the text begins in, as with [`\language`](fonts.md#languages) |
+| `language` | the language the text begins in, as with [`\selectlanguage`](fonts.md#languages) |
 | `keywords` | a list of texts for the properties of the PDF |
 | `texish` | the least version of texish that the document needs. An older one stops, and says so |
 
@@ -128,8 +128,9 @@ difference.
 
 ## Naming files
 
-In a project these rules hold for every command that reads a file: `\include`, `\image`, `\includegraphics`, `\codefile`,
-`\verbatimfile`, `\usfm`, `\readdata`, `\readgeojson`, `\readbibtex`, `\loadfont`, `\loadhyphenation` and `\use`.
+In a project these rules hold for every command that reads a file: `\input`, `\includegraphics`, `\codefile`,
+`\verbatiminput`, `\usfm`, `\readdata`, `\readgeojson`, `\readbibtex`, `\loadhyphenation`, `\usepackage`,
+and [`\setmainfont` and its kin](fonts.md#files-and-features) where they name a file.
 
 | Written | Is |
 |---|---|
@@ -178,7 +179,7 @@ packages {
 | `path` | the package [in that folder](#packages-in-a-folder), or the [fonts](#folders-of-fonts) |
 | `google` | a family of [Google Fonts](#google-fonts) |
 
-- **The document names all that it uses itself.** What its packages need is fetched too, but `\use{theorem}` in the document wants
+- **The document names all that it uses itself.** What its packages need is fetched too, but `\usepackage{theorem}` in the document wants
   `theorem` in the manifest, though another package brought it.
 - **The packages that are part of texish need no entry**: `document`, `drawing` and [others](packages/README.md) are there as
   installed. Those that come with texish and have a repository of their own, as `chess` has, are for documents without a
@@ -216,7 +217,7 @@ and no others. Links in its repository, and other repositories within it, are le
 ### Packages in a folder
 
 A package of your own, or one you work on, can be in a folder, in the project or beside it. The folder has a `texish.hocon` with
-a section `package`, and each `.texish` file in it is a name for `\use`:
+a section `package`, and each `.texish` file in it is a name for `\usepackage`:
 
 ```text
 signs/
@@ -227,7 +228,7 @@ signs/
 
 `signs { path = "../signs" }` then finds it there, also where texish has a package of that name.
 
-- **It has a root of its own**: `\image{marks/arrow.png}` in `signs.texish` is its own picture, by the same rules and with its own
+- **It has a root of its own**: `\includegraphics{marks/arrow.png}` in `signs.texish` is its own picture, by the same rules and with its own
   `assets`. It cannot name a file of the project. A name that the document gives to one of its macros is the document's.
 - `fonts/`, `grammars/`, `hyphenation/` and `words/` in it are looked in as those of the project are.
 - It names the packages it needs in `packages` of its own manifest. What the manifest of the project says of a name holds for all.
@@ -240,8 +241,8 @@ All this holds for a package that is fetched too: its repository is such a folde
 
 ## Typefaces
 
-`\typeface{harbor}` finds, besides [those that are installed](fonts.md#typeface-and-size), the typefaces of the project. None of
-them needs `\loadfont` or `\use`. There are four ways to have one more:
+`\setmainfont{harbor}`, `\fontspec{harbor}` and [the others that choose a typeface](fonts.md#the-families-of-a-document) find, besides [those that are installed](fonts.md#the-typefaces), the typefaces of the project. None of
+them needs a `\usepackage`. There are four ways to have one more:
 
 | The typeface is | What to do |
 |---|---|
@@ -250,12 +251,12 @@ them needs `\loadfont` or `\use`. There are four ways to have one more:
 | to be kept with the document | put its folder in `fonts/` of the project |
 | a [package](#packages), with a section `typeface` | `texish add` and its name |
 
-**The name in `\typeface` is the short one**, that of the folder or on the left in `packages`, **or the full one**: that of the family in Google
+**The name in `\setmainfont` is the short one**, that of the folder or on the left in `packages`, **or the full one**: that of the family in Google
 Fonts, the `title` of a package, or for a folder the family name in its font files. Capitals, spaces and hyphens do not count.
 
 Where several have one name, the first of these places that has it settles which is meant: the folders of the project, its packages, and what texish knows. Within
 one place short names come before full ones. So a document has the same typeface on every machine. Only a short name written
-exactly as it stands in `texish.hocon`, or in [texish's own list](fonts.md#typeface-and-size), is always that typeface.
+exactly as it stands in `texish.hocon`, or in [texish's own list](fonts.md#the-typefaces), is always that typeface.
 
 ### Google Fonts
 
@@ -269,23 +270,23 @@ texish add "google:Lora"
 ```text
 fetching lora 37 from Google Fonts
 made texish.hocon
-added lora 37 from Google Fonts: \typeface{lora} chooses it
+added lora 37 from Google Fonts: \setmainfont{lora} chooses it
 ```
 
-The document then begins with `\typeface{lora}`, and `\bfseries` and `\itshape` find the bold and the italic of the family. No account is needed.
+The document then begins with `\setmainfont{lora}`, and `\bfseries` and `\itshape` find the bold and the italic of the family. No account is needed.
 
-- **In a document the name of the family does too**: after `texish add "google:Playfair Display"` it is `\typeface{Playfair Display}`, or
-  `\typeface{playfairdisplay}`. The quotes in the command are for the spaces. The address of the page on the family, copied from the
+- **In a document the name of the family does too**: after `texish add "google:Playfair Display"` it is `\setmainfont{Playfair Display}`, or
+  `\setmainfont{playfairdisplay}`. The quotes in the command are for the spaces. The address of the page on the family, copied from the
   browser, does as well as its name.
 - The name is that of Google Fonts with its capitals. For one in small letters the same with a capital for each word is tried.
 - **It is fetched once on a machine**, and all documents use it from then on, without the network. Only `texish add`, `texish update`
-  and the setting of a document whose manifest names the family ever fetch it; a `\typeface` does not.
+  and the setting of a document whose manifest names the family ever fetch it; a `\setmainfont` does not.
 - **A document keeps the fonts that it began with.** `texish.sum` has the version of the family, 37 here, and a checksum of each
   font. Another machine gets the same fonts or an error. [`texish update`](#update) takes the family as it is now.
 - Sent are the name of the family and the version of texish, and nothing of you or the document.
 - The license of the family is kept beside its fonts. One for which none is given is not taken.
 
-In the manifest the family has an entry like a package. The name on the left is the short one, and may be another. `\typeface{heading}` and `\typeface{Playfair Display}` are here the same:
+In the manifest the family has an entry like a package. The name on the left is the short one, and may be another. `\setfontfamily\headingfont{heading}` and `\setfontfamily\headingfont{Playfair Display}` are here the same:
 
 ```hocon
 packages {
@@ -317,7 +318,7 @@ are not read, but for a folder `static`: a family downloaded from Google Fonts h
 and size as above. Where two files are of one style, choosing the typeface is an error that names both.
 
 **A folder that is somewhere else** is named by its path, and is a typeface in the same way, without a manifest of its own.
-`texish add "../my fonts/Harbor Signs"` writes the entry, whose name is that for `\typeface`:
+`texish add "../my fonts/Harbor Signs"` writes the entry, whose name is that for `\setmainfont`:
 
 ```hocon
 packages {
@@ -346,7 +347,7 @@ typeface {
 | Field | What it is |
 |---|---|
 | `title` | its full name. Without it only the name of the package is one |
-| `sans` `mono` | the typefaces that go with it, by one of their names: `\sans` and `\mono` in this one are set in them. The package names those that texish does not bring in its own `packages` |
+| `sans` `mono` | the typefaces that go with it, by one of their names: `\textsf` and `\texttt` in this one are set in them. The package names those that texish does not bring in its own `packages` |
 | `kind` | what it is itself, `sans` or `mono`, or `serif`; for one whose font files do not say so. A sans-serif has no `sans`, nor a monospaced a `mono` |
 | `math` | what formulas beside it are set in: a typeface by one of its names, or a font file of the package, `"fonts/Signs-Math.otf"`, which is none of its `faces`. Without it that is Latin Modern Math |
 | `mathcal` `mathscr` | for a typeface that is itself a math font: its feature with the letters of `\mathcal` or `\mathscr`, as `"ss01"`, or `none` where it has them not ([the math font](formulas.md#the-math-font)) |
@@ -357,7 +358,7 @@ typeface {
 | `ligatures` | what is formed as it is typed, where the font has it: `usual`, quotes, dashes and letters joined as in fi; `marks`, without the letters, which then stay apart even where the font itself would join them; `all`, with arrows too; `none`. It is `usual` otherwise |
 
 In `faces`, `file` is the font. `style` is for what the file does not say, as small capitals, or says wrongly; it replaces the whole
-style of the file, in [the words of `\font`](fonts.md#typeface-and-size). `ligatures` may be said of one face. Where all
+style of the file, in [the words of `\fontscale`](fonts.md#sizes). `ligatures` may be said of one face. Where all
 faces have a `style`, only the fonts that are used are opened.
 
 - **There is one typeface of each name.** That of the project or of a package takes the place of an installed one, on every
@@ -538,13 +539,13 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `\geometry: unknown paper size 'a55' (…)`, `\setmainfont: …`, with a line of the manifest | correct the value in `defaults` |
 | `main is 'mian.texish', and there is no such file in …` | correct the name |
 | `output: '../a.pdf' is outside the project, which is …` | name a file in the project, or use `-o` |
-| `\image: 'plan.png' is in images/ and in data/: write images/plan.png` | write the path |
-| `\image: there is no 'Harbor.jpg'; there is harbor.jpg` | write the name as the file has it |
-| `\include: '../../notes.texish' is outside the project, which is …` | move or copy the file into the project |
-| `\image: '/Users/ann/a.png' is an absolute path, …` | write the path from the root |
-| `\image: cannot read file 'plan.png' (looked for …)` | write `./plan.png` for a file beside the chapter |
-| `\use: the package 'music' is not in texish.hocon: …` | name it in `packages`, or correct the name |
-| `\use: 'theorem' is here only because solutions needs it: …` | name `theorem` in `packages` too |
+| `\includegraphics: 'plan.png' is in images/ and in data/: write images/plan.png` | write the path |
+| `\includegraphics: there is no 'Harbor.jpg'; there is harbor.jpg` | write the name as the file has it |
+| `\input: '../../notes.texish' is outside the project, which is …` | move or copy the file into the project |
+| `\includegraphics: '/Users/ann/a.png' is an absolute path, …` | write the path from the root |
+| `\includegraphics: cannot read file 'plan.png' (looked for …)` | write `./plan.png` for a file beside the chapter |
+| `\usepackage: the package 'music' is not in texish.hocon: …` | name it in `packages`, or correct the name |
+| `\usepackage: 'theorem' is here only because solutions needs it: …` | name `theorem` in `packages` too |
 | `music has no release 1.0.9; the latest is 1.0.3` | name a version that there is |
 | `solutions needs theorem 2.0.0 and exam needs 1.4.0: …` | name `theorem` in `packages`, in the version that is to hold |
 | `music 1.0.3 is not what texish.sum says: …` | ask its author why. If you trust the new one, remove its line from `texish.sum` |
@@ -583,13 +584,13 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `packages.lora.google stands alone, …` | leave out what stands beside it: `texish.sum` has the version |
 | `texish.sum: the lines of fonts.google.com/specimen/Lora do not go together: remove them` | do that; they are written anew |
 | `there is no repository github.com/texish/sings, or none that all may read` | correct the name or the address. Of a name alone the message says how to add it if it is a family of Google Fonts |
-| `document is part of texish and has no release of its own: \use{document} needs no entry in texish.hocon` | only `\use` it |
-| `lmroman is a typeface that is installed: \typeface{lmroman} needs no entry in texish.hocon` | only choose it |
+| `document is part of texish and has no release of its own: \usepackage{document} needs no entry in texish.hocon` | only `\usepackage` it |
+| `lmroman is a typeface that is installed: \setmainfont{lmroman} needs no entry in texish.hocon` | only choose it |
 | `gentium is a typeface that has no release of its own: brew install edadma/tap/texish-fonts` | install the typefaces |
 | `hindi is another name of the typeface devanagari: texish add devanagari, or brew install …` | add it by its own name, or install the typefaces |
 | `there is no typeface 'gentium' here: texish add gentium, or brew install …` | do one of the two |
 | `there is no typeface 'harbor' here: the folder fonts/harbor has no .ttf or .otf file in it` | put the fonts in that folder itself, not below it |
-| `\use: 'signs' is a typeface, which \typeface{signs} chooses: it needs no \use` | leave the `\use` out |
+| `\usepackage: 'signs' is a typeface, which \setmainfont{signs} chooses: it needs no \usepackage` | leave the `\usepackage` out |
 | `the typeface 'signs' is a package here, and the folder fonts/signs too: …` | rename the folder, or take the package out |
 | `the typeface signs has no license file: its typeface.license names OFL.txt, which is not there` | put the text of the license there, or ask its author |
 | `the typeface signs has no font: …` | put the fonts in `fonts/`, or name them in `faces` |

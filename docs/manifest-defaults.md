@@ -77,5 +77,5 @@ A texish before 0.0.5 only warns of the section and sets the document without it
 One piece, after piece 3 of the marks in the margin, which makes `\microtypesetup`: the section in `texish/project/manifest.avin`, each with its place; where the language of the manifest is given to the engine, the defaults are given too, through what the
 commands themselves call; the pages `projects.md`, `for-ai-models.md` and `decisions.md`.
 
-To be tested, beside each field and each message: the source holds over each; a group ends what it says; `\use{book}` and a package that proposes a typeface; `slides` with a `paper` and `letter` with a `margin`; a chapter by itself; a package's own manifest; a page of the document with a
+To be tested, beside each field and each message: the source holds over each; a group ends what it says; `\usepackage{book}` and a package that proposes a typeface; `slides` with a `paper` and `letter` with a `margin`; a chapter by itself; a package's own manifest; a page of the document with a
 default is the same, pixel for pixel, as one with the command on its first line.

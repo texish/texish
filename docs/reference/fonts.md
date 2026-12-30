@@ -36,8 +36,8 @@ fewer; it is 0 otherwise. `monobreaklimit` is the same for `\texttt`, and 20.
 
 ## The families of a document
 
-A document has three families of letters: **the main one, the sans-serif and the monospaced**. One line changes them where a typeface has
-companions, and each can be chosen by itself:
+A document has three families of letters: **the main one, the sans-serif and the monospaced**. The commands and options are those of LaTeX's package fontspec, and need no package here. One line
+changes all three where a typeface has companions, and each can be chosen by itself:
 
 ```texish
 \setmainfont{Noto Serif}
@@ -46,14 +46,17 @@ companions, and each can be chosen by itself:
 Text in Noto Serif, \textsf{this in Noto Sans, which goes with it}, and \texttt{this in JetBrains Mono}. The \instrument{bell} rings.
 ```
 
+**For a whole document `\setmainfont` is the command**: the text, the headings, the footnotes and the running heads follow it. For a few words it is `\fontspec` in a group. `\setmainfont` in a group is for
+a part of the document: there the main family and its companions are others, and the heads and page numbers stay as they are.
+
 | Command | What it does |
 |---|---|
 | `\setmainfont{EB Garamond}` | the main family, for the text and all that the packages set, and with it the companions that the typeface has |
 | `\setsansfont{Alegreya Sans}` | the sans-serif, for `\textsf` and `\sffamily` |
 | `\setmonofont{JetBrains Mono}` | the monospaced, for `\texttt`, `\ttfamily`, `\verb`, `\url`, `verbatim` and `code` |
-| `\setmathfont{STIX Two Math}` | [the font of formulas](formulas.md#the-math-font), which else goes with the main family too |
+| `\setmathfont{STIX Two Math}` | [the font of formulas](formulas.md#the-math-font); without it that goes with the main family |
 | `\fontspec{Cinzel}` | goes on in this typeface, in the size, weight and slope of the text. The families stay as they are, so `\textsf` after it is in the sans-serif of the document |
-| `\newfontfamily\signs{Cinzel}` | makes the command `\signs`, which goes on in that typeface, as `\fontspec{Cinzel}` does. A name that is taken is an error, by the rule of [`\newcommand`](language.md) |
+| `\newfontfamily\signs{Cinzel}` | for a typeface that is used in many places: makes the command `\signs`, which goes on in that typeface, as `\fontspec{Cinzel}` does. A name that is taken is an error, by the rule of [`\newcommand`](language.md#macros) |
 | `\renewfontfamily\signs{…}` | the same for a name that has a meaning; it is an error where it has none |
 | `\providefontfamily\signs{…}` | the same where the name has no meaning, and nothing where it has one, as for a package that proposes a typeface |
 | `\setfontfamily\signs{…}` | the same in either case |
@@ -70,8 +73,8 @@ The words {\signs in this typeface} and those in the other.
   typeface [names its companions](projects.md#typefaces) with `sans` and `mono`.
 - **A [project](projects.md#defaults) can name the four families in its manifest**, for all its documents. A command in the document holds over that.
 - **What the document says holds over what a package says**, whether it stands before the `\usepackage` or after it. Of two packages the later holds.
-- **`code` is in JetBrains Mono** until `\setmonofont` is said. `\setfontfamily\codefont{…}` chooses it alone, with options where it has some,
-  and `\setfontfamily\verbatimfont{…}` that of `verbatim`.
+- **`code` is in JetBrains Mono** until `\setmonofont` is said. `\setfontfamily\codefont{…}` and `\setfontfamily\verbatimfont{…}` choose [the typeface of a listing](code.md#settings) alone.
+- `\normalfont` leads back to the main family from everywhere, upright and in the usual weight. A style in a package begins with it.
 - A running head and a page number are in the families outside all groups, also where a page ends in a group with others.
 
 **`Scale` makes the letters of a family larger or smaller** than the size of the text, in brackets after the name or before it:
@@ -157,35 +160,58 @@ With all the options:
 - What fontspec has besides is written in another way: `Color` is `\color`; for `Path` and `Extension` a file is named with its folder, or the
   folder is the font; the script and the language are those of the text.
 
-## Typeface and size
+## Sizes
 
 | Command | What it does |
 |---|---|
-| `\font ebgaramond 11 regular` | typeface, size and style at once. The style is one word; one of several words is in braces, `\font ebgaramond 11 {bold italic}`, since a word after the style is text. It is `regular` where the line or the group ends before it |
-| `\typeface{EB Garamond}` | another typeface in the place of the main one, with its companions, for a part of the text; what the packages set stays in the main family. In the sans-serif or the typewriter it goes on in that of the new typeface; where that has none, its roman is set, with a warning |
-| `\fontsize{11}{13}` | another size, with the lines 13pt apart; `\fontsize{11}` has them 1.2 times the size apart, and `\fontsize{0.8em}` is a part of the size there is. It works at once, where LaTeX's waits for `\selectfont` |
+| `\fontsize{11}{13}` | letters of 11 points, with the lines 13pt apart. `\fontsize{11}` has the lines 1.2 times the size apart, and `\fontsize{0.8em}` is a part of the size there is |
 | `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
-| `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document, or in a [project](projects.md#naming-files) from its root, as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
-| `\fontfeatures{oldstyle ss01 -liga}` | features of the font: `oldstyle` or `lining`, and `proportional` or `tabular`, for figures, or any four letters that the font knows. A `-` leaves one out. It holds through changes of font |
 
-**A typeface goes by its full name**, `EB Garamond`, wherever one is named, and capitals, spaces and hyphens in it do not count: `ebgaramond` is
-the same. Many have a short name besides, `cjksc` for Noto Serif SC; the [typefaces of a project](projects.md#typefaces) are found first.
+The sizes by name, `\small`, `\large` and the rest, are those of [the package `base`](packages/document.md#type-sizes-and-spaces).
 
-A font is set by its tables `GSUB` and `GPOS`, which nearly every font has. Some of those that come with a Mac have only Apple's own,
-`morx` and `kerx`; letters are then not joined and not kerned, and a warning says so.
-
-`sans` and `mono` in a style are those two families of the document. The styles are `regular`, `bold`, `italic`, `slanted` (or `oblique`), `smallcaps`, `allsmallcaps`, `sans` and `mono`, and the
-weights `thin`, `extralight`, `light`, `medium`, `semibold` (or `demibold`), `extrabold` and `black`, where the typeface has them. The
-sizes by name, `\small`, `\large` and the rest, are those of [the package `base`](packages/document.md#type-sizes-and-spaces).
+**`\fontsize` works at once**, where LaTeX's waits for `\selectfont`. It is the size of the letters that come after it, to the end of the group:
 
 ```texish
-\font newcm 11 regular
-New Computer Modern, {\fontsize{16}larger}, {\fontscale{0.8}{bold} smaller and bold}, and {\fontfeatures{oldstyle}1998}.
-{\typeface{Noto Sans} One} and {\typeface{Latin Modern Mono} another}.
+{\fontsize{16}{20}\bfseries Four beats} ask, and {\fontsize{8}four} answer.
+
+{\fontscale{0.8}{bold} smaller and bold}
 ```
 
-`\font` and `\typeface` change the text alone. For a whole document `\setmainfont` is the command. Headings in a typeface of their own have
-[a setting](packages/typefaces.md).
+The styles that `\fontscale` and an option such as `BoldFont` take are `regular`, `bold`, `italic`, `slanted` (or `oblique`), `smallcaps` and `allsmallcaps`, and the
+weights `thin`, `extralight`, `light`, `medium`, `semibold` (or `demibold`), `extrabold` and `black`, where the typeface has them. Several stand side by side, `bold italic`.
+
+## A typeface for the headings
+
+The packages set headings and titles in `\headingfont`, which is the main family until the document says something else:
+
+```texish
+\usepackage{document}
+\setmainfont{EB Garamond}
+\setfontfamily\headingfont{Cinzel}
+
+\section{Four beats}
+The bell rings {\fontspec{Cinzel} IV} times.
+```
+
+`\setfontfamily` and not `\newfontfamily`, since the package has the command already. More of this is with [the package `typefaces`](packages/typefaces.md), and how one element is given a
+typeface of its own under [styling](../styling.md).
+
+## The typefaces
+
+**A typeface goes by its full name**, `EB Garamond`, wherever one is named, and capitals, spaces and hyphens in it do not count: `ebgaramond` is
+the same. Many have a short name besides, `cjksc` for Noto Serif SC. The [typefaces of a project](projects.md#typefaces) are found first. The fonts of the machine are never looked for, so that a document is the
+same on every machine.
+
+A name that nobody knows is an error where it is written:
+
+```texish error
+\setmainfont{EB Garamnd}
+```
+
+```text
+\setmainfont: there is no typeface 'EB Garamnd' (did you mean 'EB Garamond'?); if it is a family of Google Fonts: texish add "google:EB Garamnd" (line 1, column 13):
+\setmainfont{EB Garamnd}
+```
 
 **Any family of Google Fonts** can be added, by one command in the folder of the document:
 
@@ -223,7 +249,8 @@ that a math font lacks. With `texish-fonts`
 - Charis SIL (`charis`), Petrona and Playfair Display (`playfair`) for text, Great Vibes and MonteCarlo, which are written with a pen, Roboto, a
   sans-serif, and Galatia SIL (`galatia`), for Greek.
 
-With `\loadfont` a document may give a font of its own the short name of one of the last group, or `lmsans`, `lmmono` or `notosans`.
+A font is set by its tables `GSUB` and `GPOS`, which nearly every font has. Some of those that come with a Mac have only Apple's own,
+`morx` and `kerx`; letters are then not joined and not kerned, and a warning says so.
 
 A character that the typeface of the text does not have
 is taken from one of those that are installed, and a warning says which for a whole script. One that no typeface has is not printed, and is warned of:
@@ -234,38 +261,12 @@ In a formula the warning names the command too, where one asks for the character
 
     Missing character: There is no ж (U+0436) in the math fonts lmmath and newcmmath (line 3, column 5)
 
-## Other settings of the monospaced and the sans-serif
-
-These say less than `\setmonofont` and `\setsansfont`, and do not reach `code`:
-
-| Setting | What it is | Default |
-|---|---|---|
-| `\set monofont {jetbrains}` | the typeface of `\texttt`, `\ttfamily`, `\url`, `\verb` and `verbatim`, where `\setmonofont` is not said | the companion of the main typeface |
-| `\set monoscale {0.9}` | its scale, a number or `matchlowercase` | 1 |
-| `\ttdefault{lmroman}` | as `monofont`, by the typeface that has this one for its companion | |
-| `\sfdefault{noto}` | as `\setsansfont`, in the same way: Noto Sans | |
-
-`\maintypeface` gives the short name of the main typeface that `\setmainfont` has said, `lmroman` where it has not. The package
-[`typefaces`](packages/typefaces.md) takes it for `\docfont`.
-
-A typeface that is not here is an error where it is set:
-
-```texish error
-\set monofont {jetbrain}
-```
-
-```text
-monofont: there is no typeface 'jetbrain' (did you mean 'jetbrains'?); if it is a family of Google Fonts: texish add google:Jetbrain (line 1, column 1):
-\set monofont {jetbrain}
-```
-
-One of [`\loadfont`](#typeface-and-size) is loaded first.
-
 ## Measures of the font
 
-`em` is the size of the letters as they are drawn and `ex` the height of its x, wherever a length is written. `\glyphwidth{lmroman}{10}{65}`,
+`em` is the size of the letters as they are drawn and `ex` the height of its x, wherever a length is written. `\glyphwidth{Latin Modern Roman}{10}{65}`,
 `\glyphheight` and `\glyphdepth` give in points how far the ink of a character reaches to the right, above the baseline and
 below it; the last argument is its number in Unicode. A character that the typeface lacks is measured, and warned of, as text sets it.
+`\maintypeface` gives the short name of the main typeface, `lmroman` where none was chosen, for a macro that needs it.
 
 `\strut` is an invisible box as high and as deep as a line, and `\/` room for a letter that leans over what
 comes next.
@@ -299,7 +300,7 @@ Il était une fois un gardien. \foreignlanguage{en-us}{Nobody speaks.} Il écout
 ```
 
 `\numeral{1200}` prints a number in the numerals of the document. `\set numerals {persian}` chooses them, and
-`\numeral in:hebrew {15}` for one number. There are `arabic` (1 2 3, what a document starts with), `arabic-indic`, `persian`,
+`\numeral[in=hebrew]{15}` for one number. There are `arabic` (1 2 3, what a document starts with), `arabic-indic`, `persian`,
 `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `odia`, `tamil`, `telugu`, `kannada`, `malayalam`, `thai`, `lao`, `tibetan`, `burmese`,
 `khmer`, `ethiopic`, `hebrew`, `hebrew-marked`, `chinese`, `chinese-traditional`, `chinese-digits` and `japanese`.
 

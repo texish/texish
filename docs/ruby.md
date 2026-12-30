@@ -13,7 +13,7 @@ or a gloss over a word of any script.
 | `\ruby{中国}{Zhōngguó}`, `\ruby{中国}{zhōng\|guó}` | pinyin by the word or by the character |
 
 `\rubystyle` is how the reading looks, over the type of the characters. It is `\fontsize{0.5em}`, half their size.
-`\addto rubystyle {\color{gray}}` adds to it, and `\def rubystyle {\fontsize{0.33em}}` makes it a third.
+`\addto\rubystyle{\color{gray}}` adds to it, and `\renewcommand{\rubystyle}{\fontsize{0.33em}}` makes it a third.
 
 If the parts are not as many as the characters there is a warning, and the whole reading is set over all of them.
 

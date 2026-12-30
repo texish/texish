@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'convert-names.py')
@@ -74,7 +75,7 @@ class Names(Case):
                      r'\ifx\textbf\textit x\fi \let\strong\textbf \let\old\textit')
 
     def test_a_macro_of_the_document_by_an_old_name_keeps_it(self):
-        self.lists('\\def bold x {[\\x]}\\bold{a}', 'is free for this macro when the old names go', '\\renewcommand{\\bold}[x]{[\\x]}\\bold{a}')
+        self.lists('\\def bold x {[\\x]}\\bold{a}', 'is free for this macro when the old names go', '\\newcommand{\\bold}[x]{[\\x]}\\bold{a}')
 
     def test_a_parameter_by_an_old_name(self):
         self.becomes(r'\def f mono {\mono}', r'\newcommand{\f}[mono]{\mono}')
@@ -174,6 +175,17 @@ class Special(Case):
         self.becomes(r'\addcontentsline outline:off {rules}{1}{2}{x}', r'\addlistentry[outline=false]{rules}{1}{2}{x}')
         self.stays(r'\addcontentsline{toc}{section}{x}')
 
+    def test_a_number_before_the_end_of_a_row(self):
+        self.becomes(r'\halign{#\cr\vrule height:20 depth:5\cr}', r'\halign{#\cr\vrule[height=20, depth=5]\cr}')
+
+    def test_a_key_that_a_macro_is_given(self):
+        self.becomes(r'\def m [by:] {\sort by:{\by} {\v}}', r'\newcommand{\m}[by=]{\sort[by={\by}]{\v}}')
+        self.becomes(r'\def m [by:] {\sort by:{line \by} {\v}}', r'\newcommand{\m}[by=]{\sort[by=line {\by}]{\v}}')
+        self.becomes(r'\def m n {\sort by:{r -> r.a - \n} {\v}}', r'\newcommand{\m}[n]{\sort[by=r -> r.a - \n]{\v}}')
+
+    def test_a_command_with_which_a_string_ends(self):
+        self.becomes('val x = raw"\\set raggedbottom {1}" + y', 'val x = raw"\\raggedbottom{}" + y', name='tests/a/x.avin')
+
     def test_settings_that_are_commands_or_counters(self):
         self.becomes(r'\set raggedbottom {1}\set raggedbottom {0}x', r'\raggedbottom\flushbottom{}x')
         self.becomes(r'— \the\pageno — \pageno x', r'— \arabic{page} — \value{page} x')
@@ -191,6 +203,13 @@ class Special(Case):
 
     def test_a_text_after_a_bookmark(self):
         self.becomes(r'\pdfbookmark level:1 {a}{b}', r'\pdfbookmark[1]{a}{}{b}')
+        self.lists(r'\pdfbookmark[1]{a}{b}', 'a name for links')
+
+    def test_a_package_with_options(self):
+        self.lists(r'\usepackage[draft]{box}', 'takes no options')
+
+    def test_an_opacity_in_braces(self):
+        self.becomes(r'\colorbox[{0.5}]{red}{x}', r'\colorbox[opacity=0.5]{red}{x}')
 
     def test_brackets_that_begin_a_text(self):
         self.lists(r'\newcounter{n} [text]', 'the counter that it is within')
@@ -394,8 +413,32 @@ class Packages(Case):
     def test_the_names_of_other_packages(self):
         for name, (names, _) in tool.PACKAGES.items():
             for old, new in names.items():
-                self.assertEqual(run(f'\\use{{{name}}}\\{old}')[0], f'\\usepackage{{{name}}}\\{new}')
-        self.assertEqual(run(r'\use{barcode}\qrcode correction:low {x}')[0], r'\usepackage{barcode}\qrcode[level=low]{x}')
+                source, wanted = f'\\use{{{name}}}\\{old}', f'\\usepackage{{{name}}}\\{new}'
+                is_there = lambda known: [(f'{name}.texish', f'\\def {known} {{x}}')]
+                self.assertEqual(run(source, others=is_there(old))[0], wanted, 'the package is converted with it')
+                self.assertEqual(run(source, others=is_there(new))[0], wanted, 'the package has the name')
+        barcode = [('barcode.texish', r'\def qrcode [correction:medium] t {\t}')]
+        self.assertEqual(run(r'\use{barcode}\qrcode correction:low {x}', others=barcode)[0], r'\usepackage{barcode}\qrcode[level=low]{x}')
+
+    def test_a_package_that_has_the_older_names_still(self):
+        for wanted, package in ((r'\term{x}\shown[kind=low]{x}', r'\def term k {\k}\def shown [kind:medium] t {\t}'),
+                                (r'\gls{x}\shown[type=low]{x}', r'\newcommand{\gls}[k]{\k}\newcommand{\shown}[type=medium, t]{\t}')):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(tool.PACKAGES, {'pages': ({'term': 'gls'}, {('shown', 'kind'): 'type'})}):
+                with open(os.path.join(folder, 'pages.texish'), 'w', encoding='utf-8') as out:
+                    out.write(package.replace(r'\def shown', '\n\\def shown').replace(r'\newcommand{\shown}', '\n\\newcommand{\\shown}'))
+                files = tool.Files(packages=[folder])
+                self.assertEqual(files.words('\\use{pages}\\term{x}\\shown kind:low {x}', '', lambda at: 0), '\\usepackage{pages}' + wanted)
+                # a document of the name of the package that it loads is not that package
+                document = os.path.join(folder, 'documents', 'pages.texish')
+                os.mkdir(os.path.dirname(document))
+                with open(document, 'w', encoding='utf-8') as out:
+                    out.write('\\use{pages}\\term{x}\\shown kind:low {x}')
+                files = tool.Files(packages=[folder])
+                files.learn([document])
+                self.assertEqual(files.file(document), '\\usepackage{pages}' + wanted)
+
+    def test_a_command_that_loads_nothing(self):
+        self.becomes('// after \\use, a style', '// after \\usepackage, a style')
 
     def test_a_package_that_the_parameters_hide(self):
         self.becomes(r'\use{units}\def f number {\number}', r'\usepackage{units}\newcommand{\f}[number]{\number}')
@@ -426,8 +469,23 @@ class Strings(Case):
     def test_a_string_that_cannot_hold_the_new_form(self):
         self.lists('val x = raw"\\if {pageno > 1}a\\fi"', 'cannot be written in this string', name='tests/a/x.avin')
 
+    def test_columns_with_options_that_are_not_to_be_seen(self):
+        for source in ['s"\\\\columns$options{2}{x}"', 'raw"\\columns balance:no {2}{x}"']:
+            self.lists(f'val x = {source}', 'its options cannot be read', name='tests/a/x.avin')
+
+    def test_braces_that_end_in_another_string(self):
+        self.lists('val x = raw"\\sort by:{" + key + raw"} {\\v}"', 'do not end in this string', name='tests/a/x.avin')
+        for old, new in [('usename', 'UseName'), ('include', 'input'), ('use', 'usepackage')]:
+            self.becomes(f'val x = raw"\\{old}{{" + name + "}}"', f'val x = raw"\\{new}{{" + name + "}}"', name='tests/a/x.avin')
+
     def test_a_message(self):
         self.lists(r'val x = raw"\use: to: is no package"', 'taken to be a message', r'val x = raw"\usepackage: to: is no package"', name='tests/a/x.avin')
+        self.lists(r'val x = raw"\include requires a path"', 'taken to be a message', r'val x = raw"\input requires a path"', name='tests/a/x.avin')
+
+    def test_titles_of_avin(self):
+        for old, new in [(r'\\include reads a file', r'\\input reads a file'), (r'\\addtohook and \\usehook', r'\\AddToHook and \\UseHook')]:
+            for start, end in [('@test("', '")\n'), ('@test(\n  "', '"\n)\n')]:
+                self.becomes(start + old + end, start + new + end, name='tests/a/x.avin')
 
     def test_comments_of_avin(self):
         self.becomes('// `\\bold` and\n// `\\hbox to:3pt {x}`\nval x = "\\\\bold"\n', '// `\\textbf` and\n// `\\hbox[to=3pt]{x}`\nval x = "\\\\bold"\n', name='texish/x.avin')
@@ -453,7 +511,8 @@ class Pages(Case):
         self.lists('```texish error\n\\bold\n```\n', 'an example of a mistake', '```texish error\n\\textbf\n```\n', name='a.md')
 
     def test_the_package_that_a_page_is_about(self):
-        self.becomes('`\\quantity{1}{m}`', '`\\qty{1}{m}`', name='packages/units.md')
+        self.becomes('`\\quantity{1}{m}`', '`\\qty{1}{m}`', name='packages/units.md',
+                     others=[('packages/units.texish', r'\newcommand{\qty}[n, unit]{\n}')])
 
 
 class Typefaces(Case):
@@ -477,7 +536,16 @@ class Typefaces(Case):
         self.becomes(r'{\font cinzel 14 bold a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}\bfseries a}')
         self.becomes(r'\newcommand{\f}{\font \docfont 9 italic}', r'\newcommand{\f}{\normalfont\fontsize{9}\itshape}')
         self.becomes(r'\newcommand{\f}{\font \headingfont 14 {sans bold}}', r'\newcommand{\f}{\normalfont\headingfont\fontsize{14}\sffamily\bfseries}')
+        self.becomes(r'{\font cinzel 14 {bold  Italic}a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}\bfseries\itshape a}')
+        self.becomes(r'{\font cinzel 14 Regular a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}a}')
+        # one that is left is left as it was written, with its spaces
+        self.lists(r'\font mine 14 regular a', 'is not known')
         self.lists(r'{\font mine 11 regular}', 'is not known')
+        self.lists('{\\font mine 11 regular a}', 'is not known')
+        self.becomes(r'{\font cinzel 22 medium Medium}', r'{\normalfont\fontspec{Cinzel}[UprightFont=Cinzel Medium]\fontsize{22}Medium}')
+        self.becomes(r'{\font ebgaramond 22 {semibold italic} a}',
+                     r'{\normalfont\fontspec{EB Garamond}[ItalicFont=EB Garamond SemiBold Italic]\fontsize{22}\itshape a}')
+        self.lists(r'\newcommand{\f}{\font \headingfont 14 medium}', 'the face of a weight')
         self.lists(r'words \font cinzel 11 regular', 'after text')
 
     def test_headings_and_the_document(self):

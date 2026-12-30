@@ -95,10 +95,10 @@ def texish_source(paragraphs, hangs=False):
     pages = []
     for way, n, measure in cases(paragraphs):
         sets = "".join(f"\\{name}={value} " for name, value in OURS.get(way, WAYS[way]))
-        pages.append(f"{{\\set hsize {{{measure * 72:.1f}}}{sets}\\noindent {paragraphs[n]}\\par}}\\eject")
-    return ("\\set paperwidth {600}\\set paperheight {2000}\\set vsize {1800}\\set raggedbottom {1}"
-            "\\font lmroman 10 regular\\set frenchspacing {1}\\set hbadness {10000}\\language{en-us}"
-            + ("\\set protrusion {1}\n" if hangs else "\n")
+        pages.append(f"{{\\set hsize {{{measure * 72:.1f}}}{sets}\\noindent {paragraphs[n]}\\par}}\\newpage")
+    return ("\\set paperwidth {600}\\set paperheight {2000}\\set vsize {1800}\\raggedbottom"
+            "\\setmainfont{lmroman}\\fontsize{10}\\set frenchspacing {1}\\set hbadness {10000}\\selectlanguage{en-us}"
+            + ("\\microtypesetup{protrusion=true}\n" if hangs else "\n")
             + "\n".join(pages) + "\n")
 
 

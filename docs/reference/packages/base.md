@@ -4,7 +4,7 @@
 a page that needs no headings, no lists and no page number.
 
 ```text
-\use{base}
+\usepackage{base}
 ```
 
 [`document`](document.md) loads it, and so do all packages that build on that, so a document that uses one of them has everything on this page
@@ -13,7 +13,7 @@ already.
 ## Example
 
 ```texish
-\use{base}
+\usepackage{base}
 
 \centerline{\Large The Harbor Bell}
 \bigskip
@@ -71,8 +71,8 @@ The page of `document` has more examples of [quotations and verse](document.md#q
 
 ## Settings and styles
 
-The text is set in Latin Modern Roman at 10 points, 12 points from line to line. For another typeface write `\font` after `\use`:
-`\font noto 11 regular`.
+The text is set in Latin Modern Roman at 10 points, 12 points from line to line. `\setmainfont{Noto Serif}` chooses another typeface, before the `\usepackage` or after it, and
+`\fontsize{11}{13}` after it another size.
 
 | Name | What it is | Default |
 |---|---|---|
@@ -93,10 +93,10 @@ The text is set in Latin Modern Roman at 10 points, 12 points from line to line.
 
 ## Messages
 
-**`Unknown command: \small`**. The document has neither `\use{base}` nor a package that loads it.
+**`Unknown command: \small`**. The document has neither `\usepackage{base}` nor a package that loads it.
 
 ## What it does not do
 
 - It has no headings, lists, figures, captions, contents, footers or page numbers. They are in [`document`](document.md).
 - The sizes are fixed: in a text of 11 points `\normalsize` is still 10. `\fontsize{0.9em}` is a size that follows the text.
-- The words of a line, `\bold`, `\italic` and the like, need no package. They are on [the page of fonts](../fonts.md#shapes).
+- The words of a line, `\textbf`, `\textit` and the like, need no package. They are on [the page of fonts](../fonts.md#shapes).

@@ -63,7 +63,7 @@ listed = path("packages", "texish.hocon")
 apart = dict(re.findall(r'^\s*([a-z][\w-]*) = "([^"]+)"', read(listed).split("packages {", 1)[1], re.M))
 text = read(path(source))
 code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
-used = sorted(set(re.findall(r"\\use\{([\w-]+)\}", code)) - {name})
+used = sorted(set(re.findall(r"\\usepackage\{([\w-]+)\}", code)) - {name})
 own = [other for other in used if other not in apart]
 needs = [other for other in used if other in apart]
 what = re.search(rf"^\| [^|]*\| \[`{name}`\][^|]*\| ([^|]+) \|", read(path("docs/reference/packages/README.md")), re.M)[1]
@@ -74,7 +74,7 @@ write(f"{target}/LICENSE", read(path("LICENSE")))
 write(f"{target}/.gitignore", ".avin/\n.DS_Store\n")
 
 readme = read(f"{target}/README.md")
-readme = re.sub(rf"```text\n\\use\{{{name}\}}\n```\n",
+readme = re.sub(rf"```text\n\\usepackage\{{{name}\}}\n```\n",
     lambda m: m[0] + f"\nIt comes with texish. A project with a manifest names it, with the version that it is set with:\n\n```sh\ntexish add {name}\n```\n", readme, count=1)
 # the pages of texish itself are at the version that the package asks for
 texts = f"https://github.com/texish/texish/blob/v{version}"
@@ -85,7 +85,7 @@ def lead(m):
     other = place.removesuffix(".md")
     return f"](https://github.com/texish/{other}/blob/v{apart[other]}/README.md{part})" if other in apart else there()
 readme = re.sub(r"\]\((?!https?:|#)([^)#\s]+)(#[^)\s]*)?\)", lead, readme)
-if f"texish add {name}" not in readme: stop(f"{page} does not begin with the block \\use{{{name}}}")
+if f"texish add {name}" not in readme: stop(f"{page} does not begin with the block \\usepackage{{{name}}}")
 write(f"{target}/README.md", readme)
 
 if tests:
@@ -159,12 +159,12 @@ else:
     run("git", "-C", repo, "add", "-A")
 
 print(f"\nIt uses: {', '.join(own) or 'nothing'} of texish" + (f", and {', '.join(needs)}" if needs else ""))
-print("Typefaces it names: " + (", ".join(sorted(set(re.findall(r"\\(?:typeface\{|font )([a-z]+)", code)))) or "none"))
+print("Typefaces it names: " + (", ".join(sorted(set(re.findall(r"\\(?:set(?:main|sans|mono)font|(?:set|new|renew|provide)fontfamily\\\w+|fontspec)\{([^{}]+)\}", code)))) or "none"))
 files = [f for f in sorted(os.listdir(path("docs/reference/files"))) if re.search(rf"\b{re.escape(f)}\b", readme) and f"examples/{f}" not in {n for _, n in copied}]
 if files: print("The examples of its page read: " + ", ".join(files) + ": give each as docs/reference/files/<file>=examples/<file>")
 if left: print("\nIts tests use what is no part of texish.testing:\n" + "".join(f"  {line}\n" for line in left), end="")
 print("\nTo be done by hand, where a line is about it:")
-found = subprocess.run(["git", "-C", repo, "grep", "-c", "-w", "-e", rf"use{{{name}}}", "-e", rf'"{name}"', "-e", rf"packages/{name}", "--",
+found = subprocess.run(["git", "-C", repo, "grep", "-c", "-w", "-e", rf"usepackage{{{name}}}", "-e", rf'"{name}"', "-e", rf"packages/{name}", "--",
     "tests", "texish", "docs", "packaging", "tools", "packages", ":!docs/decisions.md", ":!docs/test-ledger.tsv"], text=True, capture_output=True).stdout
 print("".join(f"  {line}\n" for line in found.splitlines() if line.rsplit(":", 1)[0] not in {old for old, _ in moved}), end="")
 END_OF_PROGRAM

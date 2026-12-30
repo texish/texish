@@ -10,7 +10,7 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 |---|---|
 | `\mbox{…}` | words on one line, as a part of the text around |
 | `\makebox[60pt][r]{…}` | the same in a width; the content is in the middle, at the left with `l`, at the right with `r`, or spread with `s` |
-| `\parbox{120pt}{…}` | paragraphs in a width, in the line. `\parbox[t][80pt][b]{…}{…}`: its first line on the line of the text (`t`), its last (`b`) or its middle (`c`, without this); its height; and where the content stands in that. Or by name, `\parbox pos:t height:80pt inner:b {…}{…}` |
+| `\parbox{120pt}{…}` | paragraphs in a width, in the line. `\parbox[t][80pt][b]{…}{…}`: its first line on the line of the text (`t`), its last (`b`) or its middle (`c`, without this); its height; and where the content stands in that. By name they are `pos`, `height` and `inner`, `\parbox[height=80pt]{…}{…}` |
 | `\beginminipage[t]{120pt}` … `\endminipage` | the same for an environment, as `minipage` of [`document`](packages/document.md) is |
 | `\shortstack[l]{a \\ b}` | short lines one under another, in the middle, or at the side named |
 | `\hbox{…}` | content side by side. Between paragraphs it is a line of its own |
@@ -18,12 +18,12 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 | `\vtop{…}` | the same, hanging from the first line |
 | `\vcenter{…}` | in a formula: the same, about the height of a minus sign |
 
-`\hbox`, `\vbox` and `\vtop` take `to:` a size, or `spread:` by so much more than their own. An `\hbox` also takes `within:`, a width
-beyond which there is a warning, and `order:line`, which has the first thing at the right in a text that is read from there. With
-`reported:on` there is no warning where the box is wider than the text: it is for a macro that has given a better one itself.
+`\hbox`, `\vbox` and `\vtop` take a size in brackets, `\hbox[to=3cm]{…}`, or by how much they are larger than their own, `\vbox[spread=6pt]{…}`. LaTeX's `\hbox to 3cm{…}` is not
+there. An `\hbox` also has the options `within`, a width beyond which there is a warning, and `order=line`, which has the first thing at the right in a text that is read from there. With
+`reported` there is no warning where the box is wider than the text: it is for a macro that has given a better one itself.
 
 ```texish
-\hbox to:\hsize{left\hfil middle\hfil right}
+\hbox[to=\hsize]{left\hfil middle\hfil right}
 
 A \parbox{90pt}{\noindent box of two or three short lines} in the text, and \makebox[80pt][r]{right} after it.
 ```
@@ -47,7 +47,7 @@ Something wider than its box stands out of it, and there is a warning. `\hss` at
 | `\colorbox{lightblue}{…}` | a color behind them |
 | `\fcolorbox{navy}{lightblue}{…}` | a frame and a color |
 
-`fboxrule` is how thick the frame is, 0.4pt, and `fboxsep` the room inside it, 3pt. `\colorbox[0.5]{…}{…}` has an opacity. Boxes with a
+`fboxrule` is how thick the frame is, 0.4pt, and `fboxsep` the room inside it, 3pt. `\colorbox[opacity=0.5]{…}{…}` has an opacity. Boxes with a
 title, over several pages, are in [the package `box`](https://github.com/texish/box/blob/v1.0.0/README.md).
 
 ```texish
@@ -64,8 +64,8 @@ title, over several pages, are in [the package `box`](https://github.com/texish/
 | `\resizebox{120pt}{!}{…}` | to a width and a height; `!` for one keeps the proportions |
 | `\reflectbox{…}` | as in a mirror |
 
-`\fadebox opacity:0.5 {…}` sets words faded. `toward:right` lets them grow clear to that side, `left`, `up` or `down`: from opaque, from
-the one number of `opacity:` where it is given, or through all the numbers of `opacity:{1 0.8 0}`. `blend:` mixes them with
+`\fadebox[opacity=0.5]{…}` sets words faded. `toward=right` lets them grow clear to that side, `left`, `up` or `down`: from opaque, from
+the one number of `opacity` where it is given, or through all the numbers of `opacity={1 0.8 0}`. `blend` mixes them with
 what is under them, in one of the [ways](drawing.md#groups-and-fading) of a drawing.
 
 ## Keeping a box
@@ -81,7 +81,7 @@ braces. A stop or a comma straight after it is of the text:
 | `\unhbox name` `\unvbox name` | sets what is in it, in a line or down the page, and empties the name |
 | `\wd name` `\ht name` `\dp name` | its width, its height above the line, and its depth below it; `wd("name")` in an expression |
 | `\isvoid name` | whether there is no box of the name |
-| `\vsplit name to:100pt` | cuts so much from the top of it, as at the end of a page. `minlines:2` is the fewest lines on either side, and `room:200pt` what the piece and its footnotes may take of the page together |
+| `\vsplit name [to=100pt]` | cuts so much from the top of it, as at the end of a page. `minlines=2` is the fewest lines on either side, and `room=200pt` what the piece and its footnotes may take of the page together |
 | `\noteroom name` `\noteheight name` | how high the footnotes in it are at the foot of this page, below those that are there, and of a page that has no others. `\noteheight` is the same everywhere; `\noteroom` is asked between paragraphs, and is 0pt in a paragraph or a box, which is on no page yet |
 | `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment |
 | `\boxparts name` | what is in it, as a list of maps for a macro to look at. Each has `kind`, `x`, `y`, `width`, `height`, `depth`, and more by its kind |
@@ -121,5 +121,5 @@ nothing in it is warned of. In an expression it is `rehearse("…", value)`.
 
 ## Steps
 
-For slides: `\stepmark from:2 to:3` says that what comes after it in the box is seen only at those steps, and `\atstep{2}{…}` sets
+For slides: `\stepmark[from=2, to=3]` says that what comes after it in the box is seen only at those steps, and `\atstep{2}{…}` sets
 content as it is seen at one. The package [`slides`](https://github.com/texish/slides/blob/v1.0.0/README.md) makes its steps of these.

@@ -5,39 +5,40 @@ and sheets for a printer.
 
 ## Paper and margins
 
-`\geometry` says it all at once, and at the beginning of the document it holds for all of it:
+`\geometry{…}` says it all at once, and at the beginning of the document it holds for all of it:
 
 ```texish
-\geometry paper:a5 margin:18mm bottom:22mm
+\geometry{a5paper, margin=18mm, bottom=22mm}
 A small page.
 ```
 
 | Option | What it is |
 |---|---|
-| `paper:` | the paper by its name (`letter`, `legal`, `executive`, `a3`, `a4`, `a5`, `a6`, `us-trade`, `digest`, `royal`, `crown-quarto`) or its size, `6x9` in inches or `148x210mm` |
-| `paperwidth:` `paperheight:` | the same as two lengths |
-| `landscape:on` `portrait:on` | which way the paper lies |
-| `margin:` | all four margins; `hmargin:` those at the sides, `vmargin:` those at the head and the foot |
-| `left:` `right:` `top:` `bottom:` | one margin |
-| `inner:` `outer:` | the margins at the spine and at the edge, which make it a document printed on both sides |
-| `textwidth:` `textheight:` | the size of the text, also `width:` and `height:`; the margins follow from it |
-| `centering:on` | the text in the middle of the paper; `hcentering:` and `vcentering:` for one direction |
-| `twoside:on` | printed on both sides: left and right pages differ |
-| `binding:right` | bound at the right, for a script that is read from there |
-| `headsep:` `footskip:` | from the line at the head to the text, and from the text to the line at the foot |
-| `bleed:` `innerbleed:` `marks:` `turnpages:` | see [for a printer](#for-a-printer) |
+| `a5paper` `paper=a5paper` | the paper: `letterpaper`, `legalpaper`, `executivepaper`, `a3paper`, `a4paper`, `a5paper`, `a6paper`. After `paper=` the names stand without `paper` too, and there are also `us-trade`, `digest`, `royal` and `crown-quarto` |
+| `paper=6x9` | its size in inches, or with a unit, `148x210mm` |
+| `paperwidth` `paperheight` | the same as two lengths |
+| `landscape` `portrait` | which way the paper lies |
+| `margin` | all four margins; `hmargin` is those at the sides, `vmargin` those at the head and the foot |
+| `left` `right` `top` `bottom` | one margin |
+| `inner` `outer` | the margins at the spine and at the edge, which make it a document printed on both sides |
+| `textwidth` `textheight` | the size of the text, also `width` and `height`; the margins follow from it |
+| `centering` | the text in the middle of the paper; `hcentering` and `vcentering` are for one direction |
+| `twoside` | printed on both sides: left and right pages differ. It is a switch as `landscape` is, and `twoside=false` turns it off |
+| `binding=right` | bound at the right, for a script that is read from there |
+| `headsep` `footskip` | from the line at the head to the text, and from the text to the line at the foot |
+| `bleed` `innerbleed` `marks` `turnpages` | see [for a printer](#for-a-printer) |
 
-An option is written `name:value`, with no comma. Without any of this the paper is letter with margins of one inch. A
+A comma parts the options, and they stand in braces, since the command takes nothing else. Without any of this the paper is letter with margins of one inch. A
 [project](projects.md#defaults) can say another paper and margin in its manifest, for all its documents.
 
 After the first word the paper, a bleed and marks can no longer change, which is an error, and the margins can. They hold from
 there to the end of the document, also where `\geometry` stands in a group. The place for it is the start of a page:
 
 ```texish
-\geometry paper:a6 margin:15mm
+\geometry{a6paper, margin=15mm}
 A page with narrow margins.
 \newpage
-\geometry left:30mm bottom:40mm
+\geometry{left=30mm, bottom=40mm}
 This page and those after it have wider ones.
 ```
 
@@ -55,7 +56,7 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 |---|---|
 | `\newpage` | ends the page |
 | `\clearpage` | ends it, and sets the figures that still wait |
-| `\raggedbottom` `\flushbottom` | from here on pages end where their text does, or each is stretched to its full height, one ended by `\newpage` too, unless a `\vfill` stands before that; in the setting `raggedbottom` that is 1 or 0 |
+| `\raggedbottom` `\flushbottom` | from here on pages end where their text does, or each is stretched to its full height, one ended by `\newpage` too, unless a `\vfill` stands before that. A document starts with the second, and the package `document` chooses the first |
 | `\nextpage` | puts what comes next on another page, with a heading that stands just before it |
 | `\needspace{60pt}` | ends the page if less than that is left on it |
 | `\makeroom{60pt}` | the same, taking a heading along and going ahead of figures that wait |
@@ -68,7 +69,6 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 
 | Setting | What it is | Default |
 |---|---|---|
-| `raggedbottom` | 1: pages end where their text does. 0: the text of each is stretched to its full height, one ended by `\newpage` too, unless a `\vfill` stands before that | 0; the package `document` sets 1 |
 | `clubpenalty` `widowpenalty` | against the first line of a paragraph alone at the foot, and its last alone at the head | 10000 |
 | `interlinepenalty` | against ending a page between any two lines | 0 |
 | `predisplaypenalty` `postdisplaypenalty` | against ending it just before a displayed formula, and just after | 10000, 0 |
@@ -76,11 +76,11 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 ## Head and foot
 
 `\headline` and `\footline` are macros of yours, set at the top and the bottom of every page. `\thepage` is its number.
-They are run anew for each page, so they are defined, `\def headline {…}`; to `\set` one is an error.
+They are run anew for each page. Both are there from the start, so you replace them, `\renewcommand{\headline}{…}`; to `\set` one is an error.
 
 ```texish
-\def headline {\hbox to:\hsize{The Harbor Bell\hfil\thepage}}
-\def footline {}
+\renewcommand{\headline}{\hbox[to=\hsize]{The Harbor Bell\hfil\thepage}}
+\renewcommand{\footline}{}
 The first page.
 \newpage
 The second.
@@ -91,8 +91,8 @@ document has outside every group, and so are the spaces and margins of the lines
 `\global\color` says: a `\color{red}` without `\global` is for the text only. What else a head or a foot is to have, its macro says.
 
 The number of the page is the counter `page`: `\setcounter{page}{7}` numbers this page 7, and `\value{page}` is what it is. A
-[counter](references.md#counters) that is within it begins again on each page. The variable `pageno` has the same number. A document that prints its
-numbers in another way defines `\def thepage {\roman{page}}`; [`document`](packages/document.md) and
+[counter](references.md#counters) that is within it begins again on each page. A document that prints its
+numbers in another way defines `\renewcommand{\thepage}{\roman{page}}`; [`document`](packages/document.md) and
 [`book`](https://github.com/texish/book/blob/v1.0.0/README.md) have a page number and a running head ready made.
 
 **Marks** tell a head what is on its page. `\mark{…}` leaves a text, and the head reads `\firstmark`, the first on the page,
@@ -100,7 +100,7 @@ numbers in another way defines `\def thepage {\roman{page}}`; [`document`](packa
 stream, read as `\firstsubmark` and so on, and `\newmark{verse}` makes another: `\mark[verse]{…}`, `\firstversemark`.
 
 ```texish
-\def headline {\hbox to:\hsize{\hfil\firstmark}}
+\renewcommand{\headline}{\hbox[to=\hsize]{\hfil\firstmark}}
 \mark{Four beats}The bell rings four times.
 \newpage
 Still four.
@@ -111,17 +111,18 @@ Still four.
 | Command | What it does |
 |---|---|
 | `\footnote{…}` | a number here, and the note at the foot of the page. `\footnote[*]{…}` with a mark of your own, which is not counted |
-| `\marginalnote {offset}{width}{…}` | a note beside the text, `offset` from its left edge; `rise:` moves it up, and `above:` is the least space between two |
+| `\marginalnote{offset}{width}{…}` | a note beside the text, `offset` from its left edge. Of its options `rise` moves it up, and `above` is the least space between two |
 | `\notefont` | in a heading: its footnotes are in the font of the text as it is here |
-| `\closeup{…}` | what belongs to the word before it, as a mark does: no space before it, and a stop that follows is set first. `stops:` says which characters those are |
+| `\closeup{…}` | what belongs to the word before it, as a mark does: no space before it, and a stop that follows is set first. `\closeup[stops=.,]{…}` says which characters those are |
 
 | Setting | What it is | Default |
 |---|---|---|
 | `footnotesep` | the space above the line over the notes; may stretch | 10pt |
 | `footnotescale` | their size, as a part of that of the text | 0.8 |
 | `footnoteleading` | the distance of their lines, as a multiple of that size | 1 |
-| `footnoteno` | the number of the last one, which is the counter `footnote` too; `\setcounter{footnote}{0}` begins again | 0 |
 | `footnoteperpage` | 1: each page begins at 1 | 0 |
+
+The number of the last note is the counter `footnote`, and `\setcounter{footnote}{0}` begins again.
 
 [`document`](packages/document.md) has `\marginpar`, which finds the margin by itself.
 
@@ -136,8 +137,8 @@ hour, the wind, and the name of the boat.
 ```
 
 `\begin{multicols}{n}` sets its content in `n` columns, an em apart where `gap=` is not given, and ends them at one height; in
-`multicols*` each is filled before the next begins. The command `\columns gap:18pt balance:off {n}{…}` does the same. Where a page has room for only one line of each they begin on the next, and a
-column has no row of a `longtable` alone, be it the first, the last or one between them, where it can end elsewhere. `\columnbreak` ends a column. `\carryover level:1 {…}` says what a column repeats
+`multicols*` each is filled before the next begins. Where a page has room for only one line of each they begin on the next, and a
+column has no row of a `longtable` alone, be it the first, the last or one between them, where it can end elsewhere. `\columnbreak` ends a column. `\carryover[level=1]{…}` says what a column repeats
 at its head when a list goes on in it, as an index does.
 
 ## Figures that float
@@ -148,7 +149,7 @@ at its head when a list goes on in it, as an index does.
 | `\midinsert{…}` | here if there is room, and else at the top of the next page |
 | `\botinsert{…}` | for the foot of a page |
 | `\topinsert[hbt]{…}` | the places in the order they are wanted: `h` here, `t` top, `b` foot |
-| `\beginfloat kind:figure [ht]` … `\endfloat` | the same, for an environment; those of one kind keep their order |
+| `\beginfloat[ht, kind=figure]` … `\endfloat` | the same, for an environment; those of one kind keep their order |
 | `\suppressfloats` | none at the head or the foot of this page after this; `\suppressfloats[t]` none at its head |
 
 | Setting | What it is | Default |
@@ -170,14 +171,14 @@ A figure with a number and a caption is an environment of [`document`](packages/
 | `\beginwrap{circle}{right}{120pt}` … `\endwrap` | the same, for an environment |
 | `\clearwrap` | goes down past the figure |
 | `\clearinitial` | goes down past the rest of an initial that is higher than its paragraph, and past no figure |
-| `\cutout {width}{height}{left}` | a bare gap at a margin. With `from:line` before it, it goes down to `height` below the first line that comes next, and with `below:` it begins so far down. Whatever comes next stands beside it: text, a formula, a list, a box |
-| `\cutout from:line for:initial {width}{height}{left}` | the place of a large letter of your own, set in the first line that comes next, as `\dropcap` makes it. Only lines of text stand beside it; what is anything else begins under it, and a `\vbox` is as high as the letter |
+| `\cutout{width}{height}{left}` | a bare gap at a margin. With `[from=line]` it goes down to `height` below the first line that comes next, and with `[from=line, below=20pt]` it begins so far down. Whatever comes next stands beside it: text, a formula, a list, a box |
+| `\cutout[from=line, for=initial]{width}{height}{left}` | the place of a large letter of your own, set in the first line that comes next, as `\lettrine` of [`document`](packages/document.md) makes it. Only lines of text stand beside it; what is anything else begins under it, and a `\vbox` is as high as the letter |
 | `\cutshape{circle}{width}{height}{left}` | a gap of another outline |
 
 `wrapsep` is the distance from the text, 12pt, and `wrappenalty`, 10000, how bad it is to end a page beside a figure.
 
 ```texish
-\wrapbox{right}{90pt}{\picture width:90pt height:50pt {\fill{lightblue}\rect{0 0 90 50}}}
+\wrapbox{right}{90pt}{\picture[width=90pt, height=50pt]{\fill{lightblue}\rect{0 0 90 50}}}
 The text that comes after the box goes around it, line after line, and where the box ends the lines are as wide as the
 page again. It takes a paragraph of some length to show this, so here are a few more words about the bell at berth 12,
 which nobody hears twice in one night unless the fog is thick and the keeper has fallen asleep over the log.
@@ -188,45 +189,45 @@ which nobody hears twice in one night unless the fog is thick and the keeper has
 | Command | What it does |
 |---|---|
 | `\begin{landscape}…\end{landscape}` | content that is wider than it is high, on the next page, turned a quarter; the text goes on filling this one. See [below](#a-page-on-its-side) |
-| `\shipout label:cover {…}` | a page made of this alone, from the corner of the paper, with no head, foot or number. `folds:{…}` marks where a cover is folded |
+| `\shipout[label=cover]{…}` | a page made of this alone, from the corner of the paper, with no head, foot or number. `folds={…}` marks where a cover is folded |
 | `\pagecolor{ivory}` | the color of the paper, for all pages from this one on |
 
 ### A page on its side
 
-The environment `landscape`, or the command `\landscape{…}`, is for a table or a drawing that is too wide for the page. Its lines are as wide as the text of a page is high:
+The environment `landscape` is for a table or a drawing that is too wide for the page. Its lines are as wide as the text of a page is high:
 
 ```texish
-\use{document}
-\geometry turnpages:on
+\usepackage{document}
+\geometry{turnpages}
 
 The weights are in \autoref{weights}, on a page of its own.
-\landscape{
+\begin{landscape}
   \begin{table}[h]
   \centering
   \caption{The weights of the bells}\label{weights}
-  \begin{tabular} width:\linewidth {l X X X}
+  \begin{tabular}[width=\linewidth]{l X X X}
   \toprule Bell & Cast & Weighed & Heard \\ \midrule
   Ash & at the foundry in Portland & every spring, with its clapper & in all of the harbor \\ \bottomrule
   \end{tabular}
   \end{table}
-}
+\end{landscape}
 The text goes on, still on the first page.
 ```
 
 It is turned to the left, on left-hand and right-hand pages alike, and the head and the foot stay where they are on every other page. Content that is too much for one page goes
-on over several. In the PDF the page is upright, as a printer wants it, and the reader turns the book; `\geometry turnpages:on` has a reader on a screen show it turned.
+on over several. In the PDF the page is upright, as a printer wants it, and the reader turns the book; `\geometry{turnpages}` has a reader on a screen show it turned.
 
 ## For a printer
 
 | Written | What it does |
 |---|---|
-| `\geometry bleed:3mm` | the sheet is so much larger on all sides, and what is drawn beyond the edge of the page is kept |
-| `\geometry innerbleed:3mm` | the same at the spine of a document printed on both sides, which has none otherwise |
-| `\geometry marks:on` | marks where the sheet is cut |
-| `\geometry turnpages:on` | the PDF shows the pages of `\landscape` turned, for reading on a screen, so it is not taken together with a bleed or marks |
-| `\arrange two-up-booklet signature:16` | pages placed two to a sheet, to be folded, 16 to a group; also `four-up-booklet`. `duplexshift:` moves the fronts to the left, and `binding:` is `left` or `right` |
-| `\arrange nup rows:2 cols:2` | several pages on each sheet |
-| `\arrange simple` | a page a sheet, which is so without it |
+| `\geometry{bleed=3mm}` | the sheet is so much larger on all sides, and what is drawn beyond the edge of the page is kept |
+| `\geometry{innerbleed=3mm}` | the same at the spine of a document printed on both sides, which has none otherwise |
+| `\geometry{marks}` | marks where the sheet is cut |
+| `\geometry{turnpages}` | the PDF shows the pages of `landscape` turned, for reading on a screen, so it is not taken together with a bleed or marks |
+| `\arrange[signature=16]{two-up-booklet}` | pages placed two to a sheet, to be folded, 16 to a group; also `four-up-booklet`. `duplexshift` moves the fronts to the left, and `binding` is `left` or `right` |
+| `\arrange[rows=2, cols=2]{nup}` | several pages on each sheet |
+| `\arrange{simple}` | a page a sheet, which is so without it |
 
 All of them come before the first word of the document. The settings `bleed`, `innerbleed`, `cropmarks` and `turnpages` hold
 what is chosen, for a macro to read.

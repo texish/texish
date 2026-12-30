@@ -12,7 +12,7 @@ import texish.font.{Mono, Sans, TypefaceKind, featureNamed, withFeature}
 import texish.lang.{
   AfterOptions, Always, BeginGroup, Code, ControlSeq, DefinedWhen, EndGroup, Held, InPlaceOfOne,
   Macro, OfValue, Outcome, Part, Position, Setting, TexishError, Token, UnlessThere, Value,
-  Variable, WhereNone, failure, foldersFor, giveMacro, takeReach, unreadableFile
+  Variable, WhereNone, failure, foldersFor, giveMacro, stripOuterBraces, takeReach, unreadableFile
 }
 
 // The commands that say what the three families of the document are, the main one, the sans-serif and the monospaced, those that set
@@ -167,7 +167,7 @@ private registerOldNames(t: Typesetting)
   // the sans-serif or the monospaced goes on in that of the typeface where it has one.
   p.registerChange("typeface", [Setting], (_, place) ->
     val isDocfont = t.namesDocfont()
-    p.evalArgumentExpr(place)? match
+    t.typefaceWritten(place)? match
       Value.Text(name, _) -> t.enterTypeface(name, isDocfont, place)
       _ -> failure(raw"\typeface expects a typeface name", place))
 
@@ -184,6 +184,9 @@ private registerOldNames(t: Typesetting)
   // `\maintypeface`: the short name of the main typeface, which `\docfont` is until it is set.
   p.registerFunction("maintypeface", 0, (p, _) ->
     p.outputResult(Value.Text(t.engine.families.main.font.fold("lmroman", _.typeface))))
+
+  // `\headingfont` is a command that goes on in a typeface, and is one also where it is set to the name of that
+  t.handler.beforeSetting("headingfont", t.headingCommand(_))
 
   // a package that chose `\docfont` for the text has it follow that
   t.handler.afterSetting("docfont", () ->
@@ -218,6 +221,45 @@ impl Typesetting
   private namesDocfont() -> bool
     processor.skipSpaces()
     processor.peekToken().writtenName == "docfont"
+
+  // The value of the typeface that comes next, for `\font` or `\typeface`. `\headingfont`, which is a command, stands there for the
+  // name of what it goes on in.
+  private typefaceWritten(place: Option[Position]) -> Result[Value, TexishError]
+    val written = processor.readSpan(place)?
+    stripOuterBraces(written.tokens) match
+      [ControlSeq("headingfont", _)] -> Ok(Value.Text(headingTypeface()?))
+      _ ->
+        processor.pushBack(written, [])
+        processor.evalArgumentExpr(place)
+
+  // The name of the typeface that `\headingfont` goes on in. In the main family that is `\docfont`.
+  private headingTypeface() -> Result[string, TexishError]
+    val value = handler.get("headingfont")
+    if fontOfCommand(value) is Some(given) then return Ok(given.font.typeface)
+    val families = engine.families
+    value match
+      Value.Macro([], body, _) -> body.tokens match
+        [ControlSeq("sffamily", _)] -> Ok(fonts.familyFont(SansFamily, families)?.typeface)
+        [ControlSeq("ttfamily", _)] -> Ok(fonts.familyFont(MonoFamily, families)?.typeface)
+        _ -> docfont()
+      _ -> docfont()
+
+  // What `\headingfont` is that is set to `value`: where that is the name of a typeface, the command that goes on in it, and where it
+  // is `\docfont` or nothing, `\rmfamily`.
+  private headingCommand(value: Value) -> Result[Value, TexishError]
+    val (name, place) = value match
+      Value.Text(name, _) -> (name, None)
+      Value.Macro([], body, at) -> body.tokens match
+        [ControlSeq("docfont", _)] -> ("", at)
+        written if written.forall(token -> token is Token.Text(_, _) or token.isBlank) ->
+          (written.map(token -> if token is Token.Text(s, _) then s else " ").mkString(""), at)
+        _ -> return Ok(value)
+      _ -> return Ok(value)
+    if name.trim.isEmpty
+      return Ok(Value.Macro([], Code([ControlSeq("rmfamily", place)]), place))
+    val typeface = typefaceNamed("font", name.trim, place)?
+    val given = GivenFont(FamilyFont(typeface), name.trim, engine.isInPackage)
+    Ok(fontCommand("headingfont", given, place))
 
   private docfont() -> Result[string, TexishError] = handler.get("docfont") match
     Macro(_, body, place) -> processor.evalBodyExpr(body.whole(), place).map(_.toString.trim)

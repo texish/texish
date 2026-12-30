@@ -15,13 +15,13 @@ Birch & 87.25 & as far as berth 9 \\
 \end{tabular}
 ```
 
-`&` parts two cells, and `\\` ends a row. `\tabular{columns}{rows}` is the same as a command. Options stand after the name:
-`\begin{tabular} width:300pt pos:t {…}`.
+`&` parts two cells, and `\\` ends a row. `\tabular{columns}{rows}` is the same as a command. Options stand after the name, before the columns:
+`\begin{tabular}[t, width=300pt]{…}`.
 
 | Option | What it is | Default |
 |---|---|---|
-| `width:` | how wide the table is, a length or a part of the line, `0.5\linewidth`; `X` columns take what the others leave, and without any the spaces between the columns grow | its own width |
-| `pos:` | which line stands on that of the text: the first, `t`, the last, `b`, or the middle, `c`; `\begin{tabular}[t]{…}` says the same | `c` |
+| `width` | how wide the table is, a length or a part of the line, `0.5\linewidth`; `X` columns take what the others leave, and without any the spaces between the columns grow. LaTeX has `tabular*` and `tabularx` for this | its own width |
+| `pos` | which line stands on that of the text: the first, `t`, the last, `b`, or the middle, `c`. It needs no name, `\begin{tabular}[t]{…}` | `c` |
 
 ## Columns
 
@@ -30,7 +30,7 @@ Birch & 87.25 & as far as berth 9 \\
 | `l` `c` `r` | entries at the left, in the middle, at the right |
 | `p{120pt}` | paragraphs of that width, hanging from their first line |
 | `m{120pt}` `b{120pt}` | the same, standing by their middle, or on their last line |
-| `X` | paragraphs in what the other columns leave of the table's `width:`; `X{2}` takes two shares |
+| `X` | paragraphs in what the other columns leave of the `width` of the table; `X{2}` takes two shares |
 | `S` | numbers with their points under one another. `tabulardecimal` is the sign that is the point, `.` |
 | `\|` | an upright line |
 | `>{\bfseries}l` | what is set before each entry of the column that comes next |
@@ -47,13 +47,13 @@ Birch & 87.25 & as far as berth 9 \\
 | `\\*` | ends it, and no page ends there |
 | `\hline` `\cline{2-3}` | a line across the table, or under some of its columns, touching the rows |
 | `\toprule` `\midrule` `\bottomrule` | lines with space around them, for the top, below the head, and the bottom |
-| `\hline[2pt]` | any of these four as thick as it says |
+| `\hline[2pt]` | any of these four as thick as it says; also `[thickness=2pt]`. After `\hline` the bracket stands with no space before it, since the next row may begin with one |
 | `\cmidrule(lr){2-3}` | a thin one under some columns; `(l)`, `(r)` or `(lr)` make it shorter at a side |
 | `\multicolumn{2}{c}{…}` | a cell over several columns, with a column of its own |
-| `\multirow{2}{*}{…}` | a cell over several rows; those below have an empty one. The width is `*`, its own, or a length; `[t]` or `[b]` before all puts it on the first or the last of them |
+| `\multirow{2}{*}{…}` | a cell over several rows; those below have an empty one. The width is `*`, its own, or a length; `[t]` or `[b]` before all, `\multirow[t]{2}{*}{…}`, puts it on the first or the last of them |
 | `\rowcolor{lightblue}` | the row on a color, at its start |
 | `\rowcolors{1}{white}{whitesmoke}` | the rows by turns, those with an odd number in the first color, from the row of the number given on; an empty color is none. Before a table it counts the rows of the tables that come in the group; at the start of a row, that row is 1 |
-| `\cellcolor{pink}` | the cell; `\columncolor{pink}` in a `>{…}` the column. An opacity may stand in brackets before the color |
+| `\cellcolor{pink}` | the cell; `\columncolor{pink}` in a `>{…}` the column. Both take `[opacity=0.5]` before the color |
 | `\noalign{…}` | what is set between two rows, across the table |
 | `\tablerows\r{items}{…}` | a row for each item of a list; see [rows from a list](#rows-from-a-list) |
 | `\omit` | at the start of a cell: without what the column sets around it |
@@ -81,9 +81,9 @@ Birch & 5 & \cellcolor{mistyrose}13 \\ \hline
 \set stations = {readdata("stations.csv")}
 \begin{tabular}{r l S}
 \toprule & Station & Sold \\
-\tablerows\g{\groupby by:line {\stations}}{
+\tablerows\g{\groupby[by=line]{\stations}}{
   \midrule \multicolumn{3}{l}{\bfseries \g.key} \\
-  \tablerows\s{\sort by:_.sold order:descending {\g.items}}{\forloop.index & \s.name & \fixed{\s.sold}{1}}
+  \tablerows\s{\sort[by=_.sold, order=descending]{\g.items}}{\forloop.index & \s.name & \fixed{\s.sold}{1}}
 }
 \bottomrule
 \end{tabular}
@@ -111,7 +111,7 @@ A mistake in a cell is shown where it is written, and says which item it is abou
 ## Tables over several pages
 
 ```texish
-\use{document}
+\usepackage{document}
 \begin{longtable}{l r}
 \caption{The bells of the harbor}\label{tab:bells} \\
 \toprule Bell & Beats \\ \midrule
@@ -127,9 +127,9 @@ page, and the line at the end closes each. To say it otherwise, `\endhead` stand
 the first page, `\endfoot` after the foot of each page, and `\endlastfoot` after that of the last. `\newpage` between two rows ends
 the page, and `\nobreak` forbids it.
 
-`\caption` needs the package `document`. A package may define four macros that the table then runs: `longtableopen` before
-it, `longtableclose` after it, `longtablecontinued` for the line over the head on each page after the first, and
-`longtabletobecontinued` for that under the foot of each before the last. `longtablecontinued` is run only for a table with a
+`\caption` needs the package `document`. A package may define four macros that the table then runs: `\longtableopen` before
+it, `\longtableclose` after it, `\longtablecontinued` for the line over the head on each page after the first, and
+`\longtabletobecontinued` for that under the foot of each before the last. `\longtablecontinued` is run only for a table with a
 `\caption`, since what goes on is named by its number.
 
 ## Tables from a template
@@ -144,6 +144,6 @@ Birch & 12 \cr}
 ```
 
 `&&` before a template repeats it, and those after it, as often as a row needs. `\span` in place of `&` lets an entry go on into the
-next column, and `\multispan{2}` at the start of an entry has it go over two. `\halign to:300pt {…}` sets the table in a width by
-the space `tabskip`, 0pt, that stands around its columns; `spread:` makes it wider by so much. Where
+next column, and `\multispan{2}` at the start of an entry has it go over two. `\halign[to=300pt]{…}` sets the table in a width by
+the space `tabskip`, 0pt, that stands around its columns, and `\halign[spread=20pt]{…}` makes it wider by so much. Where
 `tabskip` cannot stretch, the table is left as it is, with a warning.
