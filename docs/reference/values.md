@@ -14,8 +14,11 @@ a text, which counts as the list of its characters. A name with a backslash that
 |---|---|
 | `\set name {…}` `\set name = {…}` | keeps a text as it is written, or what an expression gives; there need be no space around the `=`. The name may have a `_` between its letters, `unit_price`; that of a command may not |
 | `\the{…}` | prints what an expression gives |
-| `\def name a b= [c:3] {…}` | a macro; see [macros](language.md#macros) |
-| `\keep` `\global` | before a `\set`, `\def`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
+| `\newcommand{\name}[a, b: value, c=3]{…}` | a macro; see [macros](language.md#macros). An error where there is a command or a variable of the name |
+| `\renewcommand{\name}[…]{…}` | replaces one there is |
+| `\providecommand{\name}[…]{…}` | makes one only where there is none |
+| `\def name a b= [c:3] {…}` | a macro, whether or not there is one of the name |
+| `\keep` `\global` | before a `\set`, `\newcommand` and the two like it, `\def`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
 | `\gdef` | is `\global\def` |
 | `\let new old` | another name for a command |
 | `\addto name {…}` | puts code at the end of a macro |
@@ -203,13 +206,13 @@ A field that no item has is an error that names those there are:
 | Command | What it does |
 |---|---|
 | `\begin{name}` … `\end{name}` | sets what stands between in an environment, which is a group |
-| `\newenvironment name a [b:3] {begin} {end}` | makes one. Both codes have the parameters, as they were given to `\begin`; `endinpar:on` before the parameters lets the end code run in the last paragraph |
+| `\newenvironment{name}[a, b=3]{begin}{end}` | makes one, with the parameters of a [macro](language.md#macros), or a number of them. Both codes have them, as they were given to `\begin`. `\newenvironment[endinpar]{name}…` lets the end code run in the last paragraph |
 | `\renewenvironment` | changes one there is |
-| `\newrawenvironment name {code}` | one whose body is not run: the code finds it as text in `rawbody`, and the directory of its file in `rawdir` |
+| `\newrawenvironment{name}{code}` | one whose body is not run: the code finds it as text in `rawbody`, and the directory of its file in `rawdir` |
 | `\renewrawenvironment` | changes such a one |
 
 ```texish
-\newenvironment remark who {\par\bold{Note.} } { \italic{\who}\par}
+\newenvironment{remark}[who]{\par\bold{Note.} }{ \italic{\who}\par}
 \begin{remark}{Ann}
 The gate does not close.
 \end{remark}

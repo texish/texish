@@ -51,9 +51,8 @@ there are no sections and no lists.
 | `\usepackage{graphicx}` | nothing: images, colors, links, tables, formulas and code are in the engine. `\use{name}` loads one of [the packages below](#the-packages), and there are no others |
 | `\begin{document}` `\end{document}` | nothing |
 | `% a comment` | `// a comment`. A `%` is printed. In an address use `\url{…}` |
-| `\newcommand{\greet}[1]{Hello #1}` | `\def greet name {Hello \name}`: the name bare, parameters with names |
-| `\newcommand{\greet}[2][Ann]{…}` | `\def greet [who:Ann] what {… \who … \what}`, called `\greet who:Bob {x}` |
-| `\renewcommand{\figurename}{Fig.}` | `\def figurename {Fig.}` |
+| `\newcommand{\greet}[2][Ann]{#1 greets #2}` | it works, but better with names, `\newcommand{\greet}[who=Ann, whom]{\who{} greets \whom}`, called `\greet[who=Bob]{Eve}` |
+| `\newcommand*{\greet}{…}` | `\newcommand{\greet}{…}` |
 | `\setlength{\parindent}{0pt}` | `\set parindent {0pt}`; the other works too |
 | `\geometry{margin=1in}` | `\geometry margin:1in paper:a5 bottom:22mm`, options without braces or commas, before the first words. There is no setting `margin` |
 | `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\typeface{noto}\fontsize{11pt}\set baselineskip {13pt}` for the text, `\set docfont {noto}` for the headings |

@@ -264,8 +264,16 @@ the look ahead for arguments in braces and the joining of `0.5\hsize`, in `texis
 | `site: address` | the same, with the commands in it carried out | `<site=>` |
 | `*`, first | a star after the command; `\star` in the body is 1 or 0 | `*` |
 
-The order of the list is that of the call. An option declared before an argument is given before it, and its brackets may be the first after the name in any case.
+The order of the list is that of the call. An option declared before an argument is given before it, and by its name it may stand in the brackets that are the first after the command in any case; without its
+name it stands where it was declared.
 The signs `:` and `=` do each one thing here: `:` says what kind it is, `=` what it is by itself.
+
+- **Every comma parts two parameters**, and one may stand after the last. So a default with a comma in it has braces, `sep={, }`.
+- A name has letters, and `_` between them, which an expression reads. A digit is an error, since `\x1` would be `\x` and a 1. A name that is there twice is an error, `star` beside a star too.
+- **`loud=false` and `loud=true` declare a switch, whose value is `true` or `false`** and no text, so `\if {\loud}` asks for it, `\if {loud}` as well.
+- What is read as it is written is an argument and never an option.
+- What a definition does stands in braces. A word there is an error that shows the brackets, since `\newcommand{\greet} person {…}` would define `\greet` as "person".
+- `\newcommand*` is an error that says to leave the star out: in LaTeX it forbids a paragraph in an argument, which nothing here does.
 
 `\newcommand\bell[…]{…}`, without the braces, is the same. The name may be a parameter that holds a name, `\newcommand{\name}{…}` in a macro with a parameter `name`, as `\def\name` today.
 
@@ -279,10 +287,15 @@ every package that uses `\size`; both without a word. So:
 - **The same definition once more is no error**, as with `\newenvironment` today: a package may be read twice, and a loop defines in each turn what is written in it.
 - **In a macro, only what the same call has defined counts, and what texish itself has.** A definition there ends with the macro, so a name that the document has too is hidden for a moment and not lost. Without this a
   package would break in the document that happens to have a `\row`. With `\keep` or `\global` before it, the names outside count.
+- That holds for the code of an environment and of a hook too. `\renewcommand` in a macro replaces, and `\providecommand` finds, what can be seen there, from outside as well.
+- A macro that defines what it is given, with `\global`, is no loop: the same name with other contents is refused.
+- **A macro that texish runs, `\headline`, `\thepage`, `\rubystyle` and the seven others, has a meaning from the beginning**, so it is `\renewcommand{\headline}` that defines it. Else `\newcommand{\headline}` for a macro of one's own would change
+  every page without a word.
 - A variable counts as a meaning. `\newcommand` for a setting, or `\set` for a command, is the error that it is today.
 - A letter with an accent is a command, `\b`, `\d`, `\v`, and refused, as in LaTeX. 193 of the 4357 definitions in our sources replace a command of the engine, most of them such a letter in a test.
 
 `\newenvironment{name}[…]{begin}{end}` and `\renewenvironment` have the same parameters, in both codes; `\newrawenvironment{name}{code}` too, without parameters.
+Until the old form goes, a name without braces has its parameters one after another, and so has one in braces where they cannot be a list: a parameter without brackets, two pairs of brackets, or a colon before a default, `[b:3]`.
 
 `\def` and `\gdef` go. `\let` stays, since `\NewCommandCopy` is longer and no better known. `\keep` and `\global` stand before `\newcommand`, `\renewcommand`, `\providecommand`, `\let`, `\addto` and `\set`. In LaTeX
 `\global\newcommand` does not work; here it does what it says.
@@ -297,12 +310,15 @@ The same holds for `\newenvironment{aside}[1]{…}{…}`. They are texts, as a p
 - `#1` to `#n` are the arguments, also in an address, `\href{https://doi.org/#1}{…}`, and in the braces of an expression. A number beyond n is an error.
 - **`#` and six hexadecimal digits is a color**, `\textcolor{#14213d}{#1}`, and no parameter 1 before `4213d`. In LaTeX a color is not written so.
 - `##` is a `#`. So `##1` is the parameter of a definition by numbers inside of this one. With names nothing is doubled.
-- `#` before anything else is itself.
+- `#` before anything else is itself, before a 0 too. Seven such digits are no color, nor are six with a letter after them.
+- What `\verb` and `\code` have is as it is written.
+
+The option of such a definition has no name, so what is in its brackets is all its text, `\greet[a=1, b=2]{Eve}`.
 
 In a body without numbers `#` is as in the text, with one check: `#1` alone, a single digit, is an error: `#1 is no parameter here; \newcommand{\greet}[1]{…} has one, and \#1 is the text`. LaTeX refuses it too, and today it is printed. Inside a definition by numbers in that body it is that one's.
 There `##1` is an error that says to write `#1`: only a definition by numbers around it halves the signs.
 
-**What it costs the engine**: one step when a definition is read, which replaces the signs with parameters named `1` to `9`; after it nothing differs, neither calls, scopes nor messages. The addresses that are kept as written have
+**What it costs the engine**: one step when a definition is read, which replaces the signs with parameters named `#1` to `#9`, names that nobody can write otherwise; after it nothing differs, neither calls, scopes nor messages. The addresses that are kept as written have
 to be filled in, as `\href` does already. It adds four rules to the language, for one kind of body.
 
 ## 4. Clashes

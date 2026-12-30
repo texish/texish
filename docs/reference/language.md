@@ -385,50 +385,101 @@ it, so that a finished document is the same every time.
 
 ## Macros
 
+`\newcommand{\name}[…]{…}` makes a command. What it takes stands in brackets after its name, by name, and `\name` in the braces is
+what the call gives:
+
 ```texish
+\newcommand{\TheBell}{The bell}                                  // no parameters
+\newcommand{\bell}[name, color=navy]{\textcolor{\color}{\name}}  // an argument, and an option
+\TheBell{} \bell{Ash} and \bell[color=firebrick]{Birch}
+
 \set n = {3} \set gap = {6pt}
-\def sq x= {\the{x * x}}           // x= takes a value: its argument is an expression
+\newcommand{\sq}[x: value]{\the{x * x}}                          // an argument that is computed
 \sq{n + 1}                         // 16
 \the{sq(n + 1) / 2}                // 8: the same macro, called as a function
 
-\def room [pad=3pt] w= {\the{w - 2 * pad}} // an option, with what it is when it is not given
-\room pad:{2 * gap} {hsize}
+\newcommand{\room}[pad: value = 3pt, w: value]{\the{w - 2 * pad}}
+\room[pad=2 * gap]{hsize}
 \the{room(hsize, pad: 2 * gap)}
-
-\def heading t {{\bfseries\t}}     // a plain parameter takes text
-\heading{Four beats}
 ```
 
-An option goes before the arguments, by its name. One that the macro does not have is an error at that place:
-`\room: unknown option 'pda:' (it takes pad:); did you mean pad:?`.
+| In the brackets | Is |
+|---|---|
+| `name` | an argument, a text given in braces |
+| `color=navy` | an option, with what it is when it is not given; `short=` is then empty |
+| `loud=false` | a switch: `true` or `false`, and in a call the name alone is `true`. A condition asks for it, `\if {loud}` |
+| `beats: value` | an argument that is an expression, computed at the call |
+| `pad: value = 3pt` | an option that is one |
+| `at place=middle` | an option that a call names `at`, and the body `\place` |
+| `code: verbatim` | an argument that is read as it is written, with no comment and no command in it |
+| `site: address` | the same, with the commands in it carried out |
+| `*`, as the first | a star after the command: `\star` is 1 with it, and 0 without |
 
-Options may stand in brackets as well, with a colon or an equals sign, and a comma or a space between two of them:
+A comma parts two of them, and one may stand after the last. A default with a comma in it stands in braces, `sep={, }`. A name has letters, and `_` between them.
+
+**In a call** the arguments stand in braces in their order. An option is written in brackets by its name, before the first argument or where it was
+declared, and there the first may leave out its name:
 
 ```texish
-\def recipe [serves:4] [time:30] name {\bold{\name}, for \serves, \time{} minutes. }
-\recipe[serves:8]{Bread}
+\newcommand{\recipe}[serves=4, time=30, name]{\bold{\name}, for \serves, \time{} minutes. }
+\recipe{Bread}
 \recipe[serves=8, time=20]{Bread}
-\recipe[8]{Bread}                  // without a name, it is the first
+\recipe[8]{Bread}
 ```
 
-An option that is a number or a length takes a calculation in braces, those of the packages and those of the engine alike:
-`\timing width:{hsize / 2} {…}`, `\hbox to:{hsize / 2} {…}`. One without spaces needs no braces, `width:hsize`, nor does a
-part of a length, `width:0.5\hsize`. A macro of your own gets this with the `=`, as `pad` above. Where its default is a
-word in quotes, `[width="auto"]`, that word may be written in a call as it is, `width:auto`.
+One that the command does not have is an error at its place: `\recipe: unknown option 'serve' (it takes serves, time); did you mean serves?`. An option that is given twice is
+an error too.
 
-What does not begin with the name of an option, `[see: below]`, is a text and the value of the first.
+- A comma parts two options where the name of one comes after it, and is a part of the text else: `[title=Bells, and how they ring]`. A comma in braces, in parentheses, in brackets
+  or in a formula parts nothing. Braces around a whole value are no part of it, and hold what would be misread.
+- After the last argument a bracket is one of the command only straight after the brace, so in `\bell{Ash} [sic]` it is text.
+- Where an argument is wanted and the command has no option, a `[` is an error; a bracket itself is written `{[}`.
+- An option that is a number or a length takes a calculation, `\hbox[to=hsize / 2]{…}`. A macro of your own gets this with `value`, as `pad` above. Where its default is a word in quotes,
+  `width: value = "auto"`, that word may be written in a call as it is, `width=auto`.
+
+**`\newcommand` refuses a name that has a meaning**, so that nothing is replaced unawares: a command of texish, a sign of a formula, an accent such as `\b`, a macro, a
+variable. `\renewcommand` replaces one, and refuses a name that has none. `\providecommand` defines a command only where there is none:
+
+```texish
+\renewcommand{\headline}{\hbox[to=hsize]{The Harbor Bell\hfil\thepage}}
+\providecommand{\shout}[words]{\words!}
+\shout{Four beats}
+```
+
+- `\headline` and the other [macros that texish runs](commands.md#settings-that-are-macros) have their name before you define them, so they are replaced.
+- The same definition once more is no error, as in a loop.
+- What a macro defines for itself ends with it, so there only the names count that the same call has defined, and those of texish. With `\keep` or `\global` before it, those outside count too.
+
+**Definitions by numbers.** A number in the brackets makes a definition as LaTeX has it: so many parameters, `#1` to `#9`, of which the first is an option if a second pair of brackets follows. They are
+texts. For all else the parameters have names.
+
+```texish
+\newcommand{\greet}[2][Ann]{#1 greets #2}
+\greet{Eve}, \greet[Bob]{Eve}
+```
+
+In such a body `##` is a `#`, and `#` with six hexadecimal digits is a color, `\textcolor{#14213d}{#1}`. In every other body `#` is a character, but a single digit after it is an
+error, since `[1]` was forgotten; `\#1` is the text.
+
+### Parameters one after another
+
+`\def name … {…}` makes a macro too, whether or not there is one of the name, with its parameters one after another, and `\newenvironment name … {…}{…}` an environment:
+`name`, `beats=` for a value, `[color:navy]`, `[pad=3pt]` for an option that is a value, `*`, `<code>` for what is read as it is written and `<site=>` for an address.
+
+Options may stand before the arguments without brackets, `name:value`, with braces around a value that has a space in it: `\room pad:{2 * gap} {hsize}`. A
+part of a length needs none, `width:0.5\hsize`.
 
 A text may have a colon in it too, so a word is taken for an option only where it can be nothing else: it is a name, a colon
 and straight after that a value, and behind it there is an argument in braces for each that the macro takes. What does
-not fit this is an argument or text, as it always was:
+not fit this is an argument or text:
 
 ```texish
-\def shout words {<\words> }
+\newcommand{\shout}[words]{<\words> }
 \shout note: words         // the argument is `note`, as a space comes after the colon
 \shout 12:30 {x}           // the argument is `12:30`, which begins with no name
 \shout a:b                 // the argument is `a:b`, as no other comes after it
 
-\def pair a b {<\a, \b>}
+\newcommand{\pair}[a, b]{<\a, \b>}
 \pair a:b {c}              // two arguments
 ```
 
@@ -449,34 +500,34 @@ takes one of these two words. The name of an option without its colon is an erro
 Before content, which may be a word without braces, that word is an option only where an argument in braces comes after it on the
 line, with an amount between them or nothing: `\hbox to` sets the word "to". This holds for macros as well.
 
+### Parameters in the body
+
 **An option with the name of a command.** In a body `\name` is the parameter `name`, whatever else has that name, so new
 commands of the engine break no macro. Where the body needs the command, the option is declared with two names, that for the
 call and that for the body:
 
 ```texish
-\def label [at place:{0 0}] [color ink:black] words {\at{\place}{\color{\ink}\words}}
-\picture width:80pt height:60pt {\label at:{30 40} color:red {here}}
+\newcommand{\spot}[at place=0 0, color ink=black, words]{\at{\place}{\color{\ink}\words}}
+\picture[width=80pt, height=60pt]{\spot[at=30 40, color=red]{here}}
 ```
 
-Braces around the whole of a default say where it ends, as they do around the value in a call: `[sets:{A B}]` is two items to a `\for`.
-
-In an expression it is the second as well, `{size(place)}`. With one name, `[color:black]`, the body `{\color{\color}…}` would
+In an expression it is the second as well, `{size(place)}`. With one name, `[color=black]`, the body `{\color{\color}…}` would
 give the option to itself, and the macro's definition warns of that.
 
-A parameter that is computed with is written with `=`. A text for it stands in quotes, `\f{"red"}`. A macro called as a
+A parameter that is computed with is a `value`. A text for it stands in quotes, `\f{"red"}`. A macro called as a
 function gives the value it ends with, or else the text it writes. What it sets is gone when it returns, also what it sets with `\keep`.
 
 A parameter is a variable of the call, which begins with the argument. The macro may set it by its name, and from then on
 `n` and `\n` are the new value; the caller's own variables stay as they are:
 
 ```texish
-\def countdown n= {\while {n > 0} {\n\set n = {n - 1}}}
+\newcommand{\countdown}[n: value]{\while {n > 0} {\n\set n = {n - 1}}}
 \countdown{3}                                         // 321
 ```
 
-It is the same for a parameter without `=` and for an option. The setting ends as any other does, with the macro or with a
-group in it. For a parameter without `=`, `\set\name {…}` sets the variable whose name was given: `\put{total}` with
-`\def put name {\keep\set\name {5}}` sets `total`.
+It is the same for a parameter that is a text and for an option. The setting ends as any other does, with the macro or with a
+group in it. For a text, `\set\name {…}` sets the variable whose name was given: `\store{total}` with
+`\newcommand{\store}[name]{\keep\set\name {5}}` sets `total`. `\newcommand{\name}{…}` defines a command by it in the same way.
 
 An argument may be left out only where it has a default. In `\oven{425}, and`, where `\oven` takes two arguments, the second
 is the comma. There is a warning of that; an empty argument is written `{}`.
@@ -509,7 +560,7 @@ an environment. A loop is none, and neither is a branch of an `\if`:
 A macro reads the variables of the macro that calls it, and changes none of them. To hand something back, give a value:
 
 ```texish
-\def tax price= {\set rate = {0.2}\the{price * rate}}    // rate is the macro's own
+\newcommand{\tax}[price: value]{\set rate = {0.2}\the{price * rate}}    // rate is the macro's own
 \set due = {tax(50)}\due
 ```
 
@@ -519,10 +570,10 @@ A macro reads the variables of the macro that calls it, and changes none of them
 | `\keep\set x …` | the end of the innermost group, past all macros |
 | `\global\set x …` | the end of the document |
 
-`\keep` is for a macro that is there to set something, and stands before `\def`, `\let`, `\addto` and `\mapset` too:
+`\keep` is for a macro that is there to set something, and stands before `\newcommand` and the two like it, `\let`, `\addto` and `\mapset` too:
 
 ```texish
-\def exam {\keep\set boxfill {lightyellow}\keep\def boxstyle {\small}}
+\newcommand{\exam}{\keep\set boxfill {lightyellow}\keep\newcommand{\boxstyle}{\small}}
 ```
 
 Fonts, colors, the language and the parameters of the page (`parindent`, `leftskip`, `baselineskip`, …) need no `\keep`:
@@ -556,6 +607,10 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\set hsize {textwidht}` | `hsize: 'textwidht' is not a number or a dimension; did you mean \set hsize = {textwidth}?` |
 | `\set headline {The Bell}` | `headline is read as a macro, and \set gives it nothing to run; write \def headline {…}` |
 | `\def hsize {300pt}` | `hsize is a setting, and no macro is read there; write \set hsize {…}` |
+| `\newcommand{\size}{…}` | `there is a command \size already, of texish; \renewcommand{\size} replaces it` |
+| `\renewcommand{\sectoinstyle}{…}` | `there is no command \sectoinstyle to replace; did you mean \sectionstyle?` |
+| `\newcommand{\bell}[color:navy]{…}` | `\newcommand{\bell}: color: navy has no kind of parameter after the colon, value, verbatim, address; an option is written color=navy` |
+| `\newcommand{\greet}{Dear #1}` | `#1 is no parameter here; \newcommand{\greet}[1]{…} has one, and \#1 is the text` |
 | `\def bell {x}\the\bell` | `\the: 'bell' is a macro and has no value; \bell runs it, and \set bell {…} makes it a variable` |
 | `\the{costs.Boat}` | `'costs.Boat' is not set; did you mean costs.Boats?` |
 | `\costs.Boat` | the same |
