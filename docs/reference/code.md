@@ -24,7 +24,7 @@ clear
 | `\codefile lines:3-9 {bell.py}` | some of its lines |
 | `\codefile region:loop {bell.py}` | the part between the comments `tag::loop[]` and `end::loop[]` in it, `# tag::loop[]` in Python |
 | `\begin{verbatim}…\end{verbatim}` | text as it is, without colors, as what a program prints |
-| `\verbatimfile{log.txt}` | the same from a file; it takes `lines:` and `region:` too |
+| `\verbatiminput{log.txt}` | the same from a file; it takes `lines:` and `region:` too |
 
 The options stand in brackets with commas, on the line of the `\begin`; for the commands that read a file they may also stand before
 the braces, without commas:

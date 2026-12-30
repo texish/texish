@@ -86,8 +86,11 @@ Two environments are new, `multicols` and `landscape`, which were commands. Of t
 | `\linewidth{1pt}` in a drawing | `\linethickness{1pt}`; `\linewidth` is the length alone |
 | `\addcontentsline{contents}{1}{4}{…}` | `\addlistentry{contents}{1}{4}{…}`; `\addcontentsline{toc}{section}{…}` is a command of `document`, [below](#the-package-document) |
 
-A box of ink, `\vrule width:60pt height:1pt`, is `\rule{60pt}{1pt}`, or `\rule[-2pt]{60pt}{1pt}` for one that is lowered. `\vrule` stays for the line that is as high as
-what is around it.
+A box of ink, `\vrule width:60pt height:1pt depth:0pt`, is `\rule{60pt}{1pt}`, or `\rule[-2pt]{60pt}{1pt}` for one that is lowered. `\vrule` stays for the line that is as high as
+what is around it: without a `depth:` it goes down as far as the line does, so such a one is no `\rule`.
+
+What the new names do that the old ones did not: `\input` finds the file without its `.texish`; what is after the braces of `\vspace{…}` and `\hspace{…}` is text, while `\vskip {6pt} plus 2pt` reads on;
+`\nolinkurl` reads its address as `\href` does, so that `//` and `%` are themselves; `\MakeUppercase` leaves a formula as it is.
 
 ### Commands whose arguments change
 
@@ -100,9 +103,9 @@ what is around it.
 | `\color[0.5]{navy}`, and the six commands like it | `\color[opacity=0.5]{navy}` |
 | `\frac left:( right:) rule:0pt {a}{b}` | `\frac[left={(}, right={)}, rule=0pt]{a}{b}` |
 | `\hline thickness:2pt`, `\toprule thickness:2pt` | `\hline[2pt]`, `\toprule[2pt]`; `[thickness=2pt]` too |
-| `\rowcolors{white}{pink}` | `\rowcolors{1}{white}{pink}`: the row from which they begin |
+| `\rowcolors{white}{pink}` | `\rowcolors{1}{white}{pink}`: the row from which they begin. The colors go by the number of the row, odd and even; before a table it is that of the table, which is where LaTeX has the command, and at the start of a row that row is 1 |
 | `\tabular width:200pt {l X}` | `\begin{tabular}[width=200pt]{l X}` |
-| `\pdfbookmark level:2 {…}` | `\pdfbookmark[2]{…}{name}`: the name is one that `\hyperlink` can lead to |
+| `\pdfbookmark level:2 {…}` | `\pdfbookmark[2]{…}{name}`: the name is one that `\hyperlink` can lead to. It may be left out, and stands straight after the title |
 | `\addvspace more:4pt {12pt}` | `\addvspace[more=4pt]{12pt}` |
 | `\hyperlink optional:on {bell}{…}` | `\hyperlink[optional]{bell}{…}` |
 | `\alph{\value{enumi}}` | `\alph{enumi}`: `\arabic`, `\roman`, `\Roman`, `\alph`, `\Alph` and `\fnsymbol` take the name of a counter. A number is still taken: no counter begins with a digit |

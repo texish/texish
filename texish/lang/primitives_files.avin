@@ -15,64 +15,87 @@ val includeLimit: int = 500
 // installed. What the arguments of a macro name is named in the file that calls it. In a project the rules of
 // [texish.assets.ProjectAssets] hold instead, from the file that the name was written in.
 private registerFiles(processor: Processor)
-  processor.register("include", includeCommand)
+  for name in ["input", "include"]
+    processor.register(name, (p, place) -> inputCommand(p, name, place))
   val packages = PackageUses()
-  processor.registerNote("use", (p, place) -> useCommand(p, place, packages))
+  for name in ["usepackage", "use"]
+    processor.registerNote(name, (p, place) -> usePackages(p, name, place, packages))
   processor.registerNote("whenused", (p, place) -> whenUsedCommand(p, place, packages))
   processor.register("usfm", usfmCommand)
 
-// `\include{file}`: reads a file as if its text stood here.
-private includeCommand(processor: Processor, place: Option[Position]) -> Outcome
-  val (name, from) = readFileName(processor, processor.searchDirs, place)?
-  if name.isEmpty then return failure("\\include requires a file path", place)
+// `\input{file}`: reads a file as if its text stood here. The `.texish` at the end of its name may be left out.
+private inputCommand(processor: Processor, command: string, place: Option[Position]) -> Outcome
+  val (written, from) = readFileName(processor, processor.searchDirs, place)?
+  if written.isEmpty then return failure(s"\\$command requires a file path", place)
   if processor.openFiles >= includeLimit
     return failure(
-      s"\\include: files are included more than $includeLimit deep inside one another",
+      s"\\$command: files are included more than $includeLimit deep inside one another",
       place,
     )
-  val cannotInclude = (error: IoError) -> unreadableFile("include", name, error, place)
-  val file = processor.findFile(Document, name, from) match
-    Ok(found) -> found
+  val cannotRead = (error: IoError) -> unreadableFile(command, written, error, place)
+  // a file of the very name goes before one with the ending
+  val (name, file) = processor.findFile(Document, written, from) match
+    Ok(found) -> (written, found)
     Err(error) ->
-      // The name is taken whole, so one without its ending is told of the file that has it.
-      val whole = s"$name.texish"
-      if error.kind is NotFound and processor.findFile(Document, whole, from) is Ok(_)
-        val message = cannotInclude(error).message
-        return failure(s"$message; did you mean '$whole'?", place)
-      return Err(cannotInclude(error))
-  val source = Source(file.text().mapErr(cannotInclude)?, Some(name), Some(file.directory))
+      val whole = s"$written.texish"
+      if error.kind is NotFound and processor.findFile(Document, whole, from) is Ok(found)
+        (whole, found)
+      else return Err(cannotRead(error))
+  val source = Source(file.text().mapErr(cannotRead)?, Some(name), Some(file.directory))
   val tokenizer = Tokenizer(source, processor.activeChars, reportsPosition = true)
   processor.pushTokenizer(tokenizer, Some(file.directory))
   Ok(())
 
-// `\use{name}`: loads the package `name`, whose definitions take effect and whose text sets nothing. They hold everywhere,
-// also where it is asked for in a group or in a macro. A
-// package already loaded is not loaded again. It is looked for among the installed packages, and then beside the file
-// that asks. `\use{./name}` looks beside that file first: a package of the document's own may have the name of an
-// installed one, and may itself begin with `\use{name}` to change only a part of that.
-private useCommand(
+// `\usepackage{name}` or `\usepackage{name, name}`: loads packages, one after the other. A package takes no options.
+private usePackages(
     processor: Processor,
+    command: string,
     place: Option[Position],
     packages: PackageUses,
 ) -> Outcome
-  val (name, from) = readFileName(processor, processor.searchDirs, place)?
-  if name.isEmpty then return failure("\\use requires a module name", place)
+  if processor.bracketNext(mayBeSpaced = true)
+    return failure(
+      s"\\$command: a package takes no options in brackets; what it lets a document choose are its settings, which are given after \\$command{…}",
+      processor.peekToken().position orElse place,
+    )
+  val (written, from) = readFileName(processor, processor.searchDirs, place)?
+  val names = written.split(",").map(_.trim).filter(_.nonEmpty)
+  if names.isEmpty then return failure(s"\\$command requires a module name", place)
+  for name in names do usePackage(processor, command, name, from, place, packages)?
+  Ok(())
+
+// Loads the package `name`, whose definitions take effect and whose text sets nothing. They hold everywhere,
+// also where it is asked for in a group or in a macro. A
+// package already loaded is not loaded again. It is looked for among the installed packages, and then beside the file
+// that asks, which is in one of the folders `from`. `./name` is looked for beside that file first: a package of the
+// document's own may have the name of an installed one, and may itself begin with `\usepackage{name}` to change only a part
+// of that.
+private usePackage(
+    processor: Processor,
+    command: string,
+    name: string,
+    from: Vector[string],
+    place: Option[Position],
+    packages: PackageUses,
+) -> Outcome
+  val cannotLoad = (error: IoError) -> TexishError(
+    s"\\$command: cannot load module '$name': ${error.kind.description}",
+    place,
+  )
   processor.findFile(Package, name, from) match
     Err(error) if error.kind is NotFound ->
-      failure(s"\\use: module '$name' not found${whyUnread(error)}", place)
-    Err(error) if isRefusal(error) -> Err(unreadableFile("use", name, error, place))
-    Err(error) -> cannotLoad(name, error, place)
+      failure(s"\\$command: module '$name' not found${whyUnread(error)}", place)
+    Err(error) if isRefusal(error) -> Err(unreadableFile(command, name, error, place))
+    Err(error) -> Err(cannotLoad(error))
     Ok(file) ->
       if not processor.claimModule(file.identity) then return Ok(())
-      file.text() match
-        Ok(text) ->
-          processor.loadModule(text, file.directory, Some(file.path))?
-          val variables = processor.handler.variables
-          runInPackage(processor, packages.nowLoaded(packageName(name), variables))
-        Err(error) -> cannotLoad(name, error, place)
+      val text = file.text().mapErr(cannotLoad)?
+      processor.loadModule(text, file.directory, Some(file.path))?
+      val variables = processor.handler.variables
+      runInPackage(processor, packages.nowLoaded(packageName(name), variables))
 
 // `\whenused{name}{code}`: runs code once the package `name` has been loaded: now, if it has, or else straight after
-// it is, before anything that follows its `\use`. Where it never is, the code is never run. It is run as a package is:
+// it is, before anything that follows its `\usepackage`. Where it never is, the code is never run. It is run as a package is:
 // its definitions take effect and it sets nothing.
 private whenUsedCommand(
     processor: Processor,
@@ -112,9 +135,6 @@ private class PackageUses
 
 // The name of a package without the directory or the extension that a document may write with it.
 private packageName(name: string) -> string = name.split("/").last.stripSuffix(".texish")
-
-private cannotLoad(name: string, error: IoError, place: Option[Position]) -> Outcome =
-  failure(s"\\use: cannot load module '$name': ${error.kind.description}", place)
 
 // `\usfm[chapters:15:11-32]{file}`: sets a book of Scripture written in USFM, which names its figures as an included file does. Its markers
 // become calls of the `\usfm…` macros of the package `usfm`, so a document decides its look by redefining

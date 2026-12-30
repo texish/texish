@@ -1,0 +1,415 @@
+module tests.typeset
+
+// The commands that set things under the names and with the arguments that LaTeX has for them, each beside the other form it
+// is written in: both draw the same.
+import tests.engine.{assertNear, texts}
+import texish.lang.Value
+
+// What a document draws, page by page, or the error it ends with.
+private pagesAsDrawn(source: string) -> Result[Vector[string], string]
+  val done = start()
+  done.read(raw"\hsize 200pt\vsize 400pt " + source)
+  if done.error is Some(error) then return Err(error.message)
+  if done.typesetting.finish().err is Some(error) then return Err(error.message)
+  Ok(done.drawn.map(page -> s"${page.ops.toVector} ${page.links.toVector}"))
+
+// Checks that both documents of each row draw the same, and names all that do not.
+private checkPairs(rows: Vector[(string, string)]) =
+  val wrong = rows.flatMap((now, other) ->
+    (pagesAsDrawn(now), pagesAsDrawn(other)) match
+      (Ok(a), Ok(b)) -> if a == b then None else Some(s"$now: $a, not $b")
+      (Err(message), _) -> Some(s"$now: $message")
+      (_, Err(message)) -> Some(s"$other: $message"))
+  assertEq(wrong, [])
+
+private numberIn(source: string, name: string) -> Option[real] = run(source).value(name).asPoints
+
+@test("the commands for a style of the text")
+styleNames()
+  for (now, other) in [
+    ("textbf", "bold"),
+    ("textit", "italic"),
+    ("textsl", "slanted"),
+    ("textsc", "smallcaps"),
+    ("textsf", "sans"),
+    ("textrm", "serif"),
+    ("texttt", "mono"),
+  ]
+    val pair = [now, other].map(name -> Faces(s"\\$name{X} Y").faces("X", "Y"))
+    assertEq(pair(0), pair(1), now)
+  assertEq(
+    Faces(raw"{\em X} {\itshape \em Y}").faces("X", "Y"),
+    Faces(raw"{\emshape X} {\itshape \emshape Y}").faces("X", "Y"),
+  )
+
+@test("\\vspace and \\hspace have their glue in braces, and may have a star")
+spacesInBraces()
+  checkPairs([
+    (raw"a\vspace{6pt plus 2pt}b", raw"a\vskip 6pt plus 2pt b"),
+    (raw"a\vspace*{6pt}b", raw"a\vskip 6pt b"),
+    (raw"a\vspace{\baselineskip}b", raw"a\vskip \baselineskip b"),
+    (raw"a\vspace{2\baselineskip}b", raw"a\vskip 24pt b"),
+    (raw"a\vspace{-3pt}b", raw"a\vskip -3pt b"),
+    (raw"\set gap {9pt}a\vspace{\gap}b", raw"a\vskip 9pt b"),
+    (raw"a\hspace{6pt}b", raw"a\hskip 6pt b"),
+    (raw"a\hspace{1em plus 1fil}b", raw"a\hskip 1em plus 1fil b"),
+    (raw"\hbox to:90pt {a\hspace{0pt plus 1fil}b}", raw"\hbox to:90pt {a\hfil b}"),
+    (raw"\set x {a\hspace{6pt}b}\x", raw"\set x {a\hskip 6pt b}\x"),
+    (raw"\hbox{\leaders\hbox{.}\hspace{30pt}}", raw"\hbox{\leaders\hbox{.}\hskip 30pt}"),
+  ])
+  // what comes after the braces is text
+  assertEq(texts(run(raw"a\hspace{6pt} plus b").lines(0)), ["a", "plus", "b"])
+
+@test("the space of \\hspace* stays where a line begins")
+starredSpace()
+  leftOf(command: string) -> real
+    val done = typeset(raw"\noindent a\\" + command + "b")
+    done.drawn(0).texts.find((s, _, _) -> s == "b").get.1
+  assertNear(leftOf(raw"\hspace*{20pt}") - leftOf(""), 20.0)
+
+@test("\\rule is a box of ink as wide and high as it says, raised or lowered")
+ruleBox()
+  checkPairs([
+    (raw"a\rule{60pt}{1pt}b", raw"a\vrule width:60pt height:1pt depth:0pt b"),
+    (raw"a\rule[-2pt]{60pt}{5pt}b", raw"a\vrule width:60pt height:3pt depth:2pt b"),
+    (raw"a\rule[raise=3pt]{4pt}{5pt}b", raw"a\rule[3pt]{4pt}{5pt}b"),
+    (raw"a\rule{2em}{0.5ex}b", raw"a\vrule width:2em height:0.5ex depth:0pt b"),
+    (raw"\set x {a\rule{9pt}{1pt}}\x", raw"a\rule{9pt}{1pt}"),
+  ])
+  val box = raw"\setbox r \hbox{\rule[3pt]{4pt}{5pt}}\set v "
+  assertEq(numberIn(box + raw"{\wd r}", "v"), Some(4.0))
+  assertEq(numberIn(box + raw"{\ht r}", "v"), Some(8.0))
+  assertEq(
+    errorOf(raw"\rule{-4pt}{5pt}").0,
+    raw"\rule cannot have a negative width",
+  )
+
+@test("\\- is a place to part a word, and \\/ the correction after a slanted letter")
+signs()
+  checkPairs([
+    (raw"\hsize 40pt aaaa\-bbbb", raw"\hsize 40pt aaaa\softhyphen{}bbbb"),
+    (raw"{\itshape f\/}x", raw"{\itshape f\italiccorrection}x"),
+    (raw"\set x {aa\-bb\/}\x", raw"\set x {aa\softhyphen{}bb\italiccorrection}\x"),
+  ])
+
+@test("\\clearpage ends the page and sets the figures that wait")
+clearpage()
+  checkPairs([
+    (raw"a\clearpage b", raw"a\eject b"),
+    (
+      raw"a\topinsert{c}\topinsert{\vbox to:390pt {d}}\clearpage b",
+      raw"a\topinsert{c}\topinsert{\vbox to:390pt {d}}\eject b",
+    ),
+    (raw"\columns{2}{a\clearpage b}", raw"\columns{2}{a\eject b}"),
+  ])
+  assertEq(typeset(raw"a\clearpage\clearpage b").pageWords, [["a"], ["b"]])
+
+@test("\\raggedbottom and \\flushbottom are the two settings of how a page ends")
+bottoms()
+  val lines = raw"\set parskip {0pt plus 1fil}a\par b\eject c"
+  checkPairs([
+    (raw"\raggedbottom " + lines, raw"\set raggedbottom {1}" + lines),
+    (raw"\raggedbottom\flushbottom " + lines, raw"\set raggedbottom {0}" + lines),
+  ])
+  assertEq(numberIn(raw"{\raggedbottom}x", "raggedbottom"), Some(0.0))
+  assertEq(numberIn(raw"{\global\raggedbottom}x", "raggedbottom"), Some(1.0))
+  // and it is still a setting
+  assertEq(numberIn(raw"\set raggedbottom {1}x", "raggedbottom"), Some(1.0))
+
+@test("the languages")
+languageNames()
+  checkPairs([
+    (raw"\selectlanguage{none}ab \languagename", raw"\language{none}ab \thelanguage"),
+    (raw"\foreignlanguage{none}{ab} c", raw"\foreign{none}{ab} c"),
+    (raw"\set x {\foreignlanguage{none}{ab}}\x", raw"\set x {\foreign{none}{ab}}\x"),
+  ])
+  for name in ["selectlanguage", "language"]
+    assertEq(errorOf(s"\\$name{}").0, s"\\$name expects a language tag, e.g. \\$name{en-gb}")
+  for name in ["foreignlanguage", "foreign"]
+    assertEq(
+      errorOf(s"\\$name{}{x}").0,
+      s"\\$name expects a language tag and a text, e.g. \\$name{fr}{…}",
+    )
+
+@test("the environments multicols and multicols*")
+multicols()
+  val text = (1..60).map(n -> s"w$n").mkString(" ")
+  checkPairs([
+    (s"a\\begin{multicols}{2}$text\\end{multicols}b", s"a\\columns{2}{$text}b"),
+    (
+      s"a\\begin{multicols}[gap=18pt]{3}$text\\end{multicols}b",
+      s"a\\columns gap:18pt {3}{$text}b",
+    ),
+    (s"a\\begin{multicols*}{2}$text\\end{multicols*}b", s"a\\columns balance:off {2}{$text}b"),
+    (
+      raw"\begin{multicols}{2}a\columnbreak b\end{multicols}",
+      raw"\columns{2}{a\columnbreak b}",
+    ),
+    (
+      raw"\begin{multicols}{2}\begin{center}a\end{center}b\end{multicols}",
+      raw"\columns{2}{\begin{center}a\end{center}b}",
+    ),
+  ])
+  assertEq(
+    errorOf(raw"\begin{multicols}[balance=false]{2}a\end{multicols}").0,
+    raw"\begin{multicols}: unknown option 'balance=false' (it takes gap)",
+  )
+  assertEq(
+    errorOf(raw"\begin{multicols}{2}a").0,
+    raw"\begin{multicols} without a matching \end{multicols}",
+  )
+  assertEq(
+    errorOf(raw"\columnbreak").0,
+    raw"\columnbreak ends a column of \begin{multicols}, and there are none here",
+  )
+
+@test("the environment landscape")
+landscapeEnvironment() =
+  checkPairs([
+    (raw"a \begin{landscape}wide\end{landscape} b", raw"a \landscape{wide} b"),
+    (
+      raw"\begin{landscape}\begin{tabular}{l}a\\b\end{tabular}\end{landscape}",
+      raw"\landscape{\tabular{l}{a\\b}}",
+    ),
+  ])
+
+@test("the counter page is the number of the page")
+pageCounterHosted()
+  val foot = raw"\def footline {[\the\pageno]}"
+  words(source: string) -> Vector[string] = typeset(foot + source).sheetWords.map(_.last)
+  assertEq(words(raw"\setcounter{page}{7}a\clearpage b"), ["[7]", "[8]"])
+  assertEq(words(raw"\global\set pageno {7}a\clearpage b"), ["[7]", "[8]"])
+  assertEq(words(raw"a\clearpage\addtocounter{page}{4}b"), ["[1]", "[6]"])
+  assertEq(words(raw"\stepcounter{page}a"), ["[2]"])
+  for read in [raw"\value{page}", raw"\arabic{page}", raw"\the{value('page')}", raw"\the\pageno"]
+    assertEq(typeset(raw"\setcounter{page}{7}" + read).pageWords, [["7"]], read)
+  assertEq(typeset(raw"\setcounter{page}{7}\roman{page}").pageWords, [["vii"]])
+  assertEq(run(raw"\global\set x {\counterexists{page}}x").value("x").asPoints, Some(1.0))
+  // a group keeps it, as it does every counter
+  assertEq(words(raw"{\setcounter{page}{7}}a"), ["[7]"])
+
+@test("a counter within page is at zero again on each page")
+withinPage()
+  val source =
+    raw"\newcounter{line}[page]\def l {\stepcounter{line}\arabic{line} }\l\l\l\clearpage\l\l"
+  assertEq(typeset(source).pageWords, [["1", "2", "3"], ["1", "2"]])
+
+@test("a document may still make a counter of its own called page")
+ownPageCounter()
+  val done = typeset(raw"\newcounter{page}\setcounter{page}{7}\value{page} \the\pageno")
+  assertEq(done.pageWords, [["7", "1"]])
+
+@test("the counter footnote is the number of the last footnote")
+footnoteCounter()
+  marks(source: string) -> Vector[string] = run(source).lines.flatMap(texts)
+  assertEq(marks(raw"\setcounter{footnote}{4}a\footnote{x}"), ["a", "5"])
+  assertEq(marks(raw"\global\set footnoteno {4}a\footnote{x}"), ["a", "5"])
+  assertEq(marks(raw"a\footnote{x} \value{footnote}"), ["a", "1", "1"])
+  // within another, and with one within it
+  assertEq(
+    marks(
+      raw"\newcounter{sec}\counterwithin{footnote}{sec}a\footnote{x}\stepcounter{sec}b\footnote{y}"
+    ),
+    ["a", "1", "b", "1"],
+  )
+  assertEq(
+    marks(raw"\newcounter{c}[footnote]\stepcounter{c}a\footnote{x}\value{c}"),
+    ["a", "1", "0"],
+  )
+
+@test("\\MakeUppercase keeps the fonts, the boxes and the formulas of what it changes")
+casedFonts()
+  checkPairs([
+      (raw"\MakeUppercase{ab {\fontsize{8}cd} e}", raw"AB {\fontsize{8}CD} E"),
+      (raw"\MakeUppercase{a \textbf{b\textit{c}} d}", raw"A \textbf{B\textit{C}} D"),
+      (raw"\MakeUppercase{\fontsize{8}ab}c", raw"{\fontsize{8}AB}c"),
+      (raw"\MakeUppercase{a\hspace{9pt}b \fbox{c}}", raw"A\hspace{9pt}B \fbox{C}"),
+      (raw"\MakeUppercase{a $$x + \text{by}$$ b}", raw"A $$x + \text{by}$$ B"),
+      (raw"\MakeUppercase{\color{red}a}", raw"{\color{red}A}"),
+      (raw"\MakeLowercase{A \textbf{BC}}", raw"a \textbf{bc}"),
+      (raw"\MakeUppercase{\textbf{\MakeLowercase{A}b}}", raw"\textbf{AB}"),
+      (raw"\upcase{a \textbf{b}}", raw"\MakeUppercase{a \textbf{b}}"),
+      // in a value, and from one
+      (raw"\set x {\MakeUppercase{a \textbf{b}}}\x", raw"A \textbf{B}"),
+      (raw"\set x {a \textbf{b}}\MakeUppercase{\x}", raw"A \textbf{B}"),
+      (raw"\set x {\textbf{\MakeUppercase{a \textit{b}}}}\x", raw"\textbf{A \textit{B}}"),
+      (raw"\hbox{\MakeUppercase{\textbf{b}}}", raw"\hbox{\textbf{B}}"),
+  ])
+  assertEq(run(raw"\set x {\MakeUppercase{a \textbf{b}}}").value("x").toString, "A B")
+  assertEq(numberIn(raw"\set x {\size{\MakeUppercase{\textbf{ab}}}}", "x"), Some(2.0))
+
+@test("a running head set while \\MakeUppercase is at work is as it was written")
+casedAcrossPages()
+  val body = (1..200).map(_ -> "ab").mkString(" ")
+  val done =
+    typeset(raw"\hsize 60pt\vsize 60pt\def headline {head}\MakeUppercase{\textbf{" + body + "}}")
+  assert(done.sheetWords.length > 1)
+  assert(done.sheetWords.forall(page -> page.contains("head") and page.contains("AB")))
+
+@test("\\verbatiminput sets a file as it is")
+verbatiminput()
+  val file = Map(("log.txt", "one\n  two\n"))
+  for name in ["verbatiminput", "verbatimfile"]
+    assertEq(runWith(file, s"\\$name{log.txt}").listedText, ["one", "  two"])
+    assertEq(runWith(file, s"\\$name[lines=2]{log.txt}").listedText, ["  two"])
+    assertEq(errorOf(s"\\$name{}").0, s"\\$name expects a file path")
+
+@test("\\nolinkurl is an address that is no link, as it is typed or as a command makes it")
+nolinkurl()
+  checkPairs([
+    (raw"\nolinkurl{a.org/b}", raw"\breakaddress{a.org/b}"),
+    (raw"\set u {a.org/b}\nolinkurl{\u}", raw"\nolinkurl{a.org/b}"),
+    (raw"\def u x {a.org/\x}\nolinkurl{\u{b}}", raw"\nolinkurl{a.org/b}"),
+  ])
+  val text = typeset(raw"\nolinkurl{https://a.org/~b?c=1%20#d}").sheetWords(0).mkString("")
+  assertEq(text, "https://a.org/~b?c=1%20#d")
+
+@test("\\hypersetup says what the document is, and the colors of links")
+hypersetup()
+  val done = typeset(raw"\hypersetup{pdftitle={Bells, a \textbf{History}}, pdfauthor=A. Writer, pdfkeywords={a, b}, pdfsubject=S, pdfcreator=C}x")
+  val wanted = {
+    "title": "Bells, a History",
+    "author": "A. Writer",
+    "keywords": "a, b",
+    "subject": "S",
+    "creator": "C",
+  }
+  assertEq(done.typesetting.information.toMap, wanted)
+  checkPairs([
+    (
+      raw"\hypersetup{urlcolor=red}\href{https://a.org}{x}",
+      raw"\set urlcolor {red}\href{https://a.org}{x}",
+    ),
+    (
+      raw"\hypersetup{linkcolor={#14213d}, urlcolor=lime}\hypertarget{a}{b}\hyperlink{a}{x}",
+      raw"\set linkcolor {#14213d}\hypertarget{a}{b}\hyperlink{a}{x}",
+    ),
+  ])
+  assertEq(run(raw"{\hypersetup{urlcolor=red}}x").value("urlcolor"), Value.Undefined)
+  assertEq(
+    errorOf(raw"\hypersetup{colorlinks=true}").0,
+    raw"\hypersetup: unknown option 'colorlinks=true' (it takes pdftitle, pdfauthor, pdfsubject, pdfkeywords, pdfcreator, linkcolor, urlcolor)",
+  )
+
+@test("\\pdfbookmark may have a name that a link leads to it by")
+bookmarkName()
+  levels(source: string) -> Vector[(int, string)] =
+    typeset(source).typesetting.navigation.outline.map(item -> (item.level, item.title))
+  assertEq(levels(raw"\pdfbookmark[2]{A}{b}x"), [(2, "A")])
+  assertEq(levels(raw"\pdfbookmark{A} {b}x"), [(0, "A")])
+  val done = typeset(raw"\pdfbookmark[1]{A}{here}x \hyperlink{here}{y}")
+  assertEq(done.warnings, [])
+  assertEq(done.typesetting.navigation.destinations.keys.toVector, ["here"])
+  assertEq(done.pageWords, [["x", "y"]])
+  // a space parts the title from a group of the text
+  assertEq(typeset(raw"\pdfbookmark{A} {b}x").pageWords.flatten.mkString(""), "bx")
+
+@test("\\addlistentry adds a line to a list")
+listEntry()
+  outline(source: string) -> Vector[(int, string)] =
+    typeset(source).typesetting.navigation.outline.map(item -> (item.level, item.title))
+  for name in ["addlistentry", "addcontentsline"]
+    assertEq(outline(s"\\$name{contents}{1}{4}{A}x"), [(1, "4 A")])
+    assertEq(outline(s"\\$name[outline=false]{contents}{1}{4}{A}x"), [])
+
+@test("\\linethickness is how thick the lines of a drawing are")
+lineThickness() =
+  checkPairs([
+    (
+      raw"\picture{40}{40}{\linethickness{3pt}\line{0 0 9 9}}",
+      raw"\picture{40}{40}{\linewidth{3pt}\line{0 0 9 9}}",
+    ),
+  ])
+
+@test("\\rowcolors has the row that it begins with before its colors")
+rowcolors()
+  val rows = raw"a\\b\\c\\d"
+  checkPairs([
+      // in a table the row that comes next is the first
+      (
+        s"\\tabular{l}{h\\\\ \\rowcolors{1}{red}{blue}$rows}",
+        s"\\tabular{l}{h\\\\ \\rowcolors{red}{blue}$rows}",
+      ),
+      (
+        s"\\rowcolors{1}{red}{}\\tabular{l}{$rows}",
+        s"\\tabular{l}{\\rowcolors{red}{}$rows}",
+      ),
+      // the colors go by the number of the row
+      (
+        s"\\rowcolors{2}{red}{blue}\\tabular{l}{$rows}",
+        raw"\tabular{l}{a\\\rowcolor{blue}b\\\rowcolor{red}c\\\rowcolor{blue}d}",
+      ),
+      (
+        s"\\rowcolors{3}{}{blue}\\tabular{l}{$rows}",
+        raw"\tabular{l}{a\\b\\c\\\rowcolor{blue}d}",
+      ),
+      // it holds in its group, and not in a table inside the table
+      (s"{\\rowcolors{1}{red}{blue}}\\tabular{l}{$rows}", s"\\tabular{l}{$rows}"),
+      (
+        raw"\rowcolors{1}{red}{blue}\tabular{l}{a\\\tabular{l}{b\\c}}",
+        raw"\tabular{l}{\rowcolors{red}{blue}a\\\tabular{l}{b\\c}}",
+      ),
+      (
+        raw"\rowcolors{1}{red}{}\begin{longtable}{l}a\\b\\c\end{longtable}",
+        raw"\begin{longtable}{l}\rowcolors{red}{}a\\b\\c\end{longtable}",
+      ),
+  ])
+  assertEq(
+    errorOf(raw"\rowcolors{0}{red}{blue}").0,
+    raw"\rowcolors: the rows are counted from 1",
+  )
+  assertEq(
+    errorOf(raw"\tabular{ll}{a&b\rowcolors{1}{red}{blue}}").0,
+    raw"\rowcolors must come at the start of a row",
+  )
+
+@test("a color with a model in brackets is an error that shows how it is written")
+colorModel()
+  for (written, name, model) in [
+    (raw"\color[HTML]{14213d}", "color", "HTML"),
+    (raw"\textcolor[rgb]{0.1,0.2,0.3}{x}", "textcolor", "rgb"),
+    (raw"\colorbox[gray]{0.5}{x}", "colorbox", "gray"),
+  ]
+    assertEq(
+      errorOf(written).0,
+      s"\\$name: a colour is written with its code or its parts and no model, as \\$name{#14213d} or \\$name{\\rgb{0.1}{0.2}{0.3}}, not with [$model]",
+    )
+
+@test("the arguments that changed, each beside the form it had")
+changedArguments() =
+  checkPairs([
+    (
+      raw"\geometry{margin=1in, a4paper, landscape}x",
+      raw"\geometry margin:1in paper:a4 landscape:on x",
+    ),
+    (raw"\geometry{paper=a4paper}x", raw"\geometry paper:a4 x"),
+    (raw"\parbox[t][80pt]{60pt}{a b}c", raw"\parbox pos:t height:80pt {60pt}{a b}c"),
+    (raw"\parbox[pos=t, height=80pt]{60pt}{a b}c", raw"\parbox pos:t height:80pt {60pt}{a b}c"),
+    (raw"\fontsize{8}{15}a\\b", raw"\fontsize{8}\set baselineskip {15}a\\b"),
+    (raw"\color[opacity=0.5]{navy}a", raw"\color[0.5]{navy}a"),
+    (
+      raw"$$\frac[left={(}, right={)}, rule=0pt]{a}{b}$$",
+      raw"$$\frac left:( right:) rule:0pt {a}{b}$$",
+    ),
+    (raw"\tabular{l}{\hline[2pt]a}", raw"\tabular{l}{\hline thickness:2pt a}"),
+    (raw"\tabular{l}{\toprule[thickness=2pt]a}", raw"\tabular{l}{\toprule thickness:2pt a}"),
+    (
+      raw"\begin{tabular}[width=150pt]{l X}a&b\end{tabular}",
+      raw"\tabular width:150pt {l X}{a&b}",
+    ),
+    (raw"a\addvspace[more=4pt]{12pt}b", raw"a\addvspace more:4pt {12pt}b"),
+    (
+      raw"\hypertarget{bell}{a}\hyperlink[optional]{bell}{b}",
+      raw"\hypertarget{bell}{a}\hyperlink optional:on {bell}{b}",
+    ),
+    (raw"\alph{enumi}", raw"\alph{\value{enumi}}"),
+    (
+      raw"\newlength{\gap}\setlength{\gap}{6pt}a\hspace{\gap}b",
+      raw"\newlength{gap}\setlength{gap}{6pt}a\hspace{\gap}b",
+    ),
+    (raw"\setlength{\parindent}{0pt}a", raw"\set parindent {0pt}a"),
+    (raw"$$x\text[to=3cm]{a}$$", raw"$$x\text to:3cm {a}$$"),
+    (raw"\hbox[to=3cm]{a\hfil b}", raw"\hbox to:3cm {a\hfil b}"),
+    (raw"\hbox{\vrule[width=3pt]a}", raw"\hbox{\vrule width:3pt a}"),
+    (raw"\def s {a}\addto\s{b}\s", raw"\def s {a}\addto s {b}\s"),
+  ])

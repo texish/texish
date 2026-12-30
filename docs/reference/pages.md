@@ -53,7 +53,8 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 | Command | What it does |
 |---|---|
 | `\newpage` | ends the page |
-| `\eject` | ends it, and sets the figures that still wait |
+| `\clearpage` | ends it, and sets the figures that still wait |
+| `\raggedbottom` `\flushbottom` | from here on pages end where their text does, or each is stretched to its full height, one ended by `\newpage` too, unless a `\vfill` stands before that; in the setting `raggedbottom` that is 1 or 0 |
 | `\nextpage` | puts what comes next on another page, with a heading that stands just before it |
 | `\needspace{60pt}` | ends the page if less than that is left on it |
 | `\makeroom{60pt}` | the same, taking a heading along and going ahead of figures that wait |
@@ -88,8 +89,9 @@ They are set as the document is, and not as the text is where the page ends. The
 document has outside every group, and so are the spaces and margins of the lines. The color is that of the document, black or what
 `\global\color` says: a `\color{red}` without `\global` is for the text only. What else a head or a foot is to have, its macro says.
 
-`pageno` is the number of the page as a variable: `\global\set pageno {7}` numbers this page 7. A document that prints its
-numbers in another way defines `\def thepage {\roman{pageno}}`; [`document`](packages/document.md) and
+The number of the page is the counter `page`: `\setcounter{page}{7}` numbers this page 7, and `\value{page}` is what it is. A
+[counter](references.md#counters) that is within it begins again on each page. The variable `pageno` has the same number. A document that prints its
+numbers in another way defines `\def thepage {\roman{page}}`; [`document`](packages/document.md) and
 [`book`](https://github.com/texish/book/blob/v1.0.0/README.md) have a page number and a running head ready made.
 
 **Marks** tell a head what is on its page. `\mark{…}` leaves a text, and the head reads `\firstmark`, the first on the page,
@@ -117,7 +119,7 @@ Still four.
 | `footnotesep` | the space above the line over the notes; may stretch | 10pt |
 | `footnotescale` | their size, as a part of that of the text | 0.8 |
 | `footnoteleading` | the distance of their lines, as a multiple of that size | 1 |
-| `footnoteno` | the number of the last one; `\global\set footnoteno {0}` begins again | 0 |
+| `footnoteno` | the number of the last one, which is the counter `footnote` too; `\setcounter{footnote}{0}` begins again | 0 |
 | `footnoteperpage` | 1: each page begins at 1 | 0 |
 
 [`document`](packages/document.md) has `\marginpar`, which finds the margin by itself.
@@ -125,13 +127,15 @@ Still four.
 ## Columns
 
 ```texish
-\columns gap:18pt {2}{Ash rings. Birch answers. Cedar waits until the line is clear, and then all of them ring at once,
+\begin{multicols}[gap=18pt]{2}
+Ash rings. Birch answers. Cedar waits until the line is clear, and then all of them ring at once,
 four beats and four, until the boat has gone. In fog they ring every minute, and whoever has the log writes down the
-hour, the wind, and the name of the boat.}
+hour, the wind, and the name of the boat.
+\end{multicols}
 ```
 
-`\columns gap:… {n}{…}` sets its content in `n` columns, an em apart where `gap:` is not given, and ends them at one height; with
-`balance:off` each is filled before the next begins. Where a page has room for only one line of each they begin on the next, and a
+`\begin{multicols}{n}` sets its content in `n` columns, an em apart where `gap=` is not given, and ends them at one height; in
+`multicols*` each is filled before the next begins. The command `\columns gap:18pt balance:off {n}{…}` does the same. Where a page has room for only one line of each they begin on the next, and a
 column has no row of a `longtable` alone, be it the first, the last or one between them, where it can end elsewhere. `\columnbreak` ends a column. `\carryover level:1 {…}` says what a column repeats
 at its head when a list goes on in it, as an index does.
 
@@ -182,13 +186,13 @@ which nobody hears twice in one night unless the fog is thick and the keeper has
 
 | Command | What it does |
 |---|---|
-| `\landscape{…}` | content that is wider than it is high, on the next page, turned a quarter; the text goes on filling this one. See [below](#a-page-on-its-side) |
+| `\begin{landscape}…\end{landscape}` | content that is wider than it is high, on the next page, turned a quarter; the text goes on filling this one. See [below](#a-page-on-its-side) |
 | `\shipout label:cover {…}` | a page made of this alone, from the corner of the paper, with no head, foot or number. `folds:{…}` marks where a cover is folded |
 | `\pagecolor{ivory}` | the color of the paper, for all pages from this one on |
 
 ### A page on its side
 
-`\landscape{…}` is for a table or a drawing that is too wide for the page. Its lines are as wide as the text of a page is high:
+The environment `landscape`, or the command `\landscape{…}`, is for a table or a drawing that is too wide for the page. Its lines are as wide as the text of a page is high:
 
 ```texish
 \use{document}

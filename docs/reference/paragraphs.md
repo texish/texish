@@ -81,7 +81,7 @@ texish chooses the breaks of a paragraph all at once, for the most even spaces. 
 |---|---|
 | `~` | a space at which no line ends |
 | `\mbox{…}` | words between which no line ends |
-| `\softhyphen` | a place inside a word where it may be parted, with a hyphen |
+| `\-` | a place inside a word where it may be parted, with a hyphen |
 | `\discretionary{a}{b}{c}` | the same, with `a` before the break, `b` after it, and `c` where there is none |
 | `\allowbreak` | a place where a line may end, and nothing is printed |
 | `\nobreak` | no break here; between paragraphs, no end of a page |
@@ -114,13 +114,14 @@ These settings may also be written the short way, `\hsize=150pt`, for one plain 
 
 | Command | What it does |
 |---|---|
-| `\vskip 12pt plus 4pt` | space down the page; it ends the paragraph. A calculation stands in braces, `\vskip {2 * gap}` |
+| `\vspace{12pt plus 4pt}` | space down the page; it ends the paragraph, also in the midst of one, where LaTeX's puts the space under the line. A calculation may stand there, `\vspace{2 * gap}` |
 | `\vfil` `\vfill` `\vss` | space that fills what is left; `\vfill` goes before `\vfil`, and `\vss` may also shrink |
 | `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more:4pt` adds to it |
 | `\addheadingskip` `\headingskip` | the same above a heading, and the space below one, for the packages |
 | `\hrule` | a line across the page, 0.4pt thick; it takes `width:`, `height:` and `depth:`, which may go on over a line end |
 
-Space at the top of a page falls away. An empty box before it, `\hbox{}`, keeps it: `\hbox{}\vskip 60pt`.
+Space that is written at the top of a page stays, as after `\newpage`; where a page ends by itself at a space, that space falls away. So
+`\vspace*{60pt}` is the same as `\vspace{60pt}`.
 
 `\smallskip`, `\medskip`, `\bigskip`, `\centerline` and the environments that center are in [the package `base`](packages/document.md#type-sizes-and-spaces).
 
@@ -128,11 +129,12 @@ Space at the top of a page falls away. An empty box before it, `\hbox{}`, keeps 
 
 | Command | What it does |
 |---|---|
-| `\hskip 12pt plus 1fil` | space, which may stretch |
+| `\hspace{12pt plus 1fil}` | space, which may stretch. It falls away where a line begins; that of `\hspace*{12pt}` does not |
 | `\hfil` `\hfill` `\hss` | space that fills the line; `\hfill` goes before `\hfil`, and `\hss` may also shrink |
 | `\kern{-1pt}` | a fixed distance, at which no line ends |
 | `\dotfill` `\hrulefill` | fill the line with dots, which stand under those of the lines above, or with a rule |
 | `\leaders\hbox to:10pt{\hss.\hss}\hfill` | fill it with copies of a box, or with a rule; `\cleaders` puts them in the middle of the space, and `\xleaders` spreads them |
+| `\rule{60pt}{1pt}` | a box of ink, 60pt wide and 1pt high; `\rule[-2pt]{60pt}{1pt}` stands 2pt lower |
 | `\vrule` | an upright line, as high as the line of text; it takes `width:`, `height:` and `depth:`, which may go on over a line end |
 
 ```texish

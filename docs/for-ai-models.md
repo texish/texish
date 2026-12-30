@@ -56,7 +56,7 @@ there are no sections and no lists.
 | `\renewcommand{\figurename}{Fig.}` | `\def figurename {Fig.}` |
 | `\setlength{\parindent}{0pt}` | `\set parindent {0pt}`; the other works too |
 | `\geometry{margin=1in}` | `\geometry margin:1in paper:a5 bottom:22mm`, options without braces or commas, before the first words. There is no setting `margin` |
-| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\typeface{noto}\fontsize{11pt}\set baselineskip {13pt}` for the text, `\set docfont {noto}` for the headings |
+| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\typeface{noto}\fontsize{11}{13}`, which works at once, for the text, `\set docfont {noto}` for the headings |
 | `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}` | `\bold{x}` `\italic{x}` `\mono{x}` `\smallcaps{x}` `\sans{x}`; `\emph{x}` is the same |
 | `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}`, `\mono{x}` |
 | `\vspace{6pt}` `\hspace{6pt}` | `\vskip 6pt` or `\vskip {6pt}`, `\hskip 6pt` |
@@ -225,7 +225,7 @@ These stop the run:
 | `\use{tikz}` | `\use: module 'tikz' not found` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}` |
 | `\set n += {1}` | `what is computed stands in braces: \set n = {n + …}` |
-| `\fontsize{11pt}{13pt}` | `\fontsize takes the size alone`; `\set baselineskip {13pt}` after it |
+| `\color[HTML]{14213d}` | `a colour is written with its code or its parts and no model, as \color{#14213d}` |
 | `\set margin {1in}` | a warning: `it is an option of \geometry` |
 | `\set color {red}` | a warning: `\color is a command, and a variable does not take its place` |
 | `\for\x{1,2,3}{…}` `\for\x{1..3}{…}` | a warning, and one turn: `{1 2 3}`, `{\range{1}{3}}` |
