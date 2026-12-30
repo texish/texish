@@ -958,17 +958,17 @@ and `centerbelow`.
 |---|---|---|---|
 | `\abstractname` | Abstract | `\equationname` | Equation |
 | `\contentsname` | Contents | `\itemname` | item |
-| `\listoffiguresname` | List of Figures | `\footnotename` | footnote |
-| `\listoftablesname` | List of Tables | `\continuedname` | continued |
+| `\listfigurename` | List of Figures | `\footnotename` | footnote |
+| `\listtablename` | List of Tables | `\continuedname` | continued |
 | `\listoflistingsname` | List of Listings | `\tobecontinuedname` | Continued on the next page |
-| `\sectionname` | Section | `\bibliographyname` | References |
+| `\sectionname` | Section | `\refname` | References |
 | `\subsectionname` | Subsection | `\indexname` | Index |
 | `\subsubsectionname` | Subsubsection | `\indexsymbolsname` | Symbols |
 | `\appendixname` | Appendix | `\indexnumbersname` | Numbers |
 | `\figurename` | Figure | `\indexothername` | Other scripts |
 | `\tablename` | Table | `\indexcontinuedname` | continued |
-| `\listingname` | Listing | `\seename`, `\seealsoname` | see, see also |
-| `\codelinename` | Line | `\glossaryname`, `\acronymsname` | Glossary, Abbreviations |
+| `\listingname` | Listing | `\seename`, `\alsoname` | see, see also |
+| `\codelinename` | Line | `\glossaryname`, `\acronymname` | Glossary, Abbreviations |
 
 ## For writers of packages
 
