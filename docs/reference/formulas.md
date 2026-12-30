@@ -100,7 +100,8 @@ It is a [typeface](fonts.md#typeface-and-size) by any of its names, or a font fi
 ```
 
 ```text
-\setmathfont: 'Noto Serif' is no font for formulas: it has no table MATH
+\setmathfont: 'Noto Serif' is no font for formulas: it has no table MATH (line 1, column 13):
+\setmathfont{Noto Serif}
 ```
 
 The options are in brackets, after the font or before it:

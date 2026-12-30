@@ -115,3 +115,6 @@ In fonts that have more tables than Latin Modern Math, as Garamond-Math and STIX
 - **Large operators whose foot is above the baseline**, as ⋃ in STIX Two Math: LuaTeX centres them as though they reached down to it.
 - **The empty set.** Unicode-math has U+2205 for `\emptyset` too, and texish the zero with a stroke, where the font has one.
 - **Fences and roots in a script.** LuaTeX takes the font's form for scripts where it is large enough. texish takes the first of the font's sizes, which in Latin Modern Math has the same measures.
+
+One difference in Garamond-Math is of texish and not of the font: in `flalign-none` the widest cell is in a line without a number, and texish leaves room beside it for the number, where
+amsmath adds the number to the width of its own line. The columns stand 0.7pt further left.
