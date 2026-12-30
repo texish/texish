@@ -16,6 +16,9 @@ private registerCounters(processor: Processor)
   processor.registerFunction("value", 1, counters.value)
   processor.registerFunction("counterexists", 1, counters.exists)
 
+// How a count that is held elsewhere is read, and how it is set.
+data HostedCount(read: () -> int, write: int -> Outcome)
+
 // A count stays at the largest or smallest number rather than pass it.
 private class Counters
   private val counts = mutable.Map[string, int]()
@@ -25,6 +28,24 @@ private class Counters
 
   // What each [Counters.restoring] that runs will put back, the innermost last.
   private val kept = Buffer[mutable.Map[string, int]]()
+
+  // The counters whose count is held elsewhere, as the number of the page is.
+  private val hosted = mutable.Map[string, HostedCount]()
+
+  // Makes `name` a counter whose count is `held`, unless a document makes one of its own of the name.
+  host(name: string, held: HostedCount) = hosted(name) = held
+
+  // Whether there is a counter `name`.
+  has(name: string) -> bool = hosted.contains(name) or counts.contains(name)
+
+  // The count of the counter `name`.
+  count(name: string) -> int = hosted.get(name).fold(counts.getOrElse(name, 0), _.read())
+
+  private put(name: string, n: int) -> Outcome = hosted.get(name) match
+    Some(held) -> held.write(n)
+    None ->
+      counts(name) = n
+      Ok(())
 
   // Runs `body`, and gives every counter the count it had before it.
   restoring[A](body: () -> A) -> A
@@ -39,9 +60,11 @@ private class Counters
   rehearsing[A](body: () -> A) -> A
     val within = mutable.Map.from(parents)
     val outer = kept.toVector
+    val held = hosted.toMap
     kept.clear()
     defer
       kept ++= outer
+      hosted ++= held
       parents.clear()
       for (child, parent) in within do parents(child) = parent
     restoring(body)
@@ -64,36 +87,42 @@ private class Counters
     counts.clear()
     for (counter, n) in all do counts(counter) = n
 
-  // `\newcounter{name}`: the counter, at zero.
+  // `\newcounter{name}`: the counter, at zero. With `[parent]` after it, it is within that one, as `\counterwithin` has it.
   declare(processor: Processor, place: Option[Position]) -> Outcome
     val counter = name(processor, place)?
     processor.noteMaker(counter, place)
+    val given = processor.bracketsOf("newcounter", ["within"], place, inOrder = ["within"])?
+    val parent = given.get("within").map(_.toString.trim)
+    if parent is Some(its) then check(its, processor, place)?
     make(counter)
+    if parent is Some(its) then parents(counter) = its
     Ok(())
 
   // Makes the counter `name`, at zero.
-  make(name: string) = counts(name) = 0
+  make(name: string)
+    hosted.remove(name)
+    counts(name) = 0
 
   // `\setcounter{name}{number}`. This and the commands after it are for a counter that there is.
   assign(processor: Processor, place: Option[Position]) -> Outcome
     val counter = known(processor, place)?
-    counts(counter) = integerArgument(processor, place)?
-    Ok(())
+    put(counter, integerArgument(processor, place)?)
 
   // `\addtocounter{name}{number}`: the number may be negative.
   add(processor: Processor, place: Option[Position]) -> Outcome
     val counter = known(processor, place)?
     val amount = integerArgument(processor, place)?
-    counts(counter) = count(counter) +| amount
-    Ok(())
+    put(counter, count(counter) +| amount)
 
   // `\stepcounter{name}`: adds one, and takes back to zero the counters within this one, and those within
   // them.
   step(processor: Processor, place: Option[Position]) -> Outcome
     val counter = known(processor, place)?
-    counts(counter) = count(counter) +| 1
-    resetWithin(counter, {counter})
-    Ok(())
+    put(counter, count(counter) +| 1)?
+    stepped(counter)
+
+  // Takes back to zero the counters within the counter `name`, which has gone on, and those within them.
+  stepped(name: string) -> Outcome = resetWithin(name, {name})
 
   // `\counterwithin{child}{parent}`: stepping the parent resets the child.
   within(processor: Processor, place: Option[Position]) -> Outcome
@@ -118,21 +147,21 @@ private class Counters
 
   // `\counterexists{name}`: 1 for a counter that has been declared, and 0 for any other.
   exists(processor: Processor, place: Option[Position]) -> Outcome =
-    processor.outputValue(Num(if counts.contains(name(processor, place)?) then 1.0 else 0.0))
+    processor.outputValue(Num(if has(name(processor, place)?) then 1.0 else 0.0))
 
-  private count(counter: string) -> int = counts.getOrElse(counter, 0)
-
-  // Reads the name of a counter that there is. The number of the page is none, and is set as a variable.
+  // Reads the name of a counter that there is.
   private known(processor: Processor, place: Option[Position]) -> Result[string, TexishError]
     val counter = name(processor, place)?
-    if counts.contains(counter) then return Ok(counter)
-    val instead =
-      if counter == "page"
-        raw"; the number of the page is pageno, set with \global\set pageno {7}"
-      else
-        val names = processor.handler.variables
-        meantBy(counter, counts.keys.toVector.filter(name -> not names.isInner(name)))
-    failure(s"there is no counter '$counter'$instead", place)
+    check(counter, processor, place)?
+    Ok(counter)
+
+  // Fails where there is no counter `counter`.
+  private check(counter: string, processor: Processor, place: Option[Position]) -> Outcome
+    if has(counter) then return Ok(())
+    val names = processor.handler.variables
+    val others = hosted.keys.toVector
+      ++ counts.keys.toVector.filter(name -> not names.isInner(name))
+    failure(s"there is no counter '$counter'${meantBy(counter, others)}", place)
 
   // A counter's name is a value, so it may be computed. A command that gives no text, as a length and a name that is
   // not set do, is an error: a counter is named by its word and has no command of its own.
@@ -153,8 +182,9 @@ private class Counters
 
   // `reset` holds the counters this step has reached, so that counters within one another in a circle are
   // each taken once.
-  private resetWithin(parent: string, reset: Set[string])
+  private resetWithin(parent: string, reset: Set[string]) -> Outcome
     for (child, its) in parents
       if its == parent and not reset.contains(child)
-        counts(child) = 0
-        resetWithin(child, reset.incl(child))
+        put(child, 0)?
+        resetWithin(child, reset.incl(child))?
+    Ok(())

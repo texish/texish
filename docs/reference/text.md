@@ -133,7 +133,7 @@ For emphasis see [`\emph`](fonts.md#shapes).
 | Command | What it does |
 |---|---|
 | `\verb\|x_1 \set\|` | the characters between the two signs exactly as they are, in the monospaced font; any sign may stand on both sides |
-| `\mono{…}` | words in the monospaced font, in which commands still work |
+| `\texttt{…}` | words in the monospaced font, in which commands still work |
 | `\detokenize{…}` | the source of its argument as text, in the font of the text |
 | `\breakanywhere{…}` | a long number or a checksum, which may go on on the next line after any character, without a hyphen |
 

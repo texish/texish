@@ -8,8 +8,8 @@ import texish.engine.{
 }
 
 import texish.lang.{
-  AfterOptions, Macro, Outcome, Position, Primitive, Processor, TableEntry, TexishError, Token,
-  failure, itemEnd
+  AfterOptions, HostObject, Macro, Outcome, Position, Primitive, Processor, TableEntry, TexishError,
+  Token, Value, failure, itemEnd
 }
 
 import texish.lang.{Active, BeginGroup, ControlSeq, EndGroup, EndOfInput, Newline, Space}
@@ -49,6 +49,45 @@ private val partRuleWeight = 0.03
 
 // The commands that stand at the start of a row, besides those.
 private val rowCommands = ["noalign", "cline", "cmidrule", "rowcolor", "rowcolors"]
+
+// The colours that the rows of a table have by turns from the row `from` on, the first that comes after this being 1: `odd`
+// and `even` by its number.
+private class RowTurns(from: int, odd: Option[Color], even: Option[Color]): HostObject
+  colorOf(row: int) -> Option[Color] =
+    if row < from then None elif row mod 2 == 1 then odd else even
+
+impl Display for RowTurns
+  display(out: Writer, spec: FormatSpec) = out.writeField("", spec)
+
+// The name, which no document can write, of the variable that has the [RowTurns] for the tables that come next in the group.
+private val turnsName = "rows of tables"
+
+private rowTurnsBefore(t: Typesetting) -> Option[RowTurns] = t.handler.get(turnsName) match
+  Value.Native(turns: RowTurns) -> Some(turns)
+  _ -> None
+
+// `\rowcolors{row}{odd}{even}` before a table: its rows are shaded by turns, those with an odd number in the first of the two
+// colours and the others in the second, from the one numbered `row` on. It holds for the tables that come next in the group.
+// Where a row of a table begins, the row that comes next is the first.
+private setRowColors(t: Typesetting, place: Option[Position]) -> Outcome =
+  t.handler.set(turnsName, Value.Native(readRowTurns(t, place)?))
+
+// Reads what `\rowcolors` has: the number of a row and two colours, or the colours alone. A colour that is empty is none.
+private readRowTurns(t: Typesetting, place: Option[Position]) -> Result[RowTurns, TexishError]
+  val p = t.processor
+  val first = p.readBareArgument(place)?
+  val row = if first.forall(_.isBlank) then None else p.evalTokensExpr(first, place)? match
+    Value.Num(n) -> Some(n.toInt)
+    Value.Text(text, _) -> text.trim.toIntOption
+    _ -> None
+  if row.exists(_ < 1) then return failure(raw"\rowcolors: the rows are counted from 1", place)
+  if row.isEmpty then p.pushBack([BeginGroup(place)] ++ first ++ [EndGroup(place)])
+  turnColor() -> Result[Option[Color], TexishError]
+    val written = p.readBareArgument(place)?
+    if written.forall(_.isBlank) then return Ok(None)
+    p.pushBack([BeginGroup(place)] ++ written ++ [EndGroup(place)])
+    readTint(t, "rowcolors", place).map(Some)
+  Ok(RowTurns(row getOrElse 1, turnColor()?, turnColor()?))
 
 // What is being built while a table is read: the table itself, between its rows, or in it a cell, or material
 // between two rows. `&` is the table's own character in each; `#` is that only in the templates, and prints itself here.
@@ -240,8 +279,16 @@ private class TableMode(
   // How many parts the table had when the last `\hline` was drawn.
   private var lineAt = -1
 
-  // The colours that the rows take by turns from here on, and how many have.
-  private var turns: Vector[Option[Color]] = []
+  // What a `\rowcolors` before this table has said of its rows.
+  private val turnsBefore = rowTurnsBefore(t)
+
+  // The colours that the rows take by turns, and how many rows there have been since that was said. What was said before the
+  // table that this one stands in is said of that alone.
+  private var turns: Option[RowTurns] =
+    engine.modeUnder(_ is not TablePart) match
+      around: TablePart ->
+        turnsBefore.filter(said -> not around.table.turnsBefore.exists(_ === said))
+      _ -> turnsBefore
   private var turned = 0
 
   // Begins the next row, after the material and the rules that come before it, unless the table has ended.
@@ -263,7 +310,7 @@ private class TableMode(
           shade = Some(readTint(t, "rowcolor", place)?)
         ControlSeq("rowcolors", place) ->
           processor.nextToken()
-          turns = [turnColor(place)?, turnColor(place)?]
+          turns = Some(readRowTurns(t, place)?)
           turned = 0
         ControlSeq("noalign", place) ->
           processor.nextToken()
@@ -287,9 +334,8 @@ private class TableMode(
           ruleAcross(name, thickness)?
           if name == "hline" then lineAt = builder.length
         _ ->
-          val turn = if turns.isEmpty then None else turns(turned mod turns.length)
           turned += 1
-          builder.startRow(shade.orElse(turn))
+          builder.startRow(shade.orElse(turns.flatMap(_ colorOf turned)))
           return startCell()
 
   private startCell() -> Outcome
@@ -448,14 +494,6 @@ private class TableMode(
         s"\\$name takes the first and last of columns 1 to ${builder.columns}, as 1-${builder.columns}, not '${written.trim}'",
         place,
       )
-
-  // Reads one of the two colours of `\rowcolors{…}{…}`, which has the rows from here on shaded by turns. One that is
-  // empty is none.
-  private turnColor(place: Option[Position]) -> Result[Option[Color], TexishError]
-    val written = processor.readBareArgument(place)?
-    if written.forall(_.isBlank) then return Ok(None)
-    processor.pushBack([BeginGroup(place)] ++ written ++ [EndGroup(place)])
-    readTint(t, "rowcolors", place).map(Some)
 
   override add(box: Box) -> Outcome = builder.add(box)
 

@@ -12,9 +12,9 @@ These take the words that they change:
 | Command | What it does |
 |---|---|
 | `\emph{…}` | emphasis: italic, and upright in a text that is italic already |
-| `\bold{…}` `\italic{…}` `\slanted{…}` | bold, italic, or upright letters that lean |
-| `\smallcaps{…}` `\allsmallcaps{…}` | small capitals: for the small letters, or for the capitals too |
-| `\sans{…}` `\serif{…}` `\mono{…}` | the sans-serif, the serif or the monospaced letters that go with the text |
+| `\textbf{…}` `\textit{…}` `\textsl{…}` | bold, italic, or upright letters that lean |
+| `\textsc{…}` `\allsmallcaps{…}` | small capitals: for the small letters, or for the capitals too |
+| `\textsf{…}` `\textrm{…}` `\texttt{…}` | the sans-serif, the serif or the monospaced letters that go with the text |
 
 These change all that comes after them in the group:
 
@@ -22,7 +22,7 @@ These change all that comes after them in the group:
 |---|---|
 | `\bfseries` `\mdseries` | bold, and the usual weight again |
 | `\itshape` `\slshape` `\upshape` | italic, slanted, upright |
-| `\emshape` | as `\emph`: italic, or upright where the text is italic |
+| `\em` | as `\emph`: italic, or upright where the text is italic |
 | `\scshape` `\allscshape` | small capitals |
 | `\rmfamily` `\sffamily` `\ttfamily` | the serif, the sans-serif and the monospaced letters |
 | `\normalfont` | all of these back to the usual |
@@ -40,7 +40,7 @@ fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
 |---|---|
 | `\font ebgaramond 11 regular` | typeface, size and style at once. The style is one word; one of several words is in braces, `\font ebgaramond 11 {bold italic}`, since a word after the style is text. It is `regular` where the line or the group ends before it |
 | `\typeface{ebgaramond}` | another typeface, in the size and style of the text. In the sans-serif or the typewriter it goes on in that of the new typeface; where that has none, its roman is set, with a warning |
-| `\fontsize{14}` | another size; `\fontsize{0.8em}` is a part of the size there is. The lines are 1.2 times that apart, or what `\set baselineskip {13pt}` after it says; the size is the only argument |
+| `\fontsize{11}{13}` | another size, with the lines 13pt apart; `\fontsize{11}` has them 1.2 times the size apart, and `\fontsize{0.8em}` is a part of the size there is. It works at once, where LaTeX's waits for `\selectfont` |
 | `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
 | `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document, or in a [project](projects.md#naming-files) from its root, as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
 | `\fontfeatures{oldstyle ss01 -liga}` | features of the font: `oldstyle` or `lining`, and `proportional` or `tabular`, for figures, or any four letters that the font knows. A `-` leaves one out. It holds through changes of font |
@@ -126,7 +126,7 @@ One of [`\loadfont`](#typeface-and-size) is loaded first.
 `\glyphheight` and `\glyphdepth` give in points how far the ink of a character reaches to the right, above the baseline and
 below it; the last argument is its number in Unicode. A character that the typeface lacks is measured, and warned of, as text sets it.
 
-`\strut` is an invisible box as high and as deep as a line, and `\italiccorrection` room for a letter that leans over what
+`\strut` is an invisible box as high and as deep as a line, and `\/` room for a letter that leans over what
 comes next.
 
 ## Languages
@@ -136,9 +136,9 @@ The language says where words are parted at the end of a line, how quotations ar
 
 | Command | What it does |
 |---|---|
-| `\language{fr}` | the text is French, to the end of the group. The names are those of the web: `en-us`, which a document starts in, `en-gb`, `de`, `sr-Cyrl`, `ja`. With `none` no word is parted |
-| `\foreign{de}{Schadenfreude}` | a few words in another language |
-| `\thelanguage` | the language as it is now |
+| `\selectlanguage{fr}` | the text is French, to the end of the group. The names are those of the web: `en-us`, which a document starts in, `en-gb`, `de`, `sr-Cyrl`, `ja`. With `none` no word is parted |
+| `\foreignlanguage{de}{Schadenfreude}` | a few words in another language |
+| `\languagename` | the language as it is now |
 | `\hyphenation{boat-swain texish}` | where these words are parted, in the language in force; one without a hyphen nowhere |
 | `\loadhyphenation{elvish}{elvish.tex}` | patterns from a file, for a language of that name |
 | `\rtl` `\ltr` | the text is read from the right, or from the left. Before anything else in the document, `\rtl` is said of the pages too, which are then bound at the right |

@@ -1,16 +1,16 @@
 module texish.typeset
 
 import texish.assets.AssetKind
-import texish.engine.FontChoice
+import texish.engine.{FontChoice, Param, glueIn}
 import texish.font.{MonoScale, Typefaces, featureNamed}
-import texish.lang.{AfterOptions, Amount, Body, LastSetting, Setting}
+import texish.lang.{AfterOptions, Amount, AmountAfter, Body, LastSetting, Setting}
 
 import texish.lang.{
   Code, Command, Outcome, Position, TexishError, Token, Value, failure, stripOuterBraces,
   foldersFor, unreadableFile
 }
 
-import texish.layout.{Box, GlyphExtents, shift}
+import texish.layout.{Box, Glue, GlyphExtents, shift}
 import texish.opentype.ScriptShape
 
 // How a command of the text goes on from the font it is in.
@@ -62,18 +62,20 @@ private registerFontChoices(t: Typesetting)
         )
       _ -> failure(raw"\font expects <typeface> <size> <style>", place))
 
-  // `\fontsize{size}`: another size, in the typeface and style of the text.
-  // LaTeX's has the distance of the lines as a second argument, which would be text here.
-  p.registerChange("fontsize", [Amount], (_, place) ->
+  // `\fontsize{size}{leading}`: another size, in the typeface and style of the text, and how far apart the baselines are.
+  // Without the second that is 1.2 times the size. It is an amount in braces straight after the first: any other group
+  // there is text.
+  p.registerChange("fontsize", [Amount, AmountAfter], (_, place) ->
     val size = p.evalAmount(p.readQuantitySpan(place)?, place)?
-    if p.amountInBracesNext is Some(leading)
-      return failure(
-        s"\\fontsize takes the size alone; the distance of the lines is set after it, \\fontsize{…}\\set baselineskip {$leading}",
-        place,
-      )
-    t.amount(size) match
-      Some(points) -> t.changeFont(_.sized(points), place)
-      None -> failure(raw"\fontsize expects a number", place))
+    if t.amount(size) is not Some(points)
+      return failure(raw"\fontsize expects a number", place)
+    val leading =
+      if p.amountInBracesNext then Some(p.evalAmount(p.readQuantitySpan(place)?, place)?) else None
+    t.changeFont(_.sized(points), place)?
+    if leading is Some(distance)
+      val glue = glueIn(p.quantityOf(distance)).orElse(t.amount(distance).map(Glue(_)))
+      if glue is Some(skip) then t.engine.params.set(Param.baselineSkip, skip)
+    Ok(()))
 
   // `\fontscale{factor}{style}`: the typeface of the text at a part of its size, in the style given, read as that of
   // `\font` is.
@@ -109,7 +111,7 @@ private registerDeclarations(t: Typesetting)
     t.processor.registerChange(name, [], (_, place) -> t.changeFont(change, place))
   declare("itshape", _.italic)
   declare("slshape", _.slanted)
-  declare("emshape", _.emphasized)
+  for name in ["em", "emshape"] do declare(name, _.emphasized)
   declare("scshape", _.smallCaps)
   declare("allscshape", _.allSmallCaps)
   declare("upshape", _.upright)
@@ -130,8 +132,8 @@ private registerDeclarations(t: Typesetting)
 // Commands that set their argument in another font.
 //
 // No line breaks at the spaces of one that is `shapebreaklimit` characters or fewer, which is none where that
-// is not set, and for `\mono` `monobreaklimit`, which is 20 where that is not set. In a formula `\mono`, `\sans` and
-// `\serif` set text, and the others change nothing.
+// is not set, and for `\texttt` `monobreaklimit`, which is 20 where that is not set. In a formula `\texttt`, `\textsf` and
+// `\textrm` set text, and the others change nothing.
 private registerSpans(t: Typesetting)
   val limit = SpanLimit("shapebreaklimit", 0.0)
   span(name: string, look: Command, command: Command) =
@@ -139,25 +141,26 @@ private registerSpans(t: Typesetting)
   shape(name: string, change: FontChange) =
     span(name, (_, place) -> t.changeFont(change, place), (p, place) ->
       t.fontSpan(p.readContentArgument(place)?, limit, () -> t.changeFont(change, place)))
-  shape("bold", _.bold)
-  shape("italic", _.italic)
-  shape("slanted", _.slanted)
+  for name in ["textbf", "bold"] do shape(name, _.bold)
+  for name in ["textit", "italic"] do shape(name, _.italic)
+  for name in ["textsl", "slanted"] do shape(name, _.slanted)
   shape("emph", _.emphasized)
-  shape("smallcaps", _.smallCaps)
+  for name in ["textsc", "smallcaps"] do shape(name, _.smallCaps)
   shape("allsmallcaps", _.allSmallCaps)
   role(name: string, change: FontChange) =
     span(name, (_, place) -> t.changeFont(change, place), (_, place) ->
       t.roleSpan(t.processor.readContentArgument(place)?, limit, () -> t.changeFont(change, place)))
-  role("sans", _.sans)
-  role("serif", _.roman)
-  span("mono", (_, place) -> t.enterTypewriter(place), (_, place) ->
-    val body = t.processor.readContentArgument(place)?
-    if t.setsText and strayLineEnd(body) is Some(at)
-      t.handler.warnHere(
-        raw"\mono: \\ ends the line here; a backslash is written \textbackslash, or the words in \verb|…|",
-        at,
-      )
-    t.roleSpan(body, SpanLimit("monobreaklimit", 20.0), () -> t.enterTypewriter(place)))
+  for name in ["textsf", "sans"] do role(name, _.sans)
+  for name in ["textrm", "serif"] do role(name, _.roman)
+  for name in ["texttt", "mono"]
+    span(name, (_, place) -> t.enterTypewriter(place), (_, place) ->
+      val body = t.processor.readContentArgument(place)?
+      if t.setsText and strayLineEnd(body) is Some(at)
+        t.handler.warnHere(
+          s"\\$name: \\\\ ends the line here; a backslash is written \\textbackslash, or the words in \\verb|…|",
+          at,
+        )
+      t.roleSpan(body, SpanLimit("monobreaklimit", 20.0), () -> t.enterTypewriter(place)))
 
 // Where the first `\\` is that is meant as a backslash, in what is set in the typewriter: in a single word, `a\\b` or
 // `\\alpha`, or alone. One beside a space, at the end, or with a length after it, `\\[3pt]`, ends a line, as may one in

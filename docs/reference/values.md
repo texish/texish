@@ -20,11 +20,11 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\def name a b= [c:3] {…}` | a macro, whether or not there is one of the name |
 | `\keep` `\global` | before a `\set`, `\newcommand` and the two like it, `\def`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
 | `\gdef` | is `\global\def` |
-| `\let new old` | another name for a command |
-| `\addto name {…}` | puts code at the end of a macro |
-| `\usename{name}` | runs the command whose name is worked out, in a formula a sign too, `\usename{alpha}` |
+| `\let\new\old` | another name for a command; `\let\new=\old` is the same |
+| `\addto\name{…}` | puts code at the end of a macro |
+| `\UseName{name}` | runs the command whose name is worked out, in a formula a sign too, `\UseName{alpha}` |
 | `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it; nothing where there is no such macro, as `\inplace{name}` with a name worked out |
-| `\newlength{gap}` `\setlength{gap}{6pt}` `\addtolength{gap}{2pt}` | a length, set and added to; `\set gap = {gap + 2pt}` does the same |
+| `\newlength{\gap}` `\setlength{\gap}{6pt}` `\addtolength{\gap}{2pt}` | a length, set and added to; `\set gap = {gap + 2pt}` does the same |
 | `\detokenize{…}` | its argument as it is written, nothing in it run |
 | `\scantokens{…}` | the reverse: reads a text as source. `dir:` is where the files in it are looked for |
 
@@ -180,7 +180,8 @@ A field that no item has is an error that names those there are:
 | Command | What it gives |
 |---|---|
 | `\cat{a}{b}` | two joined; as a function any number, `cat("a", b, "c")` |
-| `\upcase{…}` `\downcase{…}` `\trim{…}` | in capitals, in small letters, without spaces at its ends |
+| `\MakeUppercase{…}` `\MakeLowercase{…}` | in capitals, in small letters. The fonts, colors and boxes in it stay, and formulas are as they were |
+| `\trim{…}` | without spaces at its ends |
 | `\split{a,b}{,}` | the parts between a sign |
 | `\replace{text}{from}{to}` | every place where a text occurs |
 | `\startswith{text}{part}` `\endswith{text}{part}` | whether it does |
@@ -193,8 +194,8 @@ A field that no item has is an error that names those there are:
 
 | Command | What it does |
 |---|---|
-| `\use{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document. `\use{./box}` looks beside the document first. A [project](projects.md#packages-in-a-folder) can have packages in folders |
-| `\include{chapter1.texish}` | reads a file as if it stood here |
+| `\usepackage{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document; `\usepackage{box, math}` loads two. A package takes no options: its settings are given after it. `\usepackage{./box}` looks beside the document first. A [project](projects.md#packages-in-a-folder) can have packages in folders |
+| `\input{chapter1}` | reads a file as if it stood here, `chapter1` or `chapter1.texish` |
 | `\whenused{box}{…}` | runs code when that package has been loaded, or never |
 | `\readdata{stations.csv}` | what a file of data holds, CSV, TSV, JSON, JSONL or SIFT; see [data from a file](language.md#data-from-a-file) |
 | `\datarows{\names}{fields}` | the same written in the document |
@@ -222,10 +223,29 @@ The gate does not close.
 
 | Command | What it does |
 |---|---|
-| `\addtohook name {…}` `\usehook name` | adds code to a list, and runs all of it, for packages that leave a place for others |
-| `\message{…}` | prints a line where texish runs |
+| `\AddToHook{name}{…}` `\UseHook{name}` | adds code to a list, and runs all of it, for packages that leave a place for others |
+| `\typeout{…}` | prints a line where texish runs |
 | `\warning{…}` | prints a warning with the place |
 | `\error{…}` | stops with a message |
 | `\errorat{\text}{5}{…}` | the same, at the fifth character of what a parameter `<text>` was given |
 | `\warningat{\text}{5}{…}` | a warning at that place |
 | `\codesyntax` | in a package: spaces and line ends in what follows are only layout |
+
+## Other names
+
+Some commands have a second name, which does the same:
+
+| Name | Also |
+|---|---|
+| `\textbf` `\textit` `\textsl` `\textsc` | `\bold` `\italic` `\slanted` `\smallcaps` |
+| `\textsf` `\textrm` `\texttt` `\em` | `\sans` `\serif` `\mono` `\emshape` |
+| `\vspace{…}` `\hspace{…}` | `\vskip` `\hskip`, whose length may stand without braces |
+| `\input` `\usepackage` | `\include` `\use` |
+| `\clearpage` `\-` `\/` | `\eject` `\softhyphen` `\italiccorrection` |
+| `\selectlanguage` `\foreignlanguage` `\languagename` | `\language` `\foreign` `\thelanguage` |
+| `\begin{multicols}` `\begin{landscape}` | `\columns{n}{…}` `\landscape{…}` |
+| `\typeout` `\UseName` `\AddToHook` `\UseHook` | `\message` `\usename` `\addtohook` `\usehook` |
+| `\MakeUppercase` `\MakeLowercase` | `\upcase` `\downcase` |
+| `\verbatiminput` `\nolinkurl` `\addlistentry` | `\verbatimfile` `\breakaddress` `\addcontentsline` |
+| `\hypersetup{pdftitle={…}}` | `\pdfinfo{title}{…}` |
+| `\linethickness` in a drawing | `\linewidth` |
