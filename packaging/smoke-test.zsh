@@ -48,7 +48,7 @@ try "text, formulas and listings" $alone[1] page 0 ""
 try "bar code, music, chess and chords" $alone[1] packages 0 ""
 try "QR code" $alone[1] qrcode 0 ""
 try "slides" $alone[1] slides 0 ""
-try "EB Garamond without texish-fonts" $alone[1] garamond 1 "*there is no typeface 'ebgaramond' here: $cure*"
+try "EB Garamond without texish-fonts" $alone[1] garamond 1 "*there is no typeface 'EB Garamond' here: $cure*"
 try "scripts without texish-fonts" $alone[1] scripts 0 "*made for Hebrew is not here: $cure*typeface for Chinese here: $cure*"
 
 # the two unpacked side by side

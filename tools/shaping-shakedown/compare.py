@@ -107,12 +107,12 @@ def drawn(trace, font):
 def with_texish(words, face, font, rtl, folder, engine, home):
     """As with_harfbuzz. A word stands on a page of its own between two bars, which say where it begins and ends."""
     source, trace = os.path.join(folder, "words.texish"), os.path.join(folder, "words.trace")
-    bar = r"\vrule width:1 height:9 depth:0"
+    bar = r"\vrule[width=1, height=9, depth=0]"
     with open(source, "w", encoding="utf-8") as f:
-        f.write(f"\\font {face} {SIZE} regular\n")
+        f.write(f"\\setmainfont{{{face}}}\\fontsize{{{SIZE}}}\n")
         for word in words:
-            inside = f"\\rtl\\hbox order:line{{{word}}}" if rtl else f"\\hbox{{{word}}}"
-            f.write(f"\\noindent\\hbox{{{bar}{{{inside}}}{bar}}}\\vfill\\eject\n")
+            inside = f"\\rtl\\hbox[order=line]{{{word}}}" if rtl else f"\\hbox{{{word}}}"
+            f.write(f"\\noindent\\hbox{{{bar}{{{inside}}}{bar}}}\\vfill\\newpage\n")
     error = tracer.run(engine, home, source, trace, os.path.join(folder, "words.pdf"))
     if error is not None:
         sys.exit(f"{engine} failed:\n{error}")
