@@ -149,7 +149,7 @@ A quotation in a quotation is not styled again, or each would be smaller than th
 ## Kinds
 
 Where a document makes its own elements, as `\newtheorem{lemma}` and `\newboxkind{warning}` do, the kind has one name of
-its own, `\lemmastyle`. It is run after the family's `\theoremstyle` and before anything is set, so it may change any
+its own, `\lemmastyle`. It is run after the family's `\theorembodystyle` and before anything is set, so it may change any
 setting of the family for that kind:
 
 ```texish
@@ -157,7 +157,7 @@ setting of the family for that kind:
 ```
 
 The `\upshape` is there because the head's style is set over that of the text, which is italic. `\newtheorem{theorem}` has
-no style of its own, since its name is the family's.
+no style of its own: `\theoremstyle{definition}` is the command that chooses among the looks of the package.
 
 It need not exist. A package runs it with `\inplace{\cat{\env}{style}}`, which runs the macro whose name it works out, and
 nothing where there is none. Every style and every `\…open` is run with `\inplace`, `\inplace\boxstyle`: what it sets then
