@@ -79,7 +79,7 @@ def run(job):
     if info == "unclosed": return f"{shown}: the block is not closed"
     package, data = package_of(page)
     source, shift = "\n".join(body) + "\n", 0
-    if package and f"\\use{{{package}}}" not in source: source, shift = f"\\use{{{package}}}\n" + source, 1
+    if package and not re.search(r"\\use(package)?\{%s\}" % package, source): source, shift = f"\\use{{{package}}}\n" + source, 1
     name = f"{package or os.path.basename(page)[:-3]}-{line}"
     place = os.path.join(work, str(abs(hash(page))), str(line))
     os.makedirs(place)

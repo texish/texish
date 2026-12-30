@@ -46,6 +46,19 @@ tools/move-package.zsh [--dry-run] <name> <directory> [<file>=<new name>...]
 Makes the repository with the history of the package, its page and its tests, and links it into `packages/`. It needs
 `git filter-repo`.
 
+## Give sources LaTeX's names
+
+```
+tools/convert-names.py --dry <file>…
+tools/convert-names.py <file>…
+tools/convert-names-test.py
+```
+
+Writes texish sources, the sources in avin's tests and those in Markdown with the names, options and definitions of
+[LaTeX's names](../docs/latex-names.md). A document and the files that it reads are given together. What it cannot decide
+it lists on stderr; keep the list of the first run, since a second one lists less. The packages come first, as the
+documents are read by what these define. Set the pages before and after, and compare them.
+
 # Judging pages against the reference engine
 
 The corpus is `scripts/*.script`, with `packages/` and `grammars/`. The two that render and

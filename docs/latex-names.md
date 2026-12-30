@@ -382,8 +382,8 @@ The table is for people who know texish, so its first part can go with version 1
 
 ## 6. The conversion
 
-`tools/convert-expressions.py` was the last such tool, 1100 lines of Python. It parted a source into commands, groups and text, learned all macros from their definitions in the packages and the files read, and then rewrote; what it could not decide
-it left and listed on stderr, and a person did those. It was run on the packages, the scripts and the strings in tests, with `--dry` first. That way is taken again, in a new `tools/convert-names.py`, with the same reader of sources.
+`tools/convert-names.py` does it. It parts a source into commands, groups and text, learns all macros from their definitions in the packages and the files read, in the old form and in the new, and then rewrites. What it cannot decide
+it leaves and lists on stderr with file, line and reason, and a person does those. `--dry` shows the changes and writes nothing. **The list of the first run is to be kept**: what was changed and has to be looked at is not listed by a second one.
 
 **What it does by itself:**
 
@@ -391,18 +391,24 @@ it left and listed on stderr, and a person did those. It was run on the packages
 - options: it knows from the engine's list and from the definitions which command has which options, puts them in brackets, joins several brackets, takes away braces that are no longer needed, and turns `on` and `off` of switches into `true` and `false`;
 - `\def` to `\newcommand` or `\renewcommand`, by whether the name is known where it stands: the engine's names, those of the packages that the file loads, those defined before it at the same level;
 - parameters to the list in brackets;
-- `\vskip` and `\hskip` with `plus` and `minus` into one argument; `\vrule` with a width and a height, and nothing around that needs its height, to `\rule`;
+- switches of macros, `[loud:off]` to `[loud=false]`, with the conditions that ask for them, `\if {\loud = "on"}` to `\if {loud}`, and the variables that are given to a switch of a command and to nothing else;
+- `\vskip` and `\hskip` with `plus` and `minus` into one argument; `\vrule` and `\hrule` to `\rule` where the depth is given or 0, since without one they take that of the line;
 - `\columns` and `\landscape` to environments;
-- sources in strings of avin's tests, where a backslash is doubled or the string is raw, and blocks of code marked `texish` in pages, with inline code between backticks.
+- sources in strings of avin's tests, where a backslash is doubled or the string is raw, and blocks of code marked `texish` in pages, with inline code between backticks;
+- with `--typefaces`, the commands of typefaces, as far as it is certain what was meant. It is an option since these commands come by themselves.
 
 **What it lists for a person:**
 
 - a definition of which it cannot see whether the name is there: in a branch of an `\if`, in a loop, after `\keep`, in a file that another loads;
 - names put together, `\usename{\cat{the}{…}}`, `\cat{\env}{style}`, and names in quotes;
-- macros that compare an option with `"on"`: 93 places. The parameter becomes a `value` and the condition `\if {long}`;
+- an option that is `on` or `off` and is not only asked for in a condition: handed on, compared with a third word, or read by another macro;
 - `pageno` in an expression inside a text that is printed later;
-- messages expected in tests, about 90, and prose about the old forms;
-- a `[` at the beginning of a text after a command that will take brackets.
+- messages expected in tests, in which it changes the names of commands alone, examples of mistakes in pages, and prose about the old forms;
+- a `[` at the beginning of a text after a command that will take brackets;
+- a star that is not first, a lone `#1` in the body of a `\def`, a variable with the name of a command that texish has now, and a macro that a package loaded after it defines too;
+- code that a page prints, in `\verb` and in listings; `--printed` converts it, and then the pages differ, as they should.
+
+Strings of the engine's source that are no tests are not touched, only comments. `docs/reference/commands.md` is generated and is not to be converted.
 
 **How it is checked.** The page is the proof: `tools/render-reference.zsh` before and after for all scripts, the tests of each package, the examples of the documentation, and `tools/compare-pages.zsh` with nothing different. A second run of the tool changes nothing.
 
@@ -417,6 +423,20 @@ How much there is, counted by pattern. *Names* are uses of the renamed commands 
 | comments and messages in the engine's source | 72 | 87 | 25 | 15 | 82 |
 | tools, `packaging`, grammars | 14 | 19 | 44 | 5 | 1 |
 | 24 packages in repositories of their own | 110 | 687 | 97 | 2426 | 1504 |
+
+What `tools/convert-names.py --dry --count` says of the same, without `--typefaces`:
+
+| Where | Files | Changed | Lines changed | Listed |
+|---|---|---|---|---|
+| packages in the engine | 6 | 6 | 533 | 15 |
+| scripts | 66 | 66 | 1318 | 19 |
+| tests | 491 | 245 | 3885 | 208 |
+| documentation, with the generated `commands.md` | 38 | 33 | 742 | 342 |
+| comments in the engine's source | 368 | 44 | 85 | 0 |
+| tools, `packaging`, grammars | 13 | 6 | 14 | 0 |
+| 24 packages in repositories of their own: the packages | 24 | 24 | 2873 | 50 |
+| their pages | 24 | 24 | 352 | 222 |
+| their tests | 63 | 60 | 1269 | 18 |
 
 Books and booklets, each converted when it moves to the new version and until then set with the one it has:
 
