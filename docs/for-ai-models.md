@@ -43,6 +43,10 @@ t = \frac{n}{2} + 1. \label{t}
 There is no `\documentclass`, no preamble and no `\begin{document}`: settings stand at the top, and the text follows. Without `\use{document}`
 there are no sections and no lists.
 
+Where the folder has a `texish.hocon`, [the manifest of a project](reference/projects.md), its section `defaults` may say the paper, the margin, the fonts,
+hyphenation and marks in the margin for all its documents: `defaults { paper = "a5", margin = "18mm", mainfont = "EB Garamond", hyphenation = false }`. It acts as
+the commands do on a line before the first, so look there before you say these again. What the document says holds over it.
+
 ## What differs from LaTeX
 
 | Not this | but this |

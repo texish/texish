@@ -128,6 +128,7 @@ It is off by itself, and `\microtypesetup{protrusion=true}` turns it on.
 | `factor` | how much of what a mark or a letter would go out by, in thousandths: `factor=500` is half, a calmer page with the edge half way. At most 1000 | 1000 |
 
 It holds for the document, or to the end of the group. A paragraph has what holds where it ends: `{\microtypesetup{protrusion=false} … \par}`.
+A [project](projects.md#defaults) can say in its manifest whether marks hang, for all its documents.
 
 - **Light marks stand wholly outside**, `. , : ; -` and quotation marks, all that are together. `!`, `?`, dashes and an ellipsis are as large as letters and stay
   in. Letters with much white at their side, as A, T and V, go out by a hair. The amounts are reckoned from the letters of each font; a document

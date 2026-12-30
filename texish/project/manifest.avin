@@ -6,7 +6,7 @@ import texish.assets.{DiskStore, pathBelow}
 import texish.data.readDay
 import texish.font.{BroughtTypeface, TypefaceFace, isFontFile, isShown, readTypefaceBlock}
 import texish.lang.{Position, Source, Value, nearestTo}
-import texish.sections.SectionReader
+import texish.sections.{SectionReader, kindOf}
 
 // Reads the manifest `bytes` of the project in the folder `root`, which messages call `name`. `engine` is the version of
 // texish that reads it. What is wrong is told with the line it is on.
@@ -18,7 +18,8 @@ readManifest(
 ) -> Result[Project, string]
   val whole = hocon.parse(bytes, name).mapErr(e ->
     if e.note.isEmpty then s"$e" else s"$e; ${e.note}")?
-  ManifestReader(name, root, engine, Source(string.fromUtf8Lossy(bytes), Some(name))).read(whole)
+  val source = Source(string.fromUtf8Lossy(bytes), Some(name), Some(root))
+  ManifestReader(name, root, engine, source).read(whole)
 
 // Reads the manifest `bytes` of the package in the folder `folder`, which messages call `file`.
 private readPackageManifest(
@@ -53,7 +54,21 @@ private val knownFields =
   ["main", "output", "title", "subtitle", "author", "language", "date", "keywords", "texish"]
 
 // The sections of a manifest. `package` and `typeface` describe the package that the folder is itself.
-private val knownSections = ["document", "packages", "assets", "package", "typeface"]
+private val knownSections = ["document", "defaults", "packages", "assets", "package", "typeface"]
+
+// The fields of `defaults`: those that are true or false, and those that are a text, each with an example.
+private val switchDefaults = ["protrusion", "hyphenation"]
+
+private val textDefaults = [
+  ("paper", "a5"),
+  ("margin", "1in"),
+  ("mainfont", "EB Garamond"),
+  ("sansfont", "Alegreya Sans"),
+  ("monofont", "JetBrains Mono"),
+  ("mathfont", "STIX Two Math"),
+]
+
+private val knownDefaults = switchDefaults ++ textDefaults.map(_.0)
 
 // What the entry of a package may say.
 private val packageFields = ["version", "git", "commit", "path", "google"]
@@ -110,6 +125,9 @@ private class ManifestReader(
     val typefaces = sections.find(_.key == "typeface") match
       Some(section) -> [typefaceOf(Some(packageName(sections, section)?), section)?]
       None -> []
+    val defaults = sections.find(_.key == "defaults") match
+      Some(section) -> defaultsOf(section.value)?
+      None -> {}
     warnOfNames(fields)
     var document: SeqMap[string, Value] = {}
     for field in fields do document = document.updated(field.key, valueOf(field)?)
@@ -124,12 +142,38 @@ private class ManifestReader(
       written("main"),
       written("output"),
       written("language"),
+      defaults,
       date,
       warnings.toVector,
       assets.toVector,
       packages.toVector,
       typefaces = typefaces,
     ))
+
+  // What the section `defaults` says, each field as the command takes it that it stands for.
+  private defaultsOf(section: hocon.Value) -> Result[SeqMap[string, Written], string]
+    var defaults: SeqMap[string, Written] = {}
+    for field in fieldsOf("defaults", section)?
+      val text = defaultOf(field)?
+      defaults = defaults.updated(field.key, Written(text, placeOf(field.value.place)))
+    Ok(defaults)
+
+  private defaultOf(field: hocon.Field) -> Result[string, string]
+    val (key, value) = (field.key, field.value)
+    val called = s"defaults.$key"
+    if switchDefaults.contains(key) then return value.asWritten match
+      Some(text) if text == "true" or text == "false" -> Ok(text)
+      written ->
+        val shown = written.fold(kindOf(value), text -> s"'$text'")
+        wrong(value.place, s"$called is true or false, and not $shown")
+    if textDefaults.find(_.0 == key) is Some((_, example))
+      return textOf(called, value, example)
+    if knownFields.contains(key)
+      return wrong(field.keyPlace, s"defaults has no '$key'; it goes in the section document")
+    if nearestTo(key, knownDefaults) is Some(near)
+      return wrong(field.keyPlace, s"defaults has no '$key'; did you mean $near?")
+    val names = s"${knownDefaults.init.mkString(", ")} and ${knownDefaults.last}"
+    wrong(field.keyPlace, s"defaults has $names, and no '$key'; write it in the document")
 
   // What the package in the folder of a project calls itself, which is the name of its typeface, that `section` describes.
   private packageName(
@@ -226,6 +270,8 @@ private class ManifestReader(
     val value = section.value
     section.key match
       "document" -> Ok(())
+      // read by itself
+      "defaults" -> Ok(())
       "package" | "typeface" -> fieldsOf(section.key, value).map(_ -> ())
       "packages" ->
         val entries = fieldsOf("packages", value)?
@@ -235,8 +281,11 @@ private class ManifestReader(
         for folder in textsOf("assets", value, "images")? do addAssets(folder, value.place)?
         Ok(())
       key ->
-        val advice = nearestTo(key, knownSections)
-          .fold("a field of the document goes in document", near -> s"did you mean $near?")
+        val advice =
+          if knownDefaults.contains(key) then "it goes in the section defaults"
+          else
+            nearestTo(key, knownSections)
+              .fold("a field of the document goes in document", near -> s"did you mean $near?")
         warn(section.keyPlace, s"'$key' is no section texish knows; $advice")
         Ok(())
 

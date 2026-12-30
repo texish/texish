@@ -68,6 +68,7 @@ The words {\signs in this typeface} and those in the other.
 - **Where you name no sans-serif**, it is the companion of the main typeface: Noto Sans for Noto Serif, Alegreya Sans for Alegreya. A main typeface that is
   itself a sans-serif is its own. For any other it is Latin Modern Sans. The same goes for the monospaced, with Latin Modern Mono. A package of a
   typeface [names its companions](projects.md#typefaces) with `sans` and `mono`.
+- **A [project](projects.md#defaults) can name the four families in its manifest**, for all its documents. A command in the document holds over that.
 - **What the document says holds over what a package says**, whether it stands before the `\usepackage` or after it. Of two packages the later holds.
 - **`code` is in JetBrains Mono** until `\setmonofont` is said. `\setfontfamily\codefont{…}` chooses it alone, with options where it has some,
   and `\setfontfamily\verbatimfont{…}` that of `verbatim`.

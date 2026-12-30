@@ -27,7 +27,8 @@ A small page.
 | `headsep:` `footskip:` | from the line at the head to the text, and from the text to the line at the foot |
 | `bleed:` `innerbleed:` `marks:` `turnpages:` | see [for a printer](#for-a-printer) |
 
-An option is written `name:value`, with no comma. Without any of this the paper is letter with margins of one inch.
+An option is written `name:value`, with no comma. Without any of this the paper is letter with margins of one inch. A
+[project](projects.md#defaults) can say another paper and margin in its manifest, for all its documents.
 
 After the first word the paper, a bleed and marks can no longer change, which is an error, and the margins can. They hold from
 there to the end of the document, also where `\geometry` stands in a group. The place for it is the start of a page:

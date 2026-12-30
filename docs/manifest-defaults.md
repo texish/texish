@@ -21,6 +21,7 @@ and [marks in the margin](protrusion.md).
 - **The source holds over it**, for the document or for a group, as a later command holds over an earlier one.
 - **It is the document that says it, not a package.** A typeface that a package proposes gives way to it, as it does to `\setmainfont` in the source.
 - **A package that sets its own page has it.** `slides` sets the size of a slide, `letter` and `resume` their margins, and a `paper` or `margin` of the manifest gives way there to what they set. `book` leaves both as they are.
+- **The paper goes before the option `--paper`**, which is for a document that does not say it.
 - **Whatever it can say, a command can say.** A file that leaves the project can say the same by itself.
 
 `language` in `document` works in this way already. It stays there, since it also says what the document is.
@@ -35,7 +36,10 @@ and [marks in the margin](protrusion.md).
 | `margin` | a length, `"1in"` | `\geometry{margin=1in}` |
 | `mainfont` `sansfont` `monofont` `mathfont` | a typeface, a file or a folder, as the command takes it, without options | `\setmainfont{EB Garamond}` and its kin |
 
-`true` for the first two is what texish does by itself. It is there so that a project can say it.
+`true` for the first two is what texish does by itself. It is there so that a project can say it. For `hyphenation` it runs no command.
+
+`paper` and `margin` are one `\geometry`, for a small paper that has no room between the margins of a large one. A value is characters: a backslash or a comma in it is none of the command's.
+A file or a folder is looked for from the folder of the manifest.
 
 **What is left out, and why.** The list is short on purpose: a design in two places is hard to find one's way in.
 
@@ -53,12 +57,14 @@ and [marks in the margin](protrusion.md).
 
 ## 4. Messages
 
-All are errors with the line of the manifest, but the last.
+All are errors with the line of the manifest, but those of a section that is not known.
 
 | Written | Said |
 |---|---|
 | `protrusoin = false` | `defaults has no 'protrusoin'; did you mean protrusion?` |
 | `parindent = "0pt"` | `defaults has protrusion, hyphenation, paper, margin, mainfont, sansfont, monofont and mathfont, and no 'parindent'; write it in the document` |
+| `language = "fr"`, and any other field of `document` | `defaults has no 'language'; it goes in the section document` |
+| `paper = "a5"` in no section | the warning of today, `it goes in the section defaults` |
 | `protrusion = off` | `defaults.protrusion is true or false, and not 'off'` |
 | `paper = "a55"` | what `\geometry` says of it |
 | `mainfont = "Harbour"` | what `\setmainfont` says of it, with the advice of `texish add` |

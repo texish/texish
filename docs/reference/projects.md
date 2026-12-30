@@ -62,6 +62,49 @@ Both paths stay inside the project.
 Any other field is your own. One whose name is nearly that of a field above is warned of, `'tilte' is no field texish knows; did
 you mean title?`, unless the manifest has that field too.
 
+## Defaults
+
+The section `defaults` says what the documents of the project begin with, where that is not what texish begins with. It is one place for a book, its
+cover and a chapter that is set alone:
+
+```hocon
+document {
+  main = "main.texish"
+  texish = "0.0.5"
+}
+
+defaults {
+  hyphenation = false
+  paper = "a5"
+  margin = "18mm"
+  mainfont = "EB Garamond"
+}
+```
+
+| Field | Value | The same in a document |
+|---|---|---|
+| `protrusion` | `true` or `false`: whether [marks hang in the margin](paragraphs.md#marks-in-the-margin) | `\microtypesetup{protrusion=false}` |
+| `hyphenation` | `true` or `false`: whether words are parted at the end of a line. With `false` a line may still end after a hyphen that is written | `\hyphenpenalty=10000` |
+| `paper` | a [paper](pages.md#paper-and-margins) by its name or its size, `"a5"`, `"6x9"`, `"148x210mm"` | `\geometry{paper=a5}` |
+| `margin` | a length for all four margins, with its unit | `\geometry{margin=18mm}` |
+| `mainfont` | a [typeface](fonts.md#typeface-and-size), a font file or a folder with a `/` in its name, without options | `\setmainfont{EB Garamond}` |
+| `sansfont` `monofont` `mathfont` | the same for the sans-serif, the monospaced and formulas | `\setsansfont{…}` `\setmonofont{…}` `\setmathfont{…}` |
+
+**A default acts as its command does on a line before the first of the document.**
+
+- **What the document says holds over it**, for all of the document or for a group.
+- **A typeface that a package proposes gives way to it**, as to `\setmainfont` in the document.
+- **A package that sets its own page has it**: `slides` sets the paper and the margins, `letter` and `resume` the margins. `book` leaves both.
+- The paper goes before the option `--paper`, as that of `\geometry` does.
+- Files and folders of fonts are looked for [from the root](#naming-files).
+- It holds for each document of the project, and for what is piped to `texish -`. The section in the manifest of a package is for what is set in the
+  folder of that package, and does nothing for a document that uses it.
+- `document` has nothing of it. `\the{paperwidth}` gives what holds.
+
+All else that a document begins with, as the size of the text, single margins and options of fonts, is written in the document or in a package of the project.
+
+**Write `texish = "0.0.5"` in `document` with it.** An older texish only warns that it does not know the section, and sets the document without it.
+
 ## Reading the manifest
 
 The section `document` is a map of that name, in the document, in the files it includes and in packages:
@@ -488,6 +531,11 @@ you to type a command ends in `, in the folder` and the folder of the project.
 |---|---|
 | `texish.hocon asks for texish 0.3.0, and this is 0.0.2: brew upgrade texish` | install a newer texish |
 | `title is a text, such as "The Harbor Lines", and not a list` | write the value as the example shows |
+| `defaults has no 'protrusoin'; did you mean protrusion?` | correct the name |
+| `defaults has protrusion, hyphenation, …, and no 'parindent'; write it in the document` | write it in the document, or in a package |
+| `defaults has no 'language'; it goes in the section document` | move the field |
+| `defaults.protrusion is true or false, and not 'off'` | write one of the two |
+| `\geometry: unknown paper size 'a55' (…)`, `\setmainfont: …`, with a line of the manifest | correct the value in `defaults` |
 | `main is 'mian.texish', and there is no such file in …` | correct the name |
 | `output: '../a.pdf' is outside the project, which is …` | name a file in the project, or use `-o` |
 | `\image: 'plan.png' is in images/ and in data/: write images/plan.png` | write the path |
