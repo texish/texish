@@ -153,7 +153,7 @@ its own, `\lemmastyle`. It is run after the family's `\theoremstyle` and before 
 setting of the family for that kind:
 
 ```texish
-\newcommand{\lemmastyle}{\set theoremabove {12pt}\newcommand{\theoremheadstyle}{\upshape\scshape}}
+\newcommand{\lemmastyle}{\set theoremabove {12pt}\renewcommand{\theoremheadstyle}{\upshape\scshape}}
 ```
 
 The `\upshape` is there because the head's style is set over that of the text, which is italic. `\newtheorem{theorem}` has
@@ -238,8 +238,8 @@ Each has settings of its own beside these, `\newcommand{\circuitcolor}{\drawingc
 | `drawingcolor` | the ink of lines; `auto` is the color of the text |
 | `drawingfill` | the color of areas; `auto` is a tint of the page |
 | `drawingrule` | the thickness of lines, `1pt` |
-| `drawinggap` | the distance from thing to thing, `2.5em` |
-| `drawingpad` | the room between words and the border around them, `0.8em` |
+| `\drawinggap` | the distance from thing to thing, `2.5em` |
+| `\drawingpad` | the room between words and the border around them, `0.8em` |
 | `drawinghalosize` | how far the halo around a word that stands on lines reaches out from its letters, `1.2pt` |
 | `\drawingstyle` | the words in a drawing; empty, so they are as the text around it |
 | `\drawinglabelstyle` | the labels of lines and axes, 0.85 of that size |
