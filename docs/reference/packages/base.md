@@ -4,7 +4,7 @@
 a page that needs no headings, no lists and no page number.
 
 ```text
-\use{base}
+\usepackage{base}
 ```
 
 [`document`](document.md) loads it, and so do all packages that build on that, so a document that uses one of them has everything on this page
@@ -71,8 +71,8 @@ The page of `document` has more examples of [quotations and verse](document.md#q
 
 ## Settings and styles
 
-The text is set in Latin Modern Roman at 10 points, 12 points from line to line. For another typeface write `\font` after `\usepackage`:
-`\setmainfont{Noto Serif}\fontsize{11}`.
+The text is set in Latin Modern Roman at 10 points, 12 points from line to line. `\setmainfont{Noto Serif}` chooses another typeface, before the `\usepackage` or after it, and
+`\fontsize{11}{13}` after it another size.
 
 | Name | What it is | Default |
 |---|---|---|

@@ -4,7 +4,7 @@
 or a task.
 
 ```text
-\use{currentlabel}
+\usepackage{currentlabel}
 ```
 
 [`document`](document.md), [`box`](https://github.com/texish/box/blob/v1.0.0/README.md) and [`math`](https://github.com/texish/math/blob/v1.0.0/README.md) load it, so a document that uses one of them has it. What a document needs for

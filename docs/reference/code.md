@@ -4,7 +4,7 @@ Programs, and what they print, set exactly as they are written. A piece in a lin
 [the text](text.md#text-as-it-is-typed).
 
 ```texish
-\begin{code}[python, numbers:inside, mark:{2}]
+\begin{code}[python, numbers=inside, mark=2]
 def ring(beats):
     for beat in range(beats):  # four, always
         strike()
@@ -24,19 +24,18 @@ clear
 | `\codefile[lines=3-9]{bell.py}` | some of its lines |
 | `\codefile[region=loop]{bell.py}` | the part between the comments `tag::loop[]` and `end::loop[]` in it, `# tag::loop[]` in Python |
 | `\begin{verbatim}…\end{verbatim}` | text as it is, without colors, as what a program prints |
-| `\verbatiminput{log.txt}` | the same from a file; it takes `lines:` and `region:` too |
+| `\verbatiminput{log.txt}` | the same from a file; it takes `lines` and `region` too |
 
-The options stand in brackets with commas, on the line of the `\begin`; for the commands that read a file they may also stand before
-the braces, without commas:
+The options stand in brackets after the name, on the line of the `\begin`:
 
 | Option | What it is | Default |
 |---|---|---|
-| `lang=python` | the language; in the brackets the name alone does | that of the file, or `codelang` |
-| `numbers:` | the numbers of the lines: `none`, `inside` or `outside` the listing | `none` |
-| `first:` | the number of the first line, or `file` for those the lines have in their file | 1 |
-| `step:` | only every so many numbers are printed | 1 |
-| `mark={3,5-7}` | lines that are set apart by a color, by their numbers | |
-| `notes:` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code; for `\verbatiminput` where it is given |
+| `lang=python` | the language; as the first of the options it needs no name, `[python]` | that of the file, or `codelang` |
+| `numbers` | the numbers of the lines: `none`, `inside` or `outside` the listing | `none` |
+| `first` | the number of the first line, or `file` for those the lines have in their file | 1 |
+| `step` | only every so many numbers are printed | 1 |
+| `mark={3, 5-7}` | lines that are set apart by a color, by their numbers | |
+| `notes` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code; for `\verbatiminput` where it is given |
 
 The numbers of the lines are drawn, and are no text of the PDF: who copies the listing has the code alone.
 
@@ -49,7 +48,7 @@ backslash works before the `tag::loop[]` of a file too.
 strike()  # mark::[]
 clear()   # \mark::[]
 \end{code}
-\begin{code}[python, notes:shown]
+\begin{code}[python, notes=shown]
 strike()  # mark::[]
 \end{code}
 ```
@@ -73,9 +72,7 @@ themselves.
 |---|---|---|---|
 | `codetheme` | | the colors: `onelight`, `onedark`, `monokai`, `dracula`, `solarized-light`, `solarized-dark`, `github-light`, `github-dark`, `gruvbox-light`, `gruvbox-dark`, `nord`, `tokyo-night`, `catppuccin-mocha`, or `print` for black ink | `onelight` |
 | `codelang` | | the language where a `code` names none | |
-| `codefont` | `verbatimfont` | the typeface; `mono` is the monospaced one of the text. As a command, `\setfontfamily\codefont{…}[…]`, it may be a [file and have options](fonts.md#files-and-features) | `jetbrains`, or what `\setmonofont` says; `mono` |
 | `codesize` | `verbatimsize` | the size | that of the text |
-| `codefeatures` | `verbatimfeatures` | features of the font, as for [`\fontfeatures`](fonts.md#typeface-and-size) | |
 | `codeleading` | `verbatimleading` | from line to line | 1.2 times the size |
 | `codeabove` | `verbatimabove` | the space above | 0pt |
 | `codebelow` | `verbatimbelow` | the space below | 0pt |
@@ -86,12 +83,12 @@ themselves.
 | `codebarwidth` | `verbatimbarwidth` | how thick that is | 2pt |
 | `codepadding` | `verbatimpadding` | the room inside, where there is a color, a frame or a bar | 4pt |
 | `codemarkfill` | `verbatimmarkfill` | the color behind a marked line | `#fff3c4` |
-| `codenumbers` | `verbatimnumbers` | as the option `numbers:` | `none` |
-| `codenumberfirst` | `verbatimnumberfirst` | as `first:` | 1 |
-| `codenumberstep` | `verbatimnumberstep` | as `step:` | 1 |
+| `codenumbers` | `verbatimnumbers` | as the option `numbers` | `none` |
+| `codenumberfirst` | `verbatimnumberfirst` | as `first` | 1 |
+| `codenumberstep` | `verbatimnumberstep` | as `step` | 1 |
 | `codenumbersep` | `verbatimnumbersep` | from the numbers to the code | 8pt |
 | `codenumberstyle` | `verbatimnumberstyle` | a macro with the look of the numbers | in `base`: small and gray |
-| `codenotes` | `verbatimnotes` | as `notes:` | `read`; `shown` for a whole file or text in `verbatim` |
+| `codenotes` | `verbatimnotes` | as `notes` | `read`; `shown` for a whole file or text in `verbatim` |
 | `codeminlines` | `verbatimminlines` | the fewest lines that the end of a page leaves on either side | 1 |
 | `codekeeplines` | `verbatimkeeplines` | a listing of so many lines or fewer is on one page | 0 |
 | `codelinepenalty` | `verbatimlinepenalty` | against ending a page between two lines | 0 |
@@ -104,6 +101,20 @@ themselves.
 \begin{code}[c]
 int beats = 4;
 \end{code}
+```
+
+**The typeface** is that of `\setmonofont`, and JetBrains Mono where nothing is said. A document may choose it for each of the two alone, with
+[the options of a font](fonts.md#files-and-features):
+
+```texish
+\setfontfamily\codefont{JetBrains Mono}[Scale=0.9, Ligatures=CommonOff]
+\setfontfamily\verbatimfont{Latin Modern Mono}
+\begin{code}[python]
+strike(4) != None
+\end{code}
+\begin{verbatim}
+$ ring 4
+\end{verbatim}
 ```
 
 ## A listing and what it gives
@@ -122,6 +133,6 @@ next page if it does not fit, and breaks only where it is longer than a page. So
   }
 }
 \begin{example}
-An \italic{idea}.
+An \textit{idea}.
 \end{example}
 ```

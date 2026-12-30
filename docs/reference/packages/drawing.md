@@ -4,7 +4,7 @@ The package `drawing` has the settings that all drawings follow: diagrams, circu
 others.
 
 ```text
-\use{drawing}
+\usepackage{drawing}
 ```
 
 You seldom load it by name. Each package that draws loads it: [barcode](https://github.com/texish/barcode/blob/v1.0.0/README.md), [calendar](https://github.com/texish/calendar/blob/v1.0.0/README.md),
@@ -36,7 +36,7 @@ the color of the text, and its areas in a pale tint of the page. On a dark page 
 tint is a little lighter than the page.
 
 **It grows with the type.** Most lengths are in `em`, the size of the type around the drawing. In a footnote a drawing is
-smaller, in a slide it is larger. Commands that draw also take `scale:`, which changes the whole, type and all:
+smaller, in a slide it is larger. Commands that draw also take `scale`, which changes the whole, type and all:
 `scale=0.8` is four fifths of the size.
 
 **It is placed as a word is.** Most drawings stand in the line where they are written. `\begin{center}…\end{center}`, of the
@@ -63,7 +63,7 @@ Write the setting after `\usepackage`:
 \diagram{\node{a}{Up} \node{b}{Down} \link{a b}}
 ```
 
-A color, a number, a word or a length in points is given with `\set`. A length in `em` and a style are given with `\newcommand`,
+A color, a number, a word or a length in points is given with `\set`. A length in `em` and a style are macros, and replaced with `\renewcommand`,
 so that they are worked out where the drawing stands, in the size of the type there.
 
 Each package has settings of its own that follow these until they are set themselves. `circuitcolor` is `drawingcolor`, so
@@ -78,7 +78,7 @@ A style is commands that change the type, without words:
 \diagram[gap=5em]{\node{a}{A} \node{b}{B} \arrow[slowly]{a b}}
 ```
 
-`\inplace` before a style, as the packages have it in `\renewcommand{\diagramstyle}{\inplace\drawingstyle}`, carries the style out
+`\inplace` before a style, as the packages have it in `\newcommand{\diagramstyle}{\inplace\drawingstyle}`, carries the style out
 where it stands. To add to a style and keep what is there, write `\addto\diagramlabelstyle{\itshape}`.
 
 ## Settings
@@ -88,10 +88,10 @@ where it stands. To add to a style and keep what is there, write `\addto\diagram
 | `drawingcolor` | the ink of lines; `auto` is the color of the text | `auto` |
 | `drawingfill` | the color of areas; `auto` is a pale tint of the page | `auto` |
 | `drawingrule` | the thickness of lines | `1pt` |
-| `drawingstyle` | style of the words in a drawing | empty: the type of the text |
-| `drawinglabelstyle` | style of the labels of lines and axes | `\fontsize{0.85em}` |
-| `drawinggap` | the distance from one thing to the next | `2.5em` |
-| `drawingpad` | the room between words and the border around them | `0.8em` |
+| `\drawingstyle` | style of the words in a drawing | empty: the type of the text |
+| `\drawinglabelstyle` | style of the labels of lines and axes | `\fontsize{0.85em}` |
+| `\drawinggap` | the distance from one thing to the next | `2.5em` |
+| `\drawingpad` | the room between words and the border around them | `0.8em` |
 | `drawinghalosize` | how far the halo of a word reaches out from its letters | `1.2pt` |
 
 Not every package uses each of them. The page of a package says which of its settings follow which.
@@ -112,7 +112,7 @@ These are for a macro or a package that draws, and wants to look like the others
 is the tint of the page for `auto`. `\drawingTint` is that tint. Use them where a color is wanted:
 
 ```texish
-\picture {
+\picture{
   \stroke{\drawingInk{\drawingcolor}}
   \fill{\drawingPaint{\drawingfill}}
   \linethickness{\drawingrule}
@@ -123,7 +123,7 @@ is the tint of the page for `auto`. `\drawingTint` is that tint. Use them where 
 ### \levelwords
 
 ```text
-\levelwords at:middle align:center halo:off {x}{y}{style}{words}
+\levelwords[at=middle, align=center, halo=off]{x}{y}{style}{words}
 ```
 
 Sets words in a picture on a baseline that does not depend on which letters they have. The names `a`, `d` and `g` in a row
@@ -132,12 +132,12 @@ may be empty.
 
 | Option | What it is | Default |
 |---|---|---|
-| `at:` | what `y` is: `middle`, the middle of the words; `below`, their top, for words under something; `above`, their foot | `middle` |
-| `align:` | what `x` is: `center`, `left` or `right` of the words | `center` |
-| `halo:` | a color drawn around the letters, which keeps them clear of lines below them; or `off` | `off` |
+| `at` | what `y` is: `middle`, the middle of the words; `below`, their top, for words under something; `above`, their foot | `middle` |
+| `align` | what `x` is: `center`, `left` or `right` of the words | `center` |
+| `halo` | a color drawn around the letters, which keeps them clear of lines below them; or `off` | `off` |
 
 ```texish
-\picture {
+\picture{
   \line{(0,0) (120,0)}
   \levelwords[at=below]{0}{-4}{\itshape}{a}
   \levelwords[at=below]{60}{-4}{\itshape}{d}

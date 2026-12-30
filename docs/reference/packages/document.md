@@ -658,11 +658,11 @@ A box with paragraphs of the given width, which stands in a line. What stands in
 
 | Option | What it does | Default |
 |---|---|---|
-| `pos:` | which part of it is at the baseline: `t` the first line, `c` the middle, `b` the last line | `c` |
-| `height:` | how high it is | as high as its text |
-| `inner:` | where the text stands in that height: `t`, `c` or `b`, or `s` for text spread over it by its own stretching space | as `pos:` |
+| `pos` | which part of it is at the baseline: `t` the first line, `c` the middle, `b` the last line | `c` |
+| `height` | how high it is | as high as its text |
+| `inner` | where the text stands in that height: `t`, `c` or `b`, or `s` for text spread over it by its own stretching space | as `pos` |
 
-Where `inner:` leaves space at the side that `pos:` names, the edge of the box is at the baseline there, and not a line.
+Where `inner` leaves space at the side that `pos` names, the edge of the box is at the baseline there, and not a line.
 
 ```texish
 \noindent

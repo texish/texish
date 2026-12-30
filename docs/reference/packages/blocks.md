@@ -3,7 +3,7 @@
 `blocks` gives the space around something that stands between paragraphs, as a list or a remark does. It is for writers of packages and of environments.
 
 ```text
-\use{blocks}
+\usepackage{blocks}
 ```
 
 [`base`](base.md) loads it, and with it [`document`](document.md) and all that build on that. A package that is used without them loads it by itself.

@@ -11,7 +11,7 @@ a reader of PDF shows. The headings, captions and citations that use these are i
 | `\url{https://example.com/a_b}` | an address, printed and a link; it may go on on the next line |
 | `\href{https://example.com}{the site}` | words that are a link. A command in the address gives its text |
 | `\hypertarget{bell}{…}` | content that a link can lead to |
-| `\hyperlink{bell}{…}` | a link to it. Where nothing in the document has the name, texish warns, unless `optional` stands before the arguments |
+| `\hyperlink{bell}{…}` | a link to it. Where nothing in the document has the name, texish warns; `\hyperlink[optional]{bell}{…}` says nothing |
 | `\nolinkurl{…}` | an address in the font of the text, broken into lines as one, and no link |
 
 In an address `%`, `#`, `~` and `//` are themselves. That of `\href` and `\nolinkurl` may have commands in it, as may one that a macro is given:
@@ -63,10 +63,10 @@ What a `\label` names is held by three variables, which a macro may set itself: 
 before it, and `currentlabelname`, the title.
 
 ```texish
-\newcounter{rule}
-\renewcommand{\rule}[words]{\stepcounter{rule}\keep\set currentlabel {\value{rule}}\keep\set currentlabeltype {Rule}
-  \par\textbf{Rule \value{rule}.} \words}
-\rule{Nobody speaks.}\label{silence}
+\newcounter{order}
+\newcommand{\order}[words]{\stepcounter{order}\keep\set currentlabel {\value{order}}\keep\set currentlabeltype {Rule}
+  \par\textbf{Rule \value{order}.} \words}
+\order{Nobody speaks.}\label{silence}
 
 By \autoref{silence} it is quiet.
 ```
@@ -103,9 +103,9 @@ variable, which goes before a counter of the same name.
 |---|---|
 | `\addlistentry{contents}{1}{\value{rule}}{Nobody speaks}` | adds a line to a list: its level, number and title. The list may be one of your own |
 | `\contentsentry{1}{…}{…}` | the same for the list `contents` |
-| `\contentslist{rules}{ruleline}` | sets the lines of a list, each by a macro that is given the level, the number, the title and the page. Where nothing is ever filed in the list, texish warns, unless `optional` stands before the arguments |
+| `\contentslist{rules}{ruleline}` | sets the lines of a list, each by a macro that is given the level, the number, the title and the page. Where nothing is ever filed in the list, texish warns; `\contentslist[optional]{…}{…}` says nothing |
 | `\listentries{contents}` | the same for a list of the package `document`, by its macro `contentsformat` |
-| `\indexlist{index}{format}` | the lines of a list in the order of the alphabet, each once with all its pages. `group:`, `continued:` and `levelsep:` name macros for the heading of a letter, for an entry that goes on in the next column, and for what parts an entry from its subentry; `ranges=marked` leaves pages in a row apart; `optional` is as for `\contentslist` |
+| `\indexlist{index}{format}` | the lines of a list in the order of the alphabet, each once with all its pages. Of its options `group`, `continued` and `levelsep` name macros: for the heading of a letter, for an entry that goes on in the next column, and for what parts an entry from its subentry. `ranges=marked` leaves pages in a row apart, and `optional` is as for `\contentslist` |
 | `\indexterm{…}` | what an entry of an index is filed as |
 
 ```texish
@@ -123,7 +123,7 @@ A document makes its table of contents with `\tableofcontents` and its index wit
 
 | Command | What it does |
 |---|---|
-| `\pdfbookmark[1]{…}{}{name}` | an item in the outline that a reader shows beside the pages, one level down; one deeper than `outlinedepth` is left out. The name may be left out; a `\hyperlink{name}{…}` leads here. It stands straight after the title: a group after a space is text. Lines of `contents` are in it by themselves, unless `outline=false` stands before their arguments |
+| `\pdfbookmark[1]{title}{name}` | an item in the outline that a reader shows beside the pages, one level down; one deeper than `outlinedepth` is left out. A `\hyperlink{name}{…}` leads here. The name may be left out, which LaTeX does not allow, and stands straight after the title: a group after a space is text. Lines of `contents` are in the outline by themselves; `\addlistentry[outline=false]{contents}…` keeps one out |
 | `\hypersetup{pdftitle={The Harbor Bell}, pdfauthor={Ann Reed}}` | the title and the author that the file has; also `pdfsubject`, `pdfkeywords` and `pdfcreator`, and `linkcolor` and `urlcolor`, which are the settings of these names; nothing else. A value with a comma in it stands in braces. In a [project](projects.md) the manifest gives the first two and the keywords |
 
 The language that the PDF says it is in is that of most of its text, by [`\selectlanguage`](fonts.md#languages).

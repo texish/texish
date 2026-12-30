@@ -25,7 +25,7 @@ text is `\$`.
 | `x^2` `x_i` `x_{i,j}^{2n}` | raised and lowered; more than one sign stands in braces |
 | `f'` `f''` | primes |
 | `\frac{a}{b}` | a fraction; `\dfrac` and `\tfrac` are as large as in a display, or as small as in a line |
-| `\frac[left={(}, right={)}, rule=0pt]{a}{b}` | one with fences, or a line of another thickness; `style:` is `display`, `text`, `script` or `scriptscript` |
+| `\frac[left={(}, right={)}, rule=0pt]{a}{b}` | one with fences, or a line of another thickness, which LaTeX has in `\genfrac`; `style` is `display`, `text`, `script` or `scriptscript` |
 | `\cfrac{1}{2 + \cfrac{1}{3}}` | a continued fraction; `[l]` or `[r]` puts the numerator to a side |
 | `\binom{n}{k}` | a binomial; `\dbinom` and `\tbinom` as above |
 | `\sqrt{x}` `\sqrt[3]{x}` | roots |
@@ -52,7 +52,7 @@ over any number of variables.
 | `\big(` `\Big(` `\bigg(` `\Bigg(` | larger by steps. They open with an `l`, `\bigl(`, `\Bigl(`, `\biggl(`, `\Biggl(`, close with an `r`, `\bigr)`, `\Bigr)`, `\biggr)`, `\Biggr)`, and stand between with an `m`, `\bigm`, `\Bigm`, `\biggm`, `\Biggm` |
 | `\fence[size=2, class=open]{(}` | the same by a number, from 1 to 4, and more for larger ones; the class, which gives it its space, is `open`, `close`, `rel` for a relation or `ord` for a letter, and without it that of the sign |
 
-Every sign under [Fences](symbols.md#fences) may stand wherever one is asked for, in `left:` and `right:` of `\frac` too, and so may `(`, `)`,
+Every sign under [Fences](symbols.md#fences) may stand wherever one is asked for, in the options `left` and `right` of `\frac` too, and so may `(`, `)`,
 `[`, `]`, a brace after its backslash, `|`, `/`, `<`, `>`, which are ⟨ and ⟩, `\backslash`, `\vert`, `\Vert`, `\arrowvert`, `\bracevert` and the arrows that point up
 or down. All grow with what is between them but the corners, `\ulcorner` and the like: no typeface has larger ones.
 
@@ -93,7 +93,7 @@ $\int_0^1 f(x)\,dx$
 {\setmathfont{Latin Modern Math}[Scale=0.95] $x^2$} and $x^2$
 ```
 
-It is a [typeface](fonts.md#typeface-and-size) by any of its names, or a font file, `\setmathfont{XITSMath-Regular.otf}`, as in
+It is a [typeface](fonts.md#the-typefaces) by any of its names, or a font file, `\setmathfont{XITSMath-Regular.otf}`, as in
 [the commands for the text](fonts.md#files-and-features). `texish add "google:STIX Two Math"` adds the math font of STIX to a project. The font needs a table `MATH`, which fonts for formulas have:
 
 ```texish error

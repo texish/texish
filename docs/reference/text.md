@@ -63,7 +63,7 @@ Several characters typed one after another are made into one:
 | `...` | … |
 | `fi` `fl` `ff` `ffi` `ffl` | the joined letters, where the typeface has them |
 
-In `alegreya`, `alegreyasans`, `gentiumbook`, `charm`, `nosifer` and `rubik-wet-paint` also `->` `<-` `<->` `-->` `<--` `<-->` and the same with
+In Alegreya, Alegreya Sans, Gentium Book Plus, Charm, Nosifer and Rubik Wet Paint also `->` `<-` `<->` `-->` `<--` `<-->` and the same with
 `=` become arrows.
 
 A straight `"` stays straight. The characters themselves, “ ” — …, may be typed as well. In a monospaced font nothing is
@@ -118,8 +118,8 @@ typeface of the text does not have it, it is taken from one that does.
 | `\cancel{…}` `\bcancel{…}` `\xcancel{…}` | a stroke through them rising, falling, or both |
 | `\ruby{characters}{reading}` | small type over characters; see [readings over characters](../ruby.md) |
 
-The strokes are `cancelrule` thick, 0.4pt, in the color `cancelcolor`, that of the text where it is not set. `rubystyle` is
-the macro with the look of a reading, half the size of the text: `\renewcommand{\rubystyle}{…}`. The same commands work in formulas.
+The strokes are `cancelrule` thick, 0.4pt, in the color `cancelcolor`, that of the text where it is not set. `\rubystyle` is
+the macro with the look of a reading, half the size of the text, and is replaced with `\renewcommand{\rubystyle}{…}`. The same commands work in formulas.
 
 ```texish
 \set cancelcolor {firebrick}

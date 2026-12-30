@@ -37,7 +37,7 @@ The links are set by `tools/docs-commands.zsh --write`; the words are written he
 | | [`chords`](https://github.com/texish/chords/blob/v1.0.0/README.md) | chord boxes for the guitar |
 | | [`chess`](https://github.com/texish/chess/blob/v1.0.0/README.md) | games and positions |
 | What the others share | [`base`](base.md) | type sizes, spaces, alignment, quotations: for a poster or a card, without the rest of `document` |
-| | [`typefaces`](typefaces.md) | the typeface that packages set their own words in |
+| | [`typefaces`](typefaces.md) | the typeface of the headings |
 | | [`drawing`](drawing.md) | the settings that all drawings follow |
 | For writers of packages | [`blocks`](blocks.md) | the space around what stands between paragraphs |
 | | [`currentlabel`](currentlabel.md) | what a `\label` names |

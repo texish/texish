@@ -4,8 +4,7 @@ How lines are broken, where text begins and ends beside its margins, and what st
 here is a variable, `\set parindent {0pt}`, and holds to the end of the group.
 
 A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a setting is said to stretch it may be written
-`6pt plus 2pt minus 1pt`: 6 points, up to 2 more or 1 less as the page needs it. Without braces it may go on in the next line,
-and the space or the line end after it sets nothing: `a\hspace{6pt}b` has no other space before the b, and `a\hspace{6pt} b` has.
+`6pt plus 2pt minus 1pt`: 6 points, up to 2 more or 1 less as the page needs it.
 
 ## Ending a paragraph and a line
 
@@ -118,7 +117,7 @@ These settings may also be written the short way, `\hsize=150pt`, for one plain 
 | `\vfil` `\vfill` `\vss` | space that fills what is left; `\vfill` goes before `\vfil`, and `\vss` may also shrink |
 | `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more=4pt` adds to it |
 | `\addheadingskip` `\headingskip` | the same above a heading, and the space below one, for the packages |
-| `\hrule` | a line across the page, 0.4pt thick; it takes `width:`, `height:` and `depth:`, which may go on over a line end |
+| `\hrule` | a line across the page, 0.4pt thick; `\hrule[width=60pt, height=2pt]` is one of another size, and it takes `depth` too |
 
 Space that is written at the top of a page stays, as after `\newpage`; where a page ends by itself at a space, that space falls away. So
 `\vspace*{60pt}` is the same as `\vspace{60pt}`.
@@ -129,13 +128,13 @@ Space that is written at the top of a page stays, as after `\newpage`; where a p
 
 | Command | What it does |
 |---|---|
-| `\hspace{12pt plus 1fil}` | space, which may stretch. It falls away where a line begins; that of `\hspace*{12pt}` does not |
+| `\hspace{12pt plus 1fil}` | space, which may stretch. It falls away where a line begins; that of `\hspace*{12pt}` does not. What comes after the braces is text: `a\hspace{6pt} b` has the space of the source as well |
 | `\hfil` `\hfill` `\hss` | space that fills the line; `\hfill` goes before `\hfil`, and `\hss` may also shrink |
 | `\kern{-1pt}` | a fixed distance, at which no line ends |
 | `\dotfill` `\hrulefill` | fill the line with dots, which stand under those of the lines above, or with a rule |
 | `\leaders\hbox[to=10pt]{\hss.\hss}\hfill` | fill it with copies of a box, or with a rule; `\cleaders` puts them in the middle of the space, and `\xleaders` spreads them |
 | `\rule{60pt}{1pt}` | a box of ink, 60pt wide and 1pt high; `\rule[-2pt]{60pt}{1pt}` stands 2pt lower |
-| `\vrule` | an upright line, as high as the line of text; it takes `width:`, `height:` and `depth:`, which may go on over a line end |
+| `\vrule` | an upright line, 0.4pt thick and as high as the line of text or the box that it stands in; `\vrule[width=2pt]` is thicker, and it takes `height` and `depth` too |
 
 ```texish
 \hbox[to=\hsize]{Four beats\dotfill 12}
@@ -144,9 +143,9 @@ Name: \hrulefill\ Date: \hbox[to=80pt]{\hrulefill}
 ```
 
 After `\leaders` comes a box, `\hbox`, `\vbox` or a command that makes one, or a rule, `\hrule[height=2pt]` or `\vrule`, and then any
-glue: `\hfill`, `\hspace{0pt plus 1fil}`, or the bare `0pt plus 1fil`. A rule is as long as the space, and as thick as its `height:` and
-`depth:` say. In a vertical box and between paragraphs the leaders go down, where the glue is bare or is that of `\vfill`,
-`\vfil` or `\vspace`; an `\hrule` is then as wide as the box, and a `\vrule` as its `width:`. They begin no paragraph. A command of
+glue: `\hfill`, `\hspace{0pt plus 1fil}`, or the bare `0pt plus 1fil`. A rule is as long as the space, and as thick as its `height` and
+`depth`. In a vertical box and between paragraphs the leaders go down, where the glue is bare or is that of `\vfill`,
+`\vfil` or `\vspace`; an `\hrule` is then as wide as the box, and a `\vrule` as wide as its `width`. They begin no paragraph. A command of
 a line, `\hfill` or `\hspace`, begins one, and one of the page, `\vfill` or `\vspace`, ends one, as they do without leaders.
 
 ```texish

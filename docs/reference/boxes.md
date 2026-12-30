@@ -10,7 +10,7 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 |---|---|
 | `\mbox{…}` | words on one line, as a part of the text around |
 | `\makebox[60pt][r]{…}` | the same in a width; the content is in the middle, at the left with `l`, at the right with `r`, or spread with `s` |
-| `\parbox{120pt}{…}` | paragraphs in a width, in the line. `\parbox[t][80pt][b]{…}{…}`: its first line on the line of the text (`t`), its last (`b`) or its middle (`c`, without this); its height; and where the content stands in that. Or by name, `\parbox[t][80pt][b]{…}{…}` |
+| `\parbox{120pt}{…}` | paragraphs in a width, in the line. `\parbox[t][80pt][b]{…}{…}`: its first line on the line of the text (`t`), its last (`b`) or its middle (`c`, without this); its height; and where the content stands in that. By name they are `pos`, `height` and `inner`, `\parbox[height=80pt]{…}{…}` |
 | `\beginminipage[t]{120pt}` … `\endminipage` | the same for an environment, as `minipage` of [`document`](packages/document.md) is |
 | `\shortstack[l]{a \\ b}` | short lines one under another, in the middle, or at the side named |
 | `\hbox{…}` | content side by side. Between paragraphs it is a line of its own |
@@ -18,8 +18,8 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 | `\vtop{…}` | the same, hanging from the first line |
 | `\vcenter{…}` | in a formula: the same, about the height of a minus sign |
 
-`\hbox`, `\vbox` and `\vtop` take `to:` a size, or `spread:` by so much more than their own. An `\hbox` also takes `within:`, a width
-beyond which there is a warning, and `order=line`, which has the first thing at the right in a text that is read from there. With
+`\hbox`, `\vbox` and `\vtop` take a size in brackets, `\hbox[to=3cm]{…}`, or by how much they are larger than their own, `\vbox[spread=6pt]{…}`. LaTeX's `\hbox to 3cm{…}` is not
+there. An `\hbox` also has the options `within`, a width beyond which there is a warning, and `order=line`, which has the first thing at the right in a text that is read from there. With
 `reported` there is no warning where the box is wider than the text: it is for a macro that has given a better one itself.
 
 ```texish
@@ -65,7 +65,7 @@ title, over several pages, are in [the package `box`](https://github.com/texish/
 | `\reflectbox{…}` | as in a mirror |
 
 `\fadebox[opacity=0.5]{…}` sets words faded. `toward=right` lets them grow clear to that side, `left`, `up` or `down`: from opaque, from
-the one number of `opacity:` where it is given, or through all the numbers of `opacity={1 0.8 0}`. `blend:` mixes them with
+the one number of `opacity` where it is given, or through all the numbers of `opacity={1 0.8 0}`. `blend` mixes them with
 what is under them, in one of the [ways](drawing.md#groups-and-fading) of a drawing.
 
 ## Keeping a box

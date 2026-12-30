@@ -26,7 +26,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it; nothing where there is no such macro, as `\inplace{name}` with a name worked out |
 | `\newlength{\gap}` `\setlength{\gap}{6pt}` `\addtolength{\gap}{2pt}` | a length, set and added to; `\set gap = {gap + 2pt}` does the same |
 | `\detokenize{…}` | its argument as it is written, nothing in it run |
-| `\scantokens{…}` | the reverse: reads a text as source. `dir:` is where the files in it are looked for |
+| `\scantokens{…}` | the reverse: reads a text as source. `dir` is where the files in it are looked for |
 
 ## Conditions and loops
 
@@ -95,7 +95,7 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 
 ### Order and groups
 
-`by:` says what `\sort`, `\minimum`, `\maximum`, `\total` and `\groupby` go by. Without it that is the item itself.
+`by` says what `\sort`, `\minimum`, `\maximum`, `\total` and `\groupby` go by. Without it that is the item itself.
 
 | Written | Goes by |
 |---|---|
@@ -113,7 +113,7 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 \for\g{\groupby[by=line]{\sort[by=name]{\stations}}}{\the{g.key}: \join{\g.items.name}{, }. }
 ```
 
-- `order:` of `\sort` is `ascending` or `descending`, one for all or one for each field. Equal items keep the order they had in
+- `order` of `\sort` is `ascending` or `descending`, one for all or one for each field. Equal items keep the order they had in
   either, and those with nothing there come last.
 - What is compared are numbers if all are, a text of digits too; else truth values if all are, or dates if all are; else texts. So 9 is before 10, and
   in a list with `1a` in it all three are texts. Texts go in the order of the language of the document, Évans beside Evans, or
@@ -121,13 +121,13 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 - `\minimum` and `\maximum` give the item, the first of equals, and nothing of an empty list; `\the{best.sold}` is its field.
 - `\groupby` has its groups in the order in which their keys first come. The key of several fields is a list.
 - `\column[by=sold]{\stations}` is the list of what each item has there, with nothing where it is empty. A
-  [package](#files-and-packages) reads its own options so: `\column[command=curve, option=y, by=\y]{\rows}` names `\curve` and `y:` in its
+  [package](#files-and-packages) reads its own options so: `\column[command=curve, option=y, by=\y]{\rows}` names `\curve` and `y` in its
   messages, and takes one name of several words, `Unit price`, for one field. `\fieldname[by=\y]` is the name of the field, and nothing for a key.
 - In an expression a field stands in quotes, `sort(rows, by: "sold")`, and a key as it is, `sort(rows, by: _.sold)`.
 
 #### The item as `_`
 
-`_` is the item in `by:`, and in `\filter`, `\transform` and `\sortedgroups` where they give it no name:
+`_` is the item in `by`, and in `\filter`, `\transform` and `\sortedgroups` where they give it no name:
 
 ```texish
 \set stations = {readdata("stations.csv")}

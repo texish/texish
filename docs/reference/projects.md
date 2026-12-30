@@ -197,7 +197,7 @@ All this holds for a package that is fetched too: its repository is such a folde
 
 ## Typefaces
 
-`\typeface{harbor}` finds, besides [those that are installed](fonts.md#typeface-and-size), the typefaces of the project. None of
+`\typeface{harbor}` finds, besides [those that are installed](fonts.md#the-typefaces), the typefaces of the project. None of
 them needs `\loadfont` or `\usepackage`. There are four ways to have one more:
 
 | The typeface is | What to do |
@@ -212,7 +212,7 @@ Fonts, the `title` of a package, or for a folder the family name in its font fil
 
 Where several have one name, the first of these places that has it settles which is meant: the folders of the project, its packages, and what texish knows. Within
 one place short names come before full ones. So a document has the same typeface on every machine. Only a short name written
-exactly as it stands in `texish.hocon`, or in [texish's own list](fonts.md#typeface-and-size), is always that typeface.
+exactly as it stands in `texish.hocon`, or in [texish's own list](fonts.md#the-typefaces), is always that typeface.
 
 ### Google Fonts
 
@@ -313,7 +313,7 @@ typeface {
 | `ligatures` | what is formed as it is typed, where the font has it: `usual`, quotes, dashes and letters joined as in fi; `marks`, without the letters, which then stay apart even where the font itself would join them; `all`, with arrows too; `none`. It is `usual` otherwise |
 
 In `faces`, `file` is the font. `style` is for what the file does not say, as small capitals, or says wrongly; it replaces the whole
-style of the file, in [the words of `\font`](fonts.md#typeface-and-size). `ligatures` may be said of one face. Where all
+style of the file, in [the words of `\font`](fonts.md#the-typefaces). `ligatures` may be said of one face. Where all
 faces have a `style`, only the fonts that are used are opened.
 
 - **There is one typeface of each name.** That of the project or of a package takes the place of an installed one, on every
