@@ -292,7 +292,7 @@ faces = [
 - The style is chosen first and the size within it. Two files of one style are an error only if their sizes meet.
 - A `Scale` is measured with the cut for 10 points, so that it is one number for all sizes.
 
-**It is not in the first version, but has its place kept.** Nothing in the three families depends on it. It changes every page
+**It is the last piece of the work, and has its place kept.** Nothing in the three families depends on it. It changes every page
 that is set in Latin Modern, since footnotes grow wider, and brings some thirty font files, 3.4 MB. That is a change to be looked at by itself.
 
 ## 7. Packages and themes
@@ -367,18 +367,18 @@ holds the name of a typeface, so the packages stay right.
 
 The packages in repositories of their own are not right with an older texish after piece 5. Their new versions and that of texish come out together.
 
-## 10. For the user
+## 10. Decided by the user
 
-1. **`\textsf` in a passage of another typeface.** `{\fontspec{Noto Serif} a \textsf{word}}`: is the word in the sans-serif of the document, or in Noto
-   Sans, as now? *Proposed: that of the document.* It is one rule with no exception, `\rmfamily` and `\sffamily` always lead to the same two places, and
+1. **`\textsf` in a passage of another typeface is in the sans-serif of the document.** `{\fontspec{Noto Serif} a \textsf{word}}` sets the word in
+   that, not in Noto Sans. It is one rule with no exception, `\rmfamily` and `\sffamily` always lead to the same two places, and
    `{\setmainfont{Noto Serif} …}` gives Noto Sans.
-2. **Formulas after `\setmainfont`.** `\setmainfont{EB Garamond} $x+1$`: are the formulas in Garamond-Math, if we bring that font (Open Font License)
-   with EB Garamond, or in Latin Modern Math until `\setmathfont` is said? *Proposed: in Garamond-Math*, since a formula then matches the
-   text by itself. It is so only for typefaces that a math font was drawn for: of ours EB Garamond and New Computer Modern.
-3. **Listings after `\setmonofont`.** `\setmonofont{Latin Modern Mono}`: does `code` change too, or does it stay in JetBrains Mono until `\codefont` is set?
-   *Proposed: it changes.* Who says nothing keeps JetBrains Mono.
-4. **Optical sizes in Latin Modern.** Small type in every document that names no typeface becomes sturdier and about 6 in 100 wider at 8 points, and large titles
-   finer and narrower. Lines and pages may break elsewhere. *Proposed: yes, as the last piece*, for a finer page.
+2. **Formulas follow `\setmainfont` where a math font was drawn for the typeface.** After `\setmainfont{EB Garamond}` they are in Garamond-Math, which
+   texish brings with EB Garamond (Open Font License), so a formula matches the text by itself. Of ours it is so for EB Garamond and New
+   Computer Modern. With any other typeface they are in Latin Modern Math until `\setmathfont` is said.
+3. **`\setmonofont` changes `code` too.** After `\setmonofont{Latin Modern Mono}` listings are in Latin Modern Mono. Who says nothing keeps
+   JetBrains Mono.
+4. **Latin Modern gets its optical sizes, as the last piece.** Small type in every document that names no typeface becomes sturdier and about 6 in 100
+   wider at 8 points, and large titles finer and narrower. Lines and pages may break elsewhere.
 
 **Decided here**, and to be changed by a word: fontspec's `\setfontfamily\headingfont` in place of a `\setheadingfont` of our own; the document over
 packages in any order; full names in the documentation; no fonts of the machine; the scale on the family and measured against the main one; heads and
