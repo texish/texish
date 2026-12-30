@@ -145,7 +145,7 @@ its tables can be copied. They count where marks hang in the margin:
 - 1000 puts the whole character outside, as it is with a comma where nothing is said. One with less, as the comma here, goes out by that part of its width, and what is inside of it
   stays in. Less than 0 moves it in.
 - What is left empty, and every character that is not named, goes out by what is reckoned from the font. A letter with an accent goes with the letter, unless it is named itself.
-- A character is written as in the text, `—` or `--`, or by a command, `\%`. A comma and an equals sign stand in braces.
+- A character is written as in the text, `—` or `--`, or by a command for it. A comma and an equals sign stand in braces.
 - It holds for all styles of the font, a small capital by the letter that is typed. `\addfontfeatures{Protrusion=…}` changes some characters for a passage and leaves the others.
 - What a document says holds over [the description of a typeface](projects.md#packages-with-a-typeface).
 
