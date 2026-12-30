@@ -35,7 +35,7 @@ A variable may have any name, but a name that is something else does nothing as 
 warning at its place. The name of a sign, as `sum`, is the variable from then on, in formulas too, and a formula that has it is warned of. A
 setting of a package stands after its `\usepackage`; one that is written before it is lost where the package sets it too, with a warning.
 
-A setting of texish itself takes one kind of value, and anything else is an error where it is set: a word for a length, a typeface or
+A setting of texish itself takes one kind of value, and anything else is an error where it is set: a word for a length, or
 a color that there is not. Some hold what is run at their place, as `headline`, and are defined, `\renewcommand{\headline}{…}`;
 [the list of settings](commands.md#settings) has them apart. A variable of your own takes everything.
 
@@ -533,8 +533,8 @@ come from another macro too. It is for addresses and data:
 \newcommand{\show}[address: address]{\texttt{\address}}
 \show{https://example.com/\folder/%20#noon}
 
-\newcommand{\keys}[text: verbatim]{\texttt{\text}}
-\keys{\section{Beats} // 5%}
+\newcommand{\source}[text: verbatim]{\texttt{\text}}
+\source{\section{Beats} // 5%}
 ```
 
 A macro that reads such a text can say what is wrong with it, [as below](#what-the-messages-mean).

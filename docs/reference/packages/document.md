@@ -257,6 +257,16 @@ Text.
 Text.
 ```
 
+A line of your own is added with `\addcontentsline{toc}{level}{text}`, as for a heading with a star. The level is `section`, `subsection` or
+`subsubsection`. For the lists of figures and tables write `\addcontentsline{lof}{figure}{text}` and `\addcontentsline{lot}{table}{text}`.
+
+```texish
+\tableofcontents
+\section*{Thanks}
+\addcontentsline{toc}{section}{Thanks}
+To the harbor master.
+```
+
 The headings are `\contentsname`, `\listfigurename`, `\listtablename` and `\listoflistingsname`. For a heading of your own, print
 the lines alone with `\listentries{contents}`, `\listentries{figurelist}`, `\listentries{tablelist}` or `\listentries{listinglist}`:
 
