@@ -8,16 +8,14 @@ val environmentLimit: int = 10_000
 // Environments, hooks, and the reading of a text as input.
 private registerEnvironments(processor: Processor)
   val hooks = mutable.Map[string, Code]()
-  for name in ["AddToHook", "addtohook"]
-    processor.registerAction(name, (p, place) -> addToHook(p, name, place, hooks))
-  for name in ["UseHook", "usehook"]
-    processor.registerAction(name, (p, place) -> useHook(p, name, place, hooks), Steers)
+  processor.registerAction("AddToHook", (p, place) -> addToHook(p, "AddToHook", place, hooks))
+  processor.registerAction("UseHook", (p, place) -> useHook(p, "UseHook", place, hooks), Steers)
 
   val environments = mutable.Map[string, Environment]()
   define(
       command: string,
       isNew: bool,
-      read: (Processor, EnvironmentName, Option[Position]) -> Result[Environment, TexishError],
+      read: (Processor, string, Option[Position]) -> Result[Environment, TexishError],
   ) =
     processor.registerNote(command, (p, place) ->
       defineEnvironment(p, place, command, isNew, environments, read))
@@ -56,9 +54,7 @@ private addToHook(
     hooks: mutable.Map[string, Code],
 ) -> Outcome
   processor.handler.reach = Here
-  val name = processor.nameInBraces(command, place)? match
-    Some(name) -> name
-    None -> processor.readNewName(command, place)?
+  val name = processor.nameInBraces(command, place)?
   val code = processor.moduleBody(processor.readBareArgument(place)?)
   processor.handler.variables.noteEntry(hooks, name)
   hooks(name) = Code(hooks.get(name).fold([], _.tokens) ++ code)
@@ -72,24 +68,22 @@ private useHook(
     place: Option[Position],
     hooks: mutable.Map[string, Code],
 ) -> Outcome
-  val name = processor.nameInBraces(command, place)? match
-    Some(name) -> name
-    None -> processor.readIdentifier(place)?
+  val name = processor.nameInBraces(command, place)?
   hooks.get(name) match
     Some(code) -> processor.expandCode(s"$command $name", [], code, place, hasScope = false)
     None -> Ok(())
 
 impl Processor
-  // The name that `command` has in braces, which may be put together by commands and parameters. None, with nothing taken,
-  // where no brace comes next.
+  // The name that `command` has in braces, which may be put together by commands and parameters.
   private nameInBraces(
       command: string,
       place: Option[Position],
-  ) -> Result[Option[string], TexishError]
+  ) -> Result[string, TexishError]
     skipSpaces()
-    if peekToken() is not BeginGroup(at) then return Ok(None)
+    if peekToken() is not BeginGroup(at)
+      return failure(s"\\$command has the name of the hook in braces: \\$command{name}", place)
     val name = evalStringArgument(place)?.toString.trim
-    if isName(name) then Ok(Some(name)) else failure(noName(command, name), at orElse place)
+    if isName(name) then Ok(name) else failure(noName(command, name), at orElse place)
 
 // Defines an environment, for good, so that a package can give one to a document. `read` reads the definition
 // after the name.
@@ -104,18 +98,21 @@ private defineEnvironment(
     command: string,
     isNew: bool,
     environments: mutable.Map[string, Environment],
-    read: (Processor, EnvironmentName, Option[Position]) -> Result[Environment, TexishError],
+    read: (Processor, string, Option[Position]) -> Result[Environment, TexishError],
 ) -> Outcome
   processor.handler.reach = Here
   val options = if command.endsWith("rawenvironment") then [] else ["endinpar"]
   val given = processor.bracketsOf(command, options, place, switches = options)?
-  // a star may be a part of the name
-  processor.partNameFrom(rest -> rest.startsWith("[") or rest.startsWith("<"))
   processor.skipArgumentSpaces()
-  val isInBraces = processor.peekToken() is BeginGroup(_)
+  if processor.peekToken() is not BeginGroup(_)
+    val word = processor.readEnvName(place)?
+    return failure(
+      s"the name of an environment stands in braces, and what it takes in brackets: \\$command{$word}[…]{…}{…}",
+      place,
+    )
   val name = processor.readEnvName(place)?
-  val named = EnvironmentName(s"\\$command{$name}", isInBraces)
-  val environment = read(processor, named, place)? match
+  val owner = s"\\$command{$name}"
+  val environment = read(processor, owner, place)? match
     Processed(params, begin, end, inParagraph) ->
       Processed(params, begin, end, inParagraph or given.isOn("endinpar"))
     other -> other
@@ -156,28 +153,21 @@ private sameEnvironment(x: Environment, y: Environment) -> bool = (x, y) match
 // `\newenvironment[endinpar]{name}[parameters]{begin}{end}`, after the name.
 private readEnvironment(
     processor: Processor,
-    named: EnvironmentName,
+    owner: string,
     place: Option[Position],
-) -> Result[Environment, TexishError] =
-  if not named.isInBraces or processor.hasSpacedParams()?
-    readSpacedEnvironment(processor, place)
-  else readListedEnvironment(processor, named.owner, place)
+) -> Result[Environment, TexishError] = readListedEnvironment(processor, owner, place)
 
 // `\newrawenvironment{name}{code}`: an environment whose body is not processed where it stands. The body is put
 // as written in the variable `rawbody`, and the directory of its file in `rawdir`, and the code is run in a
 // group. It may keep both, for a later `\scantokens[dir=…]` to set the body as if it stood in its own file.
 private readRawEnvironment(
     processor: Processor,
-    named: EnvironmentName,
+    owner: string,
     place: Option[Position],
 ) -> Result[Environment, TexishError]
   val written = processor.readBareArgument(place)?
-  if named.isInBraces then checkSigns(written, "\\newenvironment{…}", isInNumbered = false)?
+  checkSigns(written, "\\newenvironment{…}", isInNumbered = false)?
   Ok(Verbatim(Code(processor.moduleBody(written))))
-
-// The name that an environment is defined by, as an error has it, with the command before it. It `isInBraces` where it is
-// written so.
-private data EnvironmentName(owner: string, isInBraces: bool)
 
 // `\begin{name}`: opens a group and runs in it the code that begins the environment. An environment whose
 // body is read verbatim is all done here, its `\end` included, and so is one the handler builds.
