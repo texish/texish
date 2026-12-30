@@ -1008,6 +1008,8 @@ class Converter:
                 else:
                     split_text(items, k, m.end())
                 value, j, ended = self.value_at(items, at, runs)
+                if any(x.kind == 'group' and not x.closed for x in items[at:j]):
+                    raise Skip(f'{m[1]}: has braces that do not end in this string')
                 found.append(Option(m[1], value, gap, node.at, True))
             elif node.text[0] == '[' and not (gap and after == TEXT and (ended if found else i and not is_cs(items[i - 1]))):
                 closed = self.bracket(items, k)
@@ -1638,12 +1640,16 @@ class Converter:
         """The name after a command, in braces or as one word, and the index after it."""
         k = past(items, i + 1, 0)
         if is_group(items, k):
-            return show(items[k].items), k + 1
+            return (show(items[k].items), k + 1) if items[k].closed else (None, i + 1)
         if k < len(items) and items[k].kind == 'txt' and not is_hole(items[k].text[0]):
             return items[k].text, k + 1
         return None, i + 1
 
     def do_use(self, items, i):
+        k = past(items, i + 1, 0)
+        if k < len(items) and items[k].kind == 'txt' and items[k].text[0] == '[':
+            self.note(items[i].at, 'a package takes no options')
+            return [command('usepackage', items[i].at)], i + 1
         names, end = self.in_one_group(items, i)
         if names is None:
             return [command('usepackage', items[i].at)], i + 1
@@ -1754,6 +1760,9 @@ class Converter:
         node = items[i]
         found, j, _, _ = self.gather(items, i + 1, OPTIONS['columns'][0], ARGUMENTS, True)
         count = past(items, j)
+        if any(o.name == 'balance' and show(o.value).strip() not in ('on', 'off', 'true', 'false') for o in found) or (
+                count < len(items) and items[count].text and is_hole(items[count].text[0])):
+            raise Skip('\\columns is the environment multicols now, and its options cannot be read')
         is_bare = count < len(items) and (is_cs(items[count]) or re.fullmatch(NUMBER, items[count].text))
         body = past(items, count + 1) if is_bare or is_group(items, count) else count
         if is_bare and is_group(items, body):
@@ -1882,6 +1891,7 @@ class Converter:
         k = past(items, i + 1, 0)
         if k < len(items) and items[k].kind == 'txt' and items[k].text[0] == '[':
             inside, end = self.bracket(items, k) or ('', 0)
+            inside = re.sub(r'\A\s*\{([^{}]*)\}\s*\Z', r'\1', inside)
             if end and is_group(items, past(items, end)) and '=' not in inside:
                 if re.fullmatch(r'\s*[A-Za-z]+\s*', inside):
                     self.note(items[i].at, f'\\{items[i].text} has no model of colors in brackets')
@@ -1896,7 +1906,10 @@ class Converter:
             out += [self.grouped(items[k])]
             j = k + 1
             if is_group(items, j) and items[j].items:
-                out.append(group([]))
+                if re.match(r'\[\s*[^\s=:\[\]]+\s*\]', ''.join(show([x]) for x in items[i + 1:j])):
+                    self.note(items[i].at, 'what is in the braces after its title is a name for links; where it is text, {} stands before it')
+                else:
+                    out.append(group([]))
         return out, j
 
     def do_newcounter(self, items, i):
@@ -1923,7 +1936,7 @@ class Converter:
     def do_usename(self, items, i):
         node = items[i]
         k = past(items, i + 1, 0)
-        if k >= len(items) or items[k].kind not in ('group', 'cs'):
+        if k >= len(items) or items[k].kind not in ('group', 'cs') or not items[k].closed:
             return [command('UseName', node.at)], i + 1
         inner = items[k].items if items[k].kind == 'group' else [items[k]]
         written = show(inner).strip()
@@ -2298,9 +2311,11 @@ FACES = {'typeface': Faces.typeface, 'font': Faces.font, 'sfdefault': Faces.fami
 
 STRING = re.compile(r'//[^\n]*|(?:\b(raw|s|f))?("""|")|\'(?:\\.[^\'\n]*|[^\'\\\n])\'')
 IS_CODE = re.compile(r'\\%s|\\[-/]' % LETTERS)
+# What stands before the title of a test, which is prose.
+TITLE = re.compile(r'@test\(\s*\Z')
 # A sentence about a command, and no code.
 MESSAGE = re.compile(r'(?:[^\\\n{}]*: )?\\%s: |[A-Z][^\\{}]*\s\\%s[^{}\\]*\Z|(?:the|a|an|[a-z]+ing) [^\\{}]*\s\\%s[^{}\\]*\Z|'
-                     r'\\%s\b[^{}\\\n]*\s(?:is|are|needs?|takes?|cannot|not|must|expects?|wants?|unknown|has|have|paints)\s' % ((LETTERS,) * 4))
+                     r'\\%s\b[^{}\\\n]*\s(?:is|are|needs?|takes?|cannot|not|must|expects?|requires?|wants?|unknown|has|have|paints)\s' % ((LETTERS,) * 4))
 OPTION_NAMES = {name for names, _ in OPTIONS.values() for name in names}
 
 
@@ -2527,7 +2542,9 @@ class Files:
         c.path = path
         c.place = lambda at: at_line + words.count('\n', 0, at) if together[0].quotes == '"""' else at_line
         whole = source[start:together[-1].end]
-        if MESSAGE.match(words):
+        if TITLE.search(source, 0, start):
+            turned = renamed_in(words)
+        elif MESSAGE.match(words):
             turned = renamed_in(words)
             if turned != words:
                 c.note(0, f'taken to be a message of texish, about {IS_CODE.search(words)[0]}: the name in it is changed, and nothing else')

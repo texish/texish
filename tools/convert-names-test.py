@@ -191,6 +191,13 @@ class Special(Case):
 
     def test_a_text_after_a_bookmark(self):
         self.becomes(r'\pdfbookmark level:1 {a}{b}', r'\pdfbookmark[1]{a}{}{b}')
+        self.lists(r'\pdfbookmark[1]{a}{b}', 'a name for links')
+
+    def test_a_package_with_options(self):
+        self.lists(r'\usepackage[draft]{box}', 'takes no options')
+
+    def test_an_opacity_in_braces(self):
+        self.becomes(r'\colorbox[{0.5}]{red}{x}', r'\colorbox[opacity=0.5]{red}{x}')
 
     def test_brackets_that_begin_a_text(self):
         self.lists(r'\newcounter{n} [text]', 'the counter that it is within')
@@ -426,8 +433,23 @@ class Strings(Case):
     def test_a_string_that_cannot_hold_the_new_form(self):
         self.lists('val x = raw"\\if {pageno > 1}a\\fi"', 'cannot be written in this string', name='tests/a/x.avin')
 
+    def test_columns_with_options_that_are_not_to_be_seen(self):
+        for source in ['s"\\\\columns$options{2}{x}"', 'raw"\\columns balance:no {2}{x}"']:
+            self.lists(f'val x = {source}', 'its options cannot be read', name='tests/a/x.avin')
+
+    def test_braces_that_end_in_another_string(self):
+        self.lists('val x = raw"\\sort by:{" + key + raw"} {\\v}"', 'do not end in this string', name='tests/a/x.avin')
+        for old, new in [('usename', 'UseName'), ('include', 'input'), ('use', 'usepackage')]:
+            self.becomes(f'val x = raw"\\{old}{{" + name + "}}"', f'val x = raw"\\{new}{{" + name + "}}"', name='tests/a/x.avin')
+
     def test_a_message(self):
         self.lists(r'val x = raw"\use: to: is no package"', 'taken to be a message', r'val x = raw"\usepackage: to: is no package"', name='tests/a/x.avin')
+        self.lists(r'val x = raw"\include requires a path"', 'taken to be a message', r'val x = raw"\input requires a path"', name='tests/a/x.avin')
+
+    def test_titles_of_avin(self):
+        for old, new in [(r'\\include reads a file', r'\\input reads a file'), (r'\\addtohook and \\usehook', r'\\AddToHook and \\UseHook')]:
+            for start, end in [('@test("', '")\n'), ('@test(\n  "', '"\n)\n')]:
+                self.becomes(start + old + end, start + new + end, name='tests/a/x.avin')
 
     def test_comments_of_avin(self):
         self.becomes('// `\\bold` and\n// `\\hbox to:3pt {x}`\nval x = "\\\\bold"\n', '// `\\textbf` and\n// `\\hbox[to=3pt]{x}`\nval x = "\\\\bold"\n', name='texish/x.avin')
