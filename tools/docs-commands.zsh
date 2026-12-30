@@ -8,7 +8,8 @@
 # those of texish/engine/parameters.avin and texish/typeset/known_variables.avin.
 #
 # Each command has to be on a page of docs/reference as `\name`, and each setting by its name, in a piece of code. What is
-# not is printed, and so is a name that stands in docs/reference/commands.md and is known no more. That page is the list of
+# not is printed, and so is a name that stands in docs/reference/commands.md and is known no more. The names under `former`
+# are known, and have another name on the pages: they are in no list. That page is the list of
 # all of them with the page that has each, which --write makes anew.
 #
 # A package that packages/texish.hocon names has its page in its own repository, README.md, and every link to it in docs/ is to
@@ -27,6 +28,14 @@ if len(args) != 1:
 engine, reference = os.path.abspath(args[0]), os.path.join(repo, "docs", "reference")
 def read(*parts): return open(os.path.join(repo, *parts), encoding="utf-8").read()
 
+# what a page says by another name
+former = set("""
+    addcontentsline addtohook bold breakaddress columns def downcase eject emshape font fontfeatures foreign gdef hskip image include italic
+    italiccorrection landscape language loadfont message mono pdfinfo sans serif sfdefault slanted smallcaps softhyphen
+    thelanguage ttdefault typeface upcase use usehook usename verbatimfile vskip
+""".split())
+formerSettings = set("codefeatures codefont footnoteno monofont monoscale pageno raggedbottom verbatimfeatures verbatimfont".split())
+
 # the commands
 tried = set("'`^\"=.~,:;!/@|-+*<>()[]&%$#_{}")
 for file in glob.glob(repo + "/texish/**/*.avin", recursive=True):
@@ -36,13 +45,14 @@ for file in glob.glob(repo + "/texish/**/*.avin", recursive=True):
 words = [word for word in tried if word.isalpha()]
 tried |= {part + word for word in words for part in "hv"} | {word + part for word in words for part in ("l", "r", "m", "brace", "set")}
 ordered = sorted(tried)
-source = "".join(f"\\ifx\\{name}\\notacommandatall\\else\\message{{KNOWN {i}}}\\fi\n" for i, name in enumerate(ordered))
+source = "".join(f"\\ifx\\{name}\\notacommandatall\\else\\typeout{{KNOWN {i}}}\\fi\n" for i, name in enumerate(ordered))
 with tempfile.TemporaryDirectory() as place:
     with open(place + "/names.texish", "w") as file: file.write(source + "x\n")
     done = subprocess.run([engine, "-o", "names.pdf", "names.texish"], cwd=place, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 if done.returncode:
     print(done.stdout + done.stderr, file=sys.stderr); sys.exit(2)
 commands = [ordered[int(i)] for i in re.findall(r"KNOWN (\d+)", done.stdout + done.stderr)]
+commands = [name for name in commands if name not in former]
 
 # the symbols of formulas
 text = read("texish", "math", "symbols.avin")
@@ -58,7 +68,7 @@ parameters = re.findall(r'(?:Number|Glue)Param\("(\w+)"\)', read("texish", "engi
 known = read("texish", "typeset", "known_variables.avin")
 def listed(name): return dict(re.findall(r'^  "(\w+)": (\w+)', re.search(r"val %s: .*?\{\n(.*?)\n\}" % name, known, re.S)[1], re.M))
 kinds = listed("settings") | {p + n: kind for p in ("code", "verbatim") for n, kind in listed("listingSettings").items()}
-settings = set(parameters) | set(kinds)
+settings = (set(parameters) | set(kinds)) - formerSettings
 # those that are run, which are defined and not set
 macros = {name for name in settings if kinds.get(name) == "TakesMacro"}
 
@@ -93,10 +103,10 @@ rows, missing = [], []
 for name in sorted(set(commands) | symbols | spaces, key=lambda n: (n[0].isalpha(), n.lower(), n)):
     page = page_of(name, True)
     if page: rows.append((f"`\\{name}`" if name != "`" else "`` \\` ``", page))
-    elif name not in settings: missing.append(f"\\{name}")
+    elif name not in settings | formerSettings: missing.append(f"\\{name}")
 settled, defined = [], []
 for name in sorted(settings):
-    page = page_of(name, False) or name in macros and page_of(name, True)
+    page = name in macros and page_of(name, True) or page_of(name, False)
     if not page: missing.append(name)
     elif name in macros: defined.append((f"`\\{name}`", page))
     else: settled.append((f"`{name}`", page))
@@ -168,7 +178,7 @@ Those of [the packages](#commands-of-the-packages) are at the end.
 
 ## Settings
 
-These are variables, given a value with `\\set name {{…}}`. Each takes one kind of value, a length, a color, a typeface, and
+These are variables, given a value with `\\set name {{…}}`. Each takes one kind of value, a length, a color, a word, and
 setting it to anything else is an error.
 
 {lists(settled)}

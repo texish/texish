@@ -4,7 +4,7 @@
 listings, a table of contents, references and an index.
 
 ```text
-\use{document}
+\usepackage{document}
 ```
 
 The text is in Latin Modern Roman at 10 points, with 12 points from line to line, a first-line indent and a page number at the
@@ -44,7 +44,7 @@ For chapters and parts, use [`book`](https://github.com/texish/book/blob/v1.0.0/
 ## A small document
 
 ```texish
-\use{document}
+\usepackage{document}
 
 \title{The Beach at Low Water}
 \author{Ann Lee}
@@ -57,7 +57,7 @@ We walked the beach on nine mornings and wrote down what the tide had left.
 
 \section{The walk}\label{walk}
 
-We set out at \italic{first light}, when the sand is firm.
+We set out at \textit{first light}, when the sand is firm.
 
 \section{What we found}
 
@@ -72,7 +72,7 @@ The route is described in \autoref{walk}.
 This gives one page: the title, the author and the date centered at the top, the abstract in smaller type under them, two
 numbered sections with bold headings, a list with bullets, and the words "Section 1" in the last line.
 
-The document needs no `\begin{document}`. What stands after `\use` is the text. A blank line begins a new paragraph.
+The document needs no `\begin{document}`. What stands after `\usepackage` is the text. A blank line begins a new paragraph.
 
 ## The title
 
@@ -101,17 +101,17 @@ In a [project](../projects.md) the manifest gives the four, and what the documen
 \date{\today}
 \maketitle
 
-This is \italic{\thetitle}, by \theauthor.
+This is \textit{\thetitle}, by \theauthor.
 ```
 
 To arrange the four in another way, define `\titleblocklayout`, which is given all of them:
 
 ```texish
-\def titleblocklayout title subtitle author date {
+\renewcommand{\titleblocklayout}[title, subtitle, author, date]{
   \leftpar{\inplace\titlestyle\title}
-  \vskip 6pt
+  \vspace{6pt}
   \hrule
-  \vskip 6pt
+  \vspace{6pt}
   \leftpar{\inplace\authorstyle\author, \date}
 }
 \title{Tides}
@@ -131,7 +131,7 @@ To arrange the four in another way, define `\titleblocklayout`, which is given a
 Sets its text in 9-point type, set in from both margins, under the centered word "Abstract". `\abstractname` is that word.
 
 ```texish
-\def abstractname {Summary}
+\renewcommand{\abstractname}{Summary}
 \begin{abstract}
 The tide leaves less on the beach each year.
 \end{abstract}
@@ -197,18 +197,18 @@ own number. Figures, tables, listings and equations are counted through the whol
 section, and then they have the section's number before their own.
 
 ```texish
-\def thesection {\Roman{\value{section}}}
-\def thefigure {\thesection-\alph{\value{figure}}}
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thefigure}{\thesection-\alph{figure}}
 \section{The walk}\label{walked}
 \subsection{The bag}
 \begin{figure}[h]
-\centering \picture width:80pt height:20pt {\fill{lightblue}\rect{0 0 80 20}}
+\centering \picture[width=80pt, height=20pt]{\fill{lightblue}\rect{0 0 80 20}}
 \caption{The sand}\label{sand}
 \end{figure}
 \autoref{walked} has \autoref{sand}.
 ```
 
-To print no numbers in the whole document and keep the sections in the contents, write `\def sectionsnumbered {0}`.
+To print no numbers in the whole document and keep the sections in the contents, write `\renewcommand{\sectionsnumbered}{0}`.
 
 ## References to numbered things
 
@@ -257,7 +257,17 @@ Text.
 Text.
 ```
 
-The headings are `\contentsname`, `\listoffiguresname`, `\listoftablesname` and `\listoflistingsname`. For a heading of your own, print
+A line of your own is added with `\addcontentsline{toc}{level}{text}`, as for a heading with a star. The level is `section`, `subsection` or
+`subsubsection`. For the lists of figures and tables write `\addcontentsline{lof}{figure}{text}` and `\addcontentsline{lot}{table}{text}`.
+
+```texish
+\tableofcontents
+\section*{Thanks}
+\addcontentsline{toc}{section}{Thanks}
+To the harbor master.
+```
+
+The headings are `\contentsname`, `\listfigurename`, `\listtablename` and `\listoflistingsname`. For a heading of your own, print
 the lines alone with `\listentries{contents}`, `\listentries{figurelist}`, `\listentries{tablelist}` or `\listentries{listinglist}`:
 
 ```texish
@@ -298,16 +308,16 @@ Lists stand in one another. The marks change with the depth, up to the fourth le
 
 | Level | `itemize` | macro | `enumerate` | macro | counter |
 |---|---|---|---|---|---|
-| 1 | • | `\itemizelabeli` | 1. | `\enumeratelabeli` | `enumi` |
-| 2 | – | `\itemizelabelii` | (a) | `\enumeratelabelii` | `enumii` |
-| 3 | ∗ | `\itemizelabeliii` | i. | `\enumeratelabeliii` | `enumiii` |
-| 4 | · | `\itemizelabeliv` | A. | `\enumeratelabeliv` | `enumiv` |
+| 1 | • | `\labelitemi` | 1. | `\labelenumi` | `enumi` |
+| 2 | – | `\labelitemii` | (a) | `\labelenumii` | `enumii` |
+| 3 | ∗ | `\labelitemiii` | i. | `\labelenumiii` | `enumiii` |
+| 4 | · | `\labelitemiv` | A. | `\labelenumiv` | `enumiv` |
 
 Redefine a macro to change a level. `\itemlabelstyle` is how all of them look:
 
 ```texish
-\def enumeratelabeli {\Roman{\value{enumi}}.}
-\addto itemlabelstyle {\color{navy}}
+\renewcommand{\labelenumi}{\Roman{enumi}.}
+\addto\itemlabelstyle{\color{navy}}
 \set itemsep {0pt}
 \begin{enumerate}
 \item First
@@ -321,8 +331,8 @@ A single list takes options in brackets, with commas between them. They do not h
 |---|---|
 | `noitemsep` | no space between the items |
 | `nosep` | nor any around the list |
-| `label=` | the mark of the items, of `itemize` and `enumerate`. In an `enumerate` the number is `\arabic*`, `\alph*`, `\Alph*`, `\roman*` or `\Roman*`; a label with a comma stands in braces |
-| `start=` | the number of the first item of an `enumerate` |
+| `label` | the mark of the items, of `itemize` and `enumerate`. In an `enumerate` the number is `\arabic*`, `\alph*`, `\Alph*`, `\roman*` or `\Roman*`; a label with a comma or a bracket stands in braces |
+| `start` | the number of the first item of an `enumerate` |
 
 ```texish
 \begin{enumerate}[label=(\alph*), start=3, noitemsep]
@@ -363,7 +373,7 @@ What immortal hand or eye, \\
 To leave a quotation in the size of the text and set it in italics:
 
 ```texish
-\def quotestyle {\itshape}
+\renewcommand{\quotestyle}{\itshape}
 \begin{quote}
 The tide waits for nobody.
 \end{quote}
@@ -418,13 +428,12 @@ Each of these changes the size for the rest of its group, and the distance of li
 {\small A smaller line, set with \TeXish.\par}
 ```
 
-A document in another typeface says so once, before `\use` or after it. Another size is chosen after it:
+A document in another typeface says so once, before `\usepackage` or after it. Another size of the text, with the distance of its lines, is chosen after it:
 
 ```texish
-\use{document}
+\usepackage{document}
 \setmainfont{EB Garamond}
-\fontsize{11}
-\set baselineskip {14}
+\fontsize{11}{14}
 
 \section{The walk}
 The text and the heading are in EB Garamond.
@@ -471,7 +480,7 @@ The caption may stand above or below. The `\label` stands after the `\caption`, 
 To change the look of all captions, use `\captionstyle` and `\captionnumberstyle`, or `\captionlayout`:
 
 ```texish
-\def captionlayout name num title {
+\renewcommand{\captionlayout}[name, num, title]{
   \leftpar{\inplace\captionstyle{\bfseries\name~\num.} \title}
 }
 \begin{figure}[h]
@@ -483,7 +492,7 @@ To change the look of all captions, use `\captionstyle` and `\captionnumberstyle
 ## Figures with text around them
 
 ```text
-\begin{wrapfigure} side:right width:1.8in shape:rectangle
+\begin{wrapfigure}[shape=rectangle]{side}{width}
 …
 \end{wrapfigure}
 ```
@@ -491,16 +500,16 @@ To change the look of all captions, use `\captionstyle` and `\captionnumberstyle
 `wrapfigure` and `wraptable` stand at a margin where they are written, and the text goes around them. The top of the figure is level
 with the capitals of the first line beside it, and at the head of a page it is at the very top.
 
-- **width:** the width of the figure and its caption. It has to be given.
-- **side:** `left` or `right`. The default is `right`.
-- **shape:** the outline that the text follows: `rectangle`, `ellipse`, `triangleup`, `triangledown` or `diamond`, as large as the
-  figure. The default is `rectangle`.
+- The **side** is `l` or `r`, the left margin or the right.
+- The **width** is that of the figure and its caption.
+- **`shape`** is the outline that the text follows: `rectangle`, `ellipse`, `triangleup`, `triangledown` or `diamond`, as large as the
+  figure. Without it that is `rectangle`.
 
 `\clearwrap` moves what follows below the figure. A heading, a listing and a framed box go below it by themselves.
 
 ```texish
-\begin{wrapfigure} side:left width:1.2in
-\picture width:1.2in height:0.8in {\fill{lightsteelblue}\rect{0 0 1.2in 0.8in}}
+\begin{wrapfigure}{l}{1.2in}
+\picture[width=1.2in, height=0.8in]{\fill{lightsteelblue}\rect{0 0 1.2in 0.8in}}
 \caption{The sea}
 \end{wrapfigure}
 The sea was calm on all nine mornings, and the sand was firm enough to walk on without boots. We went from the harbor to the
@@ -513,21 +522,21 @@ This paragraph stands below the figure.
 ## Tables of data
 
 ```text
-\datatable columns:{…} headings:{…} places:{…} long:off {rows}
+\datatable[columns=…, headings=…, places=…, long=false]{rows}
 ```
 
 Sets rows of data as a table. The rows are an expression: `readdata("stations.csv")`, a variable, or a list of maps.
 
-- **columns:** which columns, in the order wanted. Without it, all of them.
-- **headings:** what stands over the columns, in place of their names. A heading of several words is in braces.
-- **places:** the number of decimal places of a column, as in `{sold 2}`.
-- **long:** `on` for a table that goes on over several pages. The default is `off`.
+- **`columns`** says which columns, in the order wanted. Without it, all of them.
+- **`headings`** is what stands over the columns, in place of their names. A heading of several words is in braces.
+- **`places`** gives the number of decimal places of a column, as in `places=sold 2`.
+- **`long`** is for a table that goes on over several pages.
 
 A column in which every entry is a number is aligned at the decimal points; any other is flush left.
 
 ```texish
 \set stations {\seq{\map{name Harbor sold 12.5} \map{name Point sold 7}}}
-\datatable columns:{name sold} headings:{Station {Sold a day}} places:{sold 1} {stations}
+\datatable[columns=name sold, headings=Station {Sold a day}, places=sold 1]{stations}
 ```
 
 With a file `stations.csv` beside the document, the first line is `\set stations = {readdata("stations.csv")}`.
@@ -607,27 +616,25 @@ Equation \ref{first} is one of \ref{both}.
 ## Initials
 
 ```text
-\dropcap lines:2 gap:3 wordsep:0 {letter}{rest of the word}
+\lettrine[lines=2, gap=3, wordsep=0]{letter}{rest of the word}
 ```
 
 Begins a paragraph with a large letter, and sets the rest of its word in small capitals.
 
-- **lines:** how many lines the letter spans. The default is 2.
-- **gap:** the space in points between the letter and the lines beside it. The default is 3.
-- **wordsep:** moves the rest of the word away from the letter, or nearer where it is less than 0. The default is 0.
-
-`\dropcap[3]{L}{orem}` and `\dropcap[3][6]{L}{orem}` give the lines, and the lines and the gap, more shortly.
+- **`lines`** is how many lines the letter spans. `\lettrine[3]{L}{orem}` gives them without the name.
+- **`gap`** is the space in points between the letter and the lines beside it.
+- **`wordsep`** moves the rest of the word away from the letter, or nearer where it is less than 0.
 
 ```texish
-\def dropcapstyle {\font cinzel 10 regular\color{maroon}}
-\dropcap[3]{T}{he} tide was out when we came down to the harbor, and the boats lay on their sides in the mud. Nobody was about. We
+\renewcommand{\lettrinestyle}{\normalfont\fontspec{Cinzel}\fontsize{10}\color{maroon}}
+\lettrine[3]{T}{he} tide was out when we came down to the harbor, and the boats lay on their sides in the mud. Nobody was about. We
 walked past the last of them to the sand, which was firm, and turned east toward the point, as we did on every one of the nine
 mornings that this paper is about.
 ```
 
-The letter is made as large as its lines, so the size in `\dropcapstyle` does not matter. In place of a letter there may be a framed one, a
-drawing, or an image, as in `\dropcap[4]{\includegraphics{p.png}}{age of type}`. It is scaled as a whole to the height of its lines.
-`\dropcap` begins the paragraph itself and has to stand between paragraphs. For a word of one letter, leave the last argument empty: `\dropcap{A}{}`.
+The letter is made as large as its lines, so the size in `\lettrinestyle` does not matter. In place of a letter there may be a framed one, a
+drawing, or an image, as in `\lettrine[4]{\includegraphics{p.png}}{age of type}`. It is scaled as a whole to the height of its lines.
+`\lettrine` begins the paragraph itself and has to stand between paragraphs. For a word of one letter, leave the last argument empty: `\lettrine{A}{}`.
 
 Where the paragraph has fewer lines than the letter, the next one goes on beside it. All that is no plain paragraph begins under the letter: a
 heading, a list, a quotation, a displayed formula, a table, another initial. `\clearinitial` has a paragraph begin there too.
@@ -643,7 +650,7 @@ document printed on both sides at the outer margin. Notes that would overlap are
 than the room beside the text is [warned of](#messages).
 
 ```texish
-\geometry margin:1.5in
+\geometry{margin=1.5in}
 We found a glass float.\marginpar{Now in the harbor museum.} It was green.
 ```
 
@@ -659,11 +666,11 @@ A box with paragraphs of the given width, which stands in a line. What stands in
 
 | Option | What it does | Default |
 |---|---|---|
-| `pos:` | which part of it is at the baseline: `t` the first line, `c` the middle, `b` the last line | `c` |
-| `height:` | how high it is | as high as its text |
-| `inner:` | where the text stands in that height: `t`, `c` or `b`, or `s` for text spread over it by its own stretching space | as `pos:` |
+| `pos`, the first | which part of it is at the baseline: `t` the first line, `c` the middle, `b` the last line | `c` |
+| `height`, the second | how high it is | as high as its text |
+| `inner`, the third | where the text stands in that height: `t`, `c` or `b`, or `s` for text spread over it by its own stretching space | as `pos` |
 
-Where `inner:` leaves space at the side that `pos:` names, the edge of the box is at the baseline there, and not a line.
+Where `inner` leaves space at the side that `pos` names, the edge of the box is at the baseline there, and not a line.
 
 ```texish
 \noindent
@@ -699,33 +706,33 @@ in two columns. `\index` stands on one line of the source.
 \section{Tides}
 The tide\index{tide} is highest at the full moon.\index{tide!spring}\index{moon|bold}\index{flood|see{tide}}
 
-\printindex note:{Pages in bold have the explanation.}
+\printindex[note=Pages in bold have the explanation.]
 ```
 
-`\printindex note:{…}` has a note under the heading. Pages that follow one another are made a range only where `|(` and `|)` mark one;
+`\printindex[note=…]` has a note under the heading. Pages that follow one another are made a range only where `|(` and `|)` mark one;
 `\set indexranges {all}` makes them ranges always.
 
-The order and the letters over the groups are those of the language of the text, `\language`. `\set sortlanguage {de-u-co-phonebk}` asks for
+The order and the letters over the groups are those of the language of the text, `\selectlanguage`. `\set sortlanguage {de-u-co-phonebk}` asks for
 another order by its language tag.
 
 ## A list of references
 
 ```text
 \cite{key, key, …}
-\begin{thebibliography}
+\begin{thebibliography}{widest number}
 \bibitem{key} text
 \end{thebibliography}
 ```
 
-`thebibliography` is a numbered list, under the heading "References", that you write by hand. `\cite` prints the numbers in brackets. Its keys
+`thebibliography` is a numbered list, under the heading "References", that you write by hand. Its argument is a number as wide as the widest in the list, `9` or `99`, and the texts begin after the room for it. `\cite` prints the numbers in brackets. Its keys
 are parted by commas, spaces or both.
 
 ```texish
 The tables are old \cite{lubbock}, and the theory is older \cite{newton, lubbock}.
 
-\begin{thebibliography}
-\bibitem{newton} Isaac Newton. \italic{Principia}. 1687.
-\bibitem{lubbock} John Lubbock. \italic{On the Tides}. 1830.
+\begin{thebibliography}{99}
+\bibitem{newton} Isaac Newton. \textit{Principia}. 1687.
+\bibitem{lubbock} John Lubbock. \textit{On the Tides}. 1830.
 \end{thebibliography}
 ```
 
@@ -734,24 +741,24 @@ To have the list made from a file of works, use [`bibliography`](https://github.
 ## The page number and the running head
 
 `\footline` is what is set at the foot of each page, and `\headline` at the top. Each is one line as wide as the text, in which `\hfil`
-pushes to the sides. `\def footline {}` leaves the page number out.
+pushes to the sides. `\renewcommand{\footline}{}` leaves the page number out.
 
 ```texish
-\def headline {\inplace\headlinestyle Tides\hfil\the\firstsubmark}
-\def footline {\inplace\footlinestyle\hfil Page \thepage}
+\renewcommand{\headline}{\inplace\headlinestyle Tides\hfil\the\firstsubmark}
+\renewcommand{\footline}{\inplace\footlinestyle\hfil Page \thepage}
 \section{The walk}
 Text.
 ```
 
 `\firstsubmark` is the title of the first section on the page.
 
-`\thepage` is the number of the page as it is printed. `\folionumber` says in which numerals: `\def folionumber n {\roman{\n}}` numbers the pages
+`\thepage` is the number of the page as it is printed. `\folionumber` says in which numerals: `\renewcommand{\folionumber}[n]{\roman{\n}}` numbers the pages
 i, ii, iii, and references and the contents follow. `\folio` is the number in those numerals and nothing else, and `\thepage` is `\folio` until it is
-defined otherwise, as `\def thepage {A-\folio}`.
+defined otherwise, as `\renewcommand{\thepage}{A-\folio}`.
 
 ## Printing on both sides
 
-`\geometry twoside:on` makes the inner and the outer margins change sides from page to page.
+`\geometry{twoside}` makes the inner and the outer margins change sides from page to page.
 
 | Command | What it does |
 |---|---|
@@ -761,8 +768,8 @@ defined otherwise, as `\def thepage {A-\folio}`.
 | `\cleardoublepage` | ends the page, and leaves an empty one where that is needed for the next to be a right-hand page |
 
 ```texish
-\geometry twoside:on
-\def footline {\inplace\footlinestyle\ifrecto{\hfil\thepage}{\thepage\hfil}}
+\geometry{twoside}
+\renewcommand{\footline}{\inplace\footlinestyle\ifrecto{\hfil\thepage}{\thepage\hfil}}
 The number is at the outer edge.
 \cleardoublepage
 This is page 3.
@@ -770,17 +777,17 @@ This is page 3.
 
 ## Settings and styles
 
-A setting is changed with `\set name {value}`. A style is a macro, changed with `\def name {…}`, or added to with
-`\addto name {…}`. [Styling](../../styling.md) explains how the names are made, what a layout is, and how to write a theme.
+A setting is changed with `\set name {value}`. A style, a layout and a word are macros, changed with `\renewcommand{\name}{…}`, or added to with
+`\addto\name{…}`. [Styling](../../styling.md) explains how the names are made, what a layout is, and how to write a theme.
 
 ```texish
 \set sectionabove {20pt plus 4pt}
-\addto sectionstyle {\color{navy}}
+\addto\sectionstyle{\color{navy}}
 \section{The walk}
 Text.
 ```
 
-`headingfont` and `docfont` stand here for the typefaces those two settings name.
+"Headings" stands here for the typeface that [`\headingfont`](typefaces.md) chooses, and "text" for that of the document.
 
 ### The page and the paragraph
 
@@ -789,50 +796,50 @@ Text.
 | `baselineskip` | the distance of lines | 12 |
 | `parindent` | the indent of the first line | 15 |
 | `parskip` | the space between paragraphs | 0 |
-| `raggedbottom` | 1: pages may end above the foot; 0: they are stretched to it | 1 |
+| `\raggedbottom`, `\flushbottom` | pages may end above the foot, or are stretched to it | `\raggedbottom` |
 | `emergencystretch` | what is lent to the lines of a paragraph that cannot be broken well | 3em |
 | `\footline`, `\headline` | the foot and the head of a page | the page number; none |
-| `\footlinestyle` | the page number | `docfont` 10 regular |
-| `\headlinestyle` | a running head | `docfont` 9 italic |
-| `\folionumber n` | the numerals of the pages | those of the document |
-| `\folio`, `\thepage` | the number of this page, and what is printed and referred to | `\folionumber{\pageno}`; `\folio` |
+| `\footlinestyle` | the page number | text, 10 points |
+| `\headlinestyle` | a running head | text, 9 points, italic |
+| `\folionumber{n}` | the numerals of the pages | those of the document |
+| `\folio`, `\thepage` | the number of this page, and what is printed and referred to | `\folionumber{\value{page}}`; `\folio` |
 
 ### The title and the abstract
 
 | Name | What it is | Default |
 |---|---|---|
-| `\titlestyle`, `\subtitlestyle` | the title and the subtitle | `headingfont` 17 and 13 regular |
-| `\authorstyle`, `\datestyle` | the author and the date | `docfont` 12 regular |
+| `\titlestyle`, `\subtitlestyle` | the title and the subtitle | headings, 17 and 13 points |
+| `\authorstyle`, `\datestyle` | the author and the date | text, 12 points |
 | `titleblockabove`, `titleblockbelow` | the space around the whole | 12pt plus 4pt minus 4pt |
 | `titlesep` | between the title and the subtitle | 3pt plus 1pt minus 1pt |
 | `subtitlesep` | between these and the author | 6pt plus 2pt minus 2pt |
 | `authorsep` | between the author and the date | 3pt plus 1pt minus 1pt |
-| `\titleblocklayout title subtitle author date` | the arrangement | centered lines |
+| `\titleblocklayout{title}{subtitle}{author}{date}` | the arrangement | centered lines |
 | `\abstractname` | the word over the abstract | Abstract |
-| `\abstractheadingstyle` | how that is set | `headingfont` 10 bold |
-| `\abstractstyle` | the text | `docfont` 9 regular, lines 11 points apart |
+| `\abstractheadingstyle` | how that is set | headings, 10 points, bold |
+| `\abstractstyle` | the text | text, 9 points, lines 11 points apart |
 | `abstractindent` | how far it is set in at each side | 28 |
 | `abstractabove`, `abstractbelow` | the space around it | 18pt plus 6pt minus 6pt; 0pt |
 | `abstractheadingsep` | between the word and the text | 3pt plus 1pt minus 1pt |
-| `\abstractopen name`, `\abstractclose` | what is set over the text and under it | the word; nothing |
+| `\abstractopen{name}`, `\abstractclose` | what is set over the text and under it | the word; nothing |
 
 ### Headings
 
 | Name | What it is | `section` | `subsection` | `subsubsection` |
 |---|---|---|---|---|
-| `\…style` | the heading, in `headingfont` bold | 14 | 12 | 11 |
+| `\…style` | the heading, bold, in points | 14 | 12 | 11 |
 | `\…numberstyle` | its number, over that | nothing | nothing | nothing |
 | `…above` | the space above | 14pt plus 3pt minus 1pt | 12pt plus 3pt minus 1pt | 10pt plus 2pt minus 1pt |
 | `…below` | the space below | 8pt plus 2pt | 6pt plus 1pt | 5pt plus 1pt |
 | `…numbersep` | between the number and the title | 10pt | 10pt | 10pt |
-| `\…layout num title` | the arrangement | flush left | flush left | flush left |
+| `\…layout{num}{title}` | the arrangement | flush left | flush left | flush left |
 
 | Name | What it is | `paragraph` | `subparagraph` |
 |---|---|---|---|
-| `\…style` | the title | `headingfont` 10 bold | the same |
+| `\…style` | the title | headings, 10 points, bold | the same |
 | `…above` | the space above | 6pt plus 2pt minus 2pt | 3pt plus 1pt minus 1pt |
 | `…titlesep` | between the title and the text | 6pt | 6pt |
-| `\…layout num title` | the arrangement; the number is empty | flush left | with an indent |
+| `\…layout{num}{title}` | the arrangement; the number is empty | flush left | with an indent |
 
 `\sectionsnumbered` is 1, or 0 where sections have no numbers.
 
@@ -840,8 +847,8 @@ In a layout, `\headinghang{…}` sets the number and what stands between it and 
 where the title does, not under the number:
 
 ```texish
-\def sectionlayout num title {
-  \leftpar{\inplace\sectionstyle\if {given(num)}\headinghang{\num\hskip\sectionnumbersep}\fi\title}
+\renewcommand{\sectionlayout}[num, title]{
+  \leftpar{\inplace\sectionstyle\if {given(num)}\headinghang{\num\hspace{\sectionnumbersep}}\fi\title}
 }
 \section{The walk along the shore from the harbor to the old light and back again before the tide}
 Text.
@@ -855,7 +862,7 @@ Text.
 | `…above` | the space above the line | 0pt | 0pt | 0pt | 0pt |
 | `…indent` | how far in it begins | 0 | 18 | 36 | 0 |
 | `…numbersep` | between the number and the title | 8 | 8 | 8 | 8 |
-| `\…layout num title page` | the arrangement | | | | |
+| `\…layout{num}{title}{page}` | the arrangement | | | | |
 
 `tablelist…` and `listinglist…` follow `figurelist…` until they are set. For all lines, `contentspagesep` is the space between the dots and the
 page (6), and `contentspagemargin` the width at the right that a title of several lines keeps clear (36).
@@ -864,7 +871,7 @@ Each of these layouts is a `\contentsline{style}{indent}{numbersep}{num}{title}{
 below itself. A layout of your own may use it too:
 
 ```texish
-\def contentssectionlayout num title page {
+\renewcommand{\contentssectionlayout}[num, title, page]{
   \contentsline{\bfseries}{0pt}{12pt}{\num}{\title}{\page}
 }
 \tableofcontents
@@ -881,9 +888,9 @@ Text.
 | `itemsep` | between two items | 4pt plus 2pt minus 1pt |
 | `sublistabove`, `sublistbelow` | the same for a list in a list | 4pt plus 2pt minus 1pt |
 | `subitemsep` | between two items of it | 2pt plus 1pt minus 1pt |
-| `itemlabelsep` | between the mark and the text | 5 |
+| `labelsep` | between the mark and the text | 5 |
 | `\itemlabelstyle` | bullets and numbers | nothing |
-| `\descriptionlabelstyle` | the term of `\item[term]` | `docfont` 10 bold |
+| `\descriptionlabelstyle` | the term of `\item[term]` | text, 10 points, bold |
 | `quoteabove`, `quotebelow` | the space around a quotation | 8pt plus 2pt minus 4pt |
 | `quoteindent`, `quotationindent` | how far it is set in at each side | 20, 40 |
 | `\quotestyle` | the text | 0.9 of the size and the line distance around it |
@@ -904,15 +911,15 @@ and `centerbelow`.
 | `\captionstyle` | a caption | nothing |
 | `\captionnumberstyle` | "Figure 1:", over that | nothing |
 | `captionraggedbelow` | the measure under which a caption of several lines is ragged at the right, and not justified | `auto`: an alphabet and a half in the type of the caption |
-| `\captionlayout name num title` | the arrangement | one line centered, more justified |
-| `captionabove`, `captionbelow` | the space between a caption and what is above or below it in the figure | 10 |
-| `tablecaptionabove`, `tablecaptionbelow` | the same for tables | those of `caption` |
+| `\captionlayout{name}{num}{title}` | the arrangement | one line centered, more justified |
+| `abovecaptionskip`, `belowcaptionskip` | the space between a caption and what is above or below it in the figure | 10 |
+| `tablecaptionabove`, `tablecaptionbelow` | the same for tables | those two |
 | `intextsep` | the space around a figure at a margin or here | 12pt plus 2pt minus 2pt |
 | `\datatableheadingstyle` | the headings of `\datatable` | nothing |
 | `longtableabove`, `longtablebelow` | the space around a `longtable` | 12pt plus 4pt minus 4pt |
 | `\continuedstyle`, `\tobecontinuedstyle` | its two lines | nothing; italic |
 | `continuedbelow`, `tobecontinuedabove` | the space between them and the table | `tablecaptionbelow`; 3 |
-| `\continuedlayout name num`, `\tobecontinuedlayout` | their arrangement | centered; flush right |
+| `\continuedlayout{name}{num}`, `\tobecontinuedlayout` | their arrangement | centered; flush right |
 | `listingabove`, `listingbelow` | the space around a listing | 8pt plus 2pt minus 2pt |
 | `listingcaptionabove`, `listingcaptionbelow` | the space around its caption | 6 |
 | `\codenumberstyle`, `\verbatimnumberstyle` | line numbers | 0.8 of the size, gray |
@@ -920,9 +927,9 @@ and `centerbelow`.
 `\captionpar{…}` sets the whole of a caption as `\captionlayout` does, on one line in the middle, or as a paragraph where it is longer:
 
 ```texish
-\def captionlayout name num title {\captionpar{\inplace\captionstyle\bold{\name~\num.} \title}}
+\renewcommand{\captionlayout}[name, num, title]{\captionpar{\inplace\captionstyle\textbf{\name~\num.} \title}}
 \begin{figure}[h]
-\centering \picture width:80pt height:20pt {\fill{lightblue}\rect{0 0 80 20}}
+\centering \picture[width=80pt, height=20pt]{\fill{lightblue}\rect{0 0 80 20}}
 \caption{The sand}
 \end{figure}
 ```
@@ -931,26 +938,26 @@ and `centerbelow`.
 
 | Name | What it is | Default |
 |---|---|---|
-| `dropcaplines`, `dropcapsep`, `dropcapwordsep` | the options of `\dropcap` where none are given | 2, 3, 0 |
-| `\dropcapstyle` | the letter | nothing |
-| `\dropcaptextstyle` | the rest of the word | small capitals |
+| `lettrinelines`, `lettrinesep`, `lettrinewordsep` | the options of `\lettrine` where none are given | 2, 3, 0 |
+| `\lettrinestyle` | the letter | nothing |
+| `\lettrinetextstyle` | the rest of the word | small capitals |
 | `marginparwidth` | the width of a note | 54 |
 | `marginparsep` | between the text and the note | 10 |
 | `marginparabove` | the least space between two notes | 5 |
-| `\marginparstyle` | the note | `docfont` 8 regular, ragged right |
+| `\marginparstyle` | the note | text, 8 points, ragged right |
 | `indexcolumns` | the number of columns | 2 |
 | `indexentryindent` | how far in a subentry is, for each level | 10 |
 | `indexentryhang` | how much further in an entry's other lines are | 20 |
 | `\indexentrystyle` | the entries | nothing |
-| `\indexentrylayout level term pages` | the arrangement of one | term, comma, pages |
+| `\indexentrylayout{level}{term}{pages}` | the arrangement of one | term, comma, pages |
 | `\indexgroupstyle` | the letter over a group | bold |
-| `\indexgrouplayout letter` | its arrangement | flush left |
+| `\indexgrouplayout{letter}` | its arrangement | flush left |
 | `indexgroupabove` | the space above it | 8pt plus 3pt |
 | `indexranges` | `marked` or `all` | `marked` |
 | `indexcontinued` | `on`: an entry whose subentries go on in the next column is repeated there | `on` |
-| `\indexcontinuedlayout level term` | the arrangement of the repeated entry | term (continued) |
+| `\indexcontinuedlayout{level}{term}` | the arrangement of the repeated entry | term (continued) |
 | `\indexlevelsep` | between an entry and its subentry after "see" | a comma and a space |
-| `\headnotestyle`, `\headnotelayout text`, `headnotebelow` | the note under the heading, and the space below it | nothing; flush left; 8pt plus 3pt |
+| `\headnotestyle`, `\headnotelayout{text}`, `headnotebelow` | the note under the heading, and the space below it | nothing; flush left; 8pt plus 3pt |
 
 ### The words
 
@@ -986,16 +993,16 @@ printed, with that of the section or chapter it is counted within.
 
 ```texish
 \newcounter{task}
-\def taskname {Task}
-\newenvironment task {
+\newcommand{\taskname}{Task}
+\newenvironment{task}{
   \beginblock\blockspace{6pt}
   \keeplabel
   \stepcounter{task}
   \keep\set currentlabel {\counternumber{task}}
   \keep\set currentlabeltype {\taskname}
   \keep\set labelawaits {}
-  \noindent\bold{\taskname~\currentlabel.}\ 
-} {
+  \noindent\textbf{\taskname~\currentlabel.}\ 
+}{
   \par\blockspace{6pt}\restorelabel\endparenv
 }
 \begin{task}\label{sweep}
@@ -1009,10 +1016,10 @@ A layout is given every piece of an element, and those the document did not writ
 set it, so that the footnote is there once.
 
 ```texish
-\def titleblocklayout title subtitle author date {
+\renewcommand{\titleblocklayout}[title, subtitle, author, date]{
   \leftpar{\inplace\titlestyle\title}
-  \ifwritten{\subtitle}{\vskip\titlesep\leftpar{\inplace\subtitlestyle\subtitle}}{}
-  \ifwritten{\author}{\vskip\authorsep\leftpar{\inplace\authorstyle\author}}{}
+  \ifwritten{\subtitle}{\vspace{\titlesep}\leftpar{\inplace\subtitlestyle\subtitle}}{}
+  \ifwritten{\author}{\vspace{\authorsep}\leftpar{\inplace\authorstyle\author}}{}
 }
 \title{The Harbor}
 \subtitle{A walk\footnote{Nine mornings.}}
@@ -1071,20 +1078,20 @@ See \autoref{wlak}.
 Warning: \autoref: there is no label 'wlak' (line 1, column 5):
 ```
 
-**`\dropcap must be used between paragraphs`**. It stands in the middle of a paragraph. Leave a blank line before it.
+**`\lettrine must be used between paragraphs`**. It stands in the middle of a paragraph. Leave a blank line before it.
 
 ```texish error
-Text \dropcap{T}{he} moon
+Text \lettrine{T}{he} moon
 ```
 
 ```text
-\dropcap must be used between paragraphs (line 1, column 6):
+\lettrine must be used between paragraphs (line 1, column 6):
 ```
 
 **`\marginpar: the note is 54pt wide`**. The margin of the page has less room than that.
 
 ```texish error
-\geometry paper:a5 margin:0.4in
+\geometry{a5paper, margin=0.4in}
 A float.\marginpar{Now in the harbor museum.}
 ```
 
@@ -1092,22 +1099,22 @@ A float.\marginpar{Now in the harbor museum.}
 Warning: \marginpar: the note is 54pt wide, and there is room for 18.8pt beside the text; a wider margin of the page, or a smaller marginparwidth, makes it fit (line 2, column 9):
 ```
 
-**`width: is missing`**. A `wrapfigure` has to be told its width.
+**`the margin is l or r`**. The first argument of a `wrapfigure` is its side, and the second its width.
 
 ```texish error
-\begin{wrapfigure}
+\begin{wrapfigure}{right}{1.8in}
 x
 \end{wrapfigure}
 ```
 
 ```text
-\begin{wrapfigure}: width: is missing, the width of the figure and its caption, as in width:1.8in (line 1, column 1):
+\begin{wrapfigure}: the margin is l or r, for left or right, not 'right', as in \begin{wrapfigure}{r}{1.8in} (line 1, column 1):
 ```
 
 **`there is no macro '…' to add to`**. The name after `\addto` is misspelled, or the package that has it is not loaded yet.
 
 ```texish error
-\addto sectonstyle {\color{navy}}
+\addto\sectonstyle{\color{navy}}
 ```
 
 ```text
@@ -1123,8 +1130,8 @@ be hyphenated.
 ## What it does not do
 
 - It has no `\chapter` and no `\part`. They are in [`book`](https://github.com/texish/book/blob/v1.0.0/README.md).
-- `\maketitle` makes no page of its own. Write `\eject` after it for one.
+- `\maketitle` makes no page of its own. Write `\clearpage` after it for one.
 - `\maketitle` prints no date of its own. Write `\date{\today}` for that of the day.
-- It has one column. `\columns` sets text in several.
+- It has one column. [`\begin{multicols}{2}`](../pages.md#columns) sets text in several.
 - `\subparagraph` is the lowest heading, and there is no setting that leaves the lower levels out of the contents.
 - Theorems and proofs are in [`math`](https://github.com/texish/math/blob/v1.0.0/README.md), and framed boxes in [`box`](https://github.com/texish/box/blob/v1.0.0/README.md).

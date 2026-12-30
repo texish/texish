@@ -29,5 +29,5 @@ How a document or a package is given another look is told in [styling](../stylin
 
 ## Packages
 
-What a document does beyond that, chapters, plots, music, is in packages, loaded with `\use{name}`. [The list](packages/README.md) has
+What a document does beyond that, chapters, plots, music, is in packages, loaded with `\usepackage{name}`. [The list](packages/README.md) has
 all that come with texish, each with its page.

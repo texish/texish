@@ -189,9 +189,9 @@ def from_first(items):
 
 def whole_or_boxed(size, style, command, formula):
     if style != WHOLE:
-        return f"\\noindent\\hbox{{A${{{command} {formula}}}$B}}\\vfill\\eject"
+        return f"\\noindent\\hbox{{A${{{command} {formula}}}$B}}\\vfill\\newpage"
     return (f"\\hsize {size * MEASURE}pt\\setcounter{{equation}}{{0}}\\noindent A{formula}\\noindent B"
-            f"\\vfill\\eject")
+            f"\\vfill\\newpage")
 
 
 def set_with_texish(formulas, folder, fonts, program, home, size):
@@ -202,7 +202,7 @@ def set_with_texish(formulas, folder, fonts, program, home, size):
     source, trace = os.path.join(folder, f"{size}.texish"), os.path.join(folder, f"{size}.trace")
     while jobs:
         with open(source, "w") as f:
-            f.write(f"\\font lmroman {size} regular\\baselineskip {size * 1.2}pt"
+            f.write(f"\\setmainfont{{lmroman}}\\fontsize{{{size}}}{{{size * 1.2}}}"
                     "\\abovedisplayskip 10pt\\belowdisplayskip 10pt\\parskip 0pt"
                     f"{fonts.for_texish()}\n")
             f.write("\n".join(line for _, _, line in jobs) + "\n")
@@ -411,7 +411,7 @@ def measure(formulas, program, home, folder, fonts, script_forms, preamble=""):
 
 SELF_TEST = r"""
 test-same      \bigl(\sqrt{ab}+\frac{x}{y}
-test-shift     a2+c ==> a\mathord{\text{\hskip 0.02pt}}2+c
+test-shift     a2+c ==> a\mathord{\text{\hspace{0.02pt}}}2+c
 test-variant   \bigl(x ==> \Bigl(x
 test-character x+y ==> x-y
 """

@@ -75,7 +75,7 @@ class Names(Case):
                      r'\ifx\textbf\textit x\fi \let\strong\textbf \let\old\textit')
 
     def test_a_macro_of_the_document_by_an_old_name_keeps_it(self):
-        self.lists('\\def bold x {[\\x]}\\bold{a}', 'is free for this macro when the old names go', '\\renewcommand{\\bold}[x]{[\\x]}\\bold{a}')
+        self.lists('\\def bold x {[\\x]}\\bold{a}', 'is free for this macro when the old names go', '\\newcommand{\\bold}[x]{[\\x]}\\bold{a}')
 
     def test_a_parameter_by_an_old_name(self):
         self.becomes(r'\def f mono {\mono}', r'\newcommand{\f}[mono]{\mono}')
@@ -175,6 +175,17 @@ class Special(Case):
         self.becomes(r'\addcontentsline outline:off {rules}{1}{2}{x}', r'\addlistentry[outline=false]{rules}{1}{2}{x}')
         self.stays(r'\addcontentsline{toc}{section}{x}')
 
+    def test_a_number_before_the_end_of_a_row(self):
+        self.becomes(r'\halign{#\cr\vrule height:20 depth:5\cr}', r'\halign{#\cr\vrule[height=20, depth=5]\cr}')
+
+    def test_a_key_that_a_macro_is_given(self):
+        self.becomes(r'\def m [by:] {\sort by:{\by} {\v}}', r'\newcommand{\m}[by=]{\sort[by={\by}]{\v}}')
+        self.becomes(r'\def m [by:] {\sort by:{line \by} {\v}}', r'\newcommand{\m}[by=]{\sort[by=line {\by}]{\v}}')
+        self.becomes(r'\def m n {\sort by:{r -> r.a - \n} {\v}}', r'\newcommand{\m}[n]{\sort[by=r -> r.a - \n]{\v}}')
+
+    def test_a_command_with_which_a_string_ends(self):
+        self.becomes('val x = raw"\\set raggedbottom {1}" + y', 'val x = raw"\\raggedbottom{}" + y', name='tests/a/x.avin')
+
     def test_settings_that_are_commands_or_counters(self):
         self.becomes(r'\set raggedbottom {1}\set raggedbottom {0}x', r'\raggedbottom\flushbottom{}x')
         self.becomes(r'— \the\pageno — \pageno x', r'— \arabic{page} — \value{page} x')
@@ -192,6 +203,13 @@ class Special(Case):
 
     def test_a_text_after_a_bookmark(self):
         self.becomes(r'\pdfbookmark level:1 {a}{b}', r'\pdfbookmark[1]{a}{}{b}')
+        self.lists(r'\pdfbookmark[1]{a}{b}', 'a name for links')
+
+    def test_a_package_with_options(self):
+        self.lists(r'\usepackage[draft]{box}', 'takes no options')
+
+    def test_an_opacity_in_braces(self):
+        self.becomes(r'\colorbox[{0.5}]{red}{x}', r'\colorbox[opacity=0.5]{red}{x}')
 
     def test_brackets_that_begin_a_text(self):
         self.lists(r'\newcounter{n} [text]', 'the counter that it is within')
@@ -455,8 +473,23 @@ class Strings(Case):
     def test_a_string_that_cannot_hold_the_new_form(self):
         self.lists('val x = raw"\\if {pageno > 1}a\\fi"', 'cannot be written in this string', name='tests/a/x.avin')
 
+    def test_columns_with_options_that_are_not_to_be_seen(self):
+        for source in ['s"\\\\columns$options{2}{x}"', 'raw"\\columns balance:no {2}{x}"']:
+            self.lists(f'val x = {source}', 'its options cannot be read', name='tests/a/x.avin')
+
+    def test_braces_that_end_in_another_string(self):
+        self.lists('val x = raw"\\sort by:{" + key + raw"} {\\v}"', 'do not end in this string', name='tests/a/x.avin')
+        for old, new in [('usename', 'UseName'), ('include', 'input'), ('use', 'usepackage')]:
+            self.becomes(f'val x = raw"\\{old}{{" + name + "}}"', f'val x = raw"\\{new}{{" + name + "}}"', name='tests/a/x.avin')
+
     def test_a_message(self):
         self.lists(r'val x = raw"\use: to: is no package"', 'taken to be a message', r'val x = raw"\usepackage: to: is no package"', name='tests/a/x.avin')
+        self.lists(r'val x = raw"\include requires a path"', 'taken to be a message', r'val x = raw"\input requires a path"', name='tests/a/x.avin')
+
+    def test_titles_of_avin(self):
+        for old, new in [(r'\\include reads a file', r'\\input reads a file'), (r'\\addtohook and \\usehook', r'\\AddToHook and \\UseHook')]:
+            for start, end in [('@test("', '")\n'), ('@test(\n  "', '"\n)\n')]:
+                self.becomes(start + old + end, start + new + end, name='tests/a/x.avin')
 
     def test_comments_of_avin(self):
         self.becomes('// `\\bold` and\n// `\\hbox to:3pt {x}`\nval x = "\\\\bold"\n', '// `\\textbf` and\n// `\\hbox[to=3pt]{x}`\nval x = "\\\\bold"\n', name='texish/x.avin')
@@ -507,6 +540,10 @@ class Typefaces(Case):
         self.becomes(r'{\font cinzel 14 bold a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}\bfseries a}')
         self.becomes(r'\newcommand{\f}{\font \docfont 9 italic}', r'\newcommand{\f}{\normalfont\fontsize{9}\itshape}')
         self.becomes(r'\newcommand{\f}{\font \headingfont 14 {sans bold}}', r'\newcommand{\f}{\normalfont\headingfont\fontsize{14}\sffamily\bfseries}')
+        self.becomes(r'{\font cinzel 14 {bold  Italic}a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}\bfseries\itshape a}')
+        self.becomes(r'{\font cinzel 14 Regular a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}a}')
+        # one that is left is left as it was written, with its spaces
+        self.lists(r'\font mine 14 regular a', 'is not known')
         self.lists(r'{\font mine 11 regular}', 'is not known')
         self.lists('{\\font mine 11 regular a}', 'is not known')
         self.becomes(r'{\font cinzel 22 medium Medium}', r'{\normalfont\fontspec{Cinzel}[UprightFont=Cinzel Medium]\fontsize{22}Medium}')

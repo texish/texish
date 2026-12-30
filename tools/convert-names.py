@@ -141,7 +141,7 @@ CALLED = {name: count for count, names in {
 OF_A_BOX = {'wd', 'ht', 'dp'}
 # Commands that no amount goes on with, `width:70\hfil`, as it does with a length, `0.5\gap`.
 NO_AMOUNT = set('''hfil hfill hss vfil vfill vss hskip vskip hspace vspace kern penalty par quad qquad hrule vrule rule hbox vbox vtop
-    eject clearpage newpage indent noindent hrulefill dotfill color textcolor fi else if ifx \\ , ; : ! /'''.split()) | {' '}
+    eject clearpage newpage indent noindent hrulefill dotfill color textcolor fi else if ifx cr \\ , ; : ! /'''.split()) | {' '}
 # The macros of packages that take as an argument what was an option.
 NOW_ARGUMENTS = {'letter', 'wrapfigure', 'wraptable', 'newtheorem', 'glossaryentry', 'newglossaryentry', 'printbibliography'}
 # Macros that texish runs. They have a meaning from the beginning.
@@ -1036,6 +1036,8 @@ class Converter:
                 else:
                     split_text(items, k, m.end())
                 value, j, ended = self.value_at(items, at, runs)
+                if any(x.kind == 'group' and not x.closed for x in items[at:j]):
+                    raise Skip(f'{m[1]}: has braces that do not end in this string')
                 found.append(Option(m[1], value, gap, node.at, True))
             elif node.text[0] == '[' and not (gap and after == TEXT and (ended if found else i and not is_cs(items[i - 1]))):
                 closed = self.bracket(items, k)
@@ -1120,7 +1122,7 @@ class Converter:
             elif word in ('on', 'off') and option.name and macro:
                 self.note(option.at, f'\\{name}: {option.name}={word}, but {option.name} is not declared as a switch, with true or false')
             is_new |= option.is_old or now != option.name or value != (None if option.value is None else show(option.value))
-            turned.append(Option(now, value, option.gap, option.at))
+            turned.append(Option(now, self.keyed(value) if now == 'by' and option.is_old else value, option.gap, option.at))
         if not is_new:
             return items[start:end]
         lead, turned = self.unnamed(name if not macro else '', turned) if any(o.is_old for o in found) else ('', turned)
@@ -1136,9 +1138,18 @@ class Converter:
         shown = ''
         for n, option in enumerate(turned):
             separator = '' if not n else ',' + option.gap if '\n' in option.gap else ', '
-            value = None if option.value is None else held(option.value, names)
+            is_key = option.name == 'by' and re.fullmatch(r'\{\\\w+\}', option.value or '')
+            value = option.value if option.value is None or is_key else held(option.value, names)
             shown += separator + (option.name if value is None else value if option.name is None else f'{option.name}={value}')
         return [text(lead + ('[' + shown + ']' if turned else ''), items[start].at)]
+
+    def keyed(self, value):
+        """The keys that `by` says, each parameter among them in braces: brackets have what was given for it, whose words would be keys of their own."""
+        words = value.split()
+        is_given = lambda word: re.fullmatch(r'\\[A-Za-z]+', word) and self.kind_of(word[1:]) == 'param'
+        if not all(is_given(word) or re.fullmatch(r'\w+', word) for word in words):
+            return value
+        return ' '.join('{' + word + '}' if is_given(word) else word for word in words)
 
     def unnamed(self, name, options):
         """The options without the names that LaTeX does not write, in brackets of their own, and the others."""
@@ -1665,12 +1676,16 @@ class Converter:
         """The name after a command, in braces or as one word, and the index after it."""
         k = past(items, i + 1, 0)
         if is_group(items, k):
-            return show(items[k].items), k + 1
+            return (show(items[k].items), k + 1) if items[k].closed else (None, i + 1)
         if k < len(items) and items[k].kind == 'txt' and not is_hole(items[k].text[0]):
             return items[k].text, k + 1
         return None, i + 1
 
     def do_use(self, items, i):
+        k = past(items, i + 1, 0)
+        if k < len(items) and items[k].kind == 'txt' and items[k].text[0] == '[':
+            self.note(items[i].at, 'a package takes no options')
+            return [command('usepackage', items[i].at)], i + 1
         names, end = self.in_one_group(items, i)
         if names is None:
             return [command('usepackage', items[i].at)], i + 1
@@ -1783,6 +1798,9 @@ class Converter:
         node = items[i]
         found, j, _, _ = self.gather(items, i + 1, OPTIONS['columns'][0], ARGUMENTS, True)
         count = past(items, j)
+        if any(o.name == 'balance' and show(o.value).strip() not in ('on', 'off', 'true', 'false') for o in found) or (
+                count < len(items) and items[count].text and is_hole(items[count].text[0])):
+            raise Skip('\\columns is the environment multicols now, and its options cannot be read')
         is_bare = count < len(items) and (is_cs(items[count]) or re.fullmatch(NUMBER, items[count].text))
         body = past(items, count + 1) if is_bare or is_group(items, count) else count
         if is_bare and is_group(items, body):
@@ -1911,6 +1929,7 @@ class Converter:
         k = past(items, i + 1, 0)
         if k < len(items) and items[k].kind == 'txt' and items[k].text[0] == '[':
             inside, end = self.bracket(items, k) or ('', 0)
+            inside = re.sub(r'\A\s*\{([^{}]*)\}\s*\Z', r'\1', inside)
             if end and is_group(items, past(items, end)) and '=' not in inside:
                 if re.fullmatch(r'\s*[A-Za-z]+\s*', inside):
                     self.note(items[i].at, f'\\{items[i].text} has no model of colors in brackets')
@@ -1925,7 +1944,10 @@ class Converter:
             out += [self.grouped(items[k])]
             j = k + 1
             if is_group(items, j) and items[j].items:
-                out.append(group([]))
+                if re.match(r'\[\s*[^\s=:\[\]]+\s*\]', ''.join(show([x]) for x in items[i + 1:j])):
+                    self.note(items[i].at, 'what is in the braces after its title is a name for links; where it is text, {} stands before it')
+                else:
+                    out.append(group([]))
         return out, j
 
     def do_newcounter(self, items, i):
@@ -1952,7 +1974,7 @@ class Converter:
     def do_usename(self, items, i):
         node = items[i]
         k = past(items, i + 1, 0)
-        if k >= len(items) or items[k].kind not in ('group', 'cs'):
+        if k >= len(items) or items[k].kind not in ('group', 'cs') or not items[k].closed:
             return [command('UseName', node.at)], i + 1
         inner = items[k].items if items[k].kind == 'group' else [items[k]]
         written = show(inner).strip()
@@ -2209,7 +2231,7 @@ class Faces:
             raise Skip(f'\\font {written}: its size cannot be read')
         s = past(items, end, 0)
         style, weight = '', None
-        words = show([items[s]]).strip('{}').split() if s < len(items) and (items[s].kind == 'txt' or is_group(items, s)) else []
+        words = show([items[s]]).strip('{}').lower().split() if s < len(items) and (items[s].kind == 'txt' or is_group(items, s)) else []
         if words and all(w in STYLES or w in WEIGHTS for w in words):
             weight = next((WEIGHTS[w] for w in words if w in WEIGHTS), None)
             style, end = ''.join(STYLES.get(w, '') for w in words), s + 1
@@ -2237,8 +2259,9 @@ class Faces:
             raise Skip(f'\\font {written} after text: \\setmainfont is for the document from here on, \\fontspec for these words')
         if style and end < len(items) and items[end].kind == 'txt' and items[end].text[:1].isalpha():
             now += ' '
+        # the space after a size or a style that is not there any more would be one of the text
         if is_space(items, end) and not style:
-            end += 1
+            del items[end]
         return read(now, strict=False, base=node.at), end
 
     @staticmethod
@@ -2335,9 +2358,11 @@ FACES = {'typeface': Faces.typeface, 'font': Faces.font, 'sfdefault': Faces.fami
 
 STRING = re.compile(r'//[^\n]*|(?:\b(raw|s|f))?("""|")|\'(?:\\.[^\'\n]*|[^\'\\\n])\'')
 IS_CODE = re.compile(r'\\%s|\\[-/]' % LETTERS)
+# What stands before the title of a test, which is prose.
+TITLE = re.compile(r'@test\(\s*\Z')
 # A sentence about a command, and no code.
 MESSAGE = re.compile(r'(?:[^\\\n{}]*: )?\\%s: |[A-Z][^\\{}]*\s\\%s[^{}\\]*\Z|(?:the|a|an|[a-z]+ing) [^\\{}]*\s\\%s[^{}\\]*\Z|'
-                     r'\\%s\b[^{}\\\n]*\s(?:is|are|needs?|takes?|cannot|not|must|expects?|wants?|unknown|has|have|paints)\s' % ((LETTERS,) * 4))
+                     r'\\%s\b[^{}\\\n]*\s(?:is|are|needs?|takes?|cannot|not|must|expects?|requires?|wants?|unknown|has|have|paints)\s' % ((LETTERS,) * 4))
 OPTION_NAMES = {name for names, _ in OPTIONS.values() for name in names}
 
 
@@ -2565,7 +2590,9 @@ class Files:
         c.path = path
         c.place = lambda at: at_line + words.count('\n', 0, at) if together[0].quotes == '"""' else at_line
         whole = source[start:together[-1].end]
-        if MESSAGE.match(words):
+        if TITLE.search(source, 0, start):
+            turned = renamed_in(words)
+        elif MESSAGE.match(words):
             turned = renamed_in(words)
             if turned != words:
                 c.note(0, f'taken to be a message of texish, about {IS_CODE.search(words)[0]}: the name in it is changed, and nothing else')
@@ -2576,6 +2603,8 @@ class Files:
             c.beside = self.around.names
             turned = c.convert(words, path, found, strict=False, known_packages=['document'])
             c.beside = {}
+            if turned != words and re.search(r'\\(?:raggedbottom|flushbottom)\Z', turned) and re.match(r'\s*\+', source[together[-1].end:]):
+                turned += '{}'
         if turned == words:
             return whole
         pieces = turned.split(JOIN)

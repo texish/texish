@@ -26,7 +26,7 @@ A document that asks for one of these without them stops with a message that say
 Write this in a file named `bell.texish`:
 
 ```texish
-\use{document}
+\usepackage{document}
 
 \title{The Harbor Bell}
 \author{Ann Lee}
@@ -58,8 +58,9 @@ own, a list with bullets, and the page number at the foot.
 
 What is in it:
 
-- **A command** begins with a backslash: `\section{…}`. What it works on stands in braces after it.
-- **`\use{document}`** loads the package `document`, which has the title, the sections, the lists and the page number. The
+- **A command** begins with a backslash: `\section{…}`. What it works on stands in braces after it, and its options in
+  brackets before that, as in `\hbox[to=60pt]{…}`.
+- **`\usepackage{document}`** loads the package `document`, which has the title, the sections, the lists and the page number. The
   document begins at its first line: there is no other opening, and nothing to write at the end.
 - **A blank line** ends a paragraph. Any other line end is a space.
 - **`$…$`** is a formula in the line, and `$$…$$` one on a line of its own.
@@ -113,7 +114,7 @@ commands take is `--offline`. A file that has the name of a command is set with 
 A mistake stops the document. The message says what is wrong, where, and shows the line:
 
 ```texish error
-\use{document}
+\usepackage{document}
 \section{Four beats}
 The bell rings \empf{four} times.
 ```
@@ -130,12 +131,12 @@ page is not mistaken for the new one. Correct the first mistake and run it again
 A **warning** is something that was set but may not look right. The document is written all the same:
 
 ```texish error
-\hbox to:60pt{The bell at berth 12}
+\hbox[to=60pt]{The bell at berth 12}
 ```
 
 ```text
 Warning: bell.texish: overfull \hbox (24.48pt too wide): "The bell at berth 12" (line 1, column 1):
-\hbox to:60pt{The bell at berth 12}
+\hbox[to=60pt]{The bell at berth 12}
 ^
 ```
 
@@ -143,7 +144,7 @@ The ones met most often:
 
 | Message | What it means |
 |---|---|
-| `Unknown command: \section` | the package that has the command is not loaded; here `\use{document}` is missing. Or the name is misspelled |
+| `Unknown command: \section` | the package that has the command is not loaded; here `\usepackage{document}` is missing. Or the name is misspelled |
 | `Unknown environment 'itemize'` | the same, for a `\begin{…}` |
 | `overfull \hbox (12.3pt too wide)` | something stands out of the line by that much: a long word, a wide box, or an address. Reword it, or give the line [more freedom](paragraphs.md#breaking-lines) |
 | `overfull line: a picture 600.00pt wide does not fit the 468.00pt measure in paragraph` | a picture, a box or a rule is wider than the text, in a line or as a paragraph of its own. Make it narrower |

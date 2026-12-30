@@ -15,10 +15,10 @@ were there before. How to write expressions is in [the page of the language](ref
 \if {2 < n < 5 or title = "Psalms"} … \fi
 
 There are \the{n + 1} songs.         // a computed value in running text
-\hbox to:{hsize / 2 - gap} {…}       // whatever takes a number takes an expression
+\hbox[to=hsize / 2 - gap]{…}       // whatever takes a number takes an expression
 \line{(x - 8, y) (x + 8, y)}         // so do the parts of a point
 
-\def sq x= {\the{x * x}}             // x= takes a value: its argument is an expression
+\newcommand{\sq}[x: value]{\the{x * x}}             // `value`: its argument is an expression
 \sq{n + 1}                           // 16
 \set area = {sq(n + 1) * 2}          // the same macro, called as a function: 32
 
@@ -30,8 +30,8 @@ There are \the{n + 1} songs.         // a computed value in running text
 \while {i <= 3} {\the{i} \set i = {i + 1}}      // 1 2 3: a loop makes no scope
 \for\i{\range{1}{n}}{row \the{i}, }
 
-\def box w= {\set half = {w / 2} …}  // half is gone when \box ends
-\def span a= b= {                    // says that it sets things for its caller
+\renewcommand{\box}[w: value]{\set half = {w / 2} …}  // half is gone when \box ends
+\renewcommand{\span}[a: value, b: value]{                    // says that it sets things for its caller
   \keep\set low = {min(a, b)}
   \keep\set high = {max(a, b)}
 }
@@ -45,8 +45,8 @@ songs.texish: 'bold' is not set; a text in an expression stands in quotes, "bold
 
 Four rules carry all of it:
 
-1. **Braces hold text, unless something says "expression".** An `=` says it (`\set x = {…}`, a parameter `x=`), and so
-   does a place that can only take a number or a condition (`\if`, `\while`, `to:`, `\vskip`, `\the{…}`).
+1. **Braces hold text, unless something says "expression".** An `=` says it (`\set x = {…}`), and `value` of a parameter, `x: value`, and so
+   does a place that can only take a number or a condition (`\if`, `\while`, `[to=…]`, `\vspace`, `\the{…}`).
 2. **In an expression a word is a name and a text stands in quotes.** `n` and `\n` are the same variable.
 3. **A macro call and a written group each make a scope. Nothing else does**: no `\if` branch and no turn of a loop.
 4. **An expression is parsed once.** Its tree is kept with the macro's body and only evaluated afterwards.
@@ -124,7 +124,7 @@ written in, a variable or macro, a function or value command, the constants `pi`
 - `/` and `%` by 0 are an error.
 - `* / %`: a length and a number give a length; a length by a length gives a number for `/`; for `*` it is a plain
   number too, so that `sqrt(w*w + h*h)` works. `min max abs floor ceil round trunc mod` keep a length a length.
-- A glue counts as its natural size. Glue is written as today, `\vskip {2 * gap} plus 1fil`; `plus` and `minus` are
+- A glue counts as its natural size. Glue is written as today, `\vspace{{2 * gap} plus 1fil}`; `plus` and `minus` are
   words of the glue arguments and not of expressions.
 - `=` compares as `\=` does now: as numbers where both are, an absence equal only to an absence, a material by its text.
 - `<` and its like compare two texts by their characters, unless both are numbers, and anything else as numbers. They chain: `2 < n < 5`.
@@ -150,7 +150,7 @@ it.
 | `n > ` | `something is missing after '>'` |
 | `n 2` | `expected an operator before '2'` |
 | `w * 2`, `w` being the text `n + 1` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
-| `x * 2`, `x` a plain parameter given `1 + 2` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
+| `x * 2`, `x` a plain parameter given `1 + 2` | `x is the text "1 + 2", not a number; a parameter declared x: value takes one` |
 | `\if {title}` | `title is a text, not true or false; given(title) asks whether there is one` |
 | `sq(1, 2)` | `\sq takes 1 argument, and 2 are given` |
 | `sqr(2)` | `there is no function or macro 'sqr'; did you mean sqrt?` |
@@ -167,7 +167,7 @@ grouping.
 
 | Need | Form |
 |---|---|
-| a condition, a number, a length, an index, a coordinate | the expression itself: `\if {…}`, `to:{…}`, `\vskip {…}`, `(x, y)` |
+| a condition, a number, a length, an index, a coordinate | the expression itself: `\if {…}`, `[to=…]`, `\vspace{…}`, `(x, y)` |
 | a variable | `\set x = {…}` |
 | running text, or an argument that is text | `\the{…}` |
 
@@ -181,18 +181,15 @@ it has a trap: in a line of text nothing says where it ends. `\set n = 5 - and s
 `\set n = n (see below)` a call. TeX has exactly this trouble with `\hskip 3pt plus…`, and needs `\relax` against it.
 Braces are also what the tree is kept on. `\set x = 5` is an error that shows the right form, never a guess.
 
-**The `=` means the same thing three times**: `\set x = {…}`, a parameter `x=` and `[x=default]`. A parameter with an
-`=` was decided on 2026-12-24 to take a value once, evaluated as `\set x {…}` would; now it is evaluated as
-`\set x = {…}` would, so `\sq{n + 1}` works and a text is passed as `\f{"red"}` or by a variable. No package uses one
-yet.
+**A parameter `x: value`**, or an option `x: value = default`, is evaluated at the call as
+`\set x = {…}` would, so `\sq{n + 1}` works and a text is passed as `\f{"red"}` or by a variable.
 
 **A plain parameter in an expression is the value of its argument as text**: what `\set x {argument}` would hold. A
 number, a length, a lone variable and a command are what they are; `1 + 2` is the text `1 + 2`, and doing sums with it
 is an error. So the bug of `\x * 2` meaning 1 + 2 * 2 cannot be written any more, and authors need no defensive
-`((\v) - xmin)`. In packages 197 of 1,370 parameters are used in sums; they become `x=`.
+`((\v) - xmin)`. In packages 197 of 1,370 parameters are used in sums; they become `x: value`.
 
-**Arguments without braces** are one token, as ever, and read as an expression where a number is wanted: `to:hsize`,
-`\vskip 12pt`. **Lists of numbers and points** are parted by spaces: each item is an expression without a space in it,
+**Arguments without braces** are one token, as ever, and read as an expression where a number is wanted: `\kern\gap`. **Lists of numbers and points** are parted by spaces: each item is an expression without a space in it,
 or a point `(x - 8, y)`, which may have spaces and already works today, or an expression in braces.
 
 ### Old and new, from packages/
@@ -202,12 +199,12 @@ or a point `(x - 8, y)`, which may have spaces and already works today, or an ex
 | 1 | calendar, a sum | `\set calRows {\calc{floor((calOffset + calDays - 1) / 7) + 1}}` | `\set calRows = {floor((calOffset + calDays - 1) / 7) + 1}` |
 | 2 | calendar, leap year | `\set calDivFour {\calc{1 - min(1, calY % 4)}}` and three more lines | `\set calLeap = {calY % 4 = 0 and calY % 100 != 0 or calY % 400 = 0}` |
 | 3 | calendar, two conditions | `\if {\> {\caltoday} {0}} \if {\<= {\caltoday} {\calDays}} … \fi \fi` | `\if {0 < caltoday <= calDays} … \fi` |
-| 4 | calendar, a point | `\at anchor:center {\calc{calWidth / 2} \calc{calGridTop + calheadh}}{…}` | `\at anchor:center {(calWidth / 2, calGridTop + calheadh)}{…}` |
+| 4 | calendar, a point | `\at[anchor=center]{\calc{calWidth / 2} \calc{calGridTop + calheadh}}{…}` | `\at[anchor=center]{(calWidth / 2, calGridTop + calheadh)}{…}` |
 | 5 | calendar, a map | `\set calDays {\mapget calmonthdays {\calM}}` | `\set calDays = {calmonthdays[calM]}` |
 | 6 | circuit, a line | `\line{\calc{cx - h} \cy \calc{cx + h} \cy}` | `\line{(cx - h, cy) (cx + h, cy)}` |
-| 7 | plot, a function | `\def px v {\calc{plotOx + ((\v) - plotXmin) * plotSx}}` | `\def px v= {\the{plotOx + (v - plotXmin) * plotSx}}` |
+| 7 | plot, a function | `\newcommand{\px}[v]{\calc{plotOx + ((\v) - plotXmin) * plotSx}}` | `\newcommand{\px}[v: value]{\the{plotOx + (v - plotXmin) * plotSx}}` |
 | 8 | plot, a fold | `\total{\transform\q{\tlPts}{\calc{\ptx{\q} * \pty{\q}}}}` | `\total{\transform\q{\tlPts}{ptx(q) * pty(q)}}` |
-| 9 | plot, options | `\picture width:{\calc{plotml + plotW + plotmr}} height:…` | `\picture width:{plotml + plotW + plotmr} height:…` |
+| 9 | plot, options | `\picture[width=\calc{plotml + plotW + plotmr}, height=…]` | `\picture[width=plotml + plotW + plotmr, height=…]` |
 | 10 | plot, an empty colour or `auto` | `\if {\= {\c} {auto}} \set prcAuto {1} \fi \if {\< {\size{\c}} {1}} \set prcAuto {1} \fi` | `\set prcAuto = {c = "auto" or not given(c)}` |
 | 11 | plot, text | `\plotxpre\round{\tickv}{\plottickdec}\plotxsuf` | `\plotxpre\the{round(tickv, plottickdec)}\plotxsuf` |
 | 12 | chess, a macro in a condition | `\if {\!= {\pieceat{\rySq}} {.}}` | `\if {pieceat(rySq) != "."}` |
@@ -216,10 +213,10 @@ or a point `(x - 8, y)`, which may have spaces and already works today, or an ex
 | 15 | railroad, a computed key | `\set a {\mapget rrChild {\calc{\sid * 1000 + 1}}}` | `\set a = {rrChild[sid * 1000 + 1]}` |
 | 16 | datamatrix, a loop | `\while {\< {\size{\dmxCw}} {\dmxDCap}} {\dmxpadone}` | `\while {size(dmxCw) < dmxDCap} {\dmxpadone}` |
 | 17 | barcode, bits | `\calc{xor(shl(bcZ, 1), and(shr(\y, \i), 1))}` | `bitxor(shl(bcZ, 1), bitand(shr(y, i), 1))` |
-| 18 | book, a dimension | `\vskip \calc{vsize * dedicationdrop}` | `\vskip {vsize * dedicationdrop}` |
-| 19 | document, a label | `\if {\label}\hskip\calc{0 - listindent}…` | `\if {given(label)}\hskip{-listindent}…` |
+| 18 | book, a dimension | `\vspace{\calc{vsize * dedicationdrop}}` | `\vspace{vsize * dedicationdrop}` |
+| 19 | document, a label | `\if {\label}\hspace{\calc{0 - listindent}}…` | `\if {given(label)}\hspace{-listindent}…` |
 | 20 | base, a box too wide | `\if {\> {\wd centerparbox} {\calc{hsize}}}` | `\if {wd("centerparbox") > hsize}` |
-| 21 | calendar, inside a style macro | `\font {\headingfont} {\caltitlesize} {bold}` | unchanged; the size could be `{caltitlesize * 1.2}` |
+| 21 | calendar, inside a style macro | `\normalfont\headingfont\fontsize{\caltitlesize}\bfseries` | unchanged; the size could be `{caltitlesize * 1.2}` |
 
 **Rejected.** `\calc` kept under its name only for running text: two names for "the value of". `\={n + 1}`: short and it
 fits the `=` rule, but in LaTeX it is the macron accent. `\set x {= n + 1}`: a text that begins with a sign means
@@ -237,9 +234,9 @@ something else. Typst's `#` switch: it parts markup from code, which texish does
 - **`\for\x{items}{…}`** keeps its list argument, by the rule in VALUES-BRIEF.md: a written list gives its items, a
   sequence or a map is used as it is. The list is text, so `\for\c{red green}` needs no quotes. The numbers inside
   `\range{0}{calRows}` are expressions.
-- **`\filter\x{…}{…}`** takes a condition, **`\transform`** and the key of `\sort by:{x -> …}` an expression. Only one of their bodies in
+- **`\filter\x{…}{…}`** takes a condition, **`\transform`** and the key of `\sort[by=x -> …]` an expression. Only one of their bodies in
   packages has more than one statement; it becomes a macro.
-- **The item is `_` where it has no name**: `by:{_.sold}` is `by:{r -> r.sold}`, and `\filter{xs}{_ > 1}` is `\filter\x{xs}{x > 1}`.
+- **The item is `_` where it has no name**: `by=_.sold` is `by=r -> r.sold`, and `\filter{xs}{_ > 1}` is `\filter\x{xs}{x > 1}`.
   Each `_` is the next parameter, as in Scala and avin, and a function here has one, so a second `_` is an error. It reaches
   over the whole expression given there, through calls; the option of a call that takes a function has its own.
 - **`\ifx`** stays: it asks what names mean, not what they are worth.
@@ -260,13 +257,13 @@ something else. Typst's `#` switch: it parts markup from code, which texish does
 | the turn of a loop, an `\if` branch | no | as in Python and TeX's `\loop`; a counter must survive its turn. The loop's own variable and `\forloop` get their earlier values back at the end |
 | the code that begins or ends an environment, and that of a hook | no | it runs in the group of the environment, which is what it is there to set up |
 | an argument's braces | no | they say where it ends, as today. A `\set` in an argument runs where the macro puts the argument, and ends with that macro |
-| `\include` | no | as if written there |
-| a package | the document | what a package sets and defines at its top holds everywhere, wherever `\use` stands |
+| `\input` | no | as if written there |
+| a package | the document | what a package sets and defines at its top holds everywhere, wherever `\usepackage` stands |
 
-The last is needed. Today `{\use{calendar}}\calendar{2026}{6}` says `Unknown command: \calendar`, and `\use` will not
-load it again. With macro scopes the same would happen to every `\use` inside a macro.
+The last is needed. Today `{\usepackage{calendar}}\calendar{2026}{6}` says `Unknown command: \calendar`, and `\usepackage` will not
+load it again. With macro scopes the same would happen to every `\usepackage` inside a macro.
 
-**What an assignment does.** The same for `\set`, `\def`, `\let` and `\mapset`:
+**What an assignment does.** The same for `\set`, `\newcommand`, `\let` and `\mapset`:
 
 | Written | Holds until | For |
 |---|---|---|
@@ -287,14 +284,14 @@ end.
 **Rejected.** A fourth form that changes a variable wherever it was last set (Python's `nonlocal`, Lua's plain
 assignment): not one of 519,669 global assignments needed it, and it can be added later. A mark on the macro, "this one
 has no scope": it would let its scratch variables out too (`xcatHi` in `\xcategories`). Naming variables as settings
-once, after which any `\set` of them reaches the group: `\def note {\set boxfill {yellow}…}` would then leak, the very
+once, after which any `\set` of them reaches the group: `\newcommand{\note}{\set boxfill {yellow}…}` would then leak, the very
 fault to be cured. Making `\set` change the outer variable where there is one: that is today's trouble under another
 name.
 
-**Engine parameters belong to the group.** `\set parindent {0}` in a macro lasts to the end of the group, like `\font`
+**Engine parameters belong to the group.** `\set parindent {0}` in a macro lasts to the end of the group, like `\fontsize`
 and `\color`, without `\keep`. They are the state of the page being set, not variables, and
-`\def centering {\set leftskip …}` or `\small` would be useless otherwise. The list is fixed: the 51 names in
-`texish/engine/parameters.avin`. Names of things in a picture (`name:`, `\coordinate`) and `\setbox` boxes belong to the
+`\renewcommand{\centering}{\set leftskip …}` or `\small` would be useless otherwise. The list is fixed: the 51 names in
+`texish/engine/parameters.avin`. Names of things in a picture (`name`, `\coordinate`) and `\setbox` boxes belong to the
 group for the same reason. **Counters** are in no scope, as today.
 
 **A body reads its caller's variables.** `\calendar` works out `calGridTop` and calls `\calGridLines`, which reads it;
@@ -330,8 +327,8 @@ when the macro's tokens are used up. Three cases need care:
   space, yet the macro called must still read its variables. The macro called then takes over the scope and does not
   open one. Nobody can tell: the caller has nothing left to read, and everything ends together. 20,000 calls one after
   another each read and set the first one's variable.
-- *`\def bq {\begin{quote}}`* leaves a group open. The macro's mark then closes with that group.
-- *`\def eq {\end{quote}}`* closes a group from inside a macro. The marks above the group close with it.
+- *`\newcommand{\bq}{\begin{quote}}`* leaves a group open. The macro's mark then closes with that group.
+- *`\newcommand{\eq}{\end{quote}}`* closes a group from inside a macro. The marks above the group close with it.
 
 `\keep`, and any engine parameter, is entered under the innermost group mark, in place of the innermost mark.
 
@@ -349,7 +346,7 @@ parameters keeps its trees too, where today its body is copied for every call.
 
 | In the tree | What it is at evaluation | So this may change freely |
 |---|---|---|
-| a name | a pointer to the variable's binding, of which there is one a name for the whole pass | the variable, its scope, `\def` over it |
+| a name | a pointer to the variable's binding, of which there is one a name for the whole pass | the variable, its scope, `\newcommand` over it |
 | a parameter | its number among the arguments of the span | the argument, from call to call |
 | a function's name | the binding first, and else the table of functions, looked up by a version number that `\let` raises | redefinition |
 | `2em` | the number and the unit | the font |
@@ -357,9 +354,9 @@ parameters keeps its trees too, where today its body is copied for every call.
 
 | Event | What happens to trees |
 |---|---|
-| `\def f …` again | the old body's go with it |
+| `\renewcommand{\f}…` | the old body's go with it |
 | a language or category switch (`"` active in German) | nothing: tokens were settled when they were read, and an active character in an expression is the character |
-| `\def` inside a macro whose parameters its body names | a new `Code` with the arguments put in, and a table of its own. It must never share the table of the body it was written in |
+| `\newcommand` inside a macro whose parameters its body names | a new `Code` with the arguments put in, and a table of its own. It must never share the table of the body it was written in |
 | `\scantokens`, a file, text from a string | fresh tokens, a fresh `Code` |
 | the next pass | everything is read anew |
 
@@ -368,22 +365,22 @@ one that was written.
 
 **An argument.** A plain one is the caller's span: its value as text is found once a call site and kept there, and it is
 evaluated each time the body names it. A macro may set a variable of the same name first, so that
-`\def f v {\set t 3 \v}` with `\f{\t}` gives 3, as in TeX. One with `=` is evaluated at the call and does not have this
+`\newcommand{\f}[v]{\set t 3 \v}` with `\f{\t}` gives 3, as in TeX. One that is a `value` is evaluated at the call and does not have this
 trouble. Passed on through several macros, a lone `{\x}` hands on the same argument, so no chain grows.
 
-**Values in token lists.** The value of an `=` parameter is kept today in a variable that lives to the end of the pass,
-one a call. With `=` in common use that would grow without end. A token that carries the variable itself,
+**Values in token lists.** The value of a `value` parameter is kept today in a variable that lives to the end of the pass,
+one a call. With these in common use that would grow without end. A token that carries the variable itself,
 `Held(variable, place)`, replaces it: the variable has no name, and goes when the token does. It is a variable and not a
-bare value because a body may set it, as `\set\n{…}` does where `n=` is a parameter. A command that wants a name, such
+bare value because a body may set it, as `\set\n{…}` does where `n: value` is a parameter. A command that wants a name, such
 as `\setbox`, is given one for it then. A variable in a stored formula is such a token too.
 
 **Setting a parameter by its name.** `\set n …`, where the macro has a parameter `n`, sets the parameter, however it is
 declared, and also the variable `n`, which the macros called afterwards read. A word taken out of a body knows its call
 (`Position.call`), which is how `\set` finds the parameter. A plain argument has no variable until then
-(`Span.variableFor`), and after the group in which it was set it is the argument again. What is stored for later, the body of a `\def`, a hook or
+(`Span.variableFor`), and after the group in which it was set it is the argument again. What is stored for later, the body of a `\newcommand`, a hook or
 a drawing, has the parameters as they are when it is stored (`kept`).
 
-**Rejected.** Trees kept on the brace token itself: a body made by `\def` inside a macro shares those tokens while its
+**Rejected.** Trees kept on the brace token itself: a body made by `\newcommand` inside a macro shares those tokens while its
 contents differ. A cache by the text of the expression: it must build the text and hash it each time, which is work a
 kept tree does not do.
 
@@ -394,7 +391,7 @@ the left, each once, whatever way the parameters are declared; the macro gets va
 `box(w, pad: 3pt)`. The number of arguments must fit.
 
 A macro called in an expression runs with its output collected, as today in `\set`. Its value is the last value it gave,
-if it wrote nothing else, and else the text or material it wrote. So `\def sq x= {\the{x * x}}` is a number, and a
+if it wrote nothing else, and else the text or material it wrote. So `\newcommand{\sq}[x: value]{\the{x * x}}` is a number, and a
 sequence comes back whole. There is no `\return`: the last thing given is the value, and `\if` chooses it.
 
 What it sets is its own and is gone afterwards, by the scope rule, so functions are clean without a rule for them. It
@@ -420,7 +417,7 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 |---|---|---|---|
 | 1 | `Code` and spans in place of copied token lists; `Held` tokens in place of `give` | new `code.avin`; `token_source`, `arguments`, `expansion`, `primitives_control`, `primitives_environment` | no page changes; tests change only where they call what was replaced (`give`, a macro made by hand) |
 | 2 | The tree: parser with places, evaluator, functions on values. `\calc` and coordinates use it; the string parser goes | new `expression.avin`, `expression_parser.avin`, `functions.avin`; `math_expr` and `Expression` go; `coordinates`, `connectors`, `named_places` | `math_expr` tests move to the tree |
-| 3 | `\if`, `\while`, `\filter`, `\sortby`, `\transform` and all numbers take expressions; `\set x = {…}`, `\the{…}`, `x=`; calls, `[…]`, `in`, `given` | `primitives_*`, `quantities`, `typeset/arguments` | new tests |
+| 3 | `\if`, `\while`, `\filter`, `\sortby`, `\transform` and all numbers take expressions; `\set x = {…}`, `\the{…}`, `x: value`; calls, `[…]`, `in`, `given` | `primitives_*`, `quantities`, `typeset/arguments` | new tests |
 | 4 | Convert packages/, tests, scripts/ and docs | no engine file | the same pages |
 | 5 | Scopes: package loading at the outermost level; `\keep`; loops without a scope; `\keep` into the macros that need it; macro scopes | `scopes`, `processor`, `handler`, `typeset/handler`, `engine/parameters` | tests of leaking `\set` change, each named in the report |
 | 6 | Remove `\calc`, the prefix commands and the old reading of conditions; make the condition strict | `primitives_arithmetic`, `tokenizer` | `given` where the strict rule asks for it |
@@ -429,7 +426,7 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 `-\gap`. Glue has no other form.
 
 **A plain parameter is a text everywhere**, in a coordinate too: `\x * 2` with the argument `1 + 2` is an error that names
-`x=`. A coordinate that is a plain parameter alone may still be given a whole point, `(3, 4)`.
+`x: value`. A coordinate that is a plain parameter alone may still be given a whole point, `(3, 4)`.
 
 **What went is answered once.** `\calc`, `\round`, `\mapget`, `\maphas` and `\ifgiven` are unknown commands, and the message
 says what to write.
@@ -441,25 +438,24 @@ says what to write.
 - `x in xs` compares as `=` does. `not in` binds as `in` does.
 - An item that is not there is an absence, also by a number of 0 or less; of an index such as 1.5 the whole part counts, as in `\nth`.
 - A word that names nothing, and nearly names nothing, is left as a text where a number is wanted, so that the command
-  says what it expects: `\vskip gap` gives `\vskip expects a dimension or glue`.
+  says what it expects: `\vspace gap` gives `\vspace expects a dimension or glue`.
 - A macro called as a function has a scope of its own already. Its mandatory parameters take the arguments in order,
   its options go only by name. In a clash of names a macro comes before a function of numbers.
-- An option in brackets is a value without a name; `\f[pad=3pt]` is an error that shows `pad:`.
 - `textwidth`, `linewidth` and `columnwidth` are the length `hsize`, and `textheight` is `vsize`, unless the document gives the name a meaning of its own.
 - A word that names a parameter keeps its value where a command takes the text of the body along, `\hbox{\the{gap + 1}}`,
-  `\message{…}` and a `\def` inside of the macro: the word's place in the source carries the call. A `\x` there is
+  `\typeout{…}` and a `\newcommand` inside of the macro: the word's place in the source carries the call. A `\x` there is
   replaced by its argument, as ever, so a plain parameter given `1 + 2` in `\hbox{\the{\x * 2}}` is put in as words,
   and that is 5; `x * 2` is the error it is elsewhere.
 - A branch of an `\if` is text also in an expression: `\set a = {\if {given(gap)}\the{gap}\else 28\fi}`.
 - `\setlength{\parindent}{0pt}` and its kin take the length itself for its name, as in LaTeX. A variable or a macro that is
   worth a name stands for that name. A counter goes by its word alone, and `\setcounter{\gap}{1}` is an error that says so.
 - An argument that is an expression to be worked out again and again, as that of `\function` in `plot`, becomes a macro first:
-  `\def plotfn {\the{\expr}}`, and `plotfn` is then its value for the `x` of the moment.
+  `\newcommand{\plotfn}{\the{\expr}}`, and `plotfn` is then its value for the `x` of the moment.
 - A macro called in an expression, `f(x)`, runs in a group, and not only in a scope of its own: what it keeps, and a font
   it changes, end with the call. An expression gives a value and changes nothing.
 - `\inplace\name` runs a macro without a scope, as the code of an environment is run; `\inplace{name}` has the name worked
   out, and does nothing where it has no meaning. The packages run every style and every `\…open` so. A style is there to
-  set something for the element around it, `\def lemmastyle {\set theoremabove {12pt}}`, and without this every document
+  set something for the element around it, `\newcommand{\lemmastyle}{\set theoremabove {12pt}}`, and without this every document
   that sets a variable in a style would need `\keep`, which would also reach further than the element. It is said where
   the macro is run and not where it is defined, so the objection of section 4 to a mark on the macro does not hold.
 - What a primitive sets for the page is kept to the end of the group without `\keep`: the box of `\setbox`, points and the
@@ -479,7 +475,7 @@ the command of that name, which knowing the macro's parameters settles. The tool
 
 - turns `\calc` in `\set` into `\set x = {…}`, in a number's place into the bare expression, elsewhere into `\the{…}`;
   pairs of coordinates with a sum in them into `(x, y)`;
-- marks a parameter `=` where it is only used in sums, and lists those used both ways for a person;
+- marks a parameter as a `value` where it is only used in sums, and lists those used both ways for a person;
 - writes `given(x)` for a lone name in a condition where the package only ever puts text in it, and lists the doubtful
   ones. About 150 conditions are a lone name, field or call.
 
@@ -502,8 +498,8 @@ by package.
 
 **Tests to write first**: precedence in pairs, every message above with its column, a tree used from two calls with
 different arguments, a redefined function, `em` in two sizes, a tail call that reads its caller's variable
-twenty thousand times over, `\begin` and `\end` in separate macros. With step 5, `\use` in a group: today what the
-package defines is gone after the group, and a second `\use` does not load it again.
+twenty thousand times over, `\begin` and `\end` in separate macros. With step 5, `\usepackage` in a group: today what the
+package defines is gone after the group, and a second `\usepackage` does not load it again.
 
 ## 8. Room for private names, records and sorting
 
@@ -516,7 +512,7 @@ Not in this item. They fit without changing a tree or a scope:
 - **Records** are maps with fixed fields. `p.x` and `p["x"]` read them already. Changing a field is `\mapset`, which
   obeys the scope rules like any assignment.
 - **Rows of a data file** are such maps, and `rows[2].name` and `row.name` read them.
-- **One `\sort`** with `by:name`, `order:descending`, a key or a comparison: as a command its options are read by it, so
-  `by:` may take a bare field name, and `->` is free for an expression with bound items, `a, b -> a.age < b.age`. Called
+- **One `\sort`** with `by=name`, `order=descending`, a key or a comparison: as a command its options are read by it, so
+  `by` may take a bare field name, and `->` is free for an expression with bound items, `a, b -> a.age < b.age`. Called
   as a function, `sort(xs, by: name)`, the word would be a variable by the rule of section 1, so there the field is a
   text, `by: "name"`.
