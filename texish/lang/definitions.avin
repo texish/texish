@@ -1,0 +1,441 @@
+module texish.lang
+
+import avin.math
+
+// `\newcommand` and its kin, and what the parameters of a command or an environment are listed as: in one pair of brackets
+// by their names, or as a number of them.
+private registerDefinitions(processor: Processor) =
+  for (command, when) in [
+    ("newcommand", WhereNone),
+    ("renewcommand", InPlaceOfOne),
+    ("providecommand", UnlessThere),
+  ]
+    processor.registerAction(command, (p, place) ->
+      defineCommand(p, command, when, takeReach(p), place))
+
+// Which names a command that defines is for.
+private data DefinedWhen
+  // Those that have no meaning. Any other is an error.
+  WhereNone
+  // Those that have one. Any other is an error.
+  InPlaceOfOne
+  // Those that have none. One that has keeps it.
+  UnlessThere
+
+// The parameters of a definition. Of one by numbers `count` is how many there are.
+private data ParameterList(params: Vector[MacroParam], count: Option[int] = None)
+
+// The most parameters that a definition by numbers has.
+private val mostNumbers: int = 9
+
+// The kinds of parameters that are written after a colon.
+private val parameterKinds: Vector[string] = ["value", "verbatim", "address"]
+
+// The commands with a definition in them, and how many bodies that has.
+private val definers: Map[string, int] = {
+  "newcommand": 1,
+  "renewcommand": 1,
+  "providecommand": 1,
+  "newenvironment": 2,
+  "renewenvironment": 2,
+}
+
+// `\newcommand{\name}[parameters]{body}`, and the same for the two others.
+private defineCommand(
+    processor: Processor,
+    command: string,
+    when: DefinedWhen,
+    reach: Reach,
+    place: Option[Position],
+) -> Outcome
+  val begun = processor.codeBegun
+  if startsWith("*")(processor.peekToken())
+    return failure(
+      s"\\$command takes no star: an argument may have paragraphs in it, and \\$command{…} is all there is",
+      place,
+    )
+  val target = processor.readCommandName(command, place)?
+  val name = target.name
+  val owner = s"\\$command{\\$name}"
+  val list = processor.readParameters(owner, place)?
+  val body = processor.readDefinedCode(owner, list, place)?
+  warnOfItself(processor, s"\\$name", list.params, [body], place)
+  val macro = macroOf(list.params, body, place)
+  if target is not OfValue(_)
+    when match
+      WhereNone ->
+        if processor.refusalOf(name, macro, reach, begun, place) is Some(why)
+          return failure(why, place)
+      InPlaceOfOne -> if not processor.isThere(name)
+        return failure(
+          s"there is no command \\$name to replace${processor.commandMeantBy(name)}",
+          place,
+        )
+      UnlessThere -> if processor.isThere(name) then return Ok(())
+  giveMacro(processor, target, macro, reach, place)
+
+// Warns where one of the `bodies` of `owner` gives an option to the command of the same name, `\color{\color}`.
+private warnOfItself(
+    processor: Processor,
+    owner: string,
+    params: Vector[MacroParam],
+    bodies: Vector[Vector[Token]],
+    place: Option[Position],
+) =
+  for name in hiddenIn(processor, params, bodies)
+    processor.handler.warnHere(
+      s"\\$name in $owner is its option '$name' and not the command; declared as [$name other=…] it is \\other there",
+      place,
+    )
+
+// `\newenvironment{name}[parameters]{begin}{end}`, after the name. `owner` is all before the parameters.
+private readListedEnvironment(
+    processor: Processor,
+    owner: string,
+    place: Option[Position],
+) -> Result[Environment, TexishError]
+  val list = processor.readParameters(owner, place)?
+  val begin = processor.readDefinedCode(owner, list, place)?
+  val end = processor.readDefinedCode(owner, list, place)?
+  warnOfItself(processor, "an environment", list.params, [begin, end], place)
+  Ok(Processed(list.params, codeOf(list.params, begin), codeOf(list.params, end), false))
+
+impl Processor
+  // The number of the scope that was opened last when the code began that the next token is in: that of the macro that is
+  // running, or of an environment or a hook. It is -1 in the text of the document and in that of a package.
+  private codeBegun -> int
+    var begun = handler.variables.running
+    var i = sources.length - 1
+    while i >= 0 and not (inModuleLoad and sources(i).directory.isDefined)
+      begun = math.max(begun, sources(i).placedSince)
+      i -= 1
+    begun
+
+  // Whether `name` has a meaning: that of a command, a sign of a formula, a macro or a variable.
+  private isThere(name: string) -> bool =
+    handler.variables.look(name) is not Undefined or hasBuiltIn(name)
+
+  // Why `name` cannot be defined as `macro` where it is to have no meaning, None where it can.
+  //
+  // What texish itself has always counts. Where a macro or an environment defines something for itself alone, which ends with
+  // it, any other meaning counts only if the same call has given it. To define a name once more as it is is no error, nor is
+  // it where the same definition is met again, as in the turns of a loop.
+  private refusalOf(
+      name: string,
+      macro: Value,
+      reach: Reach,
+      begun: int,
+      place: Option[Position],
+  ) -> Option[string]
+    if handler.refusesMacro(name) is Some(why) then return Some(why)
+    val isOwn = reach == Here and begun >= 0
+    val replaces = s"\\renewcommand{\\$name} replaces it"
+    val counts = not isOwn or handler.variables.isSetSince(name, begun)
+    handler.variables.look(name) match
+      Macro(params, body, at) if counts ->
+        val isSame = macro is Macro(sameParameters, sameCode, _)
+          and sameParams(params, sameParameters)
+          and sameBody(body, sameCode)
+        if isSame or (reach == Here or begun < 0) and isSamePlace(at, place) then None
+        else Some(s"there is a command \\$name already${definedAt(at, place)}; $replaces")
+      _ if hasBuiltIn(name) -> Some(s"there is a command \\$name already, of texish; $replaces")
+      Macro(_, _, _) | Undefined -> None
+      _ if counts ->
+        Some(
+          s"there is a variable $name already; \\renewcommand{\\$name} makes a command of the name"
+        )
+      _ -> None
+
+  // `; did you mean \section?` for a name that is nearly that of a command, and else how one is defined.
+  private commandMeantBy(name: string) -> string
+    val names = handler.variables.namesOf(_ is Macro(_, _, _))
+      ++ primitives.keys.toVector.filter(isName)
+    nearestTo(name, names)
+      .fold(s"; \\newcommand{\\$name} defines one", near -> s"; did you mean \\$near?")
+
+  // Reads the name after `\newcommand`, `{\name}` or `\name`. It may be that of a parameter that has been given a name.
+  private readCommandName(
+      command: string,
+      place: Option[Position],
+  ) -> Result[Target, TexishError]
+    skipArgumentSpaces()
+    if peekToken() is not BeginGroup(_) then return nameOfCommand(command, place)
+    nextToken()
+    skipSpaces()
+    val target = nameOfCommand(command, place)?
+    skipSpaces()
+    if peekToken() is not EndGroup(at)
+      return failure(
+        s"\\$command{\\${target.name}} has the name of the command alone in its braces",
+        peekToken().position orElse place,
+      )
+    nextToken()
+    Ok(target)
+
+  private nameOfCommand(
+      command: string,
+      place: Option[Position],
+  ) -> Result[Target, TexishError]
+    if peekToken() is Text(s, at) and not top.isInArgument
+      return failure(
+        s"a command is named with its backslash, \\$command{\\$s}",
+        at orElse place,
+      )
+    readTarget(command, place)
+
+  // Reads the parameters of the definition `owner`, if it has any: `[name, color=navy]`, or how many there are, `[2]`, and
+  // what the first is by itself, `[2][Ann]`.
+  private readParameters(
+      owner: string,
+      place: Option[Position],
+  ) -> Result[ParameterList, TexishError]
+    if not bracketNext(mayBeSpaced = true) then return Ok(ParameterList([]))
+    val at = peekToken().position orElse place
+    val written = readOptionalArg()?.getOrElse([])
+    val hasSecond = bracketNext(mayBeSpaced = true)
+    val second = if hasSecond then peekToken().position orElse place else None
+    if countIn(written) is not Some(count)
+      if hasSecond
+        return failure(
+          s"$owner: all parameters stand in one pair of brackets, parted by commas, [name, color=navy]",
+          second,
+        )
+      return listedParams(owner, written, at)
+    if count > mostNumbers
+      return failure(
+        s"$owner: no more than $mostNumbers parameters go by numbers; more of them have names",
+        at,
+      )
+    val usual = if hasSecond then readOptionalValue()? else None
+    if usual.isDefined and count == 0
+      return failure(s"$owner: there is no parameter that this could be the usual text of", second)
+    if bracketNext(mayBeSpaced = true)
+      return failure(
+        s"$owner: of parameters by numbers only #1 may be an option; more options have names, [name, color=navy]",
+        peekToken().position orElse place,
+      )
+    val params = (1..count).toVector.map(number ->
+      val kind = if number == 1 and usual is Some(text) then Optional(Code(text)) else Mandatory
+      MacroParam(s"#$number", kind))
+    Ok(ParameterList(params, Some(count)))
+
+  // The parameters that `written` lists, which stands in brackets at `place`.
+  private listedParams(
+      owner: string,
+      written: Vector[Token],
+      place: Option[Position],
+  ) -> Result[ParameterList, TexishError]
+    if written.forall(_.isBlank) then return Ok(ParameterList([]))
+    val pieces = partedAtCommas(written)
+    // a comma may stand after the last
+    val listed = if pieces.last.forall(_.isBlank) then pieces.init else pieces
+    var params: Vector[MacroParam] = []
+    for piece in listed
+      val at = piece.find(not _.isBlank).flatMap(_.position) orElse place
+      val param = parameterIn(piece, params.isEmpty)
+        .mapErr(why -> TexishError(s"$owner: $why", at))?
+      for name in [param.name, param.calledBy].distinct
+        if params.exists(other -> other.name == name or other.calledBy == name)
+          return failure(s"$owner: there are two parameters $name", at)
+      params = params :+ param
+    Ok(ParameterList(params))
+
+  // Reads the code of the definition `owner`, in braces.
+  private readDefinedCode(
+      owner: string,
+      list: ParameterList,
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    skipArgumentSpaces()
+    if peekToken() is Text(s, at) and not top.isInArgument
+      val shown = if isParameterName(s) then s else "name"
+      return failure(
+        s"$owner: its code stands in braces, and its parameters in brackets before that, $owner[$shown]{…}",
+        at orElse place,
+      )
+    val written = readBareArgument(place)?
+    if list.count is Some(count) then return numbered(written, count, owner).map(moduleBody)
+    checkSigns(written, owner, isInNumbered = false)?
+    Ok(moduleBody(written))
+
+// The number that is all there is in `written`, as in `[2]`.
+private countIn(written: Vector[Token]) -> Option[int] = trimBlanks(written) match
+  [Text(s, _)] if s.forall(c -> '0' <= c <= '9') -> Some(if s.byteLength > 3 then 999 else s.toInt)
+  _ -> None
+
+// The kind of a parameter, `beats: value`, that `kind` names, where it is an argument.
+private kindOf(kind: string) -> Option[ParamKind] = kind match
+  "value" -> Some(Mandatory)
+  "verbatim" -> Some(Raw(isFilled = false))
+  "address" -> Some(Raw(isFilled = true))
+  _ -> None
+
+// Whether `s` can name a parameter: a control sequence is letters only, and an expression reads a `_` between them too.
+private isParameterName(s: string) -> bool =
+  isName(s) and s.forall(c -> c.isLetter or c == '_') and not s.endsWith("_")
+
+// The parameter that `piece` declares, or why it declares none: `name`, `color=navy`, `beats: value`, `pad: value = 3pt`,
+// `at place=middle`, and a star that `isFirst`.
+private parameterIn(piece: Vector[Token], isFirst: bool) -> Result[MacroParam, string]
+  val whole = sourceText(piece).trim
+  if whole.isEmpty then return Err("there is no parameter before the comma")
+  if whole == "*"
+    return if isFirst then Ok(MacroParam("star", Star))
+      else Err("the star stands before all other parameters")
+  val (declared, usual) = partedAtEquals(piece)
+  val (written, kind) = declared.splitOnce(":").fold((declared, None), (name, kind) ->
+    (name.trim, Some(kind.trim)))
+  val names = splitWords(written)
+  if names.isEmpty then return Err(s"there is no name in $whole")
+  if names.find(not isParameterName(_)) is Some(other)
+    return Err(s"a parameter is a name of letters, [name, color=navy], or all of them are a number, [2]; $other is neither")
+  val argument = kind match
+    None -> Mandatory
+    Some(named) -> kindOf(named).okOrElse(() ->
+      val option = s"$written=${if named.isEmpty then "…" else named}"
+      s"$written: $named has no kind of parameter after the colon, ${parameterKinds.mkString(", ")}; an option is written $option")?
+  if names.length > 2 then return Err(s"a comma parts two parameters, ${names.mkString(", ")}")
+  if usual is not Some(text)
+    if names is [first, second]
+      return Err(s"a comma parts two parameters, $first, $second; an option may have a second name, $first $second=…")
+    return Ok(MacroParam(names(0), argument, takesValue = kind == Some("value")))
+  if argument is Raw(_)
+    return Err(s"${names(0)} is read as it is written, and so is an argument and no option")
+  val option = MacroParam(
+    names.last,
+    Optional(Code(text)),
+    kind.isDefined,
+    Option.when(names.length == 2, names(0)),
+  )
+  // a condition asks for the value of a switch
+  Ok(option with {takesValue = option.takesValue or option.isSwitch})
+
+// What stands before the first equals sign in `piece`, and what stands after it, if there is one.
+private partedAtEquals(piece: Vector[Token]) -> (string, Option[Vector[Token]])
+  var depth = 0
+  for (token, i) in piece.zipWithIndex
+    depth += token.nesting
+    if depth == 0 and token is Text(s, at) and s.contains("=")
+      val cut = s.indexOf('=')
+      val before = sourceText(piece.take(i) :+ Token.Text(s.sliceUntil(cut), at)).trim
+      val rest = s.sliceFrom(cut + 1)
+      return (before, Some(bareValue(textTokens(rest, rest.placeIn(s, at)) ++ piece.drop(i + 1))))
+  (sourceText(piece).trim, None)
+
+// Whether a definition is met again that stands in one place.
+private isSamePlace(first: Option[Position], second: Option[Position]) -> bool =
+  (first, second) match
+    (Some(a), Some(b)) -> a.source === b.source and a.offset == b.offset
+    _ -> false
+
+// Where the macro was defined that stands `at` that place, as an error at `place` says it.
+private definedAt(at: Option[Position], place: Option[Position]) -> string = at match
+  None -> ""
+  Some(there) ->
+    val isHere = place.exists(_.source === there.source)
+    val file = if isHere then "" else there.source.name.fold("", name -> s" of $name")
+    s", defined in line ${there.line}$file"
+
+// The body of a definition by numbers, with a parameter in the place of each `#1` up to the last of the `count` there are. `##` is a
+// `#`, and so is one before anything else; one before six hexadecimal digits is the sign of a color.
+private numbered(
+    body: Vector[Token],
+    count: int,
+    owner: string,
+) -> Result[Vector[Token], TexishError]
+  if not body.exists(isSign) then return Ok(body)
+  val out = Vector.newBuilder[Token]()
+  var i = 0
+  while i < body.length
+    val next = if i + 1 < body.length then body(i + 1) else EndOfInput(None)
+    (body(i), next) match
+      (Active('#', _), Active('#', _)) ->
+        // it has no place, since another text stands there
+        out.addOne(Active('#', None))
+        i += 2
+      (Active('#', at), Text(s, from)) if numberIn(s) is Some(number) ->
+        val place = at orElse from
+        if number > count
+          return failure(
+            s"#$number is no parameter here: $owner has ${countOf(count, "parameter")}, and \\#$number is the text",
+            place,
+          )
+        val rest = s.sliceFrom(1)
+        out.addOne(ControlSeq(s"#$number", place))
+        out.addAll(textTokens(rest, rest.placeIn(s, from)))
+        i += 2
+      (token, _) ->
+        out.addOne(token)
+        i += 1
+  Ok(out.result())
+
+// Fails where `body`, which is no code of a definition by numbers, has a parameter by its number, `#1`. Those of the
+// definitions by numbers in it are their own; in one of these, which it `isInNumbered`, `##1` is an error, since only one
+// around it would make `#1` of that.
+private checkSigns(body: Vector[Token], owner: string, isInNumbered: bool) -> Outcome
+  if not body.exists(isSign) then return Ok(())
+  var i = 0
+  while i < body.length
+    val next = if i + 1 < body.length then body(i + 1) else EndOfInput(None)
+    (body(i), next) match
+      (ControlSeq(name, _), _) if definers.get(name) is Some(bodies) ->
+        numberedAfter(body.drop(i + 1), bodies) match
+          Some((codes, left)) ->
+            if not isInNumbered
+              for code in codes do checkSigns(code, owner, isInNumbered = true)?
+            i = body.length - left
+          None -> i += 1
+      (Active('#', at), Active('#', _)) ->
+        if isInNumbered and i + 2 < body.length and body(i + 2) is Text(s, _)
+            and numberIn(s) is Some(number)
+          return failure(
+            s"##$number is written #$number here; the sign is doubled only in a definition by numbers that stands in another",
+            at,
+          )
+        i += 2
+      (Active('#', at), Text(s, _)) if not isInNumbered and numberIn(s) is Some(number)
+          and not s.drop(1).headOption.exists(_.isDigit) ->
+        return failure(
+          s"#$number is no parameter here; $owner[$number]{…} has one, and \\#$number is the text",
+          at,
+        )
+      _ -> i += 1
+  Ok(())
+
+private isSign(token: Token) -> bool = token is Active('#', _)
+
+// The number of the parameter that a `#` before `s` makes, if it makes one.
+private numberIn(s: string) -> Option[int]
+  val word = s.takeWhile(_.isLetterOrDigit)
+  val isColor = word.byteLength == 6 and word.forall(isHexadecimal)
+  Option.when('1' <= s.head <= '9' and not isColor, int(s.head) - int('0'))
+
+private isHexadecimal(c: char) -> bool =
+  '0' <= c <= '9' or 'a' <= c <= 'f' or 'A' <= c <= 'F'
+
+// The `count` bodies of a definition by numbers whose command stands before `tokens`, and how many tokens come after them.
+// None where it is no definition by numbers.
+private numberedAfter(
+    tokens: Vector[Token],
+    count: int,
+) -> Option[(Vector[Vector[Token]], int)]
+  blanksPassed(tokens: Vector[Token]) -> Vector[Token] = tokens.dropWhile(_.isBlank)
+  var rest = blanksPassed(tokens)
+  // the options of an environment stand before its name
+  if takeBracketed(rest) is Some((_, after)) then rest = blanksPassed(after)
+  rest = blanksPassed(rest.headOption match
+    Some(BeginGroup(_)) -> rest.drop(groupEnd(rest, 0)?)
+    Some(ControlSeq(_, _)) -> rest.tail
+    _ -> return None)
+  val (parameters, after) = takeBracketed(rest)?
+  if countIn(parameters).isEmpty then return None
+  rest = blanksPassed(after)
+  if takeBracketed(rest) is Some((_, more)) then rest = more
+  var bodies: Vector[Vector[Token]] = []
+  while bodies.length < count
+    rest = blanksPassed(rest)
+    if rest.headOption is not Some(BeginGroup(_)) then return None
+    val end = groupEnd(rest, 0)?
+    bodies = bodies :+ rest.slice(1, end - 1)
+    rest = rest.drop(end)
+  Some((bodies, rest.length))
