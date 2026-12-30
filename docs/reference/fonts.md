@@ -123,15 +123,33 @@ given by options, as is another choice among the faces of a typeface:
 | `Ligatures` | letters cut as one: `Common`, `Rare`, `Historic`, `Contextual`. With `Off` after it, `CommonOff`, they are left out |
 | `StylisticSet`, `CharacterVariant` | other shapes that the font has, by their number, up to 20 and up to 99 |
 | `RawFeature` | any other feature, by its four letters with a sign: `+swsh`, or `-kern` to leave it out |
-| `UprightFeatures`, `BoldFeatures`, `ItalicFeatures`, `BoldItalicFeatures`, `SmallCapsFeatures` | features for text of that style alone, in braces: `BoldFeatures={Numbers=Lining}` |
+| `Protrusion` | how far characters go past [the margin](paragraphs.md#marks-in-the-margin), `{A={50,50}, r={,30}}`, or `false` where nothing of this font is to |
+| `UprightFeatures`, `BoldFeatures`, `ItalicFeatures`, `BoldItalicFeatures`, `SmallCapsFeatures` | features for text of that style alone, in braces: `BoldFeatures={Numbers=Lining}`, and `Protrusion` too |
 
 Several values of one option are in braces, `Numbers={OldStyle, Proportional}`. The features are those of the font, and its companions do not
-have them. `\addfontfeatures` takes the options from `Numbers` to `RawFeature`:
+have them. `\addfontfeatures` takes the options from `Numbers` to `Protrusion`:
 
 ```texish
 \setmainfont{New Computer Modern}[Numbers=OldStyle]
 In 1998, and {\addfontfeatures{Numbers=Lining} in 1998}.
 ```
+
+**`Protrusion` gives characters amounts of their own**: the left and the right, in thousandths of the width of the character, as in LaTeX's package microtype, so that
+its tables can be copied. They count where marks hang in the margin:
+
+```texish
+\microtypesetup{protrusion=true}
+\setmainfont{New Computer Modern}[Protrusion={A={50,50}, r={,30}, {,}={,500}, —={200,200}}]
+```
+
+- 1000 puts the whole character outside, as it is with a comma where nothing is said. One with less, as the comma here, goes out by that part of its width, and what is inside of it
+  stays in. Less than 0 moves it in.
+- What is left empty, and every character that is not named, goes out by what is reckoned from the font. A letter with an accent goes with the letter, unless it is named itself.
+- A character is written as in the text, `—` or `--`, or by a command, `\%`. A comma and an equals sign stand in braces.
+- It holds for all styles of the font, a small capital by the letter that is typed. `\addfontfeatures{Protrusion=…}` changes some characters for a passage and leaves the others.
+- What a document says holds over [the description of a typeface](projects.md#packages-with-a-typeface).
+
+A few details:
 
 - A style that the font has no face for is set in the nearest, with a warning, and a bold is drawn heavier.
 - A feature that the font has not is warned of.

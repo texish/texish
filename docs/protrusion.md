@@ -12,7 +12,7 @@ The names are those of LaTeX's package microtype, where texish has the same idea
 that every font has them, also one that a document brings. This page uses the names of the design for [LaTeX's names](latex-names.md) and of that for [typefaces](document-typefaces.md).
 It is built after these, in one release with the optical sizes of Latin Modern, since both change where lines break.
 
-What is said here to be tested was tested on a prototype, a change of 470 lines to texish 0.0.4. The engine has the amounts and the lines, turned off: what the user writes, and having it on, are still to come ([the work](#7-the-work)).
+What is said here to be tested was tested on a prototype, a change of 470 lines to texish 0.0.4. The engine has all of it, turned off: having it on is still to come ([the work](#7-the-work)).
 
 ## 1. In the engine
 
@@ -183,7 +183,7 @@ The last line of a paragraph hangs at its beginning; at its end there is nothing
 
 - **A paragraph has what holds where it ends**, as for `\raggedright` and `\tolerance`. So a group for one passage has its `\par` inside.
 - `protrusion` is a switch, `true` or `false`; `factor` is a number of thousandths, 1000 by itself, and holds for all amounts. Both are microtype's, with its meaning. Its other options are for things that
-  texish does not have, and are an error that says so.
+  texish does not have, and are an error that says so. `factor` alone turns nothing on.
 - **Of marks that hang together the factor takes its part of all their width.** With 500 the letter before `.”` stands in by half of the two marks, and that before a comma by half of the comma: on the sample pages 1.2 to 2.4pt. So
   it is a mean between the edge with marks in the line and the edge of letters, for all lines alike. A factor of more than 1000 would push the letters over the margin, and is an error.
 - **`\usepackage{microtype}` is an error** that says to leave the line out, since texish does this by itself, and names `\microtypesetup`.
@@ -199,6 +199,18 @@ The numbers are microtype's: the left and the right, in thousandths of the width
 what is inside of it stays in. What is left empty, and every character that is
 not named, has what the rule gives. A letter with an accent goes with the letter, unless it is named itself. `\addfontfeatures{Protrusion=…}` does the same for a passage, and the description of a typeface may have
 `protrusion { A = [50, 50] }`. The document holds over the description, and the description over the rule.
+
+**What the names and the numbers are**, where microtype or the rule leaves a choice:
+
+- A name is one character: as it is typed in the text, so that `'` is ’ and `--` is –, in braces, or by a command, `\textemdash`, `\%`. Of the signs only the comma and the equals sign need braces.
+- A part of the width is that of the glyph that is drawn. A small capital goes by the letter that is typed, as in microtype, in parts of its own width.
+- The number is from -1000, as there: less than 0 moves a character in, and is only had by asking.
+- 1000 makes any character a mark that is wholly outside, a dash too, and what is inside of it is at the edge in its place.
+- What is named hangs also in a monospaced font and in a font of ideographs, where nothing does by the rule: the document holds over that. The full stops of `...` are not the full stop.
+- The option is of all styles of the font, and `ItalicFeatures={Protrusion=…}` of one, over it. The sans-serif and the monospaced that go with a typeface do not have it, as they have not its features.
+- `Protrusion=false` is for one font. `Protrusion=true` takes that back, and so does a list. Neither turns on what `\microtypesetup` has off.
+- `\addfontfeatures` changes the characters that it names, at the sides that it gives, until `\normalfont`.
+- In a description a side of which nothing is said is `null`, `"," = [null, 500]`, and it may be `protrusion = false`.
 
 `\SetProtrusion{…}{…}` is an error that shows the option. Its first argument, which finds fonts by encoding, family, series, shape and size, has no use where a family is named directly.
 `\lpcode` and `\rpcode` are unknown, as other primitives of pdfTeX.
@@ -274,11 +286,14 @@ Each piece is one agent's, with its tests, its pages of the reference and its ro
 
 1 comes before 2, and both may be made before the renaming, since nothing in them has a name for the user. 3 needs its brackets and piece 4 of the typefaces. 4 comes last, in one pass with the optical sizes.
 
-**For who builds piece 3.** The switch is the parameter `protrusion`, 0 or 1, and the factor is `protrusionfactor`, in thousandths, 0 to 1000: `params.set(Param.protrusion, 1.0)`. Both are read when a paragraph ends (`styleOf`
-in `engine/paragraph.avin`), and go with the group. Nothing checks the factor yet. `edgeroom` is the room beside the text, which the commands for frames, cells and columns set, and is not for the user. The `box` package, in a repository of its own, frames text with
-a padding of 6pt and does not set it: where the box has a frame or a ground it needs `\set edgeroom {\boxpad}` before its text.
+**What the engine keeps.** The switch is `Param.protrusion`, 0 or 1, and the factor `Param.protrusionFactor`, in thousandths, 0 to 1000. They have names that no document can write, so that there is one way to say each. Both are read when a paragraph ends (`styleOf`
+in `engine/paragraph.avin`), and go with the group. The setting `protrusionroom` is the room beside the text, which the commands for frames, cells and columns set, and packages that frame text. The `box` package, in a repository of its own, frames text with
+a padding of 6pt and does not set it: where the box has a frame or a ground it needs `\set protrusionroom {\boxpad}` before its text.
 
 **How the line gets its amounts.** `LineEdges` in `layout/line_edges.avin` says what hangs at both ends of a line between two places, `Solver` counts it in the width, and `TextLine.hang` has it for `packed`.
+
+`EdgeAmounts` in `layout/edge_amounts.avin` is what is said of a font: whether it hangs, and the characters that have amounts. A family, a passage and a description each have one, `over` puts one over
+another, and the font that text is set in has the sum, `Font.edgeAmounts`. `typeset/microtype.avin` reads what a document writes.
 
 `GlyphRun.sideAt(right, width)` says what a piece of text has at one side, as it is seen: `LetterAt(hang, beside)` has what goes out if the edge is there, and how much of the text is outside of its letter if a mark comes next to it; `AllMarks` is light
 marks alone, out by the whole width; `HeldSpace` a space that no line can end at, and `Unseen` nothing that shows. `protrusionOf(font, glyph, c)` is for one glyph, as the hyphen of hyphenation. All are at the size of the font, and `factor` is not in them.
