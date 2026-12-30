@@ -1,0 +1,162 @@
+module texish.typeset
+
+import texish.engine.Param
+import texish.font.characterNamed
+
+import texish.lang.{
+  Code, GivenOptions, Position, Setting, TexishError, Token, Value, characterEntries, failure,
+  valuesBetweenCommas
+}
+
+import texish.layout.{EdgeAmounts, SideAmounts}
+
+// Marks that hang in the margin, in the names and the units of LaTeX's package microtype: `\microtypesetup`, which says for a passage
+// whether they do and how far, and what the option `Protrusion` of a font says of its characters.
+
+private val microtypeOptions = ["protrusion", "factor"]
+
+// Options that microtype has and texish has not, and what is to be known of each.
+private val microtypeElsewhere: Map[string, string] =
+  val noExpansion = "the letters of a line are never made wider or narrower"
+  val ofFont =
+    raw"the amounts of a font are its option Protrusion, \setmainfont{…}[Protrusion={A={50,50}}]"
+  val ofSpaces = "the spaces between words and letters are those of the font"
+  val always = "nothing here is to be loaded, patched or put off"
+  {
+    "activate": "write protrusion=true",
+    "auto": noExpansion,
+    "expansion": noExpansion,
+    "selected": noExpansion,
+    "shrink": noExpansion,
+    "step": noExpansion,
+    "stretch": noExpansion,
+    "kerning": ofSpaces,
+    "letterspace": ofSpaces,
+    "spacing": ofSpaces,
+    "tracking": ofSpaces,
+    "config": ofFont,
+    "unit": raw"amounts are in thousandths of the width of a character",
+    "babel": raw"the spaces at the marks of a language come with \selectlanguage{…}",
+    "copyfonts": always,
+    "defersetup": always,
+    "disable": "write protrusion=false",
+    "draft": "write protrusion=false",
+    "final": "write protrusion=true",
+    "nopatch": always,
+    "patch": always,
+    "verbose": always,
+  }
+
+// `\microtypesetup{protrusion=true, factor=500}`: whether marks hang in the margin, and how much of what they would hang by, in
+// thousandths. It holds to the end of the group, for the paragraphs that end there.
+private registerMicrotype(t: Typesetting) =
+  t.processor.registerChange("microtypesetup", [Setting], (p, place) ->
+    if p.bracketNext(mayBeSpaced = true)
+      return failure(
+        raw"\microtypesetup has its options in braces, as in \microtypesetup{protrusion=false}, not in brackets",
+        p.peekToken().position orElse place,
+      )
+    val written = p.readBareArgument(place)?
+    val given = t.optionsAmong(
+      written,
+      "microtypesetup",
+      microtypeOptions,
+      place,
+      microtypeElsewhere,
+      switches = ["protrusion"],
+    )?
+    val factor = t.factorGiven(given, place)?
+    val params = t.engine.params
+    if given.contains("protrusion")
+      params.set(Param.protrusion, if given.isOn("protrusion") then 1.0 else 0.0)
+    if factor is Some(thousandths) then params.set(Param.protrusionFactor, thousandths)
+    Ok(()))
+
+impl Typesetting
+  private factorGiven(
+      given: GivenOptions,
+      place: Option[Position],
+  ) -> Result[Option[real], TexishError]
+    if given.get("factor") is not Some(value) then return Ok(None)
+    val computed = value match
+      Value.Num(_) -> Some(value)
+      _ -> given.written.get("factor").flatMap(written ->
+        processor.amountOfOption(written, place).ok.flatten)
+    computed match
+      Some(Value.Num(by)) if 0.0 <= by <= 1000.0 -> Ok(Some(by))
+      Some(Value.Num(by)) if by > 1000.0 -> failure(
+        s"\\microtypesetup: factor is at most 1000, which is all of what hangs, and not '$value': more would push the letters over the margin",
+        placeOf(given, "factor", place),
+      )
+      _ -> failure(
+        s"\\microtypesetup: factor is a number of thousandths from 0 to 1000, and not '$value'",
+        placeOf(given, "factor", place),
+      )
+
+  // What the option `Protrusion` in `given` says, for a font that `command` takes: `true`, `false`, or the amounts of characters.
+  private edgesGiven(
+      command: string,
+      given: GivenOptions,
+      place: Option[Position],
+  ) -> Result[EdgeAmounts, TexishError]
+    if given.written.get("Protrusion") is not Some(span) then return Ok(EdgeAmounts())
+    val written = span.tokens
+    val at = placeOf(given, "Protrusion", place)
+    sourceText(written).trim match
+      "true" -> return Ok(EdgeAmounts(hangs = Some(true)))
+      "false" -> return Ok(EdgeAmounts(hangs = Some(false)))
+      _ -> ()
+    var named: Map[string, SideAmounts] = {}
+    for entry in characterEntries(written, at)
+      val shown = sourceText(entry.name).trim
+      if entry.value is not Some(value)
+        return failure(
+          s"\\$command: Protrusion is true, false, or amounts for characters, {A={50,50}, r={,30}}, and not '$shown'",
+          entry.place,
+        )
+      if shown.isEmpty
+        return failure(
+          s"\\$command: Protrusion has an amount without a character; a comma is written {,}={,500}",
+          entry.place,
+        )
+      val name = characterNamed(textOf(entry.name, entry.place)?).okOr(TexishError(
+        s"\\$command: Protrusion has amounts for one character each, and '$shown' is none",
+        entry.place,
+      ))?
+      if named.contains(name)
+        return failure(s"\\$command: Protrusion has '$shown' twice", entry.place)
+      named = named.updated(name, sidesGiven(command, shown, value, entry.place)?)
+    // who says how far characters go out has them go out
+    Ok(EdgeAmounts(Option.when(named.nonEmpty, true), named))
+
+  // The two amounts `written` for the character `name`.
+  private sidesGiven(
+      command: string,
+      name: string,
+      written: Vector[Token],
+      place: Option[Position],
+  ) -> Result[SideAmounts, TexishError]
+    val shown = sourceText(written).trim
+    val wrong = TexishError(
+      s"\\$command: Protrusion has for '$name' what goes out at the left and at the right, in thousandths of its width, as {50,50} or {,30}, and not '$shown'",
+      place,
+    )
+    side(tokens: Vector[Token]) -> Result[Option[real], TexishError]
+      if tokens.isEmpty then return Ok(None)
+      val thousandths = textOf(tokens, place)?.trim.toRealOption.okOr(wrong)?
+      if -1000.0 <= thousandths <= 1000.0 then Ok(Some(thousandths / 1000.0))
+      else
+        failure(
+          s"\\$command: Protrusion has '$shown' for '$name', and 1000 is all of its width",
+          place,
+        )
+    valuesBetweenCommas(written) match
+      [left, right] -> Ok(SideAmounts(side(left)?, side(right)?))
+      _ -> Err(wrong)
+
+  // The text that `tokens` stand for, `—` for `\textemdash`.
+  private textOf(tokens: Vector[Token], place: Option[Position]) -> Result[string, TexishError] =
+    processor
+      .rehearse(() ->
+        processor.keepingContent(() -> processor.evalBodyExpr(Code(tokens).whole(), place)))
+      .map(_.toString)
