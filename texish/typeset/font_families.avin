@@ -1,0 +1,233 @@
+module texish.typeset
+
+import texish.engine.{
+  FamilyFont, FontChoice, FontFamilies, FontScale, MainFamily, MatchLowercase, MatchUppercase,
+  MonoFamily, OwnTypeface, PackageChoice, SaidFont, SansFamily, TextFamily, TextFont, Times
+}
+
+import texish.font.{Mono, Sans, TypefaceKind}
+
+import texish.lang.{
+  Bracket, Macro, Outcome, Position, Setting, Text, TexishError, Token, Value, failure, meantBy,
+  partedAtCommas
+}
+
+// The commands that say what the three families of the document are, the main one, the sans-serif and the monospaced, and the one
+// that sets some words in a typeface of its own. All hold to the end of the group.
+//
+// **The main family is changed in one place**, [Typesetting.setMainFont]; what goes by the main typeface asks
+// `engine.families.mainFont` when it is set, as the companions do.
+private registerFontFamilies(t: Typesetting)
+  // `\setmainfont{font}[options]`, `\setsansfont` and `\setmonofont`: a family of the document. The options may stand before the
+  // name too. What the document says holds over what a package says while it is read, whichever comes first.
+  family(name: string, set: (FamilyFont, bool) -> Outcome) =
+    t.processor.registerChange(name, [Bracket, Setting, Bracket], (_, place) ->
+      val font = t.familyFontArgument(name, place)?
+      set(font, t.engine.isInPackage).mapErr(_.at(place)))
+  family("setmainfont", (font, byPackage) -> t.setMainFont(font, byPackage))
+  family("setsansfont", (font, byPackage) ->
+    t.setFamilies(families -> families with {sans = families.sans.saying(font, byPackage)}))
+  family("setmonofont", (font, byPackage) ->
+    t.setFamilies(families -> families with {mono = families.mono.saying(font, byPackage)}))
+
+  // `\fontspec{font}[options]`: goes on in that typeface, in the size, the weight and the slope of the text. The families stay as
+  // they are.
+  t.processor.registerChange("fontspec", [Bracket, Setting, Bracket], (_, place) ->
+    val font = t.familyFontArgument("fontspec", place)?
+    t.changeFont(_ with {family = OwnTypeface(font)}, place))
+
+  registerOldNames(t)
+
+// What a font may be given in brackets.
+private val fontOptions = ["Scale"]
+
+impl Typesetting
+  // Has the main family be `font` from here on, with what goes with it.
+  private setMainFont(font: FamilyFont, byPackage: bool) -> Outcome
+    if font.scale is not Times(_)
+      return Err(TexishError(raw"\setmainfont: the main family is what the others are matched to, and its Scale is a number"))
+    setFamilies(_.sayingMain(font, byPackage))
+
+  // Has the families be what `change` makes of them, and the text that is in one of them follow.
+  private setFamilies(change: FontFamilies -> FontFamilies) -> Outcome =
+    engine.selectText(engine.textFont, change(engine.families))
+
+  // Reads a font as the commands above take it, a name of a typeface and its options in brackets.
+  private familyFontArgument(
+      command: string,
+      place: Option[Position],
+  ) -> Result[FamilyFont, TexishError]
+    val before = processor.readOptionalArg().getOrElse([])
+    val at = argumentPlace(place)
+    val typeface = typefaceNamed(command, textArgument(place)?, at)?
+    val after = processor.readOptionalArg().getOrElse([])
+    var font = FamilyFont(typeface)
+    // `Scale` is the only one there is
+    for (_, value) in fontOptionsIn(
+      command,
+      before,
+      place,
+    )? ++ fontOptionsIn(command, after, place)?
+      val scale = FontScale.read(value).okOr(TexishError(
+        s"\\$command: Scale is a number above 0, MatchLowercase or MatchUppercase, and not '$value'${meantBy(value, FontScale.names)}",
+        place,
+      ))?
+      font = font with {scale = scale}
+    // said here, where it was asked for, and not where the family is first used
+    val letter = font.scale match
+      MatchLowercase -> Some('x')
+      MatchUppercase -> Some('H')
+      Times(_) -> None
+    if letter is Some(c) then _ = fonts.heightOf(font, c).mapErr(e ->
+      TexishError(s"\\$command: ${e.message}", place))?
+    Ok(font)
+
+  // The options that stand between the brackets, `Scale=0.9`, each with its value as text. All that goes by how options are
+  // written in brackets is here.
+  private fontOptionsIn(
+      command: string,
+      written: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Vector[(string, string)], TexishError]
+    val found = Buffer[(string, string)]()
+    for part in partedAtCommas(written) if part.exists(not _.isBlank)
+      val at = part.flatMap(_.position).headOption orElse place
+      val sign = part.indexWhere(token -> token is Text(s, _) and s.contains("="))
+      if sign < 0
+        return failure(
+          s"\\$command: '${sourceText(part).trim}' is no option; an option has a value, Scale=0.9",
+          at,
+        )
+      val (before, after) = sourceText([part(sign)]).splitOnce("=").get
+      val name = (sourceText(part.take(sign)) + before).trim
+      if not fontOptions.contains(name)
+        return failure(
+          s"\\$command: there is no option '$name'${meantBy(name, fontOptions)}; it takes ${fontOptions.mkString(", ")}",
+          at,
+        )
+      val rest = part.drop(sign + 1)
+      // a macro or a variable gives the value where one stands there
+      val value =
+        if rest.exists(_.isNamed)
+          processor.evalAmount(Text(after, at) +: rest, place)?.toString
+        else after + sourceText(rest)
+      found += (name, value.trim)
+    Ok(found.toVector)
+
+  // What the monospaced family is in now.
+  private monoFont() -> Result[FamilyFont, TexishError] =
+    fonts.familyFont(MonoFamily, familiesWithSettings(engine.families)?)
+
+  // The font that text asks for by `text`, where the families are `families`.
+  private resolveFont(text: TextFont, families: FontFamilies) -> Result[FontChoice, TexishError] =
+    fonts.resolve(text, familiesWithSettings(families)?)
+
+// ---- Older names for the same things ----
+//
+// Each of these only says one of the things above in another way: `\typeface{…}` and `\font …`, which put a typeface in the place of
+// the main one for a passage; `\sfdefault{…}`, `\ttdefault{…}` and the settings `monofont` and `monoscale`, which are
+// `\setsansfont` and `\setmonofont`; and `\docfont`, the typeface of what packages set.
+private registerOldNames(t: Typesetting)
+  val p = t.processor
+
+  // `\typeface{name}`: another typeface in the place of the main one, in the size, the weight and the shape of the text. Text in
+  // the sans-serif or the monospaced goes on in that of the typeface where it has one.
+  p.registerChange("typeface", [Setting], (_, place) ->
+    val isDocfont = t.namesDocfont()
+    p.evalArgumentExpr(place)? match
+      Value.Text(name, _) -> t.enterTypeface(name, isDocfont, place)
+      _ -> failure(raw"\typeface expects a typeface name", place))
+
+  // `\ttdefault{typeface}` and `\sfdefault{typeface}`: the typeface that goes with this one is the monospaced or the sans-serif, or
+  // else this one itself. `code` does not go by the first.
+  p.registerNote("ttdefault", (_, place) ->
+    t.handler.keep("monofont", Value.Text(t.familyArgument("ttdefault", place)?)))
+  p.registerNote("sfdefault", (_, place) ->
+    val font = t.memberOf(t.familyArgument("sfdefault", place)?, Sans).mapErr(_.at(place))?
+    val byPackage = t.engine.isInPackage
+    t.setFamilies(families -> families with {sans = families.sans.saying(font, byPackage)})
+      .mapErr(_.at(place)))
+
+  // `\maintypeface`: the short name of the main typeface, which `\docfont` is until it is set.
+  p.registerFunction("maintypeface", 0, (p, _) ->
+    p.outputResult(Value.Text(t.engine.families.main.font.fold("lmroman", _.typeface))))
+
+  // a package that chose `\docfont` for the text has it follow that
+  t.handler.afterSetting("docfont", () ->
+    t.engine.families.chosenByPackage match
+      Some(PackageChoice(_, true)) ->
+        val name = t.docfont()?
+        if t.fonts.hasTypeface(name) then
+          t.setFamilies(_ with {
+            chosenByPackage = Some(PackageChoice(t.fonts.shortName(name), true)),
+          })
+        else Ok(())
+      _ -> Ok(()))
+
+impl Typesetting
+  // `families` with what the settings `monofont` and `monoscale` say of the monospaced, where `\setmonofont` has not been said.
+  private familiesWithSettings(families: FontFamilies) -> Result[FontFamilies, TexishError]
+    val (named, scaled) = (word("monofont"), word("monoscale"))
+    if families.mono.font.isDefined or named.isEmpty and scaled.isEmpty then return Ok(families)
+    if fonts.absent(named) is Some(message) then return Err(TexishError(message))
+    val font =
+      if fonts.hasTypeface(named) then memberOf(named, Mono)?
+      else fonts.familyFont(MonoFamily, families)?
+    val sized = scaleOfSetting(scaled).fold(font, scale -> font with {scale = scale})
+    Ok(families with {mono = SaidFont(document = Some(sized))})
+
+  // What goes with the typeface `name` for `role`, or else that itself.
+  private memberOf(name: string, role: TypefaceKind) -> Result[FamilyFont, TexishError]
+    val font = FamilyFont(fonts.shortName(name))
+    fonts.companion(font, role).map(_ getOrElse font)
+
+  // Whether what comes next is `\docfont`, which the text is to follow where a package chooses it.
+  private namesDocfont() -> bool
+    processor.skipSpaces()
+    processor.peekToken().writtenName == "docfont"
+
+  private docfont() -> Result[string, TexishError] = handler.get("docfont") match
+    Macro(_, body, place) -> processor.evalBodyExpr(body.whole(), place).map(_.toString.trim)
+    value -> Ok(value.toString.trim)
+
+  // Puts the typeface `name` in the place of the main one, with `change` made to the text. Where a package says so as it is read, that
+  // is the typeface of the document until the document says another. In place of itself a main typeface stays as it was said.
+  private putInMain(
+      name: string,
+      isDocfont: bool,
+      change: TextFont -> TextFont,
+      place: Option[Position],
+  ) -> Outcome
+    val families = engine.families
+    val plain = families with {passage = None}
+    val after =
+      if engine.isInPackageAlone then
+        families with {chosenByPackage = Some(PackageChoice(name, isDocfont))}
+      elif families.main.font.isDefined and plain.mainFont.typeface == name then plain
+      else families with {passage = Some(name)}
+    engine.selectText(change(engine.textFont), after).mapErr(_.at(place))
+
+  // Goes on in the typeface that `written` means, in the family that the text is in now. Where that is the sans-serif or the
+  // monospaced and the typeface has none, it is the main one, which is warned of, unless the typeface is itself monospaced.
+  private enterTypeface(written: string, isDocfont: bool, place: Option[Position]) -> Outcome
+    val name = typefaceNamed("typeface", written, place)?
+    val role: Option[(TypefaceKind, string)] = engine.textFont.family match
+      SansFamily -> Some((Sans, "sans-serif"))
+      MonoFamily -> Some((Mono, "typewriter"))
+      _ -> None
+    if role is Some((kind, called))
+      if fonts.companion(FamilyFont(name), kind).mapErr(_.at(place))?.isDefined
+        return putInMain(name, isDocfont, text -> text, place)
+      putInMain(name, isDocfont, _.roman, place)?
+      if setsText
+        handler.warnHere(
+          s"\\typeface{$written}: there is no $called in this typeface, and its roman is set; \\rmfamily before it says that this is meant",
+          place,
+        )
+      Ok(())
+    else putInMain(name, isDocfont, _.roman, place)
+
+// The scale that the setting `monoscale` asks for: a number, or `matchlowercase` in letters of either size.
+private scaleOfSetting(written: string) -> Option[FontScale] =
+  if written.trim.toLower == "matchlowercase" then Some(MatchLowercase)
+  else FontScale.read(written).filter(_ is Times(_))

@@ -5,7 +5,7 @@ import avin.collections.mutable.{Map as MutableMap}
 import avin.io.IoError
 import avin.unicode.Script
 import texish.assets.{Asset, unreadable, whyUnread}
-import texish.engine.FontChoice
+import texish.engine.{FamilyFont, FontChoice}
 import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Color, Font, Glyphs, Reporter, Surroundings, textRun}
 import texish.opentype.{MathTable, ScriptShape, Sfnt, Substitution, languageSystems}
@@ -35,13 +35,11 @@ data Setting(
 private data FoundCut(file: Asset, style: Set[string], ligatures: Set[char])
 
 // A family and the faces of it there are: those of the catalogue that are installed, or that a project brings, which are
-// looked for at the first question, and those a document registered. The faces of the typefaces that go with it are there too,
-// under the style words `sans` and `mono`, unless it has such faces itself; `shelfOf` finds the typeface of a name.
+// looked for at the first question, and those a document registered.
 private class Shelf(
     family: Family,
     files: FontFiles,
     brought: Option[BroughtTypeface] = None,
-    shelfOf: string -> Option[Shelf] = _ -> None,
 )
   private val found = Buffer[FoundCut]()
   private var searched = false
@@ -71,23 +69,9 @@ private class Shelf(
     if not searched then
       searched = true
       found ++= own
-      for role in ["sans", "mono"] if not own.exists(_.style contains role)
-        if companion(role).flatMap(shelfOf) is Some(other) then found ++= other.asMember(role)
     found
 
-  // The name of the typeface that goes with it for the member `role`, `sans` or `mono`.
-  companion(role: string) -> Option[string] = traits companion role
-
   traits -> TypefaceTraits = brought.fold(family.traits, _.traits)
-
-  // Its faces as those of the member `role` of another typeface. Where it has such a member itself, they are those of that.
-  private asMember(role: string) -> Vector[FoundCut]
-    val same = own.filter(_.style contains role)
-    if same.nonEmpty then same
-    else
-      own
-        .filter(cut -> not cut.style.exists(tag -> axisOf(tag) == Role))
-        .map(cut -> cut with {style = cut.style.incl(role)})
 
   // The faces of `typeface`. The file of one whose style is not given is opened for it.
   private bringFaces(typeface: BroughtTypeface) -> Result[Vector[FoundCut], TexishError]
@@ -159,22 +143,6 @@ private replaced(
       () -> FamilyDescription([], typeface.script getOrElse family.script, typeface.traits),
     )))
 
-// How large a typewriter face is set beside the text it stands in.
-data MonoScale
-  Unscaled
-  Factor(by: real)
-
-  // So that the lower-case letters of the two are of one height.
-  MatchLowerCase
-
-object MonoScale
-  // The scale that a parameter's text asks for. Text that is no scale asks for none.
-  read(text: string) -> MonoScale = text.strip.toLower match
-    "matchlowercase" -> MatchLowerCase
-    number -> number.toRealOption match
-      Some(by) if by > 0.0 -> Factor(by)
-      _ -> Unscaled
-
 // The fonts of a document: those of `families`, and those it registers, each opened when text is first
 // set in it. `warn` is told of what a font lacks, once for each character and font.
 //
@@ -195,8 +163,7 @@ class DocumentFonts(
   // The families, one that is brought in place of that of its name, whose other names it has too.
   private val known: Vector[Family] = replaced(families, brought)
 
-  // The typefaces as they are before the document loads any, by their short and other names, among which are those that go with
-  // others; and as they are now.
+  // The typefaces by their short and other names: as they are before the document loads any, and as they are now.
   private lazy val begun: Map[string, Shelf] = shelvesAtFirst()
   private lazy val shelves: MutableMap[string, Shelf] = copyOf(begun)
   private lazy val names = TypefaceNames(families, brought, familyNames)
@@ -230,7 +197,7 @@ class DocumentFonts(
   private shelvesAtFirst() -> Map[string, Shelf]
     val first = MutableMap[string, Shelf]()
     for family in known
-      val shelf = Shelf(family, files, namedAmong(brought, family.name), companionNamed)
+      val shelf = Shelf(family, files, namedAmong(brought, family.name))
       for name in shelf.names do first(name) = shelf
     for typeface in brought if not families.exists(_.name == typeface.name)
       if typeface.faces.nonEmpty or not first.contains(typeface.name)
@@ -239,7 +206,6 @@ class DocumentFonts(
           Family(typeface.name, [], script = script),
           files,
           Some(typeface),
-          companionNamed,
         )
     first.toMap
 
@@ -256,9 +222,6 @@ class DocumentFonts(
 
   private shelfNamed(name: string) -> Option[Shelf] = shelves.get(shortName(name))
 
-  private companionNamed(name: string) -> Option[Shelf] =
-    begun.get(name).orElse(names.find(name).flatMap(begun.get))
-
   // The names that the font files of `typeface` have for their family. A file that cannot be read has none, and is told of when
   // the typeface is used.
   private familyNames(typeface: BroughtTypeface) -> Vector[string] = typeface.faces.flatMap(face ->
@@ -274,13 +237,33 @@ class DocumentFonts(
 
   override warnTo(reporter: Reporter) = tell = reporter
 
-  override hasMember(name: string, role: string) -> bool =
-    shelfNamed(name).exists(_ has role)
+  // The name that texish's own typeface `name` goes by where the document has loaded another of that name.
+  private besideOwn(name: string) -> string = s"$name of texish"
+
+  // A companion is looked for among the typefaces as they were before the document loaded any: one that it loads under the name of
+  // a companion goes with nothing.
+  override companion(
+      font: FamilyFont,
+      role: TypefaceKind,
+  ) -> Result[Option[FamilyFont], TexishError]
+    if shelfNamed(font.typeface) is not Some(shelf) or shelf.isEmpty then return Ok(None)
+    val (word, called) =
+      if role is Mono then ("mono", "monospaced letters") else ("sans", "sans-serif")
+    shelf.traits.companion(word) match
+      _ if shelf.has(word) -> Ok(Some(font with {member = Some(word)}))
+      Some(name) ->
+        val short = if begun contains name then name else names.find(name).getOrElse(name)
+        val there = [besideOwn(short), short].find(called ->
+          shelves.get(called).exists(shelf -> not shelf.isEmpty and shelf.problem.isEmpty))
+        if there is Some(called) then return Ok(Some(font with {typeface = called}))
+        Err(
+          TexishError(s"typeface '${font.typeface}' has its $called from another: ${whyNot(name)}")
+        )
+      None -> Ok(Option.when(kindOf(font.typeface) == Some(role), font))
 
   // The nearest there is to `choice`: the face of its very style, or that which [distance] is least for. A heavy weight
   // the family lacks is drawn. Where text is set in another style than was asked for, that is warned of, once for each
-  // typeface and style. A typewriter or sans-serif member the family lacks is that of `typewriterFamily` or
-  // `sansFamily`; one that is to be another typeface, which is not here, is an error.
+  // typeface and style. A style that has a word of no axis, or that names a member, has to be one of the typeface.
   override font(choice: FontChoice) -> Result[Font, TexishError]
     val style = choice.style.map(_.toLower).excl("regular")
     val settled = choice with {typeface = shortName(choice.typeface), style = style}
@@ -296,7 +279,7 @@ class DocumentFonts(
       else choice.style
     shelf.nearest(wanted) match
       Some(cut) -> make(choice, wanted, shelf, cut)
-      None -> elsewhere(choice, shelf)
+      None -> Err(noSuchStyle(choice, shelf))
 
   private make(
       choice: FontChoice,
@@ -322,20 +305,6 @@ class DocumentFonts(
       if shelf.isOfSigns then None else substitution(choice.typeface, wanted, cut.style),
     )
     Ok(font)
-
-  // The font for a member of its family that `choice` asks for and the family is without.
-  private elsewhere(choice: FontChoice, shelf: Shelf) -> Result[Font, TexishError] =
-    choice.style.find(tag -> axisOf(tag) == Role) match
-      Some(role) if shelf.companion(role) is Some(name) and not shelf.has(role) ->
-        val called = if role == "mono" then "monospaced letters" else "sans-serif"
-        Err(TexishError(
-          s"typeface '${choice.typeface}' has its $called from another: ${whyNot(name)}"
-        ))
-      Some(role) ->
-        val stand = if role == "mono" then typewriterFamily else sansFamily
-        if stand == choice.typeface or not hasTypeface(stand) then Err(noSuchStyle(choice, shelf))
-        else font(inMember(choice, stand, role))
-      None -> Err(noSuchStyle(choice, shelf))
 
   private shelfOf(typeface: string) -> Result[Shelf, TexishError] = shelfNamed(typeface) match
     Some(shelf) if not shelf.isEmpty -> shelf.problem.fold(Ok(shelf), Err(_))
@@ -415,7 +384,9 @@ class DocumentFonts(
   // A typeface that stands in for no other is the document's own once it loads a face of that name, so that it is the
   // same on a machine that happens to have the font.
   private add(typeface: string, cut: FoundCut) -> Outcome
-    if shelves.get(typeface).exists(_.isUnclaimed) then _ = shelves.remove(typeface)
+    if shelves.get(typeface) is Some(own) and own.isUnclaimed
+      _ = shelves.remove(typeface)
+      shelves(besideOwn(typeface)) = own
     val shelf = shelves.getOrElseUpdate(typeface, Shelf(Family(typeface, []), files))
     if shelf.cut(cut.style).isDefined then
       val message =

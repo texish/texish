@@ -14,7 +14,7 @@ These take the words that they change:
 | `\emph{…}` | emphasis: italic, and upright in a text that is italic already |
 | `\bold{…}` `\italic{…}` `\slanted{…}` | bold, italic, or upright letters that lean |
 | `\smallcaps{…}` `\allsmallcaps{…}` | small capitals: for the small letters, or for the capitals too |
-| `\sans{…}` `\serif{…}` `\mono{…}` | the sans-serif, the serif or the monospaced letters that go with the text |
+| `\sans{…}` `\serif{…}` `\mono{…}` | the sans-serif, the main or the monospaced [family of the document](#the-families-of-a-document) |
 
 These change all that comes after them in the group:
 
@@ -24,8 +24,8 @@ These change all that comes after them in the group:
 | `\itshape` `\slshape` `\upshape` | italic, slanted, upright |
 | `\emshape` | as `\emph`: italic, or upright where the text is italic |
 | `\scshape` `\allscshape` | small capitals |
-| `\rmfamily` `\sffamily` `\ttfamily` | the serif, the sans-serif and the monospaced letters |
-| `\normalfont` | all of these back to the usual |
+| `\rmfamily` `\sffamily` `\ttfamily` | the main, the sans-serif and the monospaced family |
+| `\normalfont` | the main family, upright and not bold, in the size of the text |
 
 ```texish
 \emph{Ash} rings, \bold{Birch} answers, and \smallcaps{Cedar} waits. {\itshape Nobody speaks, \emph{ever}.}
@@ -34,12 +34,58 @@ These change all that comes after them in the group:
 `\set shapebreaklimit {12}` keeps the words of a command of the first table on one line where they have 12 characters or
 fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
 
+## The families of a document
+
+A document has three families of letters: **the main one, the sans-serif and the monospaced**. One line changes them where a typeface has
+companions, and each can be chosen by itself:
+
+```texish
+\setmainfont{Noto Serif}
+\setmonofont{JetBrains Mono}[Scale=MatchLowercase]
+Text in Noto Serif, \sans{this in Noto Sans, which goes with it}, and \mono{this in JetBrains Mono}.
+```
+
+| Command | What it does |
+|---|---|
+| `\setmainfont{EB Garamond}` | the main family, for the text and all that the packages set, and with it the companions that the typeface has |
+| `\setsansfont{Alegreya Sans}` | the sans-serif, for `\sans` and `\sffamily` |
+| `\setmonofont{JetBrains Mono}` | the monospaced, for `\mono`, `\ttfamily`, `\verb`, `\url`, `verbatim` and `code` |
+| `\fontspec{Cinzel}` | goes on in this typeface, in the size, weight and slope of the text. The families stay as they are, so `\sans` after it is in the sans-serif of the document |
+
+- All four hold to the end of the group. The size, the weight and the slope stay as they are.
+- **Where you name no sans-serif**, it is the companion of the main typeface: Noto Sans for Noto Serif, Alegreya Sans for Alegreya. A main typeface that is
+  itself a sans-serif is its own. For any other it is Latin Modern Sans. The same goes for the monospaced, with Latin Modern Mono. A package of a
+  typeface [names its companions](projects.md#typefaces) with `sans` and `mono`.
+- **What the document says holds over what a package says**, whether it stands before the `\use` or after it. Of two packages the later holds.
+- **`code` is in JetBrains Mono** until `\setmonofont` is said. `\set codefont {…}` chooses it alone.
+- A running head and a page number are in the families outside all groups, also where a page ends in a group with others.
+
+**`Scale` makes the letters of a family larger or smaller** than the size of the text, in brackets after the name or before it:
+
+| Option | What it does |
+|---|---|
+| `[Scale=0.9]` | nine tenths of the size. On the main family it holds for its companions too |
+| `[Scale=MatchLowercase]` | so that an x is as high as in the main family |
+| `[Scale=MatchUppercase]` | so that an H is |
+
+The other family is always the main one of the document, upright and of the usual weight, and it is measured when the text is set: the order
+of the commands does not matter. The size itself stays: the lines are as far apart as before, and `\fontsize{1em}` changes nothing. Any other `em`, and `ex`,
+are those of the letters as they are drawn. A typeface that has no x cannot be matched by it:
+
+```texish error
+\setsansfont{Bravura}[Scale=MatchLowercase]
+```
+
+```text
+\setsansfont: typeface 'bravura' has no x by which its letters could be matched to others: give Scale a number
+```
+
 ## Typeface and size
 
 | Command | What it does |
 |---|---|
 | `\font ebgaramond 11 regular` | typeface, size and style at once. The style is one word; one of several words is in braces, `\font ebgaramond 11 {bold italic}`, since a word after the style is text. It is `regular` where the line or the group ends before it |
-| `\typeface{EB Garamond}` | another typeface, in the size and style of the text. In the sans-serif or the typewriter it goes on in that of the new typeface; where that has none, its roman is set, with a warning |
+| `\typeface{EB Garamond}` | another typeface in the place of the main one, with its companions, for a part of the text; what the packages set stays in the main family. In the sans-serif or the typewriter it goes on in that of the new typeface; where that has none, its roman is set, with a warning |
 | `\fontsize{14}` | another size; `\fontsize{0.8em}` is a part of the size there is. The lines are 1.2 times that apart, or what `\set baselineskip {13pt}` after it says; the size is the only argument |
 | `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
 | `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document, or in a [project](projects.md#naming-files) from its root, as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
@@ -51,7 +97,7 @@ the same. Many have a short name besides, `cjksc` for Noto Serif SC; the [typefa
 A font is set by its tables `GSUB` and `GPOS`, which nearly every font has. Some of those that come with a Mac have only Apple's own,
 `morx` and `kerx`; letters are then not joined and not kerned, and a warning says so.
 
-The styles are `regular`, `bold`, `italic`, `slanted` (or `oblique`), `smallcaps`, `allsmallcaps`, `sans` and `mono`, and the
+`sans` and `mono` in a style are those two families of the document. The styles are `regular`, `bold`, `italic`, `slanted` (or `oblique`), `smallcaps`, `allsmallcaps`, `sans` and `mono`, and the
 weights `thin`, `extralight`, `light`, `medium`, `semibold` (or `demibold`), `extrabold` and `black`, where the typeface has them. The
 sizes by name, `\small`, `\large` and the rest, are those of [the package `base`](packages/document.md#type-sizes-and-spaces).
 
@@ -61,8 +107,8 @@ New Computer Modern, {\fontsize{16}larger}, {\fontscale{0.8}{bold} smaller and b
 {\typeface{Noto Sans} One} and {\typeface{Latin Modern Mono} another}.
 ```
 
-A document that changes the typeface of its text should change that of its headings too, which the package
-[`typefaces`](packages/typefaces.md) has the settings for.
+`\font` and `\typeface` change the text alone. For a whole document `\setmainfont` is the command. Headings in a typeface of their own have
+[a setting](packages/typefaces.md).
 
 **Any family of Google Fonts** can be added, by one command in the folder of the document:
 
@@ -70,7 +116,7 @@ A document that changes the typeface of its text should change that of its headi
 texish add "google:Lora"
 ```
 
-`\typeface{lora}` then chooses it. A folder of fonts that you have does as well. [Typefaces of a project](projects.md#typefaces) has both.
+`\setmainfont{Lora}` then chooses it. A folder of fonts that you have does as well. [Typefaces of a project](projects.md#typefaces) has both.
 
 These typefaces come with texish:
 
@@ -109,14 +155,16 @@ In a formula the warning names the command too, where one asks for the character
 
     Missing character: There is no ж (U+0436) in the math fonts lmmath and newcmmath (line 3, column 5)
 
-## The monospaced and the sans-serif letters
+## Other settings of the monospaced and the sans-serif
+
+These say less than `\setmonofont` and `\setsansfont`, and do not reach `code`:
 
 | Setting | What it is | Default |
 |---|---|---|
-| `\set monofont {jetbrains}` | the typeface of `\mono`, `\ttfamily`, `\url` and `\verb` | that of the text, where it has monospaced letters |
-| `\set monoscale {0.9}` | its size, as a part of that of the text | 1 |
-| `\ttdefault{jetbrains}` | the typeface whose monospaced letters serve a typeface that has none | `lmroman` |
-| `\sfdefault{noto}` | the same for sans-serif letters | `lmroman` |
+| `\set monofont {jetbrains}` | the typeface of `\mono`, `\ttfamily`, `\url`, `\verb` and `verbatim`, where `\setmonofont` is not said | the companion of the main typeface |
+| `\set monoscale {0.9}` | its scale, a number or `matchlowercase` | 1 |
+| `\ttdefault{lmroman}` | as `monofont`, by the typeface that has this one for its companion | |
+| `\sfdefault{noto}` | as `\setsansfont`, in the same way: Noto Sans | |
 
 A typeface that is not here is an error where it is set:
 
@@ -133,7 +181,7 @@ One of [`\loadfont`](#typeface-and-size) is loaded first.
 
 ## Measures of the font
 
-`em` is the size of the font and `ex` the height of its x, wherever a length is written. `\glyphwidth{lmroman}{10}{65}`,
+`em` is the size of the letters as they are drawn and `ex` the height of its x, wherever a length is written. `\glyphwidth{lmroman}{10}{65}`,
 `\glyphheight` and `\glyphdepth` give in points how far the ink of a character reaches to the right, above the baseline and
 below it; the last argument is its number in Unicode. A character that the typeface lacks is measured, and warned of, as text sets it.
 
