@@ -70,6 +70,7 @@ there are no sections and no lists.
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
 | `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
+| `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | `\microtypesetup{protrusion=true}`, and nothing to load; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
 | `\begin{figure}[htbp]` `[H]` | `\begin{figure}[ht]` `[h]`; the places are `h`, `t` and `b` |
 | `\clearpage` `\pagestyle{empty}` | `\newpage`, `\def footline {}` |

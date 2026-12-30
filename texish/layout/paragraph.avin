@@ -73,6 +73,10 @@ data ParagraphStyle(
     // How bad a line whose spaces are stretched may be before it is warned of.
     hbadness: real = 1000.0,
 
+    // How much of what may hang at the ends of lines goes past the margins: all of it where this is 1, and nothing where
+    // it is 0.
+    protrusion: real = 0.0,
+
     // Whether the paragraph reads from the right.
     rightToLeft: bool = false,
 
@@ -81,8 +85,14 @@ data ParagraphStyle(
 )
 
 // The boxes of one broken line, their glue not yet set. `ended` is whether a forced break ended it. Where the boxes are
-// in the order they are seen in, `asRead` has them in that they are read in, for what is said of the line.
-data TextLine(boxes: Vector[Box], ended: bool = false, asRead: Option[Vector[Box]] = None)
+// in the order they are seen in, `asRead` has them in that they are read in, for what is said of the line. `hang` is how
+// far what is at its ends goes past the margins.
+data TextLine(
+    boxes: Vector[Box],
+    ended: bool = false,
+    asRead: Option[Vector[Box]] = None,
+    hang: LineHang = unhung,
+)
 
 // A part of a paragraph with no place between two words where a line may end: its boxes, and the place where a line may end
 // before it.
@@ -93,6 +103,9 @@ data WidePart(boxes: Vector[Box], from: int)
 // A line has the room `hsize` leaves after the margins, a hanging indent, and what `insets` gives for
 // the left and right of that line, counted from 0: the room taken by figures the text flows around.
 // With no `hyphenator` given no word is hyphenated. `words` finds the words of text that has no spaces between them.
+//
+// `beside` gives the room that is free at the left and the right of a line, outside of its insets. Where it is, with the
+// margin there, less than the size of the type at an end of the line, nothing hangs at that end.
 class LineBreaker(
     val hsize: real,
     val style: ParagraphStyle = ParagraphStyle(),
@@ -100,6 +113,7 @@ class LineBreaker(
     val setText: TextSetter = textRun,
     val insets: int -> (real, real) = _ -> (0.0, 0.0),
     val words: WordFinder = noWords,
+    val beside: int -> (real, real) = _ -> (openRoom, openRoom),
 )
   // `boxes` as the boxes of set lines. A line that does not fit is reported. The content of each line
   // stays in the order it was given; text that runs both ways is put in the order it is seen in between
@@ -129,20 +143,24 @@ class LineBreaker(
   breaksWell(boxes: Vector[Box], from: int = 0) -> bool
     val strict =
       style with {tolerance = math.min(style.tolerance, style.hbadness), emergencyStretch = 0.0}
-    LineBreaker(hsize, strict, hyphenator, setText, insets, words).broken(breakable(boxes), from).1
+    styled(strict).broken(breakable(boxes), from).1
+
+  // This, with another style.
+  private styled(other: ParagraphStyle) -> LineBreaker =
+    LineBreaker(hsize, other, hyphenator, setText, insets, words, beside)
 
   // This, with lines that are ragged at the end of reading: where the measure is too narrow for the words, they stay as
   // far apart as they are to be.
   ragged -> LineBreaker
     val ragged = style.rightSkip with {stretch = 1.0, stretchOrder = Fil}
-    LineBreaker(hsize, style with {rightSkip = ragged}, hyphenator, setText, insets, words)
+    styled(style with {rightSkip = ragged})
 
   // This, with lines that are rather too loose than too long, and `stretch` at least lent to each, by which the ones that
   // are too loose are told apart.
   loosened(stretch: real) -> LineBreaker
     val looser =
       style with {emergencyStretch = math.max(style.emergencyStretch, stretch), staysWithin = true}
-    LineBreaker(hsize, looser, hyphenator, setText, insets, words)
+    styled(looser)
 
   // `boxes` with the places inside their text where a line may end without a hyphen being added, and without an indent
   // that leaves what comes first no room.
@@ -160,27 +178,33 @@ class LineBreaker(
       beginsWithin(boxes, room) or widthOfFirst(boxes) <= room + slack
     _ -> true
 
-  // How wide `boxes` are up to the first place after something set where a line may end, with a hyphen too.
+  // How wide `boxes` are up to the first place after something set where a line may end, with a hyphen too, without what
+  // hangs at the end of a first line that ends there.
   private widthOfFirst(boxes: Vector[Box]) -> real
+    val items = itemsOf(boxes, hyphenated = true)
+    val edges = edgesOf(items, boxes)
     var size = 0.0
     var isSet = false
-    for item in itemsOf(boxes, hyphenated = true)
+    // `width`, less what hangs where the line ends at the item `end`
+    within(end: int, width: real) -> real =
+      width - edges.fold(0.0, _.hangOf(-1, 0, end, roomOf(0)).end)
+    for (item, i) in items.zipWithIndex
       item match
         Solid(box) ->
           size += box.width
           isSet = isSet or box.isMaterial
         Gap(_, glue) ->
-          if isSet and not glue.noBreak then return size
+          if isSet and not glue.noBreak then return within(i, size)
           size += glue.natural
         Cost(penalty, _, wider, _, _) ->
-          if isSet and penalty < real(inhibitBreak) then return size + wider
-        Inside(_, _, wider, _, _, _, _) -> if isSet then return size + wider
-        Parted -> if isSet then return size
+          if isSet and penalty < real(inhibitBreak) then return within(i, size + wider)
+        Inside(_, _, wider, _, _, _, _, _) -> if isSet then return within(i, size + wider)
+        Parted -> if isSet then return within(i, size)
         Choice(pre, _, noBreak, penalty) ->
-          if isSet and penalty < real(inhibitBreak) then return size + widthOf(pre)
+          if isSet and penalty < real(inhibitBreak) then return within(i, size + widthOf(pre))
           size += widthOf(noBreak)
           isSet = isSet or noBreak.exists(_.isMaterial)
-    size
+    within(items.length, size)
 
   // Whether `boxes` come to something set, and then to a place where a line may end, within `room`. This answers for
   // nearly every paragraph from its first word.
@@ -213,8 +237,24 @@ class LineBreaker(
   private packed(line: TextLine, n: int, last: bool, follows: bool) -> Box
     val (left, right) = margins(n, follows)
     val fill = if last then [flex(style.parFillSkip from ParFillSkip)] else []
-    val content = if style.rightToLeft then fill ++ line.boxes else line.boxes ++ fill
+    val boxes = hung(line)
+    val content = if style.rightToLeft then fill ++ boxes else boxes ++ fill
     hpack(flex(left) +: content :+ flex(right), To(hsize), _ -> ())
+
+  // The boxes of `line`, with a negative kern as wide as what hangs right beside the outermost thing that shows at that end. So a
+  // label, and all else that has no width, stays where it is.
+  private hung(line: TextLine) -> Vector[Box]
+    val LineHang(start, end) = line.hang
+    if start == 0.0 and end == 0.0 then return line.boxes
+    val (left, right) = if style.rightToLeft then (end, start) else (start, end)
+    val first = math.max(0, line.boxes.indexWhere(showsInLine))
+    val last = math.max(first, line.boxes.lastIndexWhere(showsInLine) + 1)
+    moved(by: real) -> Vector[Box] = if by == 0.0 then [] else [hspace(-by)]
+    (line.boxes.take(first)
+      ++ moved(left)
+      ++ line.boxes.slice(first, last)
+      ++ moved(right)
+      ++ line.boxes.drop(last))
 
   // Whether line `n` of `lines` is no wider than the room it has.
   fits(lines: Vector[TextLine], n: int) -> bool
@@ -233,7 +273,7 @@ class LineBreaker(
       .filter(part -> widthOf(part.boxes) > room + slack)
 
   // Whether `part` has room on line `n`, one that goes on from the line before. One whose words may be parted, by hyphens or
-  // as an address, has where its pieces have.
+  // as an address, has where its pieces have. What hangs at its ends needs no room.
   hasRoomFor(part: WidePart, n: int) -> bool
     val room = measure(n, n > 0)
     if widthOf(part.boxes) <= room + slack then return true
@@ -244,33 +284,51 @@ class LineBreaker(
       runOverIndent = 0.0,
       staysWithin = true,
     }
-    val alone = LineBreaker(room, own, hyphenator, setText, words = words)
+    val LineRoom(_, left, right) = roomOf(n, n > 0)
+    val alone =
+      LineBreaker(room, own, hyphenator, setText, words = words, beside = _ -> (left, right))
     val broken = alone.lines(part.boxes)
     broken.indices.forall(i -> alone.fits(broken, i))
 
   // The glue at the left and the right of line `n`. The style's margins and its hanging indent change sides with
   // the direction of reading; the insets do not.
   margins(n: int, follows: bool = false) -> (Glue, Glue)
-    val hung = if style.hangAfter >= 0 then n >= style.hangAfter else n < -style.hangAfter
-    val hang =
-      if not hung then 0.0 else if style.rightToLeft then -style.hangIndent else style.hangIndent
     val inset = insets
     val (insetLeft, insetRight) = inset(n)
     val (left, right) =
       if style.rightToLeft then (style.rightSkip from RightSkip, style.leftSkip from LeftSkip)
       else (style.leftSkip from LeftSkip, style.rightSkip from RightSkip)
+    val (furtherLeft, furtherRight) = indents(n, follows)
+    (left plus (furtherLeft + insetLeft), right plus (furtherRight + insetRight))
+
+  // How far line `n` is indented at the left and the right, but for the margins of the style and the insets.
+  private indents(n: int, follows: bool) -> (real, real)
+    val hung = if style.hangAfter >= 0 then n >= style.hangAfter else n < -style.hangAfter
+    val hang = if hung then style.hangIndent else 0.0
     val further = if follows then style.runOverIndent else 0.0
-    val (furtherLeft, furtherRight) =
-      if style.rightToLeft then (0.0, further) else (further, 0.0)
-    (
-      left plus (math.max(hang, 0.0) + insetLeft + furtherLeft),
-      right plus (math.max(-hang, 0.0) + insetRight + furtherRight),
-    )
+    val (start, end) = (math.max(hang, 0.0) + further, math.max(-hang, 0.0))
+    if style.rightToLeft then (end, start) else (start, end)
 
   // The room line `n` has for its content.
-  measure(n: int, follows: bool = false) -> real
-    val (left, right) = margins(n, follows)
-    hsize - left.natural - right.natural
+  measure(n: int, follows: bool = false) -> real = roomOf(n, follows).width
+
+  // That room, and what is free on both sides of it.
+  private roomOf(n: int, follows: bool = false) -> LineRoom
+    val inset = insets
+    val (insetLeft, insetRight) = inset(n)
+    val (furtherLeft, furtherRight) = indents(n, follows)
+    val left = if style.rightToLeft then style.rightSkip.natural else style.leftSkip.natural
+    val right = if style.rightToLeft then style.leftSkip.natural else style.rightSkip.natural
+    val width = hsize - (left + (furtherLeft + insetLeft)) - (right + (furtherRight + insetRight))
+    if style.protrusion <= 0.0 then return LineRoom(width)
+    val free = beside
+    val (freeLeft, freeRight) = free(n)
+    LineRoom(width, freeLeft + left + furtherLeft, freeRight + right + furtherRight)
+
+  // What hangs at the ends of lines of `items`, which are those of `boxes`; `None` where nothing is to.
+  private edgesOf(items: Vector[Item], boxes: Vector[Box]) -> Option[LineEdges] =
+    if style.protrusion <= 0.0 then None
+    else Some(LineEdges(items, style, style.rightToLeft or boxes.exists(runsFromRight)))
 
   // `text` set as `run` is, whose text it is, or that with something added to its end.
   private like(run: GlyphRun, text: string) -> Box = run.again(text, run.surroundings, setText)
