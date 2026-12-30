@@ -69,7 +69,7 @@ follow, and which older names go when the packages are converted.
 To be considered with it, as LaTeX has them and the reference of texish names none:
 
 - a math font of the document's choice, any OpenType one, as with `unicode-math`; formulas are set in Latin Modern Math;
-- which file of a family is its bold or its italic, with features and a scale for the family, in one command, where `\loadfont`
-  takes one file at a time;
+- which file of a family is its bold or its italic, with features and a scale for the family, in one command: it is there, as
+  [options of these commands](reference/fonts.md#files-and-features);
 - optical sizes: another cut of a typeface for small and for large type;
 - LaTeX's names for the single changes, `\fontfamily` and `\fontsize{11}{13}\selectfont`, which belong to the renaming above.
