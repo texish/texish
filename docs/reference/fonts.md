@@ -28,11 +28,11 @@ These change all that comes after them in the group:
 | `\normalfont` | the main family, upright and not bold, in the size of the text |
 
 ```texish
-\emph{Ash} rings, \bold{Birch} answers, and \smallcaps{Cedar} waits. {\itshape Nobody speaks, \emph{ever}.}
+\emph{Ash} rings, \textbf{Birch} answers, and \textsc{Cedar} waits. {\itshape Nobody speaks, \emph{ever}.}
 ```
 
 `\set shapebreaklimit {12}` keeps the words of a command of the first table on one line where they have 12 characters or
-fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
+fewer; it is 0 otherwise. `monobreaklimit` is the same for `\texttt`, and 20.
 
 ## The families of a document
 
@@ -42,17 +42,18 @@ companions, and each can be chosen by itself:
 ```texish
 \setmainfont{Noto Serif}
 \setmonofont{JetBrains Mono}[Scale=MatchLowercase]
-Text in Noto Serif, \sans{this in Noto Sans, which goes with it}, and \mono{this in JetBrains Mono}.
+\newcommand{\instrument}[name]{\textsf{\textbf{\name}}}
+Text in Noto Serif, \textsf{this in Noto Sans, which goes with it}, and \texttt{this in JetBrains Mono}. The \instrument{bell} rings.
 ```
 
 | Command | What it does |
 |---|---|
 | `\setmainfont{EB Garamond}` | the main family, for the text and all that the packages set, and with it the companions that the typeface has |
-| `\setsansfont{Alegreya Sans}` | the sans-serif, for `\sans` and `\sffamily` |
-| `\setmonofont{JetBrains Mono}` | the monospaced, for `\mono`, `\ttfamily`, `\verb`, `\url`, `verbatim` and `code` |
-| `\fontspec{Cinzel}` | goes on in this typeface, in the size, weight and slope of the text. The families stay as they are, so `\sans` after it is in the sans-serif of the document |
-
-| `\newfontfamily\signs{Cinzel}` | makes the command `\signs`, which goes on in that typeface, as `\fontspec{Cinzel}` does. It is an error where there is a `\signs` |
+| `\setsansfont{Alegreya Sans}` | the sans-serif, for `\textsf` and `\sffamily` |
+| `\setmonofont{JetBrains Mono}` | the monospaced, for `\texttt`, `\ttfamily`, `\verb`, `\url`, `verbatim` and `code` |
+| `\setmathfont{STIX Two Math}` | [the font of formulas](formulas.md#the-math-font), which else goes with the main family too |
+| `\fontspec{Cinzel}` | goes on in this typeface, in the size, weight and slope of the text. The families stay as they are, so `\textsf` after it is in the sans-serif of the document |
+| `\newfontfamily\signs{Cinzel}` | makes the command `\signs`, which goes on in that typeface, as `\fontspec{Cinzel}` does. A name that is taken is an error, by the rule of [`\newcommand`](language.md) |
 | `\renewfontfamily\signs{…}` | the same for a name that has a meaning; it is an error where it has none |
 | `\providefontfamily\signs{…}` | the same where the name has no meaning, and nothing where it has one, as for a package that proposes a typeface |
 | `\setfontfamily\signs{…}` | the same in either case |
@@ -67,7 +68,7 @@ The words {\signs in this typeface} and those in the other.
 - **Where you name no sans-serif**, it is the companion of the main typeface: Noto Sans for Noto Serif, Alegreya Sans for Alegreya. A main typeface that is
   itself a sans-serif is its own. For any other it is Latin Modern Sans. The same goes for the monospaced, with Latin Modern Mono. A package of a
   typeface [names its companions](projects.md#typefaces) with `sans` and `mono`.
-- **What the document says holds over what a package says**, whether it stands before the `\use` or after it. Of two packages the later holds.
+- **What the document says holds over what a package says**, whether it stands before the `\usepackage` or after it. Of two packages the later holds.
 - **`code` is in JetBrains Mono** until `\setmonofont` is said. `\setfontfamily\codefont{…}` chooses it alone, with options where it has some,
   and `\setfontfamily\verbatimfont{…}` that of `verbatim`.
 - A running head and a page number are in the families outside all groups, also where a page ends in a group with others.
@@ -179,11 +180,11 @@ These typefaces come with texish:
 
 | Name | Short name | What it is |
 |---|---|---|
-| Latin Modern Roman | `lmroman` | what a document starts in, at 10 points. `\sans` and `\mono` in it are the next two |
+| Latin Modern Roman | `lmroman` | what a document starts in, at 10 points. `\textsf` and `\texttt` in it are the next two |
 | Latin Modern Sans | `lmsans` | its sans-serif |
 | Latin Modern Mono | `lmmono` | its monospaced |
 | New Computer Modern | `newcm` | has Greek and Cyrillic too |
-| Noto Serif | `noto` | has Noto Sans for its `\sans` |
+| Noto Serif | `noto` | has Noto Sans for its `\textsf` |
 | Noto Sans | `notosans` | a sans-serif in nine weights |
 | JetBrains Mono | `jetbrains` | for code |
 | Alegreya Sans | `alegreyasans` | in which slides are set |
@@ -220,7 +221,7 @@ These say less than `\setmonofont` and `\setsansfont`, and do not reach `code`:
 
 | Setting | What it is | Default |
 |---|---|---|
-| `\set monofont {jetbrains}` | the typeface of `\mono`, `\ttfamily`, `\url`, `\verb` and `verbatim`, where `\setmonofont` is not said | the companion of the main typeface |
+| `\set monofont {jetbrains}` | the typeface of `\texttt`, `\ttfamily`, `\url`, `\verb` and `verbatim`, where `\setmonofont` is not said | the companion of the main typeface |
 | `\set monoscale {0.9}` | its scale, a number or `matchlowercase` | 1 |
 | `\ttdefault{lmroman}` | as `monofont`, by the typeface that has this one for its companion | |
 | `\sfdefault{noto}` | as `\setsansfont`, in the same way: Noto Sans | |
@@ -274,8 +275,8 @@ Chinese, Japanese, Thai, Lao, Khmer and Burmese have no spaces between words. A 
 and on either side of a link, a box, a formula or a change of font, but not before a comma or after an opening bracket.
 
 ```texish
-\language{fr}
-Il était une fois un gardien. \foreign{en-us}{Nobody speaks.} Il écoutait.
+\selectlanguage{fr}
+Il était une fois un gardien. \foreignlanguage{en-us}{Nobody speaks.} Il écoutait.
 ```
 
 `\numeral{1200}` prints a number in the numerals of the document. `\set numerals {persian}` chooses them, and

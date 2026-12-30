@@ -141,7 +141,7 @@ For one element there is its style: `\addto\titlestyle{\fontspec{Cinzel}}`.
 | `\setsansfont{font}[options]` | the sans-serif, for `\textsf` and `\sffamily` |
 | `\setmonofont{font}[options]` | the monospaced, for `\texttt`, `\ttfamily`, `\verb`, `\url`, `verbatim` and `code` |
 | `\setmathfont{font}[options]` | the font of formulas ([below](#5-the-math-font)) |
-| `\newfontfamily\signs{font}[options]` | makes `\signs`, which goes on in that typeface, as `\sffamily` does in its own. An error where there is a `\signs` |
+| `\newfontfamily\signs{font}[options]` | makes `\signs`, which goes on in that typeface, as `\sffamily` does in its own. A name that is taken is an error by the rule of [`\newcommand`](latex-names.md#3-defining-commands), so that in a macro only that macro's own count |
 | `\renewfontfamily`, `\providefontfamily`, `\setfontfamily` | the same where there is one already; where there is none yet; in either case. A command that the document has made so holds over a package that makes it |
 | `\fontspec{font}[options]` | goes on in that typeface to the end of the group, in the size, weight and slope of the text |
 | `\addfontfeatures{options}` | goes on with these features, over those of the family |
@@ -265,7 +265,7 @@ eye the pages are right but for what the table below has.
 | the alphabets | yes: by the characters of Unicode |
 | the heights of the fences of `\binom`, 2.4 em and 1.01 em | yes: no table has them, and they are parts of the size |
 | what the font lacks, from New Computer Modern Math | yes, at the size at which the axes are level |
-| **the two names `lmmath` and `newcmmath`** (`typeset/math_font.avin`) | no: a constant, and to be the choice of the document |
+| **the two names `lmmath` and `newcmmath`** (`font/typefaces.avin`, `typeset/math_font.avin`) | no: a constant, and to be the choice of the document |
 | **`\mathscr` is the feature `ss01`** (`math/alphabet.avin`) | no: right in New Computer Modern Math and STIX Two Math. In XITS Math `\mathcal` and `\mathscr` change places, and in Garamond-Math both are the round hand |
 | **`\varnothing` is U+2300, `\emptyset` U+2205** (`math/symbols.avin`) | no: right where U+2205 is the slashed zero, as in Latin Modern Math and TeX Gyre Pagella Math. In STIX Two Math and XITS Math it is the round sign, and U+2300 is a smaller one, for a diameter |
 | **a font without a table `MATH`** is set by the measures of Computer Modern | no: right for a stand-in, and an error for `\setmathfont` |
@@ -287,7 +287,8 @@ What it takes:
   appendix G of The TeXbook uses them. Its brace is built of pieces of unlike widths, which line up at their left ends.
 
 **A typeface may have a math font for a companion**, `math = "…"` in its description: another typeface by its name, or a font file that comes in the same package. Then
-`\setmainfont` changes the formulas too, until `\setmathfont` says another. New Computer Modern and EB Garamond have one. A math font that is named and is not there is an error at the
+`\setmainfont` changes the formulas too, until `\setmathfont` says another. The font that is brought has the scale of the main family, as every companion; `\fontspec` and `\sffamily` leave the formulas as they are, and a
+formula has the size that the text asks for, whatever the scale of the family around it. New Computer Modern and EB Garamond have one. A math font that is named and is not there is an error at the
 first formula, with what brings it.
 
 Left out at first is a bold math font for headings. The letters of a formula in a heading are of the usual weight, as now.

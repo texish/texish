@@ -82,8 +82,9 @@ installed, `\mathscr` gives those of `\mathcal`. In a text that is copied the tw
 
 ## The math font
 
-A formula is in the math font that was drawn for the typeface of the text: beside New Computer Modern in New Computer Modern Math, beside EB Garamond in
-Garamond-Math, and beside any other in Latin Modern Math. `\setmathfont` chooses one, which holds to the end of the group whatever the typeface of the text is:
+A formula is in the math font that was drawn for the main typeface of the document: beside New Computer Modern in New Computer Modern Math, beside EB Garamond in
+Garamond-Math, and beside any other in Latin Modern Math. In a passage in another typeface, `\fontspec{Cinzel}` or `\sffamily`, it stays so. `\setmathfont` chooses one, which
+holds to the end of the group whatever the main typeface is, and what the document says over what a package says:
 
 ```texish
 \setmathfont{New Computer Modern Math}
@@ -92,8 +93,8 @@ $\int_0^1 f(x)\,dx$
 {\setmathfont{Latin Modern Math}[Scale=0.95] $x^2$} and $x^2$
 ```
 
-It is a [typeface](fonts.md#typeface-and-size) by any of its names, or a font file, `\setmathfont{XITSMath-Regular.otf}`, which is looked for as that of
-`\loadfont` is. `texish add "google:STIX Two Math"` adds the math font of STIX to a project. The font needs a table `MATH`, which fonts for formulas have:
+It is a [typeface](fonts.md#typeface-and-size) by any of its names, or a font file, `\setmathfont{XITSMath-Regular.otf}`, as in
+[the commands for the text](fonts.md#files-and-features). `texish add "google:STIX Two Math"` adds the math font of STIX to a project. The font needs a table `MATH`, which fonts for formulas have:
 
 ```texish error
 \setmathfont{Noto Serif}
@@ -108,8 +109,8 @@ The options are in brackets, after the font or before it:
 
 | Option | What it is |
 |---|---|
-| `Scale=0.95` | its size, as a part of that of the text |
-| `Scale=MatchLowercase` | the size at which an x is as high as in the typeface of the text; `MatchUppercase` does so with an H |
+| `Scale=0.95` | its size, as a part of the size that the text asks for. The font that goes with the main typeface has the scale of that |
+| `Scale=MatchLowercase` | the size at which an x is as high as in the main typeface; `MatchUppercase` does so with an H |
 | `mathcal=ss03` `mathscr=ss01` | the feature of the font that has the letters of `\mathcal`, or of `\mathscr`; `none` where the font has them not, and they are to come from New Computer Modern Math |
 
 The two script alphabets need no option in the fonts that texish brings, nor where the font has the letters of `\mathscr` in the way of Unicode, by variation selectors. A font that says nothing

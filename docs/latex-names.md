@@ -1,8 +1,8 @@
 # LaTeX's names
 
 The design for giving texish LaTeX's names, and LaTeX's way to write arguments and options. What was asked for is in
-[requests](requests.md#latexs-names-for-what-comes-from-plain-tex-or-latex); the typefaces of a document have a design of their own, on the branch
-`document-typefaces`, and this one leaves their commands to it.
+[requests](requests.md#latexs-names-for-what-comes-from-plain-tex-or-latex); the typefaces of a document have
+[a design of their own](document-typefaces.md), and this one leaves their commands to it.
 
 ```texish
 \usepackage{document}
@@ -164,7 +164,9 @@ Only a measure that is exactly one of LaTeX's has LaTeX's name.
 ### What the typefaces take
 
 `\typeface`, `\font`, `\loadfont`, `\fontfeatures`, `\sfdefault`, `\ttdefault` and the settings `monofont`, `monoscale`, `codefont`, `verbatimfont`, `codefeatures`, `verbatimfeatures`
-become `\setmainfont`, `\fontspec`, `\setmonofont` and the like of the other design. There is no `\fontfamily`. `\selectfont` is there, does nothing, and lets `\fontsize{11}{13}\selectfont` work as written.
+become `\setmainfont`, `\fontspec`, `\setmonofont` and the like of [the other design](document-typefaces.md#3-the-commands). Those are there, beside these, and read their options by
+the rules of [section 2](#2-options). `\newfontfamily` and its kin define a name by the rules of [`\newcommand`](#3-defining-commands), with `\renewfontfamily` in the message for a name that is taken.
+There is no `\fontfamily`. `\selectfont` is still to come: it does nothing, and lets `\fontsize{11}{13}\selectfont` work as written.
 
 ### The doubtful ones
 
