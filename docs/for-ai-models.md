@@ -8,8 +8,8 @@ on it, or that you have looked up in [the list of all commands](reference/comman
 ## A whole document
 
 ```texish
-\use{document}                          // the package with title, sections, lists, figures
-\geometry paper:a4 margin:1in           // letter and one inch where it is not said
+\usepackage{document}                          // the package with title, sections, lists, figures
+\geometry{a4paper, margin=1in}// letter and one inch where it is not said
 
 \title{The Harbor Bell}
 \author{Ann Lee}
@@ -40,41 +40,41 @@ t = \frac{n}{2} + 1. \label{t}
 \end{equation}
 ```
 
-There is no `\documentclass`, no preamble and no `\begin{document}`: settings stand at the top, and the text follows. Without `\use{document}`
+There is no `\documentclass`, no preamble and no `\begin{document}`: settings stand at the top, and the text follows. Without `\usepackage{document}`
 there are no sections and no lists.
 
 ## What differs from LaTeX
 
 | Not this | but this |
 |---|---|
-| `\documentclass{article}` | `\use{document}`; `\use{book}` has `\chapter` |
-| `\usepackage{graphicx}` | nothing: images, colors, links, tables, formulas and code are in the engine. `\use{name}` loads one of [the packages below](#the-packages), and there are no others |
+| `\documentclass{article}` | `\usepackage{document}`; `\usepackage{book}` has `\chapter` |
+| `\usepackage{graphicx}` | nothing: images, colors, links, tables, formulas and code are in the engine. `\usepackage{name}` loads one of [the packages below](#the-packages), and there are no others |
 | `\begin{document}` `\end{document}` | nothing |
 | `% a comment` | `// a comment`. A `%` is printed. In an address use `\url{…}` |
 | `\newcommand{\greet}[2][Ann]{#1 greets #2}` | it works, but better with names, `\newcommand{\greet}[who=Ann, whom]{\who{} greets \whom}`, called `\greet[who=Bob]{Eve}` |
 | `\newcommand*{\greet}{…}` | `\newcommand{\greet}{…}` |
 | `\setlength{\parindent}{0pt}` | `\set parindent {0pt}`; the other works too |
-| `\geometry{margin=1in}` | `\geometry margin:1in paper:a5 bottom:22mm`, options without braces or commas, before the first words. There is no setting `margin` |
-| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\setmainfont{Noto Serif}\fontsize{11}{13}`, which works at once, after `\use`. `\setsansfont`, `\setmonofont`, `\newfontfamily`, `\fontspec` and `\addfontfeatures` are there too, with `[Scale=0.9, BoldFont=…, Numbers=OldStyle]` |
-| `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}` | `\bold{x}` `\italic{x}` `\mono{x}` `\smallcaps{x}` `\sans{x}`; `\emph{x}` is the same |
-| `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}`, `\mono{x}` |
-| `\vspace{6pt}` `\hspace{6pt}` | `\vskip 6pt` or `\vskip {6pt}`, `\hskip 6pt` |
+| `\geometry{margin=1in}` | `\geometry{margin=1in, a5paper, bottom=22mm}`, options without braces or commas, before the first words. There is no setting `margin` |
+| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\setmainfont{Noto Serif}\fontsize{11}{13}`, which works at once, after `\usepackage`. `\setsansfont`, `\setmonofont`, `\newfontfamily`, `\fontspec` and `\addfontfeatures` are there too, with `[Scale=0.9, BoldFont=…, Numbers=OldStyle]` |
+| `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}` | `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}`; `\emph{x}` is the same |
+| `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}`, `\texttt{x}` |
+| `\vspace{6pt}` `\hspace{6pt}` | `\vspace{6pt}` or `\vspace{6pt}`, `\hspace{6pt}` |
 | `\ifnum\n>2 … \fi` | `\if {n > 2} … \else … \fi` |
 | `\advance` `\numexpr` `\pgfmathsetmacro` | `\set n = {n + 1}` |
 | `\foreach \x in {1,2,3} {…}` | `\for\x{1 2 3}{…}`: spaces, no commas |
 | `\lstlisting` `minted` | `\begin{code}[python]…\end{code}` |
 | `tikzpicture` | `\picture {…}`, or the packages `diagram`, `plot`, `circuit` |
 | `\framebox[60pt]{x}` | `\fbox{\makebox[60pt]{x}}` |
-| `\bibliography{refs}` | `\use{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
-| `\input{part}` | `\include{part.texish}` |
+| `\bibliography{refs}` | `\usepackage{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
+| `\input{part}` | `\input{part}` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
 | `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
 | `\begin{figure}[htbp]` `[H]` | `\begin{figure}[ht]` `[h]`; the places are `h`, `t` and `b` |
-| `\clearpage` `\pagestyle{empty}` | `\newpage`, `\def footline {}` |
+| `\clearpage` `\pagestyle{empty}` | `\newpage`, `\renewcommand{\footline}{}` |
 | `\definecolor{ink}{HTML}{14213d}` `red!50` | `\set ink {#14213d}` and `\textcolor{\ink}{…}`, `\mixcolor{red}{white}{0.5}` |
-| `\rule{60pt}{1pt}` | `\vrule width:60pt height:1pt` |
+| `\rule{60pt}{1pt}` | `\vrule[width=60pt, height=1pt]` |
 
 `#`, `&`, `_`, `^` and `%` are printed as they are in the text, though `\#`, `\&`, `\_` and `\%` do no harm. Only `\ { } $ ~` have a meaning
 there, and `//`, which begins a comment. Type accents and signs as themselves: é, ß, €, →. Quotation marks are typed curly, or as ``` ``these'' ```, for a straight `"` stays straight.
@@ -97,10 +97,10 @@ There are \the{n + 1} songs in \title.  // \the prints an expression, \name a va
 \set xs {\seq{3 1 2}}
 \the{beats["Ash"]}, \the{xs[1]}, \the{size(xs)}, \the{total(xs)}, \join{\sort{\xs}}{; }
 
-\def bell [color:navy] name beats= {\textcolor{\color}{\name} rings \the{beats * 2}}
-\bell{Ash}{4}. \bell color:firebrick {Birch}{n + 2}.
+\newcommand{\bell}[color=navy, name, beats: value]{\textcolor{\color}{\name} rings \the{beats * 2}}
+\bell{Ash}{4}. \bell[color=firebrick]{Birch}{n + 2}.
 
-\newenvironment aside who {\par\begin{quote}\bold{\who:} } {\end{quote}}
+\newenvironment{aside}[who]{\par\begin{quote}\textbf{\who:} }{\end{quote}}
 ```
 
 Two rules explain it:
@@ -108,8 +108,8 @@ Two rules explain it:
 1. Braces hold **text**, unless something says *expression*: an `=` before them, `\the{…}`, `\if {…}`, `\while {…}`, and places that take
    only a number. There a word is the name of a variable, without its backslash, and a text stands in quotes. `=` compares; `and`, `or`,
    `not`, `in`; `2 * n`, never `2n`.
-2. **Options** stand before the arguments as `name:value`, with no space after the colon, and a value with spaces in braces:
-   `\picture width:200pt {…}`, `gap:{2 * n}`.
+2. **Options** stand before the arguments as `name=value`, with no space after the colon, and a value with spaces in braces:
+   `\picture[width=200pt]{…}`, `gap={2 * n}`.
 
 More rules that are easily missed:
 
@@ -124,8 +124,8 @@ More rules that are easily missed:
 ## The usual forms
 
 ```texish
-\use{document}
-\bold{b} \italic{i} \mono{m} \smallcaps{s} \underline{u} \textcolor{navy}{c} \href{https://example.com}{a link}
+\usepackage{document}
+\textbf{b} \textit{i} \texttt{m} \textsc{s} \underline{u} \textcolor{navy}{c} \href{https://example.com}{a link}
 A note\footnote{At the foot.} and code, \verb|x_1|.
 
 {\Large Larger.\par}
@@ -146,7 +146,7 @@ In the middle.
 def ring(beats): return beats * 2
 \end{code}
 
-\columns gap:18pt {2}{Text that runs in two columns, balanced at the end.}
+\begin{multicols}[gap=18pt]{2}Text that runs in two columns, balanced at the end.\end{multicols}
 
 \fcolorbox{navy}{lightyellow}{A box around words.}
 
@@ -164,11 +164,11 @@ Ash & 4.25 & Text in a column of this width goes on in further lines. \\
 \multicolumn{2}{c}{both} & \\ \bottomrule
 \end{tabular}
 
-\picture width:160pt height:60pt {      // points, y goes up
+\picture[width=160pt, height=60pt]{      // points, y goes up
   \stroke{navy} \fill{lightblue}
-  \rect name:a radius:4 {5 15 50 30}
-  \circle name:b {130 30 18}
-  \connector arrow:end {a}{b}
+  \rect[name=a, radius=4]{5 15 50 30}
+  \circle[name=b]{130 30 18}
+  \connector[arrow=end]{a}{b}
   \at {(a)}{Ash} \at {(b)}{B}
   \for\i{1 2 3}{\line{(i * 10, 0) (i * 10, 5)}}   // a calculation stands in parentheses
 }
@@ -220,9 +220,9 @@ These stop the run:
 | Written | Message |
 |---|---|
 | `\textbf{x}`, `\newcommand…`, `\usepackage…`, `\vspace…` | `Unknown command: \textbf` |
-| `\section{x}` without `\use{document}` | `Unknown command: \section`, and `Unknown environment 'itemize'` for a list |
+| `\section{x}` without `\usepackage{document}` | `Unknown command: \section`, and `Unknown environment 'itemize'` for a list |
 | `\begin{document}` | `Unknown environment 'document'` |
-| `\use{tikz}` | `\use: module 'tikz' not found` |
+| `\usepackage{tikz}` | `\usepackage: module 'tikz' not found` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}` |
 | `\set n += {1}` | `what is computed stands in braces: \set n = {n + …}` |
 | `\color[HTML]{14213d}` | `a colour is written with its code or its parts and no model, as \color{#14213d}` |
@@ -245,7 +245,7 @@ These give **no message**, and a page that is wrong. Look for them before you ha
 | Written | What comes out |
 |---|---|
 | `% a comment` | the comment, printed |
-| `\def\greet#1{Hello #1}` | `#1` printed. Parameters have names: `\def greet name {Hello \name}` |
+| `\def\greet#1{Hello #1}` | `#1` printed. Parameters have names: `\newcommand{\greet}[name]{Hello \name}` |
 | `\geometry{margin=1in}` | `margin=1in` printed |
 | `\framebox[60pt]{x}` | `[60pt]` in a frame |
 | `\set sum = {…}` in a table, used after it | the value from before the table; write `\global\set` |

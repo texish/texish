@@ -9,7 +9,7 @@ is one set of rules to know. Where texish differs, it says so here.
 
 ## What a document does
 
-A document with no manifest works as it always has: `\use{music}` finds the package that came with the installation.
+A document with no manifest works as it always has: `\usepackage{music}` finds the package that came with the installation.
 Nothing is fetched, and nothing has to be set up.
 
 A document that is to give the same pages in ten years has a manifest, `texish.hocon`, beside it:
@@ -40,7 +40,7 @@ took one from the installation would change with the next `brew upgrade`. The me
 \use: the package 'music' is not in texish.hocon: add it with texish add music
 ```
 
-A file beside the document, as `\use{mymacros}` finds today, needs no entry, and neither does a package that
+A file beside the document, as `\usepackage{mymacros}` finds today, needs no entry, and neither does a package that
 [stays with the engine](#what-stays-with-the-engine). Which of the installed packages have to be named is said by the installation, in its
 `packages/texish.hocon`: those that are in this list.
 
@@ -59,14 +59,14 @@ package {
 
 A package that uses others names them in `packages`, as a document does.
 
-- **Each `.texish` file at the root is a name for `\use`.** A package `weaving` that holds `weaving.texish` and
-  `knitting.texish` lets a document `\use` both. Files in directories are
+- **Each `.texish` file at the root is a name for `\usepackage`.** A package `weaving` that holds `weaving.texish` and
+  `knitting.texish` lets a document `\usepackage` both. Files in directories are
   the package's own.
 - **`fonts/`, `grammars/`, `hyphenation/` and `words/`** in it are looked in as those of the installation are, so a package can
   bring a typeface or the colours of a language.
 - **One name comes from one package.** Two packages in a document that both hold `chart.texish` are refused, naming
-  both. A file beside the document that has the name of a package is asked for as `\use{./chart}`, and may itself begin
-  with `\use{chart}` to change a part of it.
+  both. A file beside the document that has the name of a package is asked for as `\usepackage{./chart}`, and may itself begin
+  with `\usepackage{chart}` to change a part of it.
 - **A package finds its own files and those of the packages its manifest names**, and no others, so one that forgot to
   name something fails for its author and not for its users.
 - **A name with a capital in it is the package's own**: it begins with the name of the package, or a short form of it, as
@@ -107,7 +107,7 @@ work. They need no entry in a manifest.
 
 The rest go to repositories of their own:
 
-| Repository | `\use` names |
+| Repository | `\usepackage` names |
 |---|---|
 | one each | `barcode`, `bibliography`, `book`, `box`, `calendar`, `chemistry`, `chess`, `chords`, `circuit`, `diagram`, `exercises`, `glossary`, `letter`, `map`, `math`, `music`, `plot`, `railroad`, `resume`, `slides`, `timing`, `units`, `usfm`, `venn` |
 
@@ -119,7 +119,7 @@ fetches. So `brew install` gives everything and works with no network, and a rel
 one of the engine.
 
 In the engine's repository `packages/chess.texish` is a link to `../../chess/chess.texish`: the repositories of the packages
-lie beside the engine's, and whoever runs the engine from its source has `\use{chess}` as they stand there. A package that is
+lie beside the engine's, and whoever runs the engine from its source has `\usepackage{chess}` as they stand there. A package that is
 being worked on is so tried at once by all that the engine has. One that is not there is told of by the tools with the command that clones it.
 
 ## The page of a package
@@ -165,13 +165,13 @@ where the program is, through any links to it.
 A package that prints a sorted list takes the order and the headings from the engine, so that they are those of the
 document's language, or of the one that `\set sortlanguage` names.
 
-- **A list with pages**, filed with `\addcontentsline`, is printed by `\indexlist group:macro {list}{format}`. The macro is
+- **A list with pages**, filed with `\addlistentry`, is printed by `\indexlist[group=macro]{list}{format}`. The macro is
   run before each group as `\macro{kind}{heading}`. `index` and `glossary` are made so.
 - **Any other list** is given by `\sortedgroups\w{items}{text}`, with the text to sort each item by. It is a sequence of
   maps, one for each group: `\g.kind`, `\g.label` and `\g.items`.
 
-`levelsep:macro` names what stands between an entry and its subentry in a cross-reference, `continued:macro` is run after an
-entry that has subentries, and `ranges:marked` leaves pages one after another apart.
+`levelsep=macro` names what stands between an entry and its subentry in a cross-reference, `continued=macro` is run after an
+entry that has subentries, and `ranges=marked` leaves pages one after another apart.
 
 A list with nothing in it sets nothing, not even its heading, and is warned of, as an empty glossary is.
 

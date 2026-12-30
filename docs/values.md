@@ -56,24 +56,24 @@ words around it:
   replaced by the value they have then;
 - a macro is replaced by its body, with its arguments;
 - `\if` leaves the branch it chooses, and `\for` and `\while` the bodies they ran;
-- an assignment, `\set`, `\def` or a step of a counter, is made then. In a formula one that is not global ends with the
+- an assignment, `\set`, `\newcommand` or a step of a counter, is made then. In a formula one that is not global ends with the
   formula, or with the braces it is in.
 
-So `$n=\n$` stored in a loop keeps the number of its step, and a later `\def` or `\set` changes nothing in what is stored.
+So `$n=\n$` stored in a loop keeps the number of its step, and a later `\newcommand` or `\set` changes nothing in what is stored.
 
 **What sets something is settled where the material is used**: a symbol, `\frac`, `\sqrt`, `\mathbf`, `\color`, `\text`,
 `\label` or a matrix in a formula. The fonts, the size and the colour are those in force there, so a stored formula is
 large in a heading and small in a footnote.
 
-**A built-in command that is left in a value stays that command.** A later `\def` or `\set` of its name does not reach
-it, and neither does the value's own: `\set alpha {$\alpha + 1$}` is the letter and 1, and `\def fbox a {…}` leaves a badge
+**A built-in command that is left in a value stays that command.** A later `\newcommand` or `\set` of its name does not reach
+it, and neither does the value's own: `\set alpha {$\alpha + 1$}` is the letter and 1, and `\renewcommand{\fbox}[a]{…}` leaves a badge
 made with `\fbox` as it is. It is the same for a title in the contents, the running heads, an index and references. Where the
 value is set, `Processor.processSettled` reads those names past the document's variables and macros
 (`Handler.builtInNames`). A name that meant nothing where it was written is looked up where the value is used.
 
 **A command that is a part of a line is recorded**, outside a formula too, and carried out where the material is used:
 changes of the font, its features, the size and the colour; `\hbox`, `\mbox`, `\makebox`, `\raise`, `\lower`, `\phantom`
-and `\smash`; the language of the text, `\foreign` and `\breakanywhere`; places to break; the frames, lines, turns and
+and `\smash`; the language of the text, `\foreignlanguage` and `\breakanywhere`; places to break; the frames, lines, turns and
 scalings of `framing.avin`; the strokes of `cancel.avin`; spaces and kerns, `\vrule`, leaders of dots and
 rules; links. So `\set badge {\fbox{\bfseries New}}` is large in a large title and small in the contents. Its arguments
 are settled where it is written, and its content is a material itself. What depends on the font, as a kern of `.5em`, is measured where it
@@ -89,7 +89,7 @@ written, and what it drew at random it draws again. `\whereused{…}` makes any 
 the font it is in: the `\LaTeX` and `\TeXish` logos are in one. A name that the body makes up while it runs, as `\value{\cat{a}{b}}`
 does, is looked up where the material is used, but for a counter's.
 
-`\image`, `\includegraphics` and `\usebitmap` are recorded with their image, which is found where they are written.
+`\includegraphics`, `\includegraphics` and `\usebitmap` are recorded with their image, which is found where they are written.
 
 **Another thing with a layout of its own is made where it is written** and held as its box: a `\vbox`, a table, a bar code. So is what any other command adds.
 
@@ -111,7 +111,7 @@ These read its `text`, as they would a `Text` with the same characters:
 - comparison: `=`, `<`, `>` and `in` in an expression, `\ifx`, `\contains`, `\indexof`, and the order of `\sort`;
 - the string functions, `\cat`, `\join`, `\size`, and a loop, `\nth` or `\slice` over the material itself, which go by its
   characters;
-- keys of maps, names of labels, files and fonts, `\message`, `\warning` and `\error`.
+- keys of maps, names of labels, files and fonts, `\typeout`, `\warning` and `\error`.
 
 A material is a number, or true, where its text is.
 

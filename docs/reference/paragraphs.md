@@ -5,7 +5,7 @@ here is a variable, `\set parindent {0pt}`, and holds to the end of the group.
 
 A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a setting is said to stretch it may be written
 `6pt plus 2pt minus 1pt`: 6 points, up to 2 more or 1 less as the page needs it. Without braces it may go on in the next line,
-and the space or the line end after it sets nothing: `a\hskip 6pt b` has no other space before the b, and `a\hskip{6pt} b` has.
+and the space or the line end after it sets nothing: `a\hspace{6pt}b` has no other space before the b, and `a\hspace{6pt} b` has.
 
 ## Ending a paragraph and a line
 
@@ -116,7 +116,7 @@ These settings may also be written the short way, `\hsize=150pt`, for one plain 
 |---|---|
 | `\vspace{12pt plus 4pt}` | space down the page; it ends the paragraph, also in the midst of one, where LaTeX's puts the space under the line. A calculation may stand there, `\vspace{2 * gap}` |
 | `\vfil` `\vfill` `\vss` | space that fills what is left; `\vfill` goes before `\vfil`, and `\vss` may also shrink |
-| `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more:4pt` adds to it |
+| `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more=4pt` adds to it |
 | `\addheadingskip` `\headingskip` | the same above a heading, and the space below one, for the packages |
 | `\hrule` | a line across the page, 0.4pt thick; it takes `width:`, `height:` and `depth:`, which may go on over a line end |
 
@@ -133,24 +133,24 @@ Space that is written at the top of a page stays, as after `\newpage`; where a p
 | `\hfil` `\hfill` `\hss` | space that fills the line; `\hfill` goes before `\hfil`, and `\hss` may also shrink |
 | `\kern{-1pt}` | a fixed distance, at which no line ends |
 | `\dotfill` `\hrulefill` | fill the line with dots, which stand under those of the lines above, or with a rule |
-| `\leaders\hbox to:10pt{\hss.\hss}\hfill` | fill it with copies of a box, or with a rule; `\cleaders` puts them in the middle of the space, and `\xleaders` spreads them |
+| `\leaders\hbox[to=10pt]{\hss.\hss}\hfill` | fill it with copies of a box, or with a rule; `\cleaders` puts them in the middle of the space, and `\xleaders` spreads them |
 | `\rule{60pt}{1pt}` | a box of ink, 60pt wide and 1pt high; `\rule[-2pt]{60pt}{1pt}` stands 2pt lower |
 | `\vrule` | an upright line, as high as the line of text; it takes `width:`, `height:` and `depth:`, which may go on over a line end |
 
 ```texish
-\hbox to:\hsize{Four beats\dotfill 12}
+\hbox[to=\hsize]{Four beats\dotfill 12}
 
-Name: \hrulefill\ Date: \hbox to:80pt{\hrulefill}
+Name: \hrulefill\ Date: \hbox[to=80pt]{\hrulefill}
 ```
 
-After `\leaders` comes a box, `\hbox`, `\vbox` or a command that makes one, or a rule, `\hrule height:2pt` or `\vrule`, and then any
-glue: `\hfill`, `\hskip 0pt plus 1fil`, or the bare `0pt plus 1fil`. A rule is as long as the space, and as thick as its `height:` and
+After `\leaders` comes a box, `\hbox`, `\vbox` or a command that makes one, or a rule, `\hrule[height=2pt]` or `\vrule`, and then any
+glue: `\hfill`, `\hspace{0pt plus 1fil}`, or the bare `0pt plus 1fil`. A rule is as long as the space, and as thick as its `height:` and
 `depth:` say. In a vertical box and between paragraphs the leaders go down, where the glue is bare or is that of `\vfill`,
-`\vfil` or `\vskip`; an `\hrule` is then as wide as the box, and a `\vrule` as its `width:`. They begin no paragraph. A command of
-a line, `\hfill` or `\hskip`, begins one, and one of the page, `\vfill` or `\vskip`, ends one, as they do without leaders.
+`\vfil` or `\vspace`; an `\hrule` is then as wide as the box, and a `\vrule` as its `width:`. They begin no paragraph. A command of
+a line, `\hfill` or `\hspace`, begins one, and one of the page, `\vfill` or `\vspace`, ends one, as they do without leaders.
 
 ```texish
-\hbox to:200pt{Bread \leaders\hrule height:0.4pt \hfill\ 3.50}
+\hbox[to=200pt]{Bread \leaders\hrule[height=0.4pt]\hfill\ 3.50}
 
-\vbox to:60pt{\hbox{top}\leaders\vbox to:8pt{\vss\hbox{.}\vss}\vfill\hbox{foot}}
+\vbox[to=60pt]{\hbox{top}\leaders\vbox[to=8pt]{\vss\hbox{.}\vss}\vfill\hbox{foot}}
 ```

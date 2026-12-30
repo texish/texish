@@ -12,9 +12,9 @@ Every package that sets words loads it, so a document seldom has to.
 ## Example
 
 ```texish
-\use{document}
+\usepackage{document}
 \setmainfont{EB Garamond}
-\def headingfont {cinzel}
+\renewcommand{\headingfont}{cinzel}
 
 \title{Tides}
 \author{Ann Lee}
@@ -32,7 +32,7 @@ The title and the heading are in Cinzel; the author and the page number are in E
 | `\docfont` | the typeface of all that the packages set besides the text | the main family of the document, `\maintypeface` |
 | `\headingfont` | that of headings and titles | `\docfont` |
 
-Both are made with `\def` and hold the name of a typeface, as `\font` takes it.
+Both are made with `\newcommand` and hold the name of a typeface, as `\font` takes it.
 
 **[`\setmainfont`](../fonts.md#the-families-of-a-document) changes the text and all that the packages set**, so a document in another typeface needs no `\docfont`. Only `slides` has a typeface of its own for `\docfont`, Alegreya Sans, and is given another there. `\docfont` is for a document whose text is
 in another typeface than the rest: the text itself is not changed by either setting. In the packages `letter`, `resume` and `usfm` it is, since they choose `\docfont` for the text, unless the document has chosen a typeface
@@ -48,11 +48,11 @@ The sizes are not here. Each piece has a style in its package, `\sectionstyle` o
 ## Messages
 
 **`there is no typeface '…'`**. The name is not that of a typeface that comes with texish, that the project names, or that was loaded with `\loadfont`. `\docfont` and `\headingfont` are looked at when something is set in
-them, a heading or the end of a page, and the message points at the line with the `\def`.
+them, a heading or the end of a page, and the message points at the line with the `\newcommand`.
 
 ```texish error
-\use{document}
-\def headingfont {cinzell}
+\usepackage{document}
+\renewcommand{\headingfont}{cinzell}
 \section{The walk}
 ```
 

@@ -11,14 +11,14 @@ a reader of PDF shows. The headings, captions and citations that use these are i
 | `\url{https://example.com/a_b}` | an address, printed and a link; it may go on on the next line |
 | `\href{https://example.com}{the site}` | words that are a link. A command in the address gives its text |
 | `\hypertarget{bell}{…}` | content that a link can lead to |
-| `\hyperlink{bell}{…}` | a link to it. Where nothing in the document has the name, texish warns, unless `optional:on` stands before the arguments |
+| `\hyperlink{bell}{…}` | a link to it. Where nothing in the document has the name, texish warns, unless `optional` stands before the arguments |
 | `\nolinkurl{…}` | an address in the font of the text, broken into lines as one, and no link |
 
 In an address `%`, `#`, `~` and `//` are themselves. That of `\href` and `\nolinkurl` may have commands in it, as may one that a macro is given:
 
 ```texish
-\def harbor {https://example.com/harbor}
-\def notice name {\href{\harbor/\name}{\name}}
+\newcommand{\harbor}{https://example.com/harbor}
+\newcommand{\notice}[name]{\href{\harbor/\name}{\name}}
 \href{\harbor/tides?day=1#noon}{The tides} and the \notice{ferry}.
 ```
 
@@ -56,7 +56,7 @@ See Section~\ref{baets}.
 `\haslabel` and `\hasnumber` give no warning, so a macro may ask before it refers:
 
 ```texish
-\def seen name {\if {hasnumber(name)}\autoref{\name}\else\if {haslabel(name)}\nameref{\name}\else elsewhere\fi\fi}
+\newcommand{\seen}[name]{\if {hasnumber(name)}\autoref{\name}\else\if {haslabel(name)}\nameref{\name}\else elsewhere\fi\fi}
 ```
 
 What a `\label` names is held by three variables, which a macro may set itself: `currentlabel`, the number, `currentlabeltype`, the word
@@ -64,8 +64,8 @@ before it, and `currentlabelname`, the title.
 
 ```texish
 \newcounter{rule}
-\def rule words {\stepcounter{rule}\keep\set currentlabel {\value{rule}}\keep\set currentlabeltype {Rule}
-  \par\bold{Rule \value{rule}.} \words}
+\renewcommand{\rule}[words]{\stepcounter{rule}\keep\set currentlabel {\value{rule}}\keep\set currentlabeltype {Rule}
+  \par\textbf{Rule \value{rule}.} \words}
 \rule{Nobody speaks.}\label{silence}
 
 By \autoref{silence} it is quiet.
@@ -74,7 +74,7 @@ By \autoref{silence} it is quiet.
 ## Labels in another document
 
 `texish --write-labels part1.labels part1.texish` writes what `part1.texish` has. Another document reads that with
-`\include{part1.labels}`, and `\ref` then finds the labels of both. Each line of the file is a `\newlabel{name}{number}{kind}{title}{page}`, which may also be
+`\input{part1.labels}`, and `\ref` then finds the labels of both. Each line of the file is a `\newlabel{name}{number}{kind}{title}{page}`, which may also be
 written by hand.
 
 ## Counters
@@ -103,17 +103,17 @@ variable, which goes before a counter of the same name.
 |---|---|
 | `\addlistentry{contents}{1}{\value{rule}}{Nobody speaks}` | adds a line to a list: its level, number and title. The list may be one of your own |
 | `\contentsentry{1}{…}{…}` | the same for the list `contents` |
-| `\contentslist{rules}{ruleline}` | sets the lines of a list, each by a macro that is given the level, the number, the title and the page. Where nothing is ever filed in the list, texish warns, unless `optional:on` stands before the arguments |
+| `\contentslist{rules}{ruleline}` | sets the lines of a list, each by a macro that is given the level, the number, the title and the page. Where nothing is ever filed in the list, texish warns, unless `optional` stands before the arguments |
 | `\listentries{contents}` | the same for a list of the package `document`, by its macro `contentsformat` |
-| `\indexlist{index}{format}` | the lines of a list in the order of the alphabet, each once with all its pages. `group:`, `continued:` and `levelsep:` name macros for the heading of a letter, for an entry that goes on in the next column, and for what parts an entry from its subentry; `ranges:marked` leaves pages in a row apart; `optional:on` is as for `\contentslist` |
+| `\indexlist{index}{format}` | the lines of a list in the order of the alphabet, each once with all its pages. `group:`, `continued:` and `levelsep:` name macros for the heading of a letter, for an entry that goes on in the next column, and for what parts an entry from its subentry; `ranges=marked` leaves pages in a row apart; `optional` is as for `\contentslist` |
 | `\indexterm{…}` | what an entry of an index is filed as |
 
 ```texish
-\def ruleline level num title page {\hbox to:\hsize{\num\quad\title\dotfill\page}}
+\newcommand{\ruleline}[level, num, title, page]{\hbox[to=\hsize]{\num\quad\title\dotfill\page}}
 \contentslist{rules}{ruleline}
 
-\addcontentsline{rules}{1}{1}{Nobody speaks}The first rule.\vfill\newpage
-\addcontentsline{rules}{1}{2}{Nobody sleeps}The second.
+\addlistentry{rules}{1}{1}{Nobody speaks}The first rule.\vfill\newpage
+\addlistentry{rules}{1}{2}{Nobody sleeps}The second.
 ```
 
 A document makes its table of contents with `\tableofcontents` and its index with `\index` and `\printindex`, all of `document`.
@@ -123,10 +123,10 @@ A document makes its table of contents with `\tableofcontents` and its index wit
 
 | Command | What it does |
 |---|---|
-| `\pdfbookmark[1]{…}{name}` | an item in the outline that a reader shows beside the pages, one level down; one deeper than `outlinedepth` is left out. The name may be left out; a `\hyperlink{name}{…}` leads here. It stands straight after the title: a group after a space is text. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
+| `\pdfbookmark[1]{…}{}{name}` | an item in the outline that a reader shows beside the pages, one level down; one deeper than `outlinedepth` is left out. The name may be left out; a `\hyperlink{name}{…}` leads here. It stands straight after the title: a group after a space is text. Lines of `contents` are in it by themselves, unless `outline=false` stands before their arguments |
 | `\hypersetup{pdftitle={The Harbor Bell}, pdfauthor={Ann Reed}}` | the title and the author that the file has; also `pdfsubject`, `pdfkeywords` and `pdfcreator`, and `linkcolor` and `urlcolor`, which are the settings of these names; nothing else. A value with a comma in it stands in braces. In a [project](projects.md) the manifest gives the first two and the keywords |
 
-The language that the PDF says it is in is that of most of its text, by [`\language`](fonts.md#languages).
+The language that the PDF says it is in is that of most of its text, by [`\selectlanguage`](fonts.md#languages).
 
 `outlinedepth` is the deepest level that is in the outline, 1, which are the sections.
 

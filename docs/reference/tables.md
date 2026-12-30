@@ -16,7 +16,7 @@ Birch & 87.25 & as far as berth 9 \\
 ```
 
 `&` parts two cells, and `\\` ends a row. `\tabular{columns}{rows}` is the same as a command. Options stand after the name:
-`\begin{tabular} width:300pt pos:t {…}`.
+`\begin{tabular}[t, width=300pt]{…}`.
 
 | Option | What it is | Default |
 |---|---|---|
@@ -81,9 +81,9 @@ Birch & 5 & \cellcolor{mistyrose}13 \\ \hline
 \set stations = {readdata("stations.csv")}
 \begin{tabular}{r l S}
 \toprule & Station & Sold \\
-\tablerows\g{\groupby by:line {\stations}}{
+\tablerows\g{\groupby[by=line]{\stations}}{
   \midrule \multicolumn{3}{l}{\bfseries \g.key} \\
-  \tablerows\s{\sort by:_.sold order:descending {\g.items}}{\forloop.index & \s.name & \fixed{\s.sold}{1}}
+  \tablerows\s{\sort[by=_.sold, order=descending]{\g.items}}{\forloop.index & \s.name & \fixed{\s.sold}{1}}
 }
 \bottomrule
 \end{tabular}
@@ -111,7 +111,7 @@ A mistake in a cell is shown where it is written, and says which item it is abou
 ## Tables over several pages
 
 ```texish
-\use{document}
+\usepackage{document}
 \begin{longtable}{l r}
 \caption{The bells of the harbor}\label{tab:bells} \\
 \toprule Bell & Beats \\ \midrule
@@ -144,6 +144,6 @@ Birch & 12 \cr}
 ```
 
 `&&` before a template repeats it, and those after it, as often as a row needs. `\span` in place of `&` lets an entry go on into the
-next column, and `\multispan{2}` at the start of an entry has it go over two. `\halign to:300pt {…}` sets the table in a width by
+next column, and `\multispan{2}` at the start of an entry has it go over two. `\halign[to=300pt]{…}` sets the table in a width by
 the space `tabskip`, 0pt, that stands around its columns; `spread:` makes it wider by so much. Where
 `tabskip` cannot stretch, the table is left as it is, with a warning.

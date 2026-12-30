@@ -25,7 +25,7 @@ text is `\$`.
 | `x^2` `x_i` `x_{i,j}^{2n}` | raised and lowered; more than one sign stands in braces |
 | `f'` `f''` | primes |
 | `\frac{a}{b}` | a fraction; `\dfrac` and `\tfrac` are as large as in a display, or as small as in a line |
-| `\frac left:( right:) rule:0pt {a}{b}` | one with fences, or a line of another thickness; `style:` is `display`, `text`, `script` or `scriptscript` |
+| `\frac[left={(}, right={)}, rule=0pt]{a}{b}` | one with fences, or a line of another thickness; `style:` is `display`, `text`, `script` or `scriptscript` |
 | `\cfrac{1}{2 + \cfrac{1}{3}}` | a continued fraction; `[l]` or `[r]` puts the numerator to a side |
 | `\binom{n}{k}` | a binomial; `\dbinom` and `\tbinom` as above |
 | `\sqrt{x}` `\sqrt[3]{x}` | roots |
@@ -50,7 +50,7 @@ over any number of variables.
 | `\left( … \right)` | fences as high as what is between them; `.` is none, and `\\|` a double bar |
 | `\middle\|` | one between them, as high |
 | `\big(` `\Big(` `\bigg(` `\Bigg(` | larger by steps. They open with an `l`, `\bigl(`, `\Bigl(`, `\biggl(`, `\Biggl(`, close with an `r`, `\bigr)`, `\Bigr)`, `\biggr)`, `\Biggr)`, and stand between with an `m`, `\bigm`, `\Bigm`, `\biggm`, `\Biggm` |
-| `\fence size:2 class:open {(}` | the same by a number, from 1 to 4, and more for larger ones; the class, which gives it its space, is `open`, `close`, `rel` for a relation or `ord` for a letter, and without it that of the sign |
+| `\fence[size=2, class=open]{(}` | the same by a number, from 1 to 4, and more for larger ones; the class, which gives it its space, is `open`, `close`, `rel` for a relation or `ord` for a letter, and without it that of the sign |
 
 Every sign under [Fences](symbols.md#fences) may stand wherever one is asked for, in `left:` and `right:` of `\frac` too, and so may `(`, `)`,
 `[`, `]`, a brace after its backslash, `|`, `/`, `<`, `>`, which are ⟨ and ⟩, `\backslash`, `\vert`, `\Vert`, `\arrowvert`, `\bracevert` and the arrows that point up
@@ -136,7 +136,7 @@ for the space around it.
 | `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` | a matrix in parentheses; also `\pmatrix{a & b \\ c & d}` |
 | `matrix` `bmatrix` `Bmatrix` `vmatrix` `Vmatrix` | with no fence, with brackets, braces, bars, double bars; as commands `\matrix`, `\bmatrix`, `\Bmatrix`, `\vmatrix`, `\Vmatrix` |
 | `smallmatrix` | one for a line of text |
-| `\begin{array}{c\|c}` | with its columns said, `\hline` between rows, or `\hline thickness:2pt`; `\begin{array}[t]{c}` stands on the line of its first row, and `[b]` on that of its last |
+| `\begin{array}{c\|c}` | with its columns said, `\hline` between rows, or `\hline[2pt]`; `\begin{array}[t]{c}` stands on the line of its first row, and `[b]` on that of its last |
 | `\begin{cases} 1 & \text{if } n > 0 \\ 0 & \text{else} \end{cases}` | a brace over cases |
 | `\cases{1 & if $n > 0$ \\ 0 & else}` | the same, with words in the second place |
 | `\hdotsfor{3}` | dots over three columns |
@@ -190,5 +190,5 @@ By \eqref{f} it is never less than 0.
 | `scriptscale` `scriptscriptscale` | the size of scripts, and of the scripts of scripts, as parts of that of the text; at most 1, and the second no more than the first. For the formulas that begin after it is set | 0: what the font says, 0.7 and 0.5 |
 | `relpenalty` `binoppenalty` | against ending a line after a relation, and after an operator | 500, 700 |
 
-`\theequation` is the macro that prints the number, `\def theequation {\value{section}.\value{equation}}` for instance, and
+`\theequation` is the macro that prints the number, `\renewcommand{\theequation}{\value{section}.\value{equation}}` for instance, and
 `\equationname` the word that `\autoref` puts before it. Inside another command, `\ifmath{yes}{no}` asks whether this is a formula.

@@ -17,10 +17,10 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\newcommand{\name}[a, b: value, c=3]{…}` | a macro; see [macros](language.md#macros). An error where there is a command or a variable of the name |
 | `\renewcommand{\name}[…]{…}` | replaces one there is |
 | `\providecommand{\name}[…]{…}` | makes one only where there is none |
-| `\def name a b= [c:3] {…}` | a macro, whether or not there is one of the name |
-| `\keep` `\global` | before a `\set`, `\newcommand` and the two like it, `\def`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
-| `\gdef` | is `\global\def` |
-| `\let\new\old` | another name for a command; `\let\new=\old` is the same |
+| `\newcommand{\name}[a, b: value, c=3]{…}` | a macro, whether or not there is one of the name |
+| `\keep` `\global` | before a `\set`, `\newcommand` and the two like it, `\newcommand`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
+| `\newcommand` | is `\global\newcommand` |
+| `\let\new\old` | another name for a command; `\let\new\old` is the same |
 | `\addto\name{…}` | puts code at the end of a macro |
 | `\UseName{name}` | runs the command whose name is worked out, in a formula a sign too, `\UseName{alpha}` |
 | `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it; nothing where there is no such macro, as `\inplace{name}` with a name worked out |
@@ -38,7 +38,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\while {condition} {…}` | for as long as it holds |
 
 A conditional has its `\fi`, and at most one `\else`: one that is never ended is an error at its `\if`, and so is an `\else` or a `\fi`
-with no `\if`. Macros may hold a part of one each, `\def whenbig n {\if {n > 5}}` and then `\whenbig{7}…\fi`; but the part that is not taken is passed over and not
+with no `\if`. Macros may hold a part of one each, `\newcommand{\whenbig}[n]{\if {n > 5}}` and then `\whenbig{7}…\fi`; but the part that is not taken is passed over and not
 run, so the `\else` or `\fi` that ends it is written out. What an argument, a value or the body of a
 loop holds is whole.
 
@@ -75,8 +75,8 @@ loop holds is whole.
 | `\concat{\xs}{\ys}` `\reverse{\xs}` `\chunk{\xs}{2}` | two joined, backward, in groups of two |
 | `\contains{\xs}{\x}` `\indexof{\xs}{\x}` | whether it is there, and where; 0 is nowhere |
 | `\sort{\xs}` | in order: numbers as numbers, words as the language of the document has them |
-| `\sort by:sold order:descending {\rows}` | in the order of a field, or of a key: [order and groups](#order-and-groups) |
-| `\groupby by:line {\rows}` | in groups that have the same there: a list of maps with `key` and `items` |
+| `\sort[by=sold, order=descending]{\rows}` | in the order of a field, or of a key: [order and groups](#order-and-groups) |
+| `\groupby[by=line]{\rows}` | in groups that have the same there: a list of maps with `key` and `items` |
 | `\sortedgroups\x{xs}{text}` | in the order of words, in groups with a letter: a list of maps with `label`, `kind` and `items` |
 | `\filter\x{xs}{condition}` `\filter{xs}{_ > 1}` | those for which it holds; without a name the item is [`_`](#the-item-as-_) |
 | `\transform\x{xs}{expression}` `\transform{xs}{_ * 2}` | what the expression gives for each |
@@ -99,30 +99,30 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 
 | Written | Goes by |
 |---|---|
-| `by:sold` | the field `sold` of each item, which is a map such as a row of a table |
-| `by:{line sold}` | the first field, and the second where the first is the same; a name with a space stands in braces, `by:{{Unit price}}` |
-| `by:{_.sold * 2}` | what the expression gives for each item, which is the `_` in it; without a space it needs no braces, `by:_.sold` |
-| `by:{r -> r.sold / r.days}` | the same, where the item has the name `r` |
-| `by:{line {-_.sold}}` | several of these, each with a space in it in braces of its own |
+| `by=sold` | the field `sold` of each item, which is a map such as a row of a table |
+| `by={line sold}` | the first field, and the second where the first is the same; a name with a space stands in braces, `by={{Unit price}}` |
+| `by={_.sold * 2}` | what the expression gives for each item, which is the `_` in it; without a space it needs no braces, `by=_.sold` |
+| `by={r -> r.sold / r.days}` | the same, where the item has the name `r` |
+| `by={line {-_.sold}}` | several of these, each with a space in it in braces of its own |
 
 ```texish
 \set stations = {readdata("stations.csv")}
-\for\s{\sort by:{line sold} order:{ascending descending} {\stations}}{\s.name, \s.line: \s.sold \\ }
-\set best {\maximum by:{s -> s.sold * s["Unit price"]} {\stations}}
-\best.name\ takes the most. All sell \total by:sold {\stations}.
-\for\g{\groupby by:line {\sort by:name {\stations}}}{\the{g.key}: \join{\g.items.name}{, }. }
+\for\s{\sort[by=line sold, order=ascending descending]{\stations}}{\s.name, \s.line: \s.sold \\ }
+\set best {\maximum[by=s -> s.sold * s["Unit price"]]{\stations}}
+\best.name\ takes the most. All sell \total[by=sold]{\stations}.
+\for\g{\groupby[by=line]{\sort[by=name]{\stations}}}{\the{g.key}: \join{\g.items.name}{, }. }
 ```
 
 - `order:` of `\sort` is `ascending` or `descending`, one for all or one for each field. Equal items keep the order they had in
   either, and those with nothing there come last.
 - What is compared are numbers if all are, a text of digits too; else truth values if all are, or dates if all are; else texts. So 9 is before 10, and
   in a list with `1a` in it all three are texts. Texts go in the order of the language of the document, Évans beside Evans, or
-  of the one that `sortlanguage` names; `order:characters`, alone or beside a direction, takes them by their characters.
+  of the one that `sortlanguage` names; `order=characters`, alone or beside a direction, takes them by their characters.
 - `\minimum` and `\maximum` give the item, the first of equals, and nothing of an empty list; `\the{best.sold}` is its field.
 - `\groupby` has its groups in the order in which their keys first come. The key of several fields is a list.
-- `\column by:sold {\stations}` is the list of what each item has there, with nothing where it is empty. A
-  [package](#files-and-packages) reads its own options so: `\column command:{curve} option:y by:{\y} {\rows}` names `\curve` and `y:` in its
-  messages, and takes one name of several words, `Unit price`, for one field. `\fieldname by:{\y}` is the name of the field, and nothing for a key.
+- `\column[by=sold]{\stations}` is the list of what each item has there, with nothing where it is empty. A
+  [package](#files-and-packages) reads its own options so: `\column[command=curve, option=y, by=\y]{\rows}` names `\curve` and `y:` in its
+  messages, and takes one name of several words, `Unit price`, for one field. `\fieldname[by=\y]` is the name of the field, and nothing for a key.
 - In an expression a field stands in quotes, `sort(rows, by: "sold")`, and a key as it is, `sort(rows, by: _.sold)`.
 
 #### The item as `_`
@@ -131,22 +131,22 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 
 ```texish
 \set stations = {readdata("stations.csv")}
-\for\s{\sort by:{-_.sold} {\stations}}{\s.name }
-\join{\transform{\filter{\stations}{_.line = "Hill"}}{upcase(_.name)}}{, }
+\for\s{\sort[by=-_.sold]{\stations}}{\s.name }
+\join{\transform{\filter{\stations}{_.line = "Hill"}}{MakeUppercase(_.name)}}{, }
 \the{total(stations, by: _.sold)} in all.
-\for\g{\sort by:{total(_.items, by: _.sold)} {\groupby by:line {\stations}}}{\g.key }
+\for\g{\sort[by={total(_.items, by: _.sold)}]{\groupby[by=line]{\stations}}}{\g.key }
 ```
 
 - Each `_` is the next item, and there is one item, so it is written once. An expression that needs it twice names it,
   `r -> r.sold / r.days`.
 - It belongs to the innermost function around it: above, the first `_` is a group and the second a station.
-- It may be an argument in parentheses, `by:{upcase(_.name)}`, and so a macro is called `by:{key(_)}`. The braces of a command may hold a
-  text, and there a `_` is no item: `by:{\key{_}}` is an error that says so, and `by:{r -> \key{\r}}` does it with a name.
+- It may be an argument in parentheses, `by={MakeUppercase(_.name)}`, and so a macro is called `by={key(_)}`. The braces of a command may hold a
+  text, and there a `_` is no item: `by={\key{_}}` is an error that says so, and `by={r -> \key{\r}}` does it with a name.
 - In quotes, in a formula and within a name, `unit_price`, a `_` is what it always is.
 
 ```texish error
 \set stations = {readdata("stations.csv")}
-\set best {\maximum by:{_.sold * _["Unit price"]} {\stations}}
+\set best {\maximum[by=_.sold * _["Unit price"]]{\stations}}
 ```
 
 ```text
@@ -158,7 +158,7 @@ A field that no item has is an error that names those there are:
 
 ```texish error
 \set stations = {readdata("stations.csv")}
-\set best {\maximum by:sould {\stations}}
+\set best {\maximum[by=sould]{\stations}}
 ```
 
 ```text
@@ -213,7 +213,7 @@ A field that no item has is an error that names those there are:
 | `\renewrawenvironment` | changes such a one |
 
 ```texish
-\newenvironment{remark}[who]{\par\bold{Note.} }{ \italic{\who}\par}
+\newenvironment{remark}[who]{\par\textbf{Note.} }{ \textit{\who}\par}
 \begin{remark}{Ann}
 The gate does not close.
 \end{remark}
@@ -237,15 +237,15 @@ Some commands have a second name, which does the same:
 
 | Name | Also |
 |---|---|
-| `\textbf` `\textit` `\textsl` `\textsc` | `\bold` `\italic` `\slanted` `\smallcaps` |
-| `\textsf` `\textrm` `\texttt` `\em` | `\sans` `\serif` `\mono` `\emshape` |
-| `\vspace{…}` `\hspace{…}` | `\vskip` `\hskip`, whose length may stand without braces |
-| `\input` `\usepackage` | `\include` `\use` |
-| `\clearpage` `\-` `\/` | `\eject` `\softhyphen` `\italiccorrection` |
-| `\selectlanguage` `\foreignlanguage` `\languagename` | `\language` `\foreign` `\thelanguage` |
-| `\begin{multicols}` `\begin{landscape}` | `\columns{n}{…}` `\landscape{…}` |
-| `\typeout` `\UseName` `\AddToHook` `\UseHook` | `\message` `\usename` `\addtohook` `\usehook` |
-| `\MakeUppercase` `\MakeLowercase` | `\upcase` `\downcase` |
-| `\verbatiminput` `\nolinkurl` `\addlistentry` | `\verbatimfile` `\breakaddress` `\addcontentsline` |
-| `\hypersetup{pdftitle={…}}` | `\pdfinfo{title}{…}` |
+| `\textbf` `\textit` `\textsl` `\textsc` | `\textbf` `\textit` `\textsl` `\textsc` |
+| `\textsf` `\textrm` `\texttt` `\em` | `\textsf` `\textrm` `\texttt` `\em` |
+| `\vspace{…}` `\hspace{…}` | `\vspace` `\hspace`, whose length may stand without braces |
+| `\input` `\usepackage` | `\input` `\usepackage` |
+| `\clearpage` `\-` `\/` | `\clearpage` `\-` `\/` |
+| `\selectlanguage` `\foreignlanguage` `\languagename` | `\selectlanguage` `\foreignlanguage` `\languagename` |
+| `\begin{multicols}` `\begin{landscape}` | `\begin{multicols}{n}…\end{multicols}` `\begin{landscape}…\end{landscape}` |
+| `\typeout` `\UseName` `\AddToHook` `\UseHook` | `\typeout` `\UseName` `\AddToHook` `\UseHook` |
+| `\MakeUppercase` `\MakeLowercase` | `\MakeUppercase` `\MakeLowercase` |
+| `\verbatiminput` `\nolinkurl` `\addlistentry` | `\verbatiminput` `\nolinkurl` `\addlistentry` |
+| `\hypersetup{pdftitle={…}}` | `\hypersetup{pdftitle={…}}` |
 | `\linethickness` in a drawing | `\linewidth` |

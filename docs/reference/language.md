@@ -4,13 +4,13 @@ How a document has variables and macros of its own, how it computes, decides and
 commands for this, one by one, are on [the page of values](values.md).
 
 A command is a backslash and letters, and small and large letters are different. What it takes stands after it in braces. An option stands
-before that, by its name, with a colon and no space after it: `\columns gap:18pt {2}{…}`. A value with a space in it stands in braces, `gap:{2 * edge}`.
+before that, by its name, with a colon and no space after it: `\begin{multicols}[gap=18pt]{2}…\end{multicols}`. A value with a space in it stands in braces, `gap={2 * edge}`.
 
 ## Two rules
 
 1. **Braces hold text, unless something says "expression".** These say it:
    an `=` before the braces (`\set x = {…}`, the parameter `x=` of a macro), `\the{…}`, and every place that can only
-   take a condition or a number (`\if {…}`, `\while {…}`, `to:{…}`, `\vskip {…}`, the coordinates of a point).
+   take a condition or a number (`\if {…}`, `\while {…}`, `to={…}`, `\vspace{…}`, the coordinates of a point).
 2. **In an expression a word is a name, and a text stands in quotes.** `title` is the variable, `"title"` the word.
    `n` and `\n` are the same variable; write `n`.
 
@@ -33,10 +33,10 @@ first letter: `\row.q2`, `\value{c2}`, `\box a2`.
 A variable may have any name, but a name that is something else does nothing as a variable. `\set margin {1in}` is an option of
 `\geometry`, `\set color {red}` the name of a command, and `\set parindnet {0pt}` a slip: where nothing uses the variable there is a
 warning at its place. The name of a sign, as `sum`, is the variable from then on, in formulas too, and a formula that has it is warned of. A
-setting of a package stands after its `\use`; one that is written before it is lost where the package sets it too, with a warning.
+setting of a package stands after its `\usepackage`; one that is written before it is lost where the package sets it too, with a warning.
 
 A setting of texish itself takes one kind of value, and anything else is an error where it is set: a word for a length, a typeface or
-a color that there is not. Some hold what is run at their place, as `headline`, and are defined, `\def headline {…}`;
+a color that there is not. Some hold what is run at their place, as `headline`, and are defined, `\renewcommand{\headline}{…}`;
 [the list of settings](commands.md#settings) has them apart. A variable of your own takes everything.
 
 ## Conditions
@@ -67,15 +67,15 @@ bare 145.
 
 ```texish
 \set gap = {12pt} \set edge = {4pt} \set n = {2} \set x = {20} \set y = {15}
-\hbox to:{hsize / 2 - gap} {half a line\hfil less a gap}
-\vskip {n * 6pt}
-\picture width:{100pt + 2 * edge} height:40pt {
+\hbox[to=hsize / 2 - gap]{half a line\hfil less a gap}
+\vspace{n * 6pt}
+\picture[width=100pt + 2 * edge, height=40pt]{
   \line{(x - 8, y) (x + 8, y)}                    // points in parentheses
   \line{x y {x + 8} y}                            // or bare numbers: a sum with spaces in it stands in braces
 }
 ```
 
-A length that stretches is no expression: `\set skip {12pt plus 2pt}` keeps one, and `\vskip {n * 6pt} plus 2pt` takes
+A length that stretches is no expression: `\set skip {12pt plus 2pt}` keeps one, and `\vspace{{n * 6pt} plus 2pt}` takes
 one. In a calculation, and where only a length fits, as in `\kern{parskip}`, it is its natural size.
 
 The parameters of the page and the paragraph (`hsize`, `parindent`, `leftskip`, …) and the settings `fboxsep`, `fboxrule`,
@@ -97,7 +97,7 @@ works.
 The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that gives a value is a function too: `nth(xs, 2)`, `head(xs)`,
 `wd("box")`, `pfoot(p, "0 0 10 10")`, `ref("bells")`. Its options go by their names, `numeral(15, in: "hebrew")`.
 
-Such a command may also stand in an expression as it does in the text, with its options: `\set n = {\numeral in:hebrew {15}}`. So may
+Such a command may also stand in an expression as it does in the text, with its options: `\set n = {\numeral[in=hebrew]{15}}`. So may
 a macro. It is the only form for those with an argument that is no value: `\filter` and its kin, and `\pathlength` and the
 other commands that take a path. Where nothing in braces comes after the option, and a sign of the expression does, its value stands in
 braces: `size(\m width:{2})`.
@@ -115,8 +115,8 @@ braces: `size(\m width:{2})`.
 
 \filter\x{xs}{x > 1}               // 3, 2
 \transform\x{xs}{x * x}            // 9, 1, 4
-\sort by:{-_} {\xs}                // 3, 2, 1: by what each item gives, which is the _ in it
-\sort by:{x -> x * x} {\xs}        // 1, 2, 3: the same with a name, which an item needs that is written twice
+\sort[by=-_]{\xs}                // 3, 2, 1: by what each item gives, which is the _ in it
+\sort[by=x -> x * x]{\xs}        // 1, 2, 3: the same with a name, which an item needs that is written twice
 \filter{xs}{_ > 1}                 // 3, 2: \filter and \transform have it too, where they give no name
 \for\i{\range{1}{4}}{\the{i * i} } // 1 4 9 16
 
@@ -133,7 +133,7 @@ and `\join{rows.name}{, }`, which takes a column. Any other word is a text, and 
 nearly the name of a list is warned of, `cots is a text here, since no list has that name; did you mean costs?`, and in braces
 of its own, `{{cots}}`, it is not.
 
-With its backslash a name has to be there, wherever a value is read. `\upcase{\cots}`, `\set x {\cots}`, `\for\c{\cots}{…}` and
+With its backslash a name has to be there, wherever a value is read. `\MakeUppercase{\cots}`, `\set x {\cots}`, `\for\c{\cots}{…}` and
 `\total{\cots}` are errors, `'cots' is not set; did you mean costs?`,
 and so are `\join{\row.prts}{, }` and an item of a list that is not set. A list that is set and empty, and an argument that is, have no
 items.
@@ -191,7 +191,7 @@ Gives what a file of data holds, as a value to keep in a variable. The ending of
 | `.jsonl` | a sequence of what the lines hold, each a value of JSON | as in JSON |
 | `.sift` | a sequence of maps, one for each record | as each is written: numbers, texts, truth values, [dates](#dates), sequences and maps; `null` is `none` |
 
-- **as:** says how a file with another ending is written: `as:csv`, `as:tsv`, `as:json`, `as:jsonl` or `as:sift`.
+- **as:** says how a file with another ending is written: `as=csv`, `as=tsv`, `as=json`, `as=jsonl` or `as=sift`.
 - **header:** `off` for a CSV or TSV file whose first row is one like the others. Each row is then a sequence, `r[1]`. The default is `on`.
 - **types:** what the fields of some names have to be: `number`, `text`, `truth`, which is `true` or `false`, or `date`, a day such as
   `2027-05-04`. See below.
@@ -207,30 +207,30 @@ Quarry,Hill,2010,45,6.00
 ```
 
 ```texish
-\use{document}
+\usepackage{document}
 \set stations = {readdata("stations.csv")}
 \set readings {\datarows{temperature kiloohms}{-20 96.36  -10 55.05  0 32.55}}
 
 \datatable{stations}                          // a table of all of it, a command of `document`
-\datatable columns:{name sold} headings:{Station {Sold a day}} places:{sold 2} {stations}
-\datatable long:on {readdata("stations.csv")} // over as many pages as it needs
+\datatable[columns=name sold, headings=Station {Sold a day}, places=sold 2]{stations}
+\datatable[long]{readdata("stations.csv")} // over as many pages as it needs
 
 \the{stations[1].name}                        // a field of a row
 \the{total(stations.sold)}                    // a column is a sequence: total, maximum, size, a loop
 \the{total(stations["Unit price"])}           // a name with a space
 \set coast {\filter\s{\stations}{s.line = "Coast"}}
-\for\s{\sort by:sold order:descending {\coast}}{\s.name, \s.sold }
-\for\g{\groupby by:line {\stations}}{\g.key: \total by:sold {\g.items}. }
+\for\s{\sort[by=sold, order=descending]{\coast}}{\s.name, \s.sold }
+\for\g{\groupby[by=line]{\stations}}{\g.key: \total[by=sold]{\g.items}. }
 ```
 
 In a `\plot` the options of a series name the columns, and a loop draws one series for each value of a column:
 
 ```texish
-\use{plot}
+\usepackage{plot}
 \set stations = {readdata("stations.csv")}
-\plot{\bars x:name y:sold {\stations}}
+\plot{\bars[x=name, y=sold]{\stations}}
 \plot{
-  \for\l{Coast Hill}{\points x:opened y:sold [\l]{\filter\s{\stations}{s.line = l}}}
+  \for\l{Coast Hill}{\points[\l, x=opened, y=sold]{\filter\s{\stations}{s.line = l}}}
 }
 ```
 
@@ -274,14 +274,14 @@ Two fields of one name in a map are an error, as two columns of one name are.
 its spaces, and the type after it:
 
 ```texish
-\set stations {\readdata types:{sold:number Unit price:number} {stations.csv}}
+\set stations {\readdata[types=sold:number Unit price:number]{stations.csv}}
 \the{stations[1]["Unit price"]}                // 4.5, a number, and no more the text 4.50
 ```
 
 With `date` the fields are [dates](#dates), and otherwise no text is taken for one.
 
-A field that does not fit is an error at its line in the file. An empty field, and a `null`, is as without a type. With `header:off`
-the columns go by their numbers, `types:{2:number}`.
+A field that does not fit is an error at its line in the file. An empty field, and a `null`, is as without a type. With `header=false`
+the columns go by their numbers, `types={2:number}`.
 
 ```texish error
 \set stations = {readdata("stations.csv", types: "line:number")}
@@ -311,13 +311,13 @@ it is written as, and a tag before a value is passed over.
 
 ## Dates
 
-A date is a value of its own. `date("2027-05-04")` makes one in an expression, `types:{opened:date}` makes them of the fields of
+A date is a value of its own. `date("2027-05-04")` makes one in an expression, `types={opened:date}` makes them of the fields of
 [a file of data](#data-from-a-file), and `today` is the day the document is set. A day is written `YYYY-MM-DD` there and in no
 other way, for `04/05/2027` is two different days, and it has to be one of the calendar.
 
 ```texish
-\set members {\readdata types:{joined:date} {members.csv}}
-\set first {\minimum by:joined {\members}}
+\set members {\readdata[types=joined:date]{members.csv}}
+\set first {\minimum[by=joined]{\members}}
 \first.name\ joined on \format{\first.joined}{D MMMM YYYY}, \the{today.year - first.joined.year} years ago.
 \set d = {date("2027-05-04")}
 \the{d + 30}, \the{d - 1}, \the{date("2027-12-25") - d} days                // 2027-06-03, 2027-05-03, 235 days
@@ -365,7 +365,7 @@ date: there is no day 2027-02-30 (line 1, column 11):
 
 `\today` in the text is the day the document is set. In English it is "December 26, 2026", and "26 December 2026" where the language
 is `en-gb` or that of another country with the day first. Chinese and Japanese have 2026年12月26日, and Korean 2026년 12월 26일. The engine
-does not know the months of other languages: `\foreign{fr}{\today}` is 2026-12-26, with a warning. In an expression `today` is that
+does not know the months of other languages: `\foreignlanguage{fr}{\today}` is 2026-12-26, with a warning. In an expression `today` is that
 date, and `\set d = {today}` keeps it. A macro can write it in another way:
 
 ```texish
@@ -375,7 +375,7 @@ date, and `\set d = {today}` keeps it. A macro can write it in another way:
 \if {today.weekday > 5}the weekend\fi
 
 \set mois {janvier février mars avril mai juin juillet août septembre octobre novembre décembre}
-\def ledate d= {\the{d.day} \the{nth(words(mois), d.month)} \the{d.year}}
+\newcommand{\ledate}[d: value]{\the{d.day} \the{nth(words(mois), d.month)} \the{d.year}}
 \ledate{today}                             // 26 décembre 2026
 ```
 
@@ -421,7 +421,7 @@ A comma parts two of them, and one may stand after the last. A default with a co
 declared, and there the first may leave out its name:
 
 ```texish
-\newcommand{\recipe}[serves=4, time=30, name]{\bold{\name}, for \serves, \time{} minutes. }
+\newcommand{\recipe}[serves=4, time=30, name]{\textbf{\name}, for \serves, \time{} minutes. }
 \recipe{Bread}
 \recipe[serves=8, time=20]{Bread}
 \recipe[8]{Bread}
@@ -466,8 +466,8 @@ error, since `[1]` was forgotten; `\#1` is the text.
 `\def name … {…}` makes a macro too, whether or not there is one of the name, with its parameters one after another, and `\newenvironment name … {…}{…}` an environment:
 `name`, `beats=` for a value, `[color:navy]`, `[pad=3pt]` for an option that is a value, `*`, `<code>` for what is read as it is written and `<site=>` for an address.
 
-Options may stand before the arguments without brackets, `name:value`, with braces around a value that has a space in it: `\room pad:{2 * gap} {hsize}`. A
-part of a length needs none, `width:0.5\hsize`.
+Options may stand before the arguments without brackets, `name=value`, with braces around a value that has a space in it: `\room pad:{2 * gap} {hsize}`. A
+part of a length needs none, `width=0.5\hsize`.
 
 A text may have a colon in it too, so a word is taken for an option only where it can be nothing else: it is a name, a colon
 and straight after that a value, and behind it there is an argument in braces for each that the macro takes. What does
@@ -495,7 +495,7 @@ takes one of these two words. The name of an option without its colon is an erro
 | `\glyph ancor:left {0 0}{65}` | `\glyph: unknown option 'ancor:' (it takes anchor:); did you mean anchor:?` |
 | `\geometry landscape` | `\geometry: the option 'landscape' is written with a colon and its value, landscape:on` |
 | `\hbox to 3cm {…}` | `\hbox: the option 'to' is written with a colon and its value, to:3cm` |
-| `\geometry landscape:yes` | `\geometry: landscape: is on or off, not 'yes'` |
+| `\geometry{landscape=yes}` | `\geometry: landscape: is on or off, not 'yes'` |
 
 Before content, which may be a word without braces, that word is an option only where an argument in braces comes after it on the
 line, with an amount between them or nothing: `\hbox to` sets the word "to". This holds for macros as well.
@@ -578,7 +578,7 @@ A macro reads the variables of the macro that calls it, and changes none of them
 
 Fonts, colors, the language and the parameters of the page (`parindent`, `leftskip`, `baselineskip`, …) need no `\keep`:
 they last to the end of the group, also when a macro sets them. So do the boxes of `\setbox` and the names of points.
-Counters are in no scope. What a package defines holds everywhere, wherever `\use` stands.
+Counters are in no scope. What a package defines holds everywhere, wherever `\usepackage` stands.
 
 The code of `\newenvironment` and of a hook sets for the text after it. So does a style, such as `\boxstyle`, which the
 package runs with `\inplace`: `\inplace\name` runs a macro as if its body were written there.
@@ -602,27 +602,27 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\set w {0.5\hsize}` | `0.5\hsize is not computed in a text; \set w = {0.5 * hsize} computes it` |
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
 | `\the{\calc{n + 1}}` | ``Unknown command: \calc; \the{…} sets what an expression gives, and \set x = {…} keeps it`` |
-| `\def f x {\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
-| `\def f x= {\the{x * 2}}\f{"red"}` | `\f: x is the text "red", not a number`, at the argument |
+| `\newcommand{\f}[x]{\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
+| `\newcommand{\f}[x: value]{\the{x * 2}}\f{"red"}` | `\f: x is the text "red", not a number`, at the argument |
 | `\set hsize {textwidht}` | `hsize: 'textwidht' is not a number or a dimension; did you mean \set hsize = {textwidth}?` |
-| `\set headline {The Bell}` | `headline is read as a macro, and \set gives it nothing to run; write \def headline {…}` |
-| `\def hsize {300pt}` | `hsize is a setting, and no macro is read there; write \set hsize {…}` |
+| `\set headline {The Bell}` | `headline is read as a macro, and \set gives it nothing to run; write \renewcommand{\headline}{…}` |
+| `\renewcommand{\hsize}{300pt}` | `hsize is a setting, and no macro is read there; write \set hsize {…}` |
 | `\newcommand{\size}{…}` | `there is a command \size already, of texish; \renewcommand{\size} replaces it` |
 | `\renewcommand{\sectoinstyle}{…}` | `there is no command \sectoinstyle to replace; did you mean \sectionstyle?` |
 | `\newcommand{\bell}[color:navy]{…}` | `\newcommand{\bell}: color: navy has no kind of parameter after the colon, value, verbatim, address; an option is written color=navy` |
 | `\newcommand{\greet}{Dear #1}` | `#1 is no parameter here; \newcommand{\greet}[1]{…} has one, and \#1 is the text` |
-| `\def bell {x}\the\bell` | `\the: 'bell' is a macro and has no value; \bell runs it, and \set bell {…} makes it a variable` |
+| `\newcommand{\bell}{x}\the\bell` | `\the: 'bell' is a macro and has no value; \bell runs it, and \set bell {…} makes it a variable` |
 | `\the{costs.Boat}` | `'costs.Boat' is not set; did you mean costs.Boats?` |
 | `\costs.Boat` | the same |
-| `\upcase{\titel}`, `\set x {\titel}` | `'titel' is not set; did you mean title?` |
+| `\MakeUppercase{\titel}`, `\set x {\titel}` | `'titel' is not set; did you mean title?` |
 | `\def m a = {…}` | `the = of a parameter stands straight after its name, with no space: a=` |
 | `\for\c{\cots}{…}` | `'cots' is not set; did you mean costs?` |
 | `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, sold` |
-| `\def step-two {x}` | `\def: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |
-| `\addtohook my-hook {x}` | `\addtohook: 'my-hook' cannot be a name — a name is a letter, and after it letters, digits and _ between them` |
+| `\def step-two {x}` | `\newcommand: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |
+| `\AddToHook{my-hook}{x}` | `\AddToHook: 'my-hook' cannot be a name — a name is a letter, and after it letters, digits and _ between them` |
 | `\value{figre}`, `\stepcounter{figre}` | `there is no counter 'figre'; did you mean figure?` |
 | `\the{10 ^ 21}` | `this number is too large: whole numbers are exact up to 9007199254740991` |
-| `\def a {\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |
+| `\newcommand{\a}{\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |
 
 A macro of your own says what is wrong with `\error{…}`. One that reads a text as it is written, `<text>`, can show the
 place in it: `\errorat{\text}{5}{…}` is an error at its fifth character. For an ordinary argument the number counts
@@ -632,8 +632,8 @@ With an equals sign, `<text=>`, the commands in such a text are carried out, and
 and `#` are themselves. The text may then come from another macro too. It is for addresses and data:
 
 ```texish
-\def folder {tides}
-\def show <address=> {\mono{\address}}
+\newcommand{\folder}{tides}
+\newcommand{\show}[address: address]{\texttt{\address}}
 \show{https://example.com/\folder/%20#noon}
 ```
 

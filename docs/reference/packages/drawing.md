@@ -15,8 +15,8 @@ of them can change these settings.
 ## Example
 
 ```texish
-\use{diagram}
-\use{chords}
+\usepackage{diagram}
+\usepackage{chords}
 
 \set drawingcolor {navy}
 \set drawingfill {#f3efe6}
@@ -37,7 +37,7 @@ tint is a little lighter than the page.
 
 **It grows with the type.** Most lengths are in `em`, the size of the type around the drawing. In a footnote a drawing is
 smaller, in a slide it is larger. Commands that draw also take `scale:`, which changes the whole, type and all:
-`scale:0.8` is four fifths of the size.
+`scale=0.8` is four fifths of the size.
 
 **It is placed as a word is.** Most drawings stand in the line where they are written. `\begin{center}…\end{center}`, of the
 package `document`, puts one in the middle. A plot of plain size, a diagram or a circuit has the size of what is in it. Only `\railroad` sets its
@@ -54,16 +54,16 @@ error stops the document. A warning does not, and the drawing is made as well as
 
 ## Changing a setting
 
-Write the setting after `\use`:
+Write the setting after `\usepackage`:
 
 ```texish
-\use{diagram}
+\usepackage{diagram}
 \set drawingrule {0.6pt}
-\def drawinggap {4em}
+\renewcommand{\drawinggap}{4em}
 \diagram{\node{a}{Up} \node{b}{Down} \link{a b}}
 ```
 
-A color, a number, a word or a length in points is given with `\set`. A length in `em` and a style are given with `\def`,
+A color, a number, a word or a length in points is given with `\set`. A length in `em` and a style are given with `\newcommand`,
 so that they are worked out where the drawing stands, in the size of the type there.
 
 Each package has settings of its own that follow these until they are set themselves. `circuitcolor` is `drawingcolor`, so
@@ -73,13 +73,13 @@ Each package has settings of its own that follow these until they are set themse
 A style is commands that change the type, without words:
 
 ```texish
-\use{diagram}
-\def diagramlabelstyle {\fontsize{0.7em}\itshape}
-\diagram gap:5em {\node{a}{A} \node{b}{B} \arrow[slowly]{a b}}
+\usepackage{diagram}
+\renewcommand{\diagramlabelstyle}{\fontsize{0.7em}\itshape}
+\diagram[gap=5em]{\node{a}{A} \node{b}{B} \arrow[slowly]{a b}}
 ```
 
-`\inplace` before a style, as the packages have it in `\def diagramstyle {\inplace\drawingstyle}`, carries the style out
-where it stands. To add to a style and keep what is there, write `\addto diagramlabelstyle {\itshape}`.
+`\inplace` before a style, as the packages have it in `\renewcommand{\diagramstyle}{\inplace\drawingstyle}`, carries the style out
+where it stands. To add to a style and keep what is there, write `\addto\diagramlabelstyle{\itshape}`.
 
 ## Settings
 
@@ -115,7 +115,7 @@ is the tint of the page for `auto`. `\drawingTint` is that tint. Use them where 
 \picture {
   \stroke{\drawingInk{\drawingcolor}}
   \fill{\drawingPaint{\drawingfill}}
-  \linewidth{\drawingrule}
+  \linethickness{\drawingrule}
   \circle{0 0 20}
 }
 ```
@@ -139,10 +139,10 @@ may be empty.
 ```texish
 \picture {
   \line{(0,0) (120,0)}
-  \levelwords at:below {0}{-4}{\itshape}{a}
-  \levelwords at:below {60}{-4}{\itshape}{d}
-  \levelwords at:below {120}{-4}{\itshape}{g}
-  \levelwords halo:{\thepagecolor} {90}{0}{}{Ash}
+  \levelwords[at=below]{0}{-4}{\itshape}{a}
+  \levelwords[at=below]{60}{-4}{\itshape}{d}
+  \levelwords[at=below]{120}{-4}{\itshape}{g}
+  \levelwords[halo=\thepagecolor]{90}{0}{}{Ash}
 }
 ```
 

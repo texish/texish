@@ -11,8 +11,8 @@
 ## Example
 
 ```texish
-\use{blocks}
-\def remark text {\beginblock\blockspace{6pt}\noindent\text\par\blockspace{6pt}\endparenv}
+\usepackage{blocks}
+\newcommand{\remark}[text]{\beginblock\blockspace{6pt}\noindent\text\par\blockspace{6pt}\endparenv}
 
 The bell rings four beats.
 \remark{In fog it rings twelve.}
@@ -45,14 +45,14 @@ How the spaces work:
 An environment is made in the same way, with one half in each part:
 
 ```texish
-\use{base}
+\usepackage{base}
 \set remarkabove {8pt plus 2pt}
 \set remarkbelow {8pt plus 2pt}
-\newenvironment remark {
+\newenvironment{remark}{
   \beginblock\blockspace\remarkabove
   \set leftskip = {leftskip + 20pt}
   \noindent\ignorespaces
-} {\par\blockspace\remarkbelow\endparenv}
+}{\par\blockspace\remarkbelow\endparenv}
 
 \begin{remark}
 In fog it rings twelve.

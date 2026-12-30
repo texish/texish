@@ -1,6 +1,6 @@
 # Packages
 
-A package is loaded with `\use{name}` at the beginning of the document. All of these come with texish.
+A package is loaded with `\usepackage{name}` at the beginning of the document. All of these come with texish.
 
 Each link leads to the package's page. Those of `document` and the others that are part of texish itself are here. The rest have
 a repository of their own each, at `github.com/texish/<name>`, and its `README.md` is the page: the links are to the version

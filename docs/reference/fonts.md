@@ -146,7 +146,7 @@ In 1998, and {\addfontfeatures{Numbers=Lining} in 1998}.
 | `\typeface{EB Garamond}` | another typeface in the place of the main one, with its companions, for a part of the text; what the packages set stays in the main family. In the sans-serif or the typewriter it goes on in that of the new typeface; where that has none, its roman is set, with a warning |
 | `\fontsize{11}{13}` | another size, with the lines 13pt apart; `\fontsize{11}` has them 1.2 times the size apart, and `\fontsize{0.8em}` is a part of the size there is. It works at once, where LaTeX's waits for `\selectfont` |
 | `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
-| `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document, or in a [project](projects.md#naming-files) from its root, as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
+| `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document, or in a [project](projects.md#naming-files) from its root, as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style={bold italic}` before the name says |
 | `\fontfeatures{oldstyle ss01 -liga}` | features of the font: `oldstyle` or `lining`, and `proportional` or `tabular`, for figures, or any four letters that the font knows. A `-` leaves one out. It holds through changes of font |
 
 **A typeface goes by its full name**, `EB Garamond`, wherever one is named, and capitals, spaces and hyphens in it do not count: `ebgaramond` is
@@ -280,7 +280,7 @@ Il était une fois un gardien. \foreignlanguage{en-us}{Nobody speaks.} Il écout
 ```
 
 `\numeral{1200}` prints a number in the numerals of the document. `\set numerals {persian}` chooses them, and
-`\numeral in:hebrew {15}` for one number. There are `arabic` (1 2 3, what a document starts with), `arabic-indic`, `persian`,
+`\numeral[in=hebrew]{15}` for one number. There are `arabic` (1 2 3, what a document starts with), `arabic-indic`, `persian`,
 `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `odia`, `tamil`, `telugu`, `kannada`, `malayalam`, `thai`, `lao`, `tibetan`, `burmese`,
 `khmer`, `ethiopic`, `hebrew`, `hebrew-marked`, `chinese`, `chinese-traditional`, `chinese-digits` and `japanese`.
 

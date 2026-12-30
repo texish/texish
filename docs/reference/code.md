@@ -21,8 +21,8 @@ clear
 | `\begin{code}[python]…\end{code}` | a listing in the colors of a language |
 | `\code[python]{…}` | the same as a command, for a line or two |
 | `\codefile{bell.py}` | a listing of a file; its ending says the language |
-| `\codefile lines:3-9 {bell.py}` | some of its lines |
-| `\codefile region:loop {bell.py}` | the part between the comments `tag::loop[]` and `end::loop[]` in it, `# tag::loop[]` in Python |
+| `\codefile[lines=3-9]{bell.py}` | some of its lines |
+| `\codefile[region=loop]{bell.py}` | the part between the comments `tag::loop[]` and `end::loop[]` in it, `# tag::loop[]` in Python |
 | `\begin{verbatim}…\end{verbatim}` | text as it is, without colors, as what a program prints |
 | `\verbatiminput{log.txt}` | the same from a file; it takes `lines:` and `region:` too |
 
@@ -31,17 +31,17 @@ the braces, without commas:
 
 | Option | What it is | Default |
 |---|---|---|
-| `lang:python` | the language; in the brackets the name alone does | that of the file, or `codelang` |
+| `lang=python` | the language; in the brackets the name alone does | that of the file, or `codelang` |
 | `numbers:` | the numbers of the lines: `none`, `inside` or `outside` the listing | `none` |
 | `first:` | the number of the first line, or `file` for those the lines have in their file | 1 |
 | `step:` | only every so many numbers are printed | 1 |
-| `mark:{3,5-7}` | lines that are set apart by a color, by their numbers | |
-| `notes:` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code; for `\verbatimfile` where it is given |
+| `mark={3,5-7}` | lines that are set apart by a color, by their numbers | |
+| `notes:` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code; for `\verbatiminput` where it is given |
 
 The numbers of the lines are drawn, and are no text of the PDF: who copies the listing has the code alone.
 
 `# mark::[]` and `# label::name[]` at the end of a line are not printed. To show how they are written, put a backslash before the
-first of them in the comment, and it is printed without the backslash; or have a whole listing show its marks with `notes:shown`. A
+first of them in the comment, and it is printed without the backslash; or have a whole listing show its marks with `notes=shown`. A
 backslash works before the `tag::loop[]` of a file too.
 
 ```texish
@@ -66,7 +66,7 @@ A listing with a number and a caption is `\begin{listing}` of [the package `docu
 
 ## Settings
 
-Those of `\code` and `\codefile` begin with `code`, and those of `\verbatim` and `\verbatimfile` with `verbatim`; the two are set by
+Those of `\code` and `\codefile` begin with `code`, and those of `\verbatim` and `\verbatiminput` with `verbatim`; the two are set by
 themselves.
 
 | Setting | | What it is | Default |
@@ -112,9 +112,9 @@ int beats = 4;
 next page if it does not fit, and breaks only where it is longer than a page. So an environment can list its text and set it:
 
 ```texish
-\use{document}
-\use{box}
-\newrawenvironment example {
+\usepackage{document}
+\usepackage{box}
+\newrawenvironment{example}{
   \par
   \keeptogether{
     \scantokens{\chr{92}begin\chr{123}code\chr{125}\rawbody\chr{92}end\chr{123}code\chr{125}}

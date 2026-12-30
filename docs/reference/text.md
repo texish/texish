@@ -73,7 +73,7 @@ joined. No line ends at the space before a dash; with `\set emdashtie {0}` it ma
 ``Four beats,'' she said --- `not three' --- and the years 1998--2004 passed...
 ```
 
-`\softhyphen` in a word is a place where it may be parted at the end of a line, and then the only one: `data\softhyphen base`.
+`\-` in a word is a place where it may be parted at the end of a line, and then the only one: `data\-base`.
 `\discretionary{pre}{post}{unbroken}` says what stands before the break, after it, and where there is none.
 More of this is under [breaking lines](paragraphs.md#breaking-lines).
 
@@ -119,7 +119,7 @@ typeface of the text does not have it, it is taken from one that does.
 | `\ruby{characters}{reading}` | small type over characters; see [readings over characters](../ruby.md) |
 
 The strokes are `cancelrule` thick, 0.4pt, in the color `cancelcolor`, that of the text where it is not set. `rubystyle` is
-the macro with the look of a reading, half the size of the text: `\def rubystyle {…}`. The same commands work in formulas.
+the macro with the look of a reading, half the size of the text: `\renewcommand{\rubystyle}{…}`. The same commands work in formulas.
 
 ```texish
 \set cancelcolor {firebrick}
@@ -137,7 +137,7 @@ For emphasis see [`\emph`](fonts.md#shapes).
 | `\detokenize{…}` | the source of its argument as text, in the font of the text |
 | `\breakanywhere{…}` | a long number or a checksum, which may go on on the next line after any character, without a hyphen |
 
-In `\mono`, as anywhere, a backslash is `\textbackslash` and a tilde `\textasciitilde`: `\mono{C:\textbackslash{}bin}` prints C:\bin. With
-`\\` the line would end there, of which a warning tells inside a word. `\verb` cannot stand in the argument or the options of another command; `\mono` can.
+In `\texttt`, as anywhere, a backslash is `\textbackslash` and a tilde `\textasciitilde`: `\texttt{C:\textbackslash{}bin}` prints C:\bin. With
+`\\` the line would end there, of which a warning tells inside a word. `\verb` cannot stand in the argument or the options of another command; `\texttt` can.
 
 Whole blocks of code are on [their own page](code.md). `\url` and `\href` are with [the links](references.md#links).

@@ -13,19 +13,19 @@ theorems is ready in `math`, and for boxes with a number in `box`.
 ## Example
 
 ```texish
-\use{base}
-\use{currentlabel}
+\usepackage{base}
+\usepackage{currentlabel}
 
 \newcounter{task}
-\newenvironment task {
+\newenvironment{task}{
   \beginblock\blockspace{6pt}
   \keeplabel
   \stepcounter{task}
   \keep\set currentlabel {\counternumber{task}}
   \keep\set currentlabeltype {Task}
   \keep\set labelawaits {}
-  \noindent\bold{Task \currentlabel.}\ 
-} {\par\blockspace{6pt}\restorelabel\endparenv}
+  \noindent\textbf{Task \currentlabel.}\ 
+}{\par\blockspace{6pt}\restorelabel\endparenv}
 
 \begin{task}\label{sweep}
 Sweep the deck.
@@ -56,7 +56,7 @@ An environment sets them at its beginning, with `\keep`, so that they hold beyon
 | `\headingnumber{name}` | the number of a counter that others are within. A package that has headings defines it so that it is empty where they are not numbered |
 
 ```texish
-\use{document}
+\usepackage{document}
 \newcounter{task}
 \counterwithin{task}{section}
 \section{The deck}

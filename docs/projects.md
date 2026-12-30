@@ -45,13 +45,13 @@ assets = ["images", "data"]
 `data/stations.csv` begins `name,line,opened,sold`, then `Ash,North,1884-06-01,412` and so on. `main.texish`:
 
 ```texish
-\use{book} \use{plot} \use{barcode}
+\usepackage{book} \usepackage{plot} \usepackage{barcode}
 \typeface{ebgaramond}
-\set stations {\readdata types:{opened:date} {stations.csv}}
+\set stations {\readdata[types=opened:date]{stations.csv}}
 \maketitle
-\image{harbor.jpg}
-\include{chapters/lines.texish}
-\plot width:260 height:150 { \bars x:name y:sold {\stations} }
+\includegraphics{harbor.jpg}
+\input{chapters/lines}
+\plot[width=260, height=150]{ \bars[x=name, y=sold]{\stations} }
 {\typeface{harborsigns} Mind the gap.}
 \the{document.press}, edition \the{document.edition}. \isbn{\the{document.isbn}}
 ```
@@ -59,12 +59,12 @@ assets = ["images", "data"]
 `chapters/lines.texish`, which needs no line of its own to know the stations:
 
 ```texish
-\for\g{\groupby by:line {\stations}}{
+\for\g{\groupby[by=line]{\stations}}{
   \section{The \g.key line}
   Its oldest station is \the{minimum(g.items, by: "opened").name}.
   \begin{tabular}{lrr}
     Station & Opened & Tickets \\
-    \tablerows\r{\sort by:sold order:descending {\g.items}}{\r.name & \the{r.opened.year} & \r.sold}
+    \tablerows\r{\sort[by=sold, order=descending]{\g.items}}{\r.name & \the{r.opened.year} & \r.sold}
   \end{tabular}
 }
 ```
@@ -82,7 +82,7 @@ everything works as today, and `document` is not set.
 - **Its values are plain text, never commands**: `$x$` in a title is a dollar, an x and a dollar. A title with a formula or a
   line break is written with `\title{…}`.
 - **`title`, `subtitle`, `author`, `date` and `keywords` fill the title block and what the PDF says of itself; `language` acts as
-  `\language` does.** `\title{…}` in the source holds over the manifest in both.
+  `\selectlanguage` does.** `\title{…}` in the source holds over the manifest in both.
 - **Doubt.** After `\title{…}`, `\the{document.title}` still gives the manifest's title, so a cover and a title page can
   differ. I would warn where their words do; a `\\` or a change of font is no difference.
 - The author's own fields stand among the known ones, so a misspelt one is no error. A name close to a known one is
@@ -96,7 +96,7 @@ As in packages.md: `music = "1.0.3"` is `github.com/texish/music`; anyone else's
 folder; the highest version that any manifest names is used, one copy of each. Added or changed:
 
 - **What a package needs itself is not listed.** Fetching follows it, and `texish.sum` has a line for each package and
-  version read. But a document that says `\use{theorem}` itself must name `theorem`, though `solutions` brought it: else
+  version read. But a document that says `\usepackage{theorem}` itself must name `theorem`, though `solutions` brought it: else
   it breaks the day `solutions` no longer needs it.
 - **A new major version is not taken in silence.** Highest wins is safe from 1.2 to 1.4, not from 1.4 to 2.0, where
   macros may mean something else. Where the first numbers differ, it is an error until the document's own manifest names
@@ -126,7 +126,7 @@ typeface {
 ```
 
 - `style` is only for what the file does not say of itself, as in `\loadfont`. Without `faces`, every font in `fonts/`
-  is one. The document names the typeface in `packages` and says `\typeface{ebgaramond}`, with no `\use`. One that a
+  is one. The document names the typeface in `packages` and says `\typeface{ebgaramond}`, with no `\usepackage`. One that a
   package brings is there too.
 - `title`, `kind`, `sans`, `mono` and `math` are its full name, what it is itself, and the typefaces that go with it
   ([the typefaces of a document](document-typefaces.md#2-the-model)).
@@ -178,24 +178,24 @@ With a manifest, a name is looked for so, for every command that reads a file:
 ## 5. Data
 
 `\readdata{file}` gives a value, by the ending of the file: `\set stations {\readdata{stations.csv}}`, or
-`\set stations = {readdata("stations.csv")}`. `as:csv` says it for another ending. It replaces `readtable` of package-style.md.
+`\set stations = {readdata("stations.csv")}`. `as=csv` says it for another ending. It replaces `readtable` of package-style.md.
 
 | Ending | Gives | Its values |
 |---|---|---|
-| `csv`, `tsv` | a sequence of maps, one a row, by the names in the first row; `header:off`: of sequences | texts |
+| `csv`, `tsv` | a sequence of maps, one a row, by the names in the first row; `header=false`: of sequences | texts |
 | `sift` | a sequence of maps | as written: number, text, truth value, date, decimal |
 | `jsonl` | a sequence | as in JSON |
 | `json`, `yaml`, `hocon` | what the file holds | number, text, truth value, sequence, map; no dates |
 
 - **Nothing is guessed in a CSV file.** A postal code `04101` keeps its zero. A text of digits already counts as a number
-  where one is needed, so only dates need `types:{opened:date}`. A field that does not fit is an error at its line.
+  where one is needed, so only dates need `types={opened:date}`. A field that does not fit is an error at its line.
 - An empty field is an empty text, and `null` is `none`; `given(r.note)` is false for both. A column whose name has a
   space is `r["Unit price"]`.
 - **A whole number too long for the engine's numbers stays a text**, so an identifier of 18 digits is not rounded.
 - **Data is never read as source.** `\bfseries` or `$` in a field prints as it stands.
 
-**Rows into pages.** `\groupby by:line {\stations}` gives a sequence of maps with `key` and `items`, in the order in
-which the keys first come; items without the field are a group whose key is nothing. `\total by:sold {\rows}` adds a field. `\tablerows\r{rows}{cells}` writes one row of a table
+**Rows into pages.** `\groupby[by=line]{\stations}` gives a sequence of maps with `key` and `items`, in the order in
+which the keys first come; items without the field are a group whose key is nothing. `\total[by=sold]{\rows}` adds a field. `\tablerows\r{rows}{cells}` writes one row of a table
 for each item and ends it. In a plot, `x:` and `y:` name fields or are keys.
 
 **Dates** are a new kind of value. `date("2027-05-04")` or `types:` makes one; only `YYYY-MM-DD` is read, for
@@ -212,9 +212,9 @@ written and counts as a number.
 | Written | Orders by |
 |---|---|
 | `\sort{\names}` | the items themselves |
-| `\sort by:sold {\stations}` | a field |
-| `\sort by:{line sold} order:{ascending descending} {\stations}` | the second field where the first is the same |
-| `\sort by:{r -> r.sold / r.days} {\stations}` | a key, computed once for each item |
+| `\sort[by=sold]{\stations}` | a field |
+| `\sort[by=line sold, order=ascending descending]{\stations}` | the second field where the first is the same |
+| `\sort[by=r -> r.sold / r.days]{\stations}` | a key, computed once for each item |
 
 - **Bare words are fields, `->` begins an expression.** In a function the field stands in quotes, and a key as it is:
   `sort(stations, by: "sold")`, `sort(stations, by: r -> r.sold)`.
@@ -223,7 +223,7 @@ written and counts as a number.
 - **What a column is, is decided once for the whole column**: numbers if all are, else truth values if all are, else dates if
   all are, else texts. If each pair decided for itself, 9, 10 and `1a` would go in a circle: 9 before 10
   as numbers, `10` before `1a` and `1a` before `9` as texts.
-- **Texts go in the order of the document's language**, so Évans is beside Evans; `order:characters` is the order of the
+- **Texts go in the order of the document's language**, so Évans is beside Evans; `order=characters` is the order of the
   code points. `\sortby` and `\sortwords` are gone; `\sortedgroups` stays for lists with letters as headings.
 - `\minimum by:` and `\maximum by:` give the item and not the field; `\groupby` takes the same `by:`.
 - **A comparison, `a, b -> …`, is a mistake, I think.** For a thousand items it runs some ten thousand times, a key a
@@ -252,8 +252,8 @@ Each names the file and line, in the manifest or the source.
 
 | Case | Message |
 |---|---|
-| not in the manifest | `\use: the package 'music' is not in texish.hocon: add it with texish add music` |
-| brought by another | `\use: 'theorem' is here only because solutions needs it: add it with texish add theorem@1.2.0` |
+| not in the manifest | `\usepackage: the package 'music' is not in texish.hocon: add it with texish add music` |
+| brought by another | `\usepackage: 'theorem' is here only because solutions needs it: add it with texish add theorem@1.2.0` |
 | no such version | `music has no release 1.0.9; the latest is 1.0.3` |
 | two major versions | `solutions needs theorem 2.0.0 and exam needs 1.4.0: name the one to use in packages of texish.hocon` |
 | checksum | `music 1.0.3 is not what texish.sum says: its release was changed. If you trust it, remove the line` |
@@ -263,9 +263,9 @@ Each names the file and line, in the manifest or the source.
 | typeface | `there is no typeface 'gentium' here: texish add gentium, or brew install edadma/tap/texish-fonts` |
 | license | `signs 1.0.0/texish.hocon:3: the typeface signs has no license file: its typeface.license names OFL.txt, which is not there` |
 | read-only | `document is what texish.hocon says and cannot be set; \title changes the title` |
-| two files | `\image: 'plan.png' is in images/ and in data/: write images/plan.png` |
-| letter case | `\image: there is no 'Harbor.jpg'; there is harbor.jpg` |
-| outside | `\include: '../../notes.texish' is outside the project, which is /Users/ann/harbor-lines` |
+| two files | `\includegraphics: 'plan.png' is in images/ and in data/: write images/plan.png` |
+| letter case | `\includegraphics: there is no 'Harbor.jpg'; there is harbor.jpg` |
+| outside | `\input: '../../notes.texish' is outside the project, which is /Users/ann/harbor-lines` |
 | data | `data/stations.csv:7: 'opened' is "June 1884", not a date such as 1884-06-01` |
 | field | `\sort: no item has a field 'sould'; there are name, line, opened, sold` |
 
