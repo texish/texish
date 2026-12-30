@@ -1,0 +1,303 @@
+module texish.typeset
+
+import texish.assets.{AssetKind, isRefusal, unreadable, whyUnread}
+
+import texish.engine.{
+  BoldItalicText, BoldText, FamilyFont, FeatureStyle, FontScale, ItalicText, MatchLowercase,
+  MatchUppercase, SmallCapsText, Times, UprightText
+}
+
+import texish.font.{
+  OtherFace, featureTagged, fontsOfFolder, isFontFile, isStyleWord, withFeature
+}
+
+import texish.lang.{
+  GivenOptions, HostObject, Position, TexishError, Token, Value, failure, foldersFor, meantBy,
+  unreadableFile
+}
+
+// How a font is written that a command takes, `{EB Garamond}[Numbers=OldStyle]`: the name of a typeface, a font file or a folder of
+// them, and the options in brackets after it or before it.
+
+// The faces of single styles.
+private val faceOptions: Vector[(string, Set[string])] = [
+  ("UprightFont", Set.empty()),
+  ("BoldFont", {"bold"}),
+  ("ItalicFont", {"italic"}),
+  ("BoldItalicFont", {"bold", "italic"}),
+  ("SlantedFont", {"slanted"}),
+  ("BoldSlantedFont", {"bold", "slanted"}),
+  ("SmallCapsFont", {"smallcaps"}),
+]
+
+// The features of single styles.
+private val styleOptions: Vector[(string, FeatureStyle)] = [
+  ("UprightFeatures", UprightText),
+  ("BoldFeatures", BoldText),
+  ("ItalicFeatures", ItalicText),
+  ("BoldItalicFeatures", BoldItalicText),
+  ("SmallCapsFeatures", SmallCapsText),
+]
+
+// What the value of an option that asks for features is made of.
+private data FeatureValue
+  // Words, each with the feature that it stands for.
+  InWords(words: Vector[(string, string)])
+
+  // The numbers up to `most`, of features whose tags begin with `letters`.
+  ByNumber(letters: string, most: int)
+
+  // The tags themselves.
+  AsTag
+
+private val featureOptions: Vector[(string, FeatureValue)] = [
+  (
+    "Numbers",
+    InWords([
+      ("OldStyle", "onum"),
+      ("Lining", "lnum"),
+      ("Proportional", "pnum"),
+      ("Monospaced", "tnum"),
+      ("SlashedZero", "zero"),
+    ]),
+  ),
+  (
+    "Ligatures",
+    InWords([
+      ("Common", "liga"),
+      ("Rare", "dlig"),
+      ("Historic", "hlig"),
+      ("Contextual", "clig"),
+    ].flatMap((word, tag) -> [(word, tag), (s"${word}Off", s"-$tag")])),
+  ),
+  ("StylisticSet", ByNumber("ss", 20)),
+  ("CharacterVariant", ByNumber("cv", 99)),
+  ("RawFeature", AsTag),
+]
+
+impl FeatureValue
+  // The feature that `word` asks for.
+  private read(word: string) -> Option[string] = self match
+    InWords(words) -> words.find(_.0 == word).map(_.1)
+    ByNumber(letters, most) ->
+      word.toIntOption.filter(1 <= _ <= most).map(number -> f"$letters${number}%02d")
+    AsTag -> featureTagged(word)
+
+  // What an error says that it takes.
+  private takes -> string = self match
+    InWords(_) -> s"${known.init.mkString(", ")} or ${known.last}"
+    ByNumber(_, most) -> s"a number from 1 to $most"
+    AsTag -> "four letters with a sign before them, +swsh or -kern"
+
+  // The words that it knows, if they are few.
+  private known -> Vector[string] = self match
+    InWords(words) -> words.map(_.0)
+    ByNumber(_, _) | AsTag -> []
+
+private val featureNames: Vector[string] = featureOptions.map(_.0)
+
+private val fontOptions: Vector[string] =
+  faceOptions.map(_.0) ++ ["Scale"] ++ featureNames ++ styleOptions.map(_.0)
+
+// Options that fonts have in LaTeX and not here, and how the same is said.
+private val elsewhere: Map[string, string] =
+  val ofLanguage = raw"the script and the language are those of the text, \language{…}"
+  val asFolder = raw"a file is named with its folder, BoldFont=type/Harbor-Bold.otf, or a folder of fonts is the font, \setmainfont{type/harbor/}"
+  {
+    "Color": raw"the color of text is \color{…}",
+    "Path": asFolder,
+    "Extension": asFolder,
+    "Script": ofLanguage,
+    "Language": ofLanguage,
+    "Renderer": "it is not needed",
+    "Mapping": "dashes and quotes are always read as they are typed, so it is not needed",
+  }
+
+// A font that has been read, for a command to find where the font was written.
+// It `isByPackage` where a package said it as it was read.
+private class GivenFont(
+    val font: FamilyFont,
+    val called: string,
+    val isByPackage: bool = false,
+): HostObject
+  override kind -> string = "a font"
+  override toString -> string = s"<font $called>"
+
+impl Display for GivenFont
+  display(out: Writer, spec: FormatSpec) = out.writeField(toString, spec)
+
+impl Typesetting
+  // Reads the font that `command` takes, with its options before the name or after it.
+  private fontArgument(command: string, place: Option[Position]) -> Result[GivenFont, TexishError]
+    val from = processor.searchDirs
+    val before = fontOptionsNext(command, place)?
+    val at = argumentPlace(place)
+    val named = processor.evalArgumentExpr(place)?
+    if named is Value.Native(given: GivenFont) then return Ok(given)
+    val after = fontOptionsNext(command, place)?
+    if after.keys.find(before.contains) is Some(twice)
+      return failure(
+        s"\\$command: the option '$twice' is given twice",
+        placeOf(after, twice, place),
+      )
+    val options = before followedBy after
+    val base = typefaceGiven(command, named.toString.trim, named, from, at)?
+    val faces = faceOptions.filter((name, _) -> options.contains(name)).traverse((name, style) ->
+      faceGiven(command, name, style, options(name), from, placeOf(options, name, place)))?
+    val typeface =
+      if faces.isEmpty then base
+      else fonts.withFaces(base, faces).mapErr(e -> TexishError(s"\\$command: ${e.message}", at))?
+    val styled = styleOptions.filter((name, _) -> options.contains(name)).traverse((name, style) ->
+      featuresOfStyle(command, name, options, place).map(features -> (style, features)))?
+    val font = FamilyFont(
+      typeface,
+      scaleGiven(command, options, place)?,
+      features = featuresGiven(command, options, place)?,
+      styleFeatures = styled,
+    )
+    // said here, where it was asked for, and not where the family is first used
+    val letter = font.scale match
+      MatchLowercase -> Some('x')
+      MatchUppercase -> Some('H')
+      Times(_) -> None
+    if letter is Some(c) then _ = fonts.heightOf(font, c).mapErr(e ->
+      TexishError(s"\\$command: ${e.message}", place))?
+    Ok(GivenFont(font, fonts.shownName(typeface)))
+
+  // The features that the option `name` has for one style, `BoldFeatures={Numbers=OldStyle}`.
+  private featuresOfStyle(
+      command: string,
+      name: string,
+      options: GivenOptions,
+      place: Option[Position],
+  ) -> Result[Set[string], TexishError]
+    val where = placeOf(options, name, place)
+    val written = options.written.get(name).fold([], _.tokens)
+    val own = s"$command: $name"
+    featuresGiven(own, optionsAmong(written, own, featureNames, where)?, where)
+
+  // The options in brackets that come next, if there are any.
+  private fontOptionsNext(
+      command: string,
+      place: Option[Position],
+  ) -> Result[GivenOptions, TexishError]
+    val written = processor.readOptionalArg()?.getOrElse([])
+    val at = written.flatMap(_.position).headOption orElse place
+    optionsAmong(written, command, fontOptions, at)
+
+  // The options that `written` gives `command`, those in `known`. For one that fonts have in LaTeX alone the error says what is
+  // written here.
+  private optionsAmong(
+      written: Vector[Token],
+      command: string,
+      known: Vector[string],
+      place: Option[Position],
+  ) -> Result[GivenOptions, TexishError]
+    if written.forall(_.isBlank) then return Ok(GivenOptions({}, {}))
+    processor.optionsIn(written, command, known, place).mapErr(e ->
+      val all = processor.optionsIn(written, command, known ++ elsewhere.keys, place)
+      all.ok.flatMap(_.keys.find(elsewhere.contains)).fold(e, name ->
+        TexishError(s"\\$command: there is no option $name here: ${elsewhere(name)}", e.position)))
+
+  // Where the value of the option `name` stands.
+  private placeOf(
+      given: GivenOptions,
+      name: string,
+      place: Option[Position],
+  ) -> Option[Position] =
+    given.written.get(name).flatMap(_.tokens.flatMap(_.position).headOption) orElse place
+
+  private scaleGiven(
+      command: string,
+      given: GivenOptions,
+      place: Option[Position],
+  ) -> Result[FontScale, TexishError]
+    if given.get("Scale") is not Some(value) then return Ok(Times(1.0))
+    if FontScale.read(value.toString) is Some(scale) then return Ok(scale)
+    // it may be a calculation
+    val computed = given.written.get("Scale").flatMap(written ->
+      processor.amountOfOption(written, place).ok.flatten)
+    computed match
+      Some(Value.Num(by)) if by > 0.0 and by.isFinite -> Ok(Times(by))
+      _ -> failure(
+        s"\\$command: Scale is a number above 0, MatchLowercase or MatchUppercase, and not '$value'${meantBy(value.toString, FontScale.names)}",
+        placeOf(given, "Scale", place),
+      )
+
+  // The features that the options `given` ask for.
+  private featuresGiven(
+      command: string,
+      given: GivenOptions,
+      place: Option[Position],
+  ) -> Result[Set[string], TexishError]
+    var features: Set[string] = {}
+    for (option, taken) in featureOptions if given.get(option) is Some(value)
+      // a comma parts two of them, in braces
+      for word in value.toString.split(',').map(_.trim)
+        taken.read(word) match
+          Some(feature) -> features = withFeature(features, feature)
+          None ->
+            val advice =
+              if option == "Ligatures" and word == "TeX" then
+                ": dashes and quotes are always read as they are typed, so TeX is not needed"
+              else meantBy(word, taken.known)
+            return failure(
+              s"\\$command: $option is ${taken.takes}, and not '$word'$advice",
+              placeOf(given, option, place),
+            )
+    Ok(features)
+
+  // The name of the typeface that `name` means, which is that of a typeface, of a font file or, where it has a `/` in it, of a
+  // folder. A file and a folder are looked for from where `value`, which the name is from, was written, or in the folders `from`.
+  private typefaceGiven(
+      command: string,
+      name: string,
+      value: Value,
+      from: Vector[string],
+      place: Option[Position],
+  ) -> Result[string, TexishError]
+    if isFontFile(name) then
+      val found = processor
+        .findFile(AssetKind.Font, name, foldersFor(value, from))
+        .mapErr(unreadableFile(command, name, _, place))?
+      fonts.openFile(found).mapErr(e -> TexishError(s"\\$command: ${e.message}", place))
+    elif name contains "/" then folderGiven(command, name, foldersFor(value, from), place)
+    else typefaceNamed(command, name, place)
+
+  private folderGiven(
+      command: string,
+      name: string,
+      from: Vector[string],
+      place: Option[Position],
+  ) -> Result[string, TexishError]
+    val folder = processor.assets.folder(name, from).mapErr(e ->
+      val why =
+        if isRefusal(e) then unreadable(name, e) else s"there is no folder '$name'${whyUnread(e)}"
+      TexishError(s"\\$command: $why", place))?
+    val files = fontsOfFolder(folder.names(_)).map(folder.file(_))
+    if files.isEmpty
+      return failure(s"\\$command: the folder '$name' has no .ttf or .otf file in it", place)
+    fonts.openFolder(name, files).mapErr(e -> TexishError(s"\\$command: ${e.message}", place))
+
+  // The face for `style` that `value` names, the value of the option `option`: a font file, or a typeface with the words of a style
+  // after it, without which it is the upright one in the weight of text. A name may itself end in such a word, as Archivo Black.
+  private faceGiven(
+      command: string,
+      option: string,
+      style: Set[string],
+      value: Value,
+      from: Vector[string],
+      place: Option[Position],
+  ) -> Result[OtherFace, TexishError]
+    val own = s"$command: $option"
+    val name = value.toString.trim
+    val words = name.words
+    val styled = words.drop(1).reverse.takeWhile(isStyleWord).length
+    if isFontFile(name) or styled == 0
+      return typefaceGiven(own, name, value, from, place).map(OtherFace(style, _))
+    called(count: int) -> string = words.dropRight(count).mkString(" ")
+    val isFolder = name contains "/"
+    val count = if isFolder then styled else (0..styled).find(taken ->
+      fonts.hasTypeface(called(taken))) getOrElse styled
+    val typeface = typefaceGiven(own, called(count), value, from, place)?
+    Ok(OtherFace(style, typeface, words.takeRight(count).map(_.toLower).toSet.excl("regular")))

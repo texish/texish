@@ -52,12 +52,24 @@ Text in Noto Serif, \sans{this in Noto Sans, which goes with it}, and \mono{this
 | `\setmonofont{JetBrains Mono}` | the monospaced, for `\mono`, `\ttfamily`, `\verb`, `\url`, `verbatim` and `code` |
 | `\fontspec{Cinzel}` | goes on in this typeface, in the size, weight and slope of the text. The families stay as they are, so `\sans` after it is in the sans-serif of the document |
 
-- All four hold to the end of the group. The size, the weight and the slope stay as they are.
+| `\newfontfamily\signs{Cinzel}` | makes the command `\signs`, which goes on in that typeface, as `\fontspec{Cinzel}` does. It is an error where there is a `\signs` |
+| `\renewfontfamily\signs{…}` | the same for a name that has a meaning; it is an error where it has none |
+| `\providefontfamily\signs{…}` | the same where the name has no meaning, and nothing where it has one, as for a package that proposes a typeface |
+| `\setfontfamily\signs{…}` | the same in either case |
+| `\addfontfeatures{Numbers=OldStyle}` | goes on with these [features](#files-and-features), over those of the font, until the group ends or `\normalfont` |
+
+```texish
+\newfontfamily\signs{Noto Sans}[Scale=0.9]
+The words {\signs in this typeface} and those in the other.
+```
+
+- All of them hold to the end of the group. The size, the weight and the slope stay as they are.
 - **Where you name no sans-serif**, it is the companion of the main typeface: Noto Sans for Noto Serif, Alegreya Sans for Alegreya. A main typeface that is
   itself a sans-serif is its own. For any other it is Latin Modern Sans. The same goes for the monospaced, with Latin Modern Mono. A package of a
   typeface [names its companions](projects.md#typefaces) with `sans` and `mono`.
 - **What the document says holds over what a package says**, whether it stands before the `\use` or after it. Of two packages the later holds.
-- **`code` is in JetBrains Mono** until `\setmonofont` is said. `\set codefont {…}` chooses it alone.
+- **`code` is in JetBrains Mono** until `\setmonofont` is said. `\setfontfamily\codefont{…}` chooses it alone, with options where it has some,
+  and `\setfontfamily\verbatimfont{…}` that of `verbatim`.
 - A running head and a page number are in the families outside all groups, also where a page ends in a group with others.
 
 **`Scale` makes the letters of a family larger or smaller** than the size of the text, in brackets after the name or before it:
@@ -80,6 +92,50 @@ are those of the letters as they are drawn. A typeface that has no x cannot be m
 \setsansfont: typeface 'bravura' has no x by which its letters could be matched to others: give Scale a number (line 1, column 1):
 \setsansfont{Bravura}[Scale=MatchLowercase]
 ```
+
+## Files and features
+
+**Where one of these commands takes a typeface, it takes a font of yours too**: a file, whose name ends in `.otf` or `.ttf`, or a folder of
+them, written with a slash. They are found as [every file](projects.md#naming-files) is that a document names.
+
+```text
+\setmainfont{type/harbor/}
+\newfontfamily\signs{type/Signs.otf}
+```
+
+In a folder each file has the weight and the slope that it says of itself. A file by itself is the upright face, and the others of its family are
+given by options, as is another choice among the faces of a typeface:
+
+```text
+\setmainfont{Harbor-Regular.otf}[
+  BoldFont=Harbor-Bold.otf,
+  ItalicFont=Harbor-Italic.otf,
+]
+\setmainfont{EB Garamond}[BoldFont=EB Garamond SemiBold]
+```
+
+| Option | What it is |
+|---|---|
+| `UprightFont`, `BoldFont`, `ItalicFont`, `BoldItalicFont`, `SlantedFont`, `BoldSlantedFont`, `SmallCapsFont` | the face for that style: a file, or a typeface with the words of a style after it. Without such words it is the regular one |
+| `Scale` | a number, `MatchLowercase` or `MatchUppercase`, [as above](#the-families-of-a-document) |
+| `Numbers` | figures: `OldStyle` or `Lining`, `Proportional` or `Monospaced`, and `SlashedZero` |
+| `Ligatures` | letters cut as one: `Common`, `Rare`, `Historic`, `Contextual`. With `Off` after it, `CommonOff`, they are left out |
+| `StylisticSet`, `CharacterVariant` | other shapes that the font has, by their number, up to 20 and up to 99 |
+| `RawFeature` | any other feature, by its four letters with a sign: `+swsh`, or `-kern` to leave it out |
+| `UprightFeatures`, `BoldFeatures`, `ItalicFeatures`, `BoldItalicFeatures`, `SmallCapsFeatures` | features for text of that style alone, in braces: `BoldFeatures={Numbers=Lining}` |
+
+Several values of one option are in braces, `Numbers={OldStyle, Proportional}`. The features are those of the font, and its companions do not
+have them. `\addfontfeatures` takes the options from `Numbers` to `RawFeature`:
+
+```texish
+\setmainfont{New Computer Modern}[Numbers=OldStyle]
+In 1998, and {\addfontfeatures{Numbers=Lining} in 1998}.
+```
+
+- A style that the font has no face for is set in the nearest, with a warning, and a bold is drawn heavier.
+- A feature that the font has not is warned of.
+- What fontspec has besides is written in another way: `Color` is `\color`; for `Path` and `Extension` a file is named with its folder, or the
+  folder is the font; the script and the language are those of the text.
 
 ## Typeface and size
 

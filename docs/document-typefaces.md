@@ -142,7 +142,7 @@ For one element there is its style: `\addto\titlestyle{\fontspec{Cinzel}}`.
 | `\setmonofont{font}[options]` | the monospaced, for `\texttt`, `\ttfamily`, `\verb`, `\url`, `verbatim` and `code` |
 | `\setmathfont{font}[options]` | the font of formulas ([below](#5-the-math-font)) |
 | `\newfontfamily\signs{font}[options]` | makes `\signs`, which goes on in that typeface, as `\sffamily` does in its own. An error where there is a `\signs` |
-| `\renewfontfamily`, `\providefontfamily`, `\setfontfamily` | the same where there is one already; where there is none yet; in either case |
+| `\renewfontfamily`, `\providefontfamily`, `\setfontfamily` | the same where there is one already; where there is none yet; in either case. A command that the document has made so holds over a package that makes it |
 | `\fontspec{font}[options]` | goes on in that typeface to the end of the group, in the size, weight and slope of the text |
 | `\addfontfeatures{options}` | goes on with these features, over those of the family |
 
@@ -154,7 +154,7 @@ A **font** is one of these:
 
 - **the name of a typeface**, `EB Garamond`. Capitals, spaces and hyphens do not count, so `ebgaramond` is the same;
 - **its short name**, by which it stands in `texish.hocon`: `lmroman`, `cjksc`, `heading` in `heading { google = "Playfair Display" }`;
-- **a folder of font files**, `type/harbor/`, each with the weight and slope that it says of itself, as in `fonts/` of a project;
+- **a folder of font files**, `type/harbor/`, known by the slash in it, each with the weight and slope that it says of itself, as in `fonts/` of a project;
 - **a file**, where it ends in `.otf` or `.ttf`: `\setmainfont{Harbor-Regular.otf}`. Files and folders are found as every file is
   that a document names.
 
@@ -225,7 +225,10 @@ A typeface with a name and a folder have their faces already. The options are fo
 | `UprightFeatures`, `BoldFeatures`, `ItalicFeatures`, `BoldItalicFeatures`, `SmallCapsFeatures` | features for that style alone |
 
 - A style without a file is set as today: in the nearest face, with a warning, and a bold is drawn heavier.
-- Files named so have the style that the option says, whatever their tables say.
+- Files named so have the style that the option says, whatever their tables say. A file that is the font itself is its upright face.
+- `BoldFont=Cinzel`, with no words of a style, is the regular face of that typeface.
+- Features go with the font that they are said of. The companions have its `Scale`, and not its features, which mean something else in another design.
+- For the features of one style, slanted counts as italic, and `SmallCapsFeatures` come over those of the weight and slope.
 - An option that is none of these is an error, with the one that may have been meant. For an option of fontspec it says the way to do it here:
   `Color` is `\color`, `Path` and `Extension` are a folder.
 - A feature that the font has not is warned of, as now.
@@ -369,7 +372,7 @@ Each piece is one agent's work, with its tests, its pages of the reference and i
 | 1 | **Names of typefaces.** `title`, `kind`, `sans`, `mono` in descriptions and manifests; full names, names without capitals and spaces, family names of files; messages. Latin Modern and Noto parted into their designs, the style words `sans` and `mono` still leading there | 8 of the engine, 45 descriptions, 6 of tests | no |
 | 2 | **The three families.** The text knows which family it is in; `\setmainfont`, `\setsansfont`, `\setmonofont` with a name and `Scale`; `\fontspec`; the document over packages; heads and feet. The seven faults of section 1. The older names stay for a while, [as below](#the-older-names-until-the-packages-are-converted) | 15 and 12 | no: options in brackets are read already in some places. `\textsf` or `\sans`, whichever is there |
 | 3 | **The math font.** `\setmathfont`, `cmap` 14, the two hands, the empty set, `math` in a description. Compared with LuaLaTeX by `tools/math-shakedown` in three fonts | 9 and 5 | no |
-| 4 | **Files, features and commands for families.** The options of section 4, folders, `\newfontfamily` and the others, `\addfontfeatures`. `\loadfont` and `\fontfeatures` go | 8 and 8 | yes: brackets with nested braces, and a command as an argument |
+| 4 | **Files, features and commands for families.** The options of section 4, folders, `\newfontfamily` and the others, `\addfontfeatures`. `\loadfont` and `\fontfeatures` stay with the older names | 8 and 8 | yes: brackets with nested braces, and a command as an argument |
 | 5 | **The packages.** `\docfont` goes and `\headingfont` becomes a command in all styles; `\codefont` and `\verbatimfont`; the older names of piece 2 go; examples | 4 packages here, 13 in repositories of their own, 5 of the engine, 12 of tests, 30 examples | yes: every line of a style changes in both, so it is best done in the pass that renames the packages |
 | 6 | **Optical sizes**, with the cuts of Latin Modern in all formats of release | 7, 3 descriptions, 32 fonts, 4 of tests | no |
 
@@ -382,7 +385,7 @@ The packages in repositories of their own are not right with an older texish aft
 
 ### The older names, until the packages are converted
 
-**`\typeface`, `\font` with a typeface, `\sfdefault`, `\ttdefault`, `monofont`, `monoscale` and the style words `sans` and `mono` stay until piece 5.** The packages
+**`\typeface`, `\font` with a typeface, `\sfdefault`, `\ttdefault`, `\loadfont`, `\fontfeatures`, `monofont`, `monoscale` and the style words `sans` and `mono` stay until piece 5.** The packages
 in repositories of their own and the books use them, and all are converted in one pass. Each only says one of the things of section 2 in another way,
 with no way of its own to a font, so that taking them away is a deletion:
 
@@ -391,10 +394,12 @@ with no way of its own to a font, so that taking them away is a deletion:
 | `\typeface{x}`, `\font x 11 regular` | x in the place of the main family, with its companions, for a passage: heads and `\docfont` do not follow. Said by a package while it is read, it is what the package proposes for the document, whose own choice holds |
 | `\sfdefault{x}` | `\setsansfont` with the companion of x |
 | `\ttdefault{x}`, `monofont`, `monoscale` | `\setmonofont` with the companion of x and a `Scale`, where nobody has said `\setmonofont`; `code` does not follow |
+| `\loadfont{harbor}{Harbor.otf}` | a face of a typeface called `harbor`, as a file is one that a folder or an option gives |
+| `\fontfeatures{…}` | features over those of the family, as `\addfontfeatures` has them, in other words; `\normalfont` leaves them (`lastingFeatures`) |
 | the style words | `\sffamily` and `\ttfamily` |
 | `\docfont` | the name of the main typeface, by `\maintypeface`, until a package or the document defines it otherwise |
 
-The code of all but the style words and `\docfont` stands together at the end of `texish/typeset/font_families.avin`.
+The code of all but the style words and `\docfont` stands together at the end of `texish/typeset/font_families.avin`, and the words of `\fontfeatures` at the end of `texish/font/features.avin`.
 
 
 ## 10. Decided by the user

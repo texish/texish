@@ -56,7 +56,7 @@ there are no sections and no lists.
 | `\renewcommand{\figurename}{Fig.}` | `\def figurename {Fig.}` |
 | `\setlength{\parindent}{0pt}` | `\set parindent {0pt}`; the other works too |
 | `\geometry{margin=1in}` | `\geometry margin:1in paper:a5 bottom:22mm`, options without braces or commas, before the first words. There is no setting `margin` |
-| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\setmainfont{Noto Serif}\fontsize{11pt}\set baselineskip {13pt}`, after `\use`. `\setsansfont` and `\setmonofont` are there too, with `[Scale=0.9]` |
+| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\setmainfont{Noto Serif}\fontsize{11pt}\set baselineskip {13pt}`, after `\use`. `\setsansfont`, `\setmonofont`, `\newfontfamily`, `\fontspec` and `\addfontfeatures` are there too, with `[Scale=0.9, BoldFont=…, Numbers=OldStyle]` |
 | `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}` | `\bold{x}` `\italic{x}` `\mono{x}` `\smallcaps{x}` `\sans{x}`; `\emph{x}` is the same |
 | `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}`, `\mono{x}` |
 | `\vspace{6pt}` `\hspace{6pt}` | `\vskip 6pt` or `\vskip {6pt}`, `\hskip 6pt` |

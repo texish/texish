@@ -1,28 +1,35 @@
 module texish.typeset
 
+import texish.assets.AssetKind
+
 import texish.engine.{
-  FamilyFont, FontChoice, FontFamilies, FontScale, MainFamily, MatchLowercase, MatchUppercase,
-  MonoFamily, OwnTypeface, PackageChoice, SaidFont, SansFamily, TextFamily, TextFont, Times
+  FamilyFont, FontChoice, FontFamilies, FontScale, MainFamily, MatchLowercase, MonoFamily,
+  OwnTypeface, PackageChoice, SaidFont, SansFamily, TextFamily, TextFont, Times
 }
 
-import texish.font.{Mono, Sans, TypefaceKind}
+import texish.font.{Mono, Sans, TypefaceKind, featureNamed, withFeature}
 
 import texish.lang.{
-  Bracket, Macro, Outcome, Position, Setting, Text, TexishError, Token, Value, failure, meantBy,
-  partedAtCommas
+  AfterOptions, BeginGroup, Code, ControlSeq, EndGroup, Held, Here, Macro, OfValue, Outcome, Part,
+  Position, Processor, Setting, Target, Text, TexishError, Token, Undefined, Value, Variable,
+  assign, failure, foldersFor, nearestTo, takeReach, unreadableFile
 }
 
-// The commands that say what the three families of the document are, the main one, the sans-serif and the monospaced, and the one
-// that sets some words in a typeface of its own. All hold to the end of the group.
+// The commands that say what the three families of the document are, the main one, the sans-serif and the monospaced, those that set
+// some words in a typeface of its own, and those that make such a command. How a font is written that they take is
+// in [Typesetting.fontArgument]. All hold to the end of the group.
 //
 // **The main family is changed in one place**, [Typesetting.setMainFont]; what goes by the main typeface asks
 // `engine.families.mainFont` when it is set, as the companions do.
 private registerFontFamilies(t: Typesetting)
-  // `\setmainfont{font}[options]`, `\setsansfont` and `\setmonofont`: a family of the document. The options may stand before the
-  // name too. What the document says holds over what a package says while it is read, whichever comes first.
+  // The font that `command` takes, which is found where it is written.
+  fontOf(command: string) -> Part = Part.Found(place -> t.fontArgument(command, place))
+
+  // `\setmainfont{font}[options]`, `\setsansfont` and `\setmonofont`: a family of the document. What the document says holds over
+  // what a package says while it is read, whichever comes first.
   family(name: string, set: (FamilyFont, bool) -> Outcome) =
-    t.processor.registerChange(name, [Bracket, Setting, Bracket], (_, place) ->
-      val font = t.familyFontArgument(name, place)?
+    t.processor.registerChange(name, [fontOf(name)], (_, place) ->
+      val font = t.fontArgument(name, place)?.font
       set(font, t.engine.isInPackage).mapErr(_.at(place)))
   family("setmainfont", (font, byPackage) -> t.setMainFont(font, byPackage))
   family("setsansfont", (font, byPackage) ->
@@ -32,14 +39,76 @@ private registerFontFamilies(t: Typesetting)
 
   // `\fontspec{font}[options]`: goes on in that typeface, in the size, the weight and the slope of the text. The families stay as
   // they are.
-  t.processor.registerChange("fontspec", [Bracket, Setting, Bracket], (_, place) ->
-    val font = t.familyFontArgument("fontspec", place)?
+  t.processor.registerChange("fontspec", [fontOf("fontspec")], (_, place) ->
+    val font = t.fontArgument("fontspec", place)?.font
     t.changeFont(_ with {family = OwnTypeface(font)}, place))
+
+  // `\addfontfeatures{options}`: features for what follows, over those of the family that it is in, whichever that is, until
+  // `\normalfont`.
+  t.processor.registerChange("addfontfeatures", [Setting], (p, place) ->
+    val at = t.argumentPlace(place)
+    val written = p.readBareArgument(place)?
+    val given = t.optionsAmong(written, "addfontfeatures", featureNames, at)?
+    val features = t.featuresGiven("addfontfeatures", given, at)?
+    t.changeFont(_ featuring features, place))
+
+  // `\newfontfamily\signs{font}[options]` and its kin: `\signs`, which goes on in that typeface as `\fontspec` does.
+  for (command, when) in [
+    ("newfontfamily", WhereNone),
+    ("renewfontfamily", InPlaceOfOne),
+    ("providefontfamily", UnlessThere),
+    ("setfontfamily", Always),
+  ]
+    t.processor.registerAction(command, (_, place) -> t.defineFontFamily(command, when, place))
 
   registerOldNames(t)
 
-// What a font may be given in brackets.
-private val fontOptions = ["Scale"]
+// Which names a command that makes another is for.
+private data MadeWhen
+  // Those that have no meaning. Any other is an error.
+  WhereNone
+  // Those that have one. Any other is an error.
+  InPlaceOfOne
+  // Those that have none. One that has keeps it.
+  UnlessThere
+  Always
+
+// The command that goes on in the typeface `given`: a macro with nothing but that, which is changed, copied and added to as others
+// are.
+private fontCommand(name: string, given: GivenFont, place: Option[Position]) -> Value
+  val held = Token.Held(Variable(name, Value.Native(given)), place)
+  Value.Macro(
+    [],
+    Code([ControlSeq("fontspec", place), BeginGroup(place), held, EndGroup(place)]),
+    place,
+  )
+
+// The typeface that a command goes on in which [fontCommand] has made; `None` for any other.
+private fontOfCommand(value: Value) -> Option[GivenFont] = value match
+  Value.Macro([], body, _) -> body.tokens match
+    [ControlSeq("fontspec", _), BeginGroup(_), Held(variable, _), EndGroup(_)] ->
+      variable.value match
+        Value.Native(given: GivenFont) -> Some(given)
+        _ -> None
+    _ -> None
+  _ -> None
+
+// Whether a command that is `before` goes on in `made` already, or was made at `place` too, as in the turns of a loop.
+private isSameCommand(before: Value, made: GivenFont, place: Option[Position]) -> bool =
+  val isMadeHere = (before, place) match
+    (Value.Macro(_, _, Some(there)), Some(here)) ->
+      there.source === here.source and there.offset == here.offset
+    _ -> false
+  isMadeHere or fontOfCommand(before).exists(_.font == made.font)
+
+// What there is by the name `name`, which has the meaning `value`, as an error at `place` says it.
+private meaningThere(name: string, value: Value, place: Option[Position]) -> string = value match
+  Value.Macro(_, _, Some(there)) ->
+    val file = if place.exists(_.source === there.source) then ""
+      else there.source.name.fold("", file -> s" of $file")
+    s"a command \\$name already, defined in line ${there.line}$file"
+  Value.Macro(_, _, None) -> s"a command \\$name already"
+  _ -> s"a variable $name already"
 
 impl Typesetting
   // Has the main family be `font` from here on, with what goes with it.
@@ -52,71 +121,75 @@ impl Typesetting
   private setFamilies(change: FontFamilies -> FontFamilies) -> Outcome =
     engine.selectText(engine.textFont, change(engine.families))
 
-  // Reads a font as the commands above take it, a name of a typeface and its options in brackets.
-  private familyFontArgument(
+  // `\newfontfamily\signs{font}[options]`, or `{\signs}`, and the others that `command` is one of. The command that is made holds as
+  // far as one of `\newcommand` does.
+  //
+  // What the document says holds over what a package says, whichever comes first: where the command is one that the document has made in
+  // this way, a package that is read leaves it.
+  private defineFontFamily(command: string, when: MadeWhen, place: Option[Position]) -> Outcome
+    val reach = takeReach(processor)
+    val target = commandToMake(command, place)?
+    val name = target.name
+    val given = fontArgument(command, place)?
+    val made = GivenFont(given.font, given.called, engine.isInPackage)
+    val before = processor.handler.variables.look(name)
+    val isOfTexish = processor.lookupPrimitive(name).isDefined or handler.hasCommand(name)
+    val isThere = before is not Undefined or isOfTexish
+    if target is not OfValue(_)
+      when match
+        WhereNone ->
+          // in a macro only what it has defined itself is in the way, which ends with it as this does
+          val isOwn = reach == Here and processor.handler.variables.running >= 0
+          if before is not Undefined and not isOwn and not isSameCommand(before, made, place)
+            return failure(
+              s"there is ${meaningThere(name, before, place)}; \\renewfontfamily\\$name{…} replaces it",
+              place,
+            )
+          if before is Undefined and isOfTexish
+            return failure(
+              s"there is a command \\$name already, of texish; \\renewfontfamily\\$name{…} replaces it",
+              place,
+            )
+        InPlaceOfOne -> if not isThere
+          val names = processor.handler.variables.namesOf(_ is Value.Macro(_, _, _))
+          val advice = nearestTo(name, names)
+            .fold(s"\\newfontfamily\\$name{…} makes one", near -> s"did you mean \\$near?")
+          return failure(s"there is no command \\$name to replace; $advice", place)
+        UnlessThere -> if isThere then return Ok(())
+        Always -> ()
+      if made.isByPackage and fontOfCommand(before).exists(not _.isByPackage) then return Ok(())
+      processor.noteMaker(name, place)
+    assign(processor, target, fontCommand(name, made, place), reach)
+
+  // Reads the name of the command that `command` is to make, `\signs` or `{\signs}`.
+  private commandToMake(
       command: string,
       place: Option[Position],
-  ) -> Result[FamilyFont, TexishError]
-    val before = processor.readOptionalArg().getOrElse([])
-    val at = argumentPlace(place)
-    val typeface = typefaceNamed(command, textArgument(place)?, at)?
-    val after = processor.readOptionalArg().getOrElse([])
-    var font = FamilyFont(typeface)
-    // `Scale` is the only one there is
-    for (_, value) in fontOptionsIn(
-      command,
-      before,
-      place,
-    )? ++ fontOptionsIn(command, after, place)?
-      val scale = FontScale.read(value).okOr(TexishError(
-        s"\\$command: Scale is a number above 0, MatchLowercase or MatchUppercase, and not '$value'${meantBy(value, FontScale.names)}",
-        place,
-      ))?
-      font = font with {scale = scale}
-    // said here, where it was asked for, and not where the family is first used
-    val letter = font.scale match
-      MatchLowercase -> Some('x')
-      MatchUppercase -> Some('H')
-      Times(_) -> None
-    if letter is Some(c) then _ = fonts.heightOf(font, c).mapErr(e ->
-      TexishError(s"\\$command: ${e.message}", place))?
-    Ok(font)
-
-  // The options that stand between the brackets, `Scale=0.9`, each with its value as text. All that goes by how options are
-  // written in brackets is here.
-  private fontOptionsIn(
-      command: string,
-      written: Vector[Token],
-      place: Option[Position],
-  ) -> Result[Vector[(string, string)], TexishError]
-    val found = Buffer[(string, string)]()
-    for part in partedAtCommas(written) if part.exists(not _.isBlank)
-      val at = part.flatMap(_.position).headOption orElse place
-      val sign = part.indexWhere(token -> token is Text(s, _) and s.contains("="))
-      if sign < 0
+  ) -> Result[Target, TexishError]
+    processor.skipArgumentSpaces()
+    val isInBraces = processor.peekToken() is BeginGroup(_)
+    if isInBraces
+      processor.nextToken()
+      processor.skipSpaces()
+    if processor.peekToken() is Text(s, at) and at.flatMap(_.call).isEmpty
+      return failure(
+        s"\\$command: a command is named with its backslash, \\$command\\${s.takeWhile(_.isLetter)}{…}",
+        at orElse place,
+      )
+    val target = processor.readTarget(command, place)?
+    if isInBraces
+      processor.skipSpaces()
+      if processor.peekToken() is not EndGroup(_)
         return failure(
-          s"\\$command: '${sourceText(part).trim}' is no option; an option has a value, Scale=0.9",
-          at,
+          s"\\$command{\\${target.name}} has the name of the command alone in its braces",
+          processor.peekToken().position orElse place,
         )
-      val (before, after) = sourceText([part(sign)]).splitOnce("=").get
-      val name = (sourceText(part.take(sign)) + before).trim
-      if not fontOptions.contains(name)
-        return failure(
-          s"\\$command: there is no option '$name'${meantBy(name, fontOptions)}; it takes ${fontOptions.mkString(", ")}",
-          at,
-        )
-      val rest = part.drop(sign + 1)
-      // a macro or a variable gives the value where one stands there
-      val value =
-        if rest.exists(_.isNamed)
-          processor.evalAmount(Text(after, at) +: rest, place)?.toString
-        else after + sourceText(rest)
-      found += (name, value.trim)
-    Ok(found.toVector)
+      processor.nextToken()
+    Ok(target)
 
-  // What the monospaced family is in now.
-  private monoFont() -> Result[FamilyFont, TexishError] =
-    fonts.familyFont(MonoFamily, familiesWithSettings(engine.families)?)
+  // What `text` is set in now, with its family.
+  private fontOfText(text: TextFont) -> Result[FamilyFont, TexishError] =
+    fonts.familyFont(text.family, familiesWithSettings(engine.families)?)
 
   // The font that text asks for by `text`, where the families are `families`.
   private resolveFont(text: TextFont, families: FontFamilies) -> Result[FontChoice, TexishError] =
@@ -126,9 +199,36 @@ impl Typesetting
 //
 // Each of these only says one of the things above in another way: `\typeface{…}` and `\font …`, which put a typeface in the place of
 // the main one for a passage; `\sfdefault{…}`, `\ttdefault{…}` and the settings `monofont` and `monoscale`, which are
-// `\setsansfont` and `\setmonofont`; and `\docfont`, the typeface of what packages set.
+// `\setsansfont` and `\setmonofont`; `\docfont`, the typeface of what packages set; `\loadfont`, which gives a font file a name, as a
+// command of `\newfontfamily` or a folder does; and `\fontfeatures{…}`, which is `\addfontfeatures` but that `\normalfont` does not
+// end it.
 private registerOldNames(t: Typesetting)
   val p = t.processor
+
+  // `\loadfont style:tags {name}{file}`: a font file as a face of the typeface `name`, looked for as every file
+  // is that a document names. The face is that of the weight and slope the file says it has, or of the style given;
+  // each file of a family is loaded so, under one name.
+  p.registerNote("loadfont", (_, place) ->
+    val from = p.searchDirs
+    val given = t.optionsOf("loadfont", ["style"], place, before = AfterOptions.ContentFollows)?
+    val style = given.get("style").map(tags -> styleOf(tags.toString))
+    val name = p.evalArgumentExpr(place)?
+    val file = p.evalArgumentExpr(place)?
+    (name, file) match
+      (Value.Text(typeface, _), Value.Text(named, _)) ->
+        val searched = foldersFor(file, from)
+        p
+          .findFile(AssetKind.Font, named, searched)
+          .mapErr(unreadableFile("loadfont", named, _, place))?
+        t.fonts.load(typeface, named, searched, style = style).mapErr(_.at(place))
+      _ -> failure(raw"\loadfont expects <name> <path>", place))
+
+  // `\fontfeatures{…}`: OpenType features for the text, whatever font it goes on in, by their four letters, `ss01`, or
+  // for figures `oldstyle`, `lining`, `proportional` and `tabular`. One with a `-` before it is not used.
+  p.registerChange("fontfeatures", [Setting], (_, place) ->
+    val at = t.argumentPlace(place)
+    val features = featuresIn(raw"\fontfeatures", t.textArgument(place)?, at)?
+    t.changeFont(_ featuringForGood features, place))
 
   // `\typeface{name}`: another typeface in the place of the main one, in the size, the weight and the shape of the text. Text in
   // the sans-serif or the monospaced goes on in that of the typeface where it has one.
@@ -226,6 +326,22 @@ impl Typesetting
         )
       Ok(())
     else putInMain(name, isDocfont, _.roman, place)
+
+// The features that `text` names for `command`, which is `\fontfeatures` or a setting of listings.
+private featuresIn(
+    command: string,
+    text: string,
+    place: Option[Position],
+) -> Result[Set[string], TexishError]
+  var found: Set[string] = {}
+  for word in text.words
+    featureNamed(word) match
+      Some(feature) -> found = withFeature(found, feature)
+      None -> return failure(
+        s"$command: '$word' is no feature (oldstyle, lining, proportional, tabular, or four letters, as ss01)",
+        place,
+      )
+  Ok(found)
 
 // The scale that the setting `monoscale` asks for: a number, or `matchlowercase` in letters of either size.
 private scaleOfSetting(written: string) -> Option[FontScale] =
