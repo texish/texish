@@ -104,8 +104,8 @@ It has to be asked for again wherever the paper is chosen: `-p a4`, `paper` in t
 | protrusion | off in this commit | off | on, as [decided](#decided) | P 377 |
 | `\sloppy` | 9999 and 3em | the same | *alike* | B 121 |
 | `\smallskip`, `\medskip`, `\bigskip` | 3, 6, 12, each plus and minus a third | the same | *alike* | B 32 |
-| `\raggedright`, `\raggedleft`: fill of the lines | evened, `raggedstretch` 2em, hyphens for 500 | 0 plus 1fil, hyphens for 50 | *stays* ([1](#exceptions-proposed)) | B 82 |
-| `\centering`: fill of the lines | the same | the same | *stays* ([1](#exceptions-proposed)) | B 86 |
+| `\raggedright`, `\raggedleft`: fill of the lines | evened, `raggedstretch` 2em, hyphens for 500 | 0 plus 1fil, hyphens for 50 | *stays* ([1](#exceptions)) | B 82 |
+| `\centering`: fill of the lines | the same | the same | *stays* ([1](#exceptions)) | B 86 |
 | the indent of a paragraph in all three | that of the text, 15 | 0 | **change** | B 86 to 110 |
 
 The indent in `\centering` is a fault as well: the first line of a paragraph is 7.5pt off the center.
@@ -173,7 +173,7 @@ LaTeX gives the spaces in ex of the text (4.31pt), and so should texish, as macr
 | levels with a number | section to subsubsection | the same in `article` | *alike* | |
 | first paragraph below | flush | flush | *alike* | |
 | a long title: later lines | under the title, not the number | the same | *alike* | |
-| a long title: its lines | ragged | justified | *stays* ([2](#exceptions-proposed)) | B 65, `\leftpar` |
+| a long title: its lines | ragged | justified | *stays* ([2](#exceptions)) | B 65, `\leftpar` |
 
 From line to line with nothing stretched, which is what a test should hold to:
 
@@ -281,7 +281,7 @@ setting, `parsep`, 4 plus 2 minus 1, which `itemsep` is added to. **A package th
 | the paragraphs of a note | flush | indented by 1em | **change** | `page_matter.avin` 258 |
 | `\marginpar`: width, distance | 54, 10 | 65, 11 | **change** | D 857 |
 | size | 8 on 9.6 | that of the text | **change** | D 860 |
-| lines | ragged | justified | *stays* ([3](#exceptions-proposed)) | D 860 |
+| lines | ragged | justified | *stays* ([3](#exceptions)) | D 860 |
 | between two notes | 5 | 5 | *alike* | D 859 |
 
 LaTeX's `\footnotesep` is another thing than texish's `footnotesep`: the height of the strut of a note. texish's is the space above the rule, which LaTeX calls `\skip\footins`. The page of settings should say so.
@@ -303,7 +303,7 @@ LaTeX's `\footnotesep` is another thing than texish's `footnotesep`: the height 
 | caption: form | "Figure 1: Text" | the same | *alike* | D 1379 |
 | caption: one line, more lines | centered, justified | the same | *alike* | D 1392 |
 | `abovecaptionskip` | 10 | 10 | *alike* | D 1181 |
-| `belowcaptionskip` | 10 | 0 | *stays* ([4](#exceptions-proposed)) | D 1182 |
+| `belowcaptionskip` | 10 | 0 | *stays* ([4](#exceptions)) | D 1182 |
 | `tabcolsep` | 6 | 6 | *alike* | P 412 |
 | height of a row | 12, 8.4 and 3.6 | the same | *alike* | `tables.avin` 229 |
 | `\hline`, `\|` | 0.4 | 0.4 | *alike*: a `\|` makes a table 0.4 wider, as with the package `array` | `spacing.avin` 19 |
@@ -340,7 +340,7 @@ formula 12 and formula → text 18, where it is 22 and 22 otherwise. It is the o
 | subentries | 10 for each level | 20, 30 | **change** | D 1494 |
 | a line that runs over | 20 further in | 40 from the edge of the column | **change** | D 1495 |
 | between groups | 8 plus 3 | 10 plus 5 minus 3 | **change** | D 1496 |
-| letters over the groups | there | none | *stays* ([5](#exceptions-proposed)) | D 1528 |
+| letters over the groups | there | none | *stays* ([5](#exceptions)) | D 1528 |
 
 ## The package `book`
 
@@ -369,13 +369,13 @@ Read from the class `book` at 10pt. What is not here is as in `document`.
 | running head | the title in the middle, italic, 9, the chapter on a verso and the section on a recto | slanted capitals of 10, at the inner edge: "CHAPTER 1. TITLE" on a verso, "1.1. TITLE" on a recto | **change** | K 735 |
 | page number | at the outer edge of the foot | at the outer edge of the head | **change** | K 157 |
 | the page a chapter opens on | number at the outer edge of the foot | in the middle of the foot, no head | **change** | K 157, 734 |
-| empty pages before a chapter | empty | head and number | *stays* ([6](#exceptions-proposed)) | D 146 |
+| empty pages before a chapter | empty | head and number | *stays* ([6](#exceptions)) | D 146 |
 | title page: type | 24 bold, 14, 12 | 17.28, 12, 12, none bold | **change** | K 66 |
 | title page: spaces | 36 and 14 | 3em and 1.5em | **change** | K 252 |
 | title page: place, page after it | in the middle, empty | the same | *alike* | K 249 |
 | front matter: roman numbers, chapters without number, in the contents | yes | yes | *alike* | K 165 |
 | `\mainmatter` from 1, appendix "Appendix A" | yes | yes | *alike* | K 172, 555 |
-| the bibliography and the index in the contents | listed | not | *stays* ([7](#exceptions-proposed)) | K 826 |
+| the bibliography and the index in the contents | listed | not | *stays* ([7](#exceptions)) | K 826 |
 | `\marginpar`: width, distance | 54, 10 | 125, 7; 116 and 98 at 11 and 12pt | **change** | D 857 |
 
 A head in capitals is long: in LaTeX the head of a chapter with a title of twelve words ran off the paper. texish warns of a line that is too long and has the short title, `\chapter[Short]{…}`; the README of `book` should show it.
@@ -391,7 +391,7 @@ one for who has envelopes, and it cannot have LaTeX's places as well. So the hea
 | type | 11 on 14 | 10 on 12 | **change** | L 67 |
 | width of the text | 432 | 345 | **change** | L 76 |
 | `parindent`, `parskip` | 0, 7 plus 2 minus 1 | 0, .7em | *alike* in number, without its stretch | L 69, 70 |
-| place of sender, address and date | by the window of the envelope | sender and date at the right, address at the left, 2 to 3 lines apart | *stays* ([8](#exceptions-proposed)) | L 84 |
+| place of sender, address and date | by the window of the envelope | sender and date at the right, address at the left, 2 to 3 lines apart | *stays* ([8](#exceptions)) | L 84 |
 | sender | the name at 17, the rest at 9 on 12, at the right | all 10, at the right | *stays*, with its place | L 97, 98 |
 | "Dear Bob," → text | 21 | 19 | **change**, by the type | L 70 |
 | text → list, item → item | 21, 21 | 23, 16 | **change** | L 71 to 73 |
@@ -402,9 +402,9 @@ one for who has envelopes, and it cannot have LaTeX's places as well. So the hea
 | second page: head | name, date, "Page 2 of 2", 9 | none | *stays*: a page that is lost is missed | L 236 |
 | second page: foot | nothing | the number, in the middle | *stays*, with the head | L 77 |
 
-## Exceptions proposed
+## Exceptions
 
-These are texish's, and stay if the director agrees. Each is a thing that LaTeX's own users change with a package, or have to mend by hand.
+These are texish's, and stay. Each is a thing that LaTeX's own users change with a package, or have to mend by hand.
 
 1. **Ragged and centered lines are evened out.** LaTeX's `\raggedright` fills no line and never hyphenates, so that one is short by a long word; the package `ragged2e` is there for it. The indent does become 0.
 2. **A heading of many lines is ragged.** LaTeX justifies it, and stretches the few words of a line in bold type of 14pt. `titlesec` has `raggedright` for it.
@@ -418,19 +418,17 @@ These are texish's, and stay if the director agrees. Each is a thing that LaTeX'
 
 ## Questions
 
-1. **Does the document get 11 and 12pt?** LaTeX has `\documentclass[11pt]{article}`; in texish `\fontsize{11}` changes the text and nothing else, so the headings and lists are those of 10pt. The tables above have the values. *Proposed*: yes, as an option,
-   `\usepackage[11pt]{document}`, that `book` and `letter` take too, and as a piece of its own after the rest, since packages take no options yet. Until then, the values of 10pt.
-2. **The other design sizes of Latin Modern.** LaTeX sets a heading in `lmroman12-bold`, a title in `lmroman17`, a footnote in `lmroman8`. texish has only the fonts drawn for 10pt and enlarges them. After all else is alike this is
-   what is left to see: at one size the title is 9% wider in texish, and a bold heading 2%. *Proposed*: add the sizes 5 to 9, 12 and 17 to `texish-fonts`, under the license that is there already, and choose by the size of the type, as `fontspec`
-   does. It changes line breaks in footnotes and `\small`.
-3. **`\maketitle` without `\date` prints the day.** So does LaTeX. A document that is set again tomorrow is then another one, which `--date` and the manifest answer. `slides` leaves the date out where there is none and must go on doing so, and `book` prints a
-   title page. *Proposed*: LaTeX's, with `\date{}` for none.
-4. **`\begin{figure}[htbp]` is an error today**, "'p' is no place for a float", and it is what most figures written for LaTeX say. *Proposed*: `p` is a page of floats, `!` is taken, and the default is `tbp`.
-5. **`letter`**: is it right that its head stays texish's and its type becomes LaTeX's, or should it be left alone as a whole?
-6. **Does the engine without a package have these values, or `document` alone?** *Proposed*: the engine has the text block, floats, formulas and footnotes, since they are its parameters, and there is one place for each. It starts with an indent of
-   20, which is plain TeX's, and keeps it. The cost is that tests of the engine that measure against 468 by 648 change.
-7. **Limits on the number of floats, and `brokenpenalty`.** LaTeX puts at most two at the top, one at the foot and three on a page; texish set four small figures over one line of text. *Proposed*: the three limits, under LaTeX's names `topnumber`,
-   `bottomnumber` and `totalnumber`, and `topfraction` with `floatpagefraction`; and `brokenpenalty` 100. All are small in the page builder, and rarely seen.
+Settled so:
+
+1. **11 and 12pt are options of `document`**, `\usepackage[11pt]{document}`, that `book` and `letter` take too: a piece of its own after 0.0.5, since packages take no options yet. LaTeX has `\documentclass[11pt]{article}`; in texish `\fontsize{11}`
+   changes the text and nothing else, so the headings and lists are those of 10pt. The tables above have the values. Until then, the values of 10pt.
+2. **The other design sizes of Latin Modern come with this work**, sizes 5 to 9, 12 and 17, chosen by the size of the type, as [the page on typefaces](document-typefaces.md#6-optical-sizes) has it. Without them the title is 9% wider than
+   LaTeX's and a bold heading 2%. They change line breaks in footnotes and `\small`.
+3. **`\maketitle` without `\date` prints the day**, and `\date{}` prints none. `--date` and the manifest say which day it is, for a document that is to come out the same tomorrow. `slides` goes on leaving the date out where there is none.
+4. **`\begin{figure}[htbp]` is taken**: `p` is a page of floats, `!` is taken, and the default is `tbp`.
+5. **`letter` keeps its places**, by the window of the envelope, and the head of its second page. Its type and spaces become LaTeX's.
+6. **The engine has these values, and not `document` alone**: the text block, floats, formulas and footnotes are its parameters, and there is one place for each. It starts with an indent of 20, which is plain TeX's, and keeps it.
+7. **The limits on floats** come, under LaTeX's names `topnumber`, `bottomnumber`, `totalnumber`, `topfraction` and `floatpagefraction`, and `brokenpenalty` is 100.
 
 **Earlier decisions that this turns round** (rows of `decisions.md`): quotations at nine tenths of the size, with margins of 20 and 40 and a flush first paragraph (12-24); the contents of a book in steps of 18 (12-24); the distances of `quote` and `verse`
 that follow from the first.
@@ -476,7 +474,7 @@ In this order, each piece with its tests and its pages compared before and after
 | 6 | **Contents, index, list of works.** Numbers in boxes of a width, no dots at the first level, `secnumdepth` and `tocdepth` | `tests/packages/documents/{contents_lines,elements,index,citations,listed_names}` |
 | 7 | **`book`**, then **`letter`** and the other packages: `parsep` 0 in `resume` and `slides`, new names of the settings, the date in `slides`, headings of `exercises` | `book/tests/book/{divisions,sides,opening_pages}`, `letter/tests/letter/letters`, those of `resume`, `slides`, `usfm`, `exercises` |
 | 8 | **The documentation**: the defaults in `docs/reference/{pages,start,color,formulas,paragraphs}.md`, on the pages of `document` and `base` and in `for-ai-models.md`, which says that `[htbp]` is refused; `decisions.md`; pictures of examples | the examples of the documentation |
-| 9 | If they are wanted: the options `11pt` and `12pt`, and the design sizes of Latin Modern | new ones |
+| 9 | The design sizes of Latin Modern, and marks in the margin turned on | new ones, and those of [marks in the margin](protrusion.md) |
 
 Many of the tests of the engine rest on 468 by 648 without saying so. Those that ask how something is arranged, and not how large the page is, should set the page themselves, in the fixture, and keep their numbers. That is one line in place of new
 values, and nothing of what they hold to is lost.
