@@ -123,7 +123,7 @@ A document makes its table of contents with `\tableofcontents` and its index wit
 
 | Command | What it does |
 |---|---|
-| `\pdfbookmark[2]{…}{name}` | an item in the outline that a reader shows beside the pages, 2 levels down. The name may be left out; a `\hyperlink{name}{…}` leads here. It stands straight after the title: a group after a space is text. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
+| `\pdfbookmark[1]{…}{name}` | an item in the outline that a reader shows beside the pages, one level down; one deeper than `outlinedepth` is left out. The name may be left out; a `\hyperlink{name}{…}` leads here. It stands straight after the title: a group after a space is text. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
 | `\hypersetup{pdftitle={The Harbor Bell}, pdfauthor={Ann Reed}}` | the title and the author that the file has; also `pdfsubject`, `pdfkeywords` and `pdfcreator`, and `linkcolor` and `urlcolor`, which are the settings of these names; nothing else. A value with a comma in it stands in braces. In a [project](projects.md) the manifest gives the first two and the keywords |
 
 The language that the PDF says it is in is that of most of its text, by [`\language`](fonts.md#languages).
