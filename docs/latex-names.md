@@ -303,7 +303,7 @@ In a body without numbers `#` is as in the text, with one check: `#1` alone, a s
 There `##1` is an error that says to write `#1`: only a definition by numbers around it halves the signs.
 
 **What it costs the engine**: one step when a definition is read, which replaces the signs with parameters named `1` to `9`; after it nothing differs, neither calls, scopes nor messages. The addresses that are kept as written have
-to be filled in, as `\href` does already. It adds four rules to the language, for one kind of body. See [For the user](#8-for-the-user).
+to be filled in, as `\href` does already. It adds four rules to the language, for one kind of body.
 
 ## 4. Clashes
 
@@ -453,27 +453,28 @@ are in no release together: the next version of texish comes out after piece 8, 
 
 **With the typefaces.** Their pieces 1 to 3 are apart from this. Their piece 4 needs piece 1 here. Their piece 5 changes the styles of all packages, as 5 and 7 here do, so it is done by the same agents in the same pass: `\font \headingfont 14 bold` becomes `\normalfont\headingfont\fontsize{14}{17}\bfseries` there.
 
-## 8. For the user
+## 8. Decided by the user
 
-**1. Definitions by numbers.** Shall `\newcommand{\greet}[2][Ann]{#1 greets #2}` work, or is it an error that shows the form with names?
+Both on 2026-12-30, as proposed.
+
+**1. Definitions by numbers work**, beside those with names:
 
 ```texish
-\newcommand{\greet}[2][Ann]{#1 greets #2}            // both this
-\newcommand{\greet}[who=Ann, whom]{\who{} greets \whom}   // and this; or only this
+\newcommand{\greet}[2][Ann]{#1 greets #2}
+\newcommand{\greet}[who=Ann, whom]{\who{} greets \whom}
 ```
 
-*Proposed: it works.* It costs the engine little. For the language it is a second way to do one thing, and the worse one: nobody sees in the body what `#2` is, and a body with numbers has rules of its own for `#`. But it is kept in: a document without it never meets a rule of it, `#` stays an ordinary
+It costs the engine little. For the language it is a second way to do one thing, and the worse one: nobody sees in the body what `#2` is, and a body with numbers has rules of its own for `#`. But it is kept in: a document without it never meets a rule of it, `#` stays an ordinary
 character everywhere else, and the reference gives it one paragraph. What people bring from LaTeX most are their own small commands.
 
-**2. How parameters are listed.** In one pair of brackets, or as they stand after `\def` today?
+**2. Parameters are listed in one pair of brackets**, and not as they stand after `\def`:
 
 ```texish
 \newcommand{\bell}[name, beats: value, color=navy]{…}
-\newcommand{\bell} [color:navy] name beats= {…}
 ```
 
-*Proposed: the first.* It looks as LaTeX's `[2]` does, is written as the options in a call are, and one sign means one thing. The second changes nothing for who knows it, and is shorter for `beats=`, which our packages have 810 times.
+It looks as LaTeX's `[2]` does, is written as the options in a call are, and one sign means one thing. `\newcommand{\bell} [color:navy] name beats= {…}` would have changed nothing for who knows it, and is shorter for `beats=`, which our packages have 810 times.
 But `[color:navy]` with a colon would be called with `color=red`, and `=` would mean "computed" there and not in the call.
 
-**Decided here**, and to be changed by a word: `\hbox[to=3cm]` in place of TeX's `\hbox to 3cm`; `true` and `false` for switches; `\newcommand` refuses a name that is taken, and in a macro only that macro's own; `\fontsize` with one size or two, at once; `\lettrine`, `\MakeUppercase`,
+**Decided on this page**, and to be changed by a word: `\hbox[to=3cm]` in place of TeX's `\hbox to 3cm`; `true` and `false` for switches; `\newcommand` refuses a name that is taken, and in a macro only that macro's own; `\fontsize` with one size or two, at once; `\lettrine`, `\MakeUppercase`,
 `\UseName`; the environments `multicols` and `landscape`; the counters `page` and `footnote`; the pattern `sectionabove` stays; `code` stays; packages take no options; the old forms stay until all is converted, and in no release.
