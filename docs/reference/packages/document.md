@@ -618,7 +618,7 @@ Begins a paragraph with a large letter, and sets the rest of its word in small c
 `\lettrine[3]{L}{orem}` and `\lettrine[3][6]{L}{orem}` give the lines, and the lines and the gap, more shortly.
 
 ```texish
-\renewcommand{\lettrinestyle}{\font cinzel 10 regular\color{maroon}}
+\renewcommand{\lettrinestyle}{\normalfont\fontspec{Cinzel}\fontsize{10}\color{maroon}}
 \lettrine[3]{T}{he} tide was out when we came down to the harbor, and the boats lay on their sides in the mud. Nobody was about. We
 walked past the last of them to the sand, which was firm, and turned east toward the point, as we did on every one of the nine
 mornings that this paper is about.

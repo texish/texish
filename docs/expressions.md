@@ -219,7 +219,7 @@ or a point `(x - 8, y)`, which may have spaces and already works today, or an ex
 | 18 | book, a dimension | `\vspace{\calc}{vsize * dedicationdrop}` | `\vspace{vsize * dedicationdrop}` |
 | 19 | document, a label | `\if {\label}\hspace{\calc}{0 - listindent}…` | `\if {given(label)}\hspace{-listindent}…` |
 | 20 | base, a box too wide | `\if {\> {\wd centerparbox} {\calc{hsize}}}` | `\if {wd("centerparbox") > hsize}` |
-| 21 | calendar, inside a style macro | `\font {\headingfont} {\caltitlesize} {bold}` | unchanged; the size could be `{caltitlesize * 1.2}` |
+| 21 | calendar, inside a style macro | `\normalfont\headingfont\fontsize{\caltitlesize}\bfseries` | unchanged; the size could be `{caltitlesize * 1.2}` |
 
 **Rejected.** `\calc` kept under its name only for running text: two names for "the value of". `\={n + 1}`: short and it
 fits the `=` rule, but in LaTeX it is the macron accent. `\set x {= n + 1}`: a text that begins with a sign means

@@ -46,7 +46,7 @@ assets = ["images", "data"]
 
 ```texish
 \usepackage{book} \usepackage{plot} \usepackage{barcode}
-\typeface{ebgaramond}
+\setmainfont{EB Garamond}
 \set stations {\readdata[types=opened:date]{stations.csv}}
 \maketitle
 \includegraphics{harbor.jpg}
@@ -126,7 +126,7 @@ typeface {
 ```
 
 - `style` is only for what the file does not say of itself, as in `\loadfont`. Without `faces`, every font in `fonts/`
-  is one. The document names the typeface in `packages` and says `\typeface{ebgaramond}`, with no `\usepackage`. One that a
+  is one. The document names the typeface in `packages` and says `\setmainfont{EB Garamond}`, with no `\usepackage`. One that a
   package brings is there too.
 - `title`, `kind`, `sans`, `mono` and `math` are its full name, what it is itself, and the typefaces that go with it
   ([the typefaces of a document](document-typefaces.md#2-the-model)).
@@ -147,7 +147,7 @@ typeface {
   for. None is fetched by itself.
 
 **Two agreed points contradict each other here.** With a small installation, a document that has no manifest and says
-`\typeface{gentium}` stops working. I would keep both by a second Homebrew formula, `texish-fonts`, with all that
+`\setmainfont{Gentium Plus}` stops working. I would keep both by a second Homebrew formula, `texish-fonts`, with all that
 texish brings today.
 
 **Licenses.** The Open Font License lets a font stand in a PDF, but wants its text beside a font file that is passed on.

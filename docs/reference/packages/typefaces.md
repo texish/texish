@@ -14,7 +14,7 @@ Every package that sets words loads it, so a document seldom has to.
 ```texish
 \usepackage{document}
 \setmainfont{EB Garamond}
-\renewcommand{\headingfont}{cinzel}
+\setfontfamily\headingfont{Cinzel}
 
 \title{Tides}
 \author{Ann Lee}

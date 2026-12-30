@@ -143,7 +143,7 @@ A theme is a file of such definitions beside the document, and `\usepackage{myth
 ```texish
 \usepackage{book}
 
-\renewcommand{\headingfont}{cinzel}
+\setfontfamily\headingfont{Cinzel}
 \addto\sectionstyle{\color{navy}}
 \renewcommand{\chapterlayout}[num, title]{ … }
 

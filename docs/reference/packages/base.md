@@ -72,7 +72,7 @@ The page of `document` has more examples of [quotations and verse](document.md#q
 ## Settings and styles
 
 The text is set in Latin Modern Roman at 10 points, 12 points from line to line. For another typeface write `\font` after `\usepackage`:
-`\font noto 11 regular`.
+`\setmainfont{Noto Serif}\fontsize{11}`.
 
 | Name | What it is | Default |
 |---|---|---|
