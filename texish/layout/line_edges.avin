@@ -1,0 +1,290 @@
+module texish.layout
+
+import avin.math
+
+// How far what is at the two ends of a line goes past the margins: where the line begins to be read, and where it ends.
+data LineHang(start: real = 0.0, end: real = 0.0)
+
+impl LineHang
+  total -> real = start + end
+
+private val unhung = LineHang()
+
+// The room beside a line that has nothing near it: more than anything hangs by.
+val openRoom = 1000000.0
+
+// The width that a line has for its content, and where something may hang what is free at its left and its right, the margins
+// of the line among it.
+private data LineRoom(width: real, left: real = 0.0, right: real = 0.0)
+
+// How far the text goes past the margin where a line begins or ends at a place, the size of the type that is outermost there,
+// and the item that makes the edge, inside of the marks that hang.
+private data EdgeHang(hang: real, size: real, item: int)
+
+// The type of the places in a text, or the one place of any other box, that are not seen at the edge of a line where they
+// are at the end of it that is read first or last: they go the other way than the paragraph.
+private type OtherWay = int -> bool
+
+private val noneOtherWay = (_: int) -> false
+
+// Looks for what makes the edge of a line, from outside inward: the end that is read last, `atEnd`, or the one read first, of
+// a paragraph read `fromRight` or from the left. The boxes there are given to `meet` one by one until it has an answer.
+private class EdgeSearch(atEnd: bool, fromRight: bool)
+  private val toRight = atEnd != fromRight
+
+  // How wide the light marks are that have been met, with what is between them; `None` before the first.
+  private var marks: Option[real] = None
+
+  // The size of the outermost type that shows.
+  var size = 0.0
+
+  // How far the line hangs, where `box` settles it; `None` where it is still to look further in.
+  meet(box: Box, otherWay: OtherWay) -> Option[real] = box.content match
+    Glyphs(run) -> meetText(run, box.width, otherWay)
+    HSpace -> meetKern(box.width)
+    Flex(glue) if glue.noBreak -> meetHeldSpace(glue.natural)
+    // glue that is only a place for a line to end parts nothing
+    Flex(glue) if glue.natural == 0.0 and glue.stretchOrder == Finite -> None
+    // what fills up a line that is left short
+    Flex(glue) if atEnd and marks.isEmpty and glue.stretchOrder != Finite and glue.leaders.isEmpty ->
+      None
+    // a mark beyond a space that a line can end at is a word by itself
+    Flex -> Some(0.0)
+    FormulaEdge -> meetEdge
+    _ -> lined(box) match
+      Some(inner) if decorated(box).isDefined ->
+        if otherWay(0) then meetEdge else meetRow(rowOf(inner))
+      _ -> if box.isControl or isUnseen(box) then None else meetEdge
+
+  // Meets a hyphen of `run`, put after the last letters of it, which makes them `width` wider.
+  meetHyphen(run: GlyphRun, width: real) -> Option[real] =
+    protrusionOf(run.font, run.font.glyphIndex('-'), '-') match
+      LightMark ->
+        marks = Some(width)
+        size = run.font.size
+        None
+      Stays(left, right) -> Some(if toRight then right else left)
+
+  private meetText(run: GlyphRun, width: real, otherWay: OtherWay) -> Option[real]
+    val found = run.edgeAt(not atEnd, toRight, width, otherWay)
+    if marks.isEmpty and found != Unseen then size = run.font.size
+    found match
+      Unseen -> None
+      AllMarks ->
+        marks = Some(marks.getOrElse(0.0) + width)
+        None
+      HeldSpace -> meetHeldSpace(width)
+      LetterAt(hang, beside) -> Some(marks.fold(hang, outside -> beside.fold(0.0, outside + _)))
+
+  // What has an edge of its own, at the margin, with the marks outside of it.
+  private meetEdge -> Option[real] = Some(marks.getOrElse(0.0))
+
+  // A kern goes out with the marks outside of it. At the end of a line it is passed over, as the room for the slant of a letter
+  // is; what comes after one at the beginning is not at the margin.
+  private meetKern(width: real) -> Option[real] = marks match
+    Some(outside) ->
+      marks = Some(outside + width)
+      None
+    None -> if atEnd or width == 0.0 then None else Some(0.0)
+
+  // So does a space that no line can end at, as wide as it is by itself.
+  private meetHeldSpace(width: real) -> Option[real] = marks match
+    Some(outside) ->
+      marks = Some(outside + width)
+      None
+    None -> Some(0.0)
+
+  // The boxes of a link, or of text with a line over or under it, which are put in the order they are seen in by themselves.
+  private meetRow(row: Vector[Box]) -> Option[real]
+    val isMixed = row.exists(runsFromRight)
+    // where nothing in it runs from the right it is seen as it is read, and has its last at the other side
+    if fromRight and not isMixed then return meetEdge
+    val levels = if isMixed then readingLevels([row], fromRight)(0) else Array.fill(0, 0)
+    val base = if fromRight then 1 else 0
+    val starts = row.scanLeft(0, (at, box) -> at + levelCount(box))
+    for k in 0..<row.length
+      val i = if atEnd then row.length - 1 - k else k
+      val otherWay: OtherWay =
+        if isMixed then place -> levels(starts(i) + place) != base else noneOtherWay
+      if meet(row(i), otherWay) is Some(hang) then return Some(hang)
+    None
+
+private rowOf(box: Box) -> Vector[Box] = box.content match
+  HBox(boxes) -> boxes
+  _ -> [box]
+
+// Whether `box` has no width, and nothing in it is drawn, so that what is on either side of it is side by side. A label that
+// hangs beside the text has no width either, and is seen.
+private isUnseen(box: Box) -> bool = math.abs(box.width) <= slack and drawsNothing(box)
+
+private drawsNothing(box: Box) -> bool = box.content match
+  Glyphs(run) -> not run.glyphs.exists(g -> run.fontOf(g).glyphExtents(g.glyph).hasInk)
+  Rule | VRule -> box.width <= slack or box.height <= slack
+  HBox(boxes) -> boxes.forall(drawsNothing)
+  VBox(boxes) -> boxes.forall(drawsNothing)
+  Placed(parts) -> parts.forall(part -> drawsNothing(part.box))
+  Link(inner, _) -> drawsNothing(inner)
+  _ -> box.isSpace or box.isControl
+
+// Whether `box` shows in a line, or takes room there that is no space.
+private showsInLine(box: Box) -> bool =
+  box.content is FormulaEdge or not (box.isSpace or box.isControl or isUnseen(box))
+
+// What hangs at the ends of the lines that `items` are broken into. In a paragraph that `isMixed` there is text that runs the other
+// way, or it is read from the right.
+//
+// Each place is asked for once, when a line may begin or end there, and the answer is kept.
+private class LineEdges(items: Vector[Item], style: ParagraphStyle, isMixed: bool)
+  private val count = items.length
+  private val fromRight = style.rightToLeft
+  private val base = if fromRight then 1 else 0
+
+  private val starts: Array[Option[EdgeHang]] = Array.fill(count + 1, None)
+  private val ends: Array[Option[EdgeHang]] = Array.fill(count + 1, None)
+
+  private val fills = fillsBefore(items)
+
+  // The levels of what is in the items, and where those of each item begin.
+  private val levelStarts: Vector[int] =
+    if isMixed then items.scanLeft(0, (at, item) -> at + boxesOf(item).map(levelCount).sum) else []
+  private val levels: Array[int] =
+    if isMixed then readingLevels([items.flatMap(boxesOf)], fromRight)(0) else Array.fill(0, 0)
+
+  // What hangs at the ends of the line from the item `start`, after a break at the item `at`, to the item `end`. `room` is
+  // what is free beside the line where it begins and where it ends: where that is less than the type is large, nothing
+  // hangs. A line with something in it that stretches without limit has been put together by hand, and nothing hangs in it.
+  // Nor does a line that has nothing but light marks.
+  hangOf(at: int, start: int, end: int, room: LineRoom, further: real = 0.0) -> LineHang
+    if fills(end) != fills(start) then return unhung
+    val first = startAt(at, start)
+    val last = endAt(end)
+    if last.item < start or first.item >= end then unhung
+    else if fromRight then LineHang(within(first, room.right + further), within(last, room.left))
+    else LineHang(within(first, room.left + further), within(last, room.right))
+
+  private within(edge: EdgeHang, room: real) -> real =
+    if room + slack < edge.size then 0.0 else edge.hang * style.protrusion
+
+  // What hangs of a line that ends at the item `at`.
+  private endAt(at: int) -> EdgeHang = ends(at) match
+    Some(known) -> known
+    None ->
+      val found = findEnd(at)
+      ends(at) = Some(found)
+      found
+
+  // What hangs of a line that begins with the item `start`, after a break at `at`, or at the beginning, where `at` is -1.
+  private startAt(at: int, start: int) -> EdgeHang = starts(at + 1) match
+    Some(known) -> known
+    None ->
+      val found = findStart(at, start)
+      starts(at + 1) = Some(found)
+      found
+
+  private findEnd(at: int) -> EdgeHang
+    val search = EdgeSearch(true, fromRight)
+    // the last piece of text before, for a break that adds to it
+    val piece = if at == count then -1 else items.lastIndexWhere(_ is Solid(_), at - 1)
+    val otherWay = isLastOtherWay(piece)
+    if at < count
+      items(at) match
+        Cost(_, true, width, _, _) ->
+          if otherWay then return EdgeHang(0.0, 0.0, at)
+          if boxIn(piece).flatMap(runOf) is Some(run)
+            if search.meetHyphen(run, width) is Some(hang) then
+              return EdgeHang(hang, search.size, at)
+        Inside(_, _, _, _, _, _, _, ended) ->
+          if meetAll(search, [ended], otherWay) is Some(hang) then
+            return EdgeHang(hang, search.size, at)
+          // the piece is in it
+          return lookOn(search, piece - 1, -1)
+        Choice(pre, _, _, _) ->
+          if meetAll(search, pre.reverse, otherWay) is Some(hang) then
+            return EdgeHang(hang, search.size, at)
+        _ -> ()
+    lookOn(search, at - 1, -1)
+
+  private findStart(at: int, start: int) -> EdgeHang
+    val search = EdgeSearch(false, fromRight)
+    if at >= 0
+      items(at) match
+        Inside(_, _, _, post, joined, _, _, _) ->
+          val piece = items.lastIndexWhere(_ is Solid(_), at)
+          if meetAll(search, [joined.getOrElse(post)], isLastOtherWay(piece)) is Some(hang) then
+            return EdgeHang(hang, search.size, start - 1)
+          // the next piece is in what is joined
+          if joined.isDefined
+            return lookOn(search, items.indexWhere(_ is Solid(_), start) + 1, 1)
+        Choice(_, post, _, _) ->
+          val isOtherWay = isLastOtherWay(items.lastIndexWhere(_ is Solid(_), at))
+          if meetAll(search, post, isOtherWay) is Some(hang) then
+            return EdgeHang(hang, search.size, start - 1)
+        _ -> ()
+    lookOn(search, start, 1)
+
+  // Has `search` look at the items from `from` on, one `step` after another.
+  private lookOn(search: EdgeSearch, from: int, step: int) -> EdgeHang
+    var i = from
+    while 0 <= i < count
+      val found = items(i) match
+        Solid(box) -> search.meet(box, waysIn(i, 0))
+        Gap(box, _) -> search.meet(box, noneOtherWay)
+        Choice(_, _, noBreak, _) -> meetUnbroken(search, i, noBreak, step)
+        Cost | Parted | Inside -> None
+      if found is Some(hang) then return EdgeHang(hang, search.size, i)
+      i += step
+    EdgeHang(0.0, 0.0, i)
+
+  private meetUnbroken(search: EdgeSearch, i: int, boxes: Vector[Box], step: int) -> Option[real]
+    val starts = if isMixed then boxes.scanLeft(0, (at, box) -> at + levelCount(box)) else []
+    for k in 0..<boxes.length
+      val n = if step < 0 then boxes.length - 1 - k else k
+      val ways = if isMixed then waysIn(i, starts(n)) else noneOtherWay
+      if search.meet(boxes(n), ways) is Some(hang) then return Some(hang)
+    None
+
+  // Has `search` look at what a break puts at the end of a line or at the head of one.
+  private meetAll(search: EdgeSearch, boxes: Vector[Box], isOtherWay: bool) -> Option[real]
+    val ways: OtherWay = _ -> isOtherWay
+    for box in boxes
+      if search.meet(box, ways) is Some(hang) then return Some(hang)
+    None
+
+  // Which places go the other way of the text that the item at `i` has, from its place `offset` on.
+  private waysIn(i: int, offset: int) -> OtherWay
+    if not isMixed then return noneOtherWay
+    val from = levelStarts(i) + offset
+    place -> levels(from + place) != base
+
+  // Whether the last of the item at `i` goes the other way.
+  private isLastOtherWay(i: int) -> bool =
+    isMixed and i >= 0 and levels(levelStarts(i + 1) - 1) != base
+
+  private boxIn(i: int) -> Option[Box] =
+    if i < 0 then None
+    else items(i) match
+      Solid(box) -> Some(box)
+      _ -> None
+
+// How many of the items before each place stretch without limit, but for what only fills up a line that is left short.
+private fillsBefore(items: Vector[Item]) -> Array[int]
+  val isRow = Array.fill(items.length, false)
+  // whether nothing that shows comes from here to where a line has to end
+  var isLast = true
+  for i in (0..<items.length).reverse
+    items(i) match
+      Gap(_, glue) ->
+        if glue.stretchOrder != Finite and glue.stretch > 0.0
+          isRow(i) = glue.leaders.isDefined or not isLast
+        if glue.leaders.isDefined then isLast = false
+      Cost -> if endsLine(items(i)) then isLast = true
+      Solid(box) -> if isLast and showsInLine(box) then isLast = false
+      Parted | Inside | Choice -> isLast = false
+  isRow.scanLeft(0, (sum, row) -> if row then sum + 1 else sum).toArray()
+
+// The boxes of an item in a line that does not end there.
+private boxesOf(item: Item) -> Vector[Box] = item match
+  Solid(box) -> [box]
+  Gap(box, _) -> [box]
+  Choice(_, _, noBreak, _) -> noBreak
+  Cost | Parted | Inside -> []
