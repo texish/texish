@@ -61,17 +61,15 @@ First candidates, with a proposal for each, not decided:
 
 ## Choosing the typefaces of a document
 
-Wished 2026-12-29, not begun. **One general way to choose the serif, the sans-serif and the monospaced typeface of a document**,
-under LaTeX's names (`\setmainfont`, `\setsansfont`, `\setmonofont` of `fontspec`), with the headings, page numbers and all else that
-packages set following the text unless told otherwise.
-
-Now `\font` or `\typeface` changes the text alone, and `\def docfont` and `\def headingfont` of the package `typefaces` the rest;
-`monofont` chooses the monospaced letters, but `\sfdefault` is used only for a typeface without sans-serif letters of its own.
+Wished 2026-12-29. **One general way to choose the serif, the sans-serif and the monospaced typeface of a document**,
+under LaTeX's names, with the headings, page numbers and all else that packages set following the text unless told otherwise. It is there:
+[`\setmainfont`, `\setsansfont` and `\setmonofont`](reference/fonts.md#the-families-of-a-document). [The design](document-typefaces.md) says what is to
+follow, and which older names go when the packages are converted.
 
 To be considered with it, as LaTeX has them and the reference of texish names none:
 
 - a math font of the document's choice, any OpenType one, as with `unicode-math`; formulas are set in Latin Modern Math;
-- which file of a family is its bold or its italic, with features and a scale for the family, in one command, where `\loadfont`
-  takes one file at a time;
+- which file of a family is its bold or its italic, with features and a scale for the family, in one command: it is there, as
+  [options of these commands](reference/fonts.md#files-and-features);
 - optical sizes: another cut of a typeface for small and for large type;
 - LaTeX's names for the single changes, `\fontfamily` and `\fontsize{11}{13}\selectfont`, which belong to the renaming above.

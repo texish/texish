@@ -33,34 +33,35 @@ private endsInWord(box: Box) -> bool = box.content match
   Glyphs(run) -> run.text.lastOption.exists(isInWord)
   _ -> false
 
-// What text is set with. `size` is the one the distance between its baselines goes by, that of the text where a
-// typewriter face is made to match it. `language` is its language by its tag, `None` where it is in none. A line may end
-// in it as `division` has it. `notes` is what the font of its footnotes goes by, where that is not its own. What is set
+// What text is set with. `text` is what it asks for, whose size the distance between its baselines goes by, `families` what the
+// families of the document are, and `choice` and `font` what comes of the two. `language` is its language by its tag, `None` where it is in none. A line may end
+// in it as `division` has it. `notes` is what its footnotes ask for, where that is not what the text does. What is set
 // leads to `link` where there is one.
 private data Pen(
     font: Font,
     choice: FontChoice,
+    text: TextFont,
+    families: FontFamilies,
     color: Color,
-    size: real,
     language: Option[string] = Some(defaultLanguage),
     division: Division = InWords,
-    notes: Option[FontChoice] = None,
+    notes: Option[TextFont] = None,
     link: Option[LinkTarget] = None,
 )
 
 impl Pen
   // This with what `after` has otherwise than `before`.
-  changedAs(before: Pen, after: Pen) -> Pen
-    pick[A: Eq](mine: A, from: A, to: A) -> A = if from == to then mine else to
+  changedAs(before: Pen, after: Pen) -> Pen =
     Pen(
-      pick(font, before.font, after.font),
-      pick(choice, before.choice, after.choice),
-      pick(color, before.color, after.color),
-      pick(size, before.size, after.size),
-      pick(language, before.language, after.language),
-      pick(division, before.division, after.division),
-      pick(notes, before.notes, after.notes),
-      pick(link, before.link, after.link),
+      changed(font, before.font, after.font),
+      changed(choice, before.choice, after.choice),
+      changed(text, before.text, after.text),
+      families.changedAs(before.families, after.families),
+      changed(color, before.color, after.color),
+      changed(language, before.language, after.language),
+      changed(division, before.division, after.division),
+      changed(notes, before.notes, after.notes),
+      changed(link, before.link, after.link),
     )
 
 // A list of items that is open in `parent`. Until the first of them it `awaits` one, and text in it is no part of any.
@@ -125,14 +126,18 @@ class Engine private (
   font -> Font = pen.font
   fontChoice -> FontChoice = pen.choice
 
-  // What the font of the footnotes in the text goes by: the font of the text, or the one it had where
-  // [Engine.keepNoteFont] was last called in the groups that are open.
-  noteFont -> FontChoice = pen.notes getOrElse pen.choice
+  // What the text asks for, and the families that settle which font that is.
+  textFont -> TextFont = pen.text
+  families -> FontFamilies = pen.families
 
-  // Has the footnotes of what follows go by the font the text has now, whatever that changes to, until the group
+  // What the footnotes in the text ask for, but for their size: what the text does, or what it did where
+  // [Engine.keepNoteFont] was last called in the groups that are open.
+  noteFont -> TextFont = pen.notes getOrElse pen.text
+
+  // Has the footnotes of what follows ask for what the text asks for now, whatever that changes to, until the group
   // closes.
   keepNoteFont()
-    pen = pen with {notes = Some(pen.choice)}
+    pen = pen with {notes = Some(pen.text)}
 
   // A font of the document's, for what is not set in the font of the text, as a formula is not.
   findFont(choice: FontChoice) -> Result[Font, TexishError] = fonts.font(choice)
@@ -196,18 +201,42 @@ class Engine private (
   // is set in this.
   documentColor -> Color = pens.headOption.getOrElse(pen).color
 
-  // Sets text in the font chosen from now on. With another font comes its own space between words, and with another
-  // size the distance between baselines that goes with it. A change of typeface, weight or shape alone leaves that
-  // distance as it is. With `matched` the size is one that matches the font to the text around it, and is no change.
-  selectFont(choice: FontChoice, matched: bool = false) -> Outcome
-    val font = fonts.font(choice)?
-    if font != pen.font or choice != pen.choice
-      pen = pen with {font = font, choice = choice}
-      params.setWordSpaces(font)
-      if not matched and font.size != pen.size
-        pen = pen with {size = font.size}
-        params.set(Param.baselineSkip, usualLeading(font.size))
+  // What answers which font text asks for in place of `fonts`, if anything does.
+  private var settling: Option[(TextFont, FontFamilies) -> Result[FontChoice, TexishError]] = None
+
+  // Has `answer` say from here on what font text asks for.
+  resolveBy(answer: (TextFont, FontFamilies) -> Result[FontChoice, TexishError]) =
+    settling = Some(answer)
+
+  // The font that text asks for by `text`, where the families are `families`.
+  private resolved(
+      text: TextFont,
+      families: FontFamilies,
+  ) -> Result[(FontChoice, Font), TexishError]
+    val choice = settling match
+      Some(answer) -> answer(text, families)?
+      None -> fonts.resolve(text, families)?
+    Ok((choice, fonts.font(choice)?))
+
+  // Sets text from now on in what `text` asks for, where the families are `families`. With another font comes its own space
+  // between words, and with another size that is asked for the distance between baselines that goes with it. A change of
+  // typeface, weight or shape alone leaves that distance as it is, and so does the scale of a family.
+  selectText(text: TextFont, families: FontFamilies = pen.families) -> Outcome
+    val (choice, font) = resolved(text, families)?
+    val was = pen
+    pen = pen with {font = font, choice = choice, text = text, families = families}
+    if font != was.font or choice != was.choice then params.setWordSpaces(font)
+    if text.size != was.text.size then params.set(Param.baselineSkip, usualLeading(text.size))
     Ok(())
+
+  // Sets text from now on in a typeface of its own, the one that `choice` names.
+  selectFont(choice: FontChoice) -> Outcome =
+    selectText(TextFont(
+      OwnTypeface(FamilyFont(choice.typeface)),
+      choice.size,
+      choice.style,
+      choice.features,
+    ))
 
   // What puts the font, the colour, and the parameters that go by the font or say how a line is read back to what they
   // are now, in the group that is open then.
@@ -234,13 +263,30 @@ class Engine private (
     pen = pens.remove(pens.length - 1)
 
   // Runs `body` as if no group were open: the parameters, the font, the colour and the language that it sets are those of
-  // every group that is.
+  // every group that is. What a family is said to be there is said by a package.
   outermost(body: () -> Outcome) -> Outcome
     val before = pen
+    val outer = packageDepth
+    packageDepth = Some(pens.length)
+    defer packageDepth = outer
     params.scopes.outermost(body)?
     if pen != before
-      for i in pens.indices do pens(i) = pens(i).changedAs(before, pen)
+      val isOther = pen.text != before.text or pen.families != before.families
+      for i in pens.indices
+        val changed = pens(i).changedAs(before, pen)
+        pens(i) =
+          if isOther then
+            val (choice, font) = resolved(changed.text, changed.families)?
+            changed with {choice = choice, font = font}
+          else changed
     Ok(())
+
+  // How many groups were open where the code of a package that is run now began, if one is, as it is read.
+  private var packageDepth: Option[int] = None
+
+  // Whether the code of a package is run as it is read; and whether that is in no group of its own.
+  isInPackage -> bool = packageDepth.isDefined
+  isInPackageAlone -> bool = packageDepth == Some(pens.length)
 
   // Adds text. In a vertical list it begins a paragraph. A soft hyphen between two letters of a line is a place it may
   // end, as [softHyphen] adds one, and shows nothing elsewhere. In code and in an address it is a character as the others.
@@ -659,7 +705,10 @@ object Engine
       patterns: string -> Option[Hyphenator] = _ -> None,
       words: WordFinder = noWords,
   ) -> Result[Engine, TexishError]
-    val first = fonts.font(font)?
+    val families = FontFamilies(font.typeface)
+    val text = TextFont(MainFamily, font.size, font.style, font.features)
+    val choice = fonts.resolve(text, families)?
+    val first = fonts.font(choice)?
     params.setDefaults(first)
     val resetText: TextSetter = (font, text, color, surroundings, language) ->
       fonts.resetText(font, text, color, surroundings, language)
@@ -668,7 +717,7 @@ object Engine
       page,
       fonts,
       resetText,
-      Pen(first, font, Color.black, first.size),
+      Pen(first, choice, text, families, Color.black),
       warn,
       patterns,
       words,

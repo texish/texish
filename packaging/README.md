@@ -23,7 +23,8 @@ calls it by, `alegreya` and so on: the package that `texish add alegreya` fetche
 `fonts/` and the license. The scripts here take the directory that holds them all side by side. The four typefaces for Chinese,
 Japanese and Korean are one folder in the archive, `NotoSerifCJK`, of which each repository has a part.
 
-A new typeface is a repository, a row in `fonts.tsv`, and a description in `typefaces/`, which `list.hocon` there names. One that
+A new typeface is a repository, a row in `fonts.tsv`, and a description in `typefaces/`, which `list.hocon` there names. The description has its
+full name, `title`, and one design alone: a sans-serif that goes with it is a typeface too, which `sans` names. One that
 is not to stand in for the letters of other typefaces is named there under `separate` too.
 
 A font goes in only with the text of its license beside it, and never one under the GPL: `archives.py` stops and names it.
