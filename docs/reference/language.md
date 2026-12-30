@@ -3,14 +3,14 @@
 How a document has variables and macros of its own, how it computes, decides and repeats, and how it reads data. All the
 commands for this, one by one, are on [the page of values](values.md).
 
-A command is a backslash and letters, and small and large letters are different. What it takes stands after it in braces. An option stands
-before that, by its name, with a colon and no space after it: `\begin{multicols}[gap=18pt]{2}…\end{multicols}`. A value with a space in it stands in braces, `gap={2 * edge}`.
+A command is a backslash and letters, and small and large letters are different. What it takes stands after it in braces, and its [options](#options) in
+brackets before that: `\hbox[to=100pt]{…}`.
 
 ## Two rules
 
 1. **Braces hold text, unless something says "expression".** These say it:
-   an `=` before the braces (`\set x = {…}`, the parameter `x=` of a macro), `\the{…}`, and every place that can only
-   take a condition or a number (`\if {…}`, `\while {…}`, `to={…}`, `\vspace{…}`, the coordinates of a point).
+   an `=` before the braces (`\set x = {…}`), the parameter `x: value` of a macro, `\the{…}`, and every place that can only
+   take a condition or a number (`\if {…}`, `\while {…}`, `[to=…]`, `\vspace{…}`, the coordinates of a point).
 2. **In an expression a word is a name, and a text stands in quotes.** `title` is the variable, `"title"` the word.
    `n` and `\n` are the same variable; write `n`.
 
@@ -38,6 +38,32 @@ setting of a package stands after its `\usepackage`; one that is written before 
 A setting of texish itself takes one kind of value, and anything else is an error where it is set: a word for a length, a typeface or
 a color that there is not. Some hold what is run at their place, as `headline`, and are defined, `\renewcommand{\headline}{…}`;
 [the list of settings](commands.md#settings) has them apart. A variable of your own takes everything.
+
+## Options
+
+An option is written in brackets before the arguments, `name=value`, and a comma parts it from the next:
+
+```texish
+\hbox[to=100pt]{Ash\hfil Birch}
+\vrule[width=40pt, height=1pt]
+\picture[width=60pt, height=20pt]{\rect[radius=4]{2 2 50 16}}
+```
+
+- A comma parts two options where the name of one comes after it, and is a part of the text else: `[title=Bells, and how they ring]`. A comma in braces, in parentheses, in brackets
+  or in a formula parts nothing. Braces around a whole value are no part of it, and hold what would be misread.
+- An option that is a number or a length takes a calculation, `[to=hsize / 2 - 6pt]`.
+- **A switch** is `true` or `false`, and its name alone is `true`: `\geometry{landscape}` and `\geometry{landscape=true}` are the same.
+- `\geometry` and `\hypersetup`, which take nothing else, have their options in braces. A typeface has them after its name, `\setmainfont{EB Garamond}[Numbers=OldStyle]`.
+- One that the command does not have is an error, and so is one that is given twice:
+
+```texish error
+\hbox[too=100pt]{Ash}
+```
+
+```text
+\hbox: unknown option 'too' (it takes to, spread, within, order, reported); did you mean to? (line 1, column 7):
+\hbox[too=100pt]{Ash}
+```
 
 ## Conditions
 
@@ -95,12 +121,11 @@ works.
 | `cat("a", b)` `size(xs)` `given(x)` `attempt(…)` | texts joined, a count, whether there is something, and [a calculation that may fail](#calculations-without-a-result) |
 
 The constants are `pi` and `tau`, `true`, `false` and `none`. Every command that gives a value is a function too: `nth(xs, 2)`, `head(xs)`,
-`wd("box")`, `pfoot(p, "0 0 10 10")`, `ref("bells")`. Its options go by their names, `numeral(15, in: "hebrew")`.
+`wd("box")`, `pfoot(p, "0 0 10 10")`, `ref("bells")`. Its options go by their names, with a colon, `numeral(15, in: "hebrew")`, for `=` compares.
 
 Such a command may also stand in an expression as it does in the text, with its options: `\set n = {\numeral[in=hebrew]{15}}`. So may
 a macro. It is the only form for those with an argument that is no value: `\filter` and its kin, and `\pathlength` and the
-other commands that take a path. Where nothing in braces comes after the option, and a sign of the expression does, its value stands in
-braces: `size(\m width:{2})`.
+other commands that take a path.
 
 ## Lists and maps
 
@@ -178,8 +203,8 @@ A list may stand in a variable as it is written. Its items in braces stay items,
 ## Data from a file
 
 ```text
-\readdata as:… header:on types:{…} {file}
-readdata("file", as: "…", header: "on", types: "…")
+\readdata[as=…, header=true, types={…}]{file}
+readdata("file", as: "…", header: true, types: "…")
 ```
 
 Gives what a file of data holds, as a value to keep in a variable. The ending of the file says how it is written:
@@ -191,9 +216,9 @@ Gives what a file of data holds, as a value to keep in a variable. The ending of
 | `.jsonl` | a sequence of what the lines hold, each a value of JSON | as in JSON |
 | `.sift` | a sequence of maps, one for each record | as each is written: numbers, texts, truth values, [dates](#dates), sequences and maps; `null` is `none` |
 
-- **as:** says how a file with another ending is written: `as=csv`, `as=tsv`, `as=json`, `as=jsonl` or `as=sift`.
-- **header:** `off` for a CSV or TSV file whose first row is one like the others. Each row is then a sequence, `r[1]`. The default is `on`.
-- **types:** what the fields of some names have to be: `number`, `text`, `truth`, which is `true` or `false`, or `date`, a day such as
+- **`as`** says how a file with another ending is written: `csv`, `tsv`, `json`, `jsonl` or `sift`.
+- **`header`** is `false` for a CSV or TSV file whose first row is one like the others. Each row is then a sequence, `r[1]`.
+- **`types`** says what the fields of some names have to be: `number`, `text`, `truth`, which is `true` or `false`, or `date`, a day such as
   `2027-05-04`. See below.
 
 `stations.csv` is the file of the examples after it. `\datarows{names}{fields}` makes such rows of what is written in the document.
@@ -270,21 +295,21 @@ The gauge at \the{tides[1].port} is \the{tides[1].gauge}.
 A whole number beyond 9007199254740992, as that of a gauge here, is a text of its digits, for a number of texish would round it.
 Two fields of one name in a map are an error, as two columns of one name are.
 
-`types:` asks that a column hold what you expect, and turns its fields into that. The name of a field stands before the colon, with
-its spaces, and the type after it:
+`types` asks that a column hold what you expect, and turns its fields into that. It is a list in braces of names of fields, each with
+its type, parted by commas:
 
 ```texish
-\set stations {\readdata[types=sold:number Unit price:number]{stations.csv}}
+\set stations {\readdata[types={sold=number, Unit price=number}]{stations.csv}}
 \the{stations[1]["Unit price"]}                // 4.5, a number, and no more the text 4.50
 ```
 
 With `date` the fields are [dates](#dates), and otherwise no text is taken for one.
 
 A field that does not fit is an error at its line in the file. An empty field, and a `null`, is as without a type. With `header=false`
-the columns go by their numbers, `types={2:number}`.
+the columns go by their numbers, `types={2=number}`.
 
 ```texish error
-\set stations = {readdata("stations.csv", types: "line:number")}
+\set stations = {readdata("stations.csv", types: "line=number")}
 ```
 
 The message:
@@ -293,7 +318,7 @@ The message:
 stations.csv: \readdata: 'line' is "Coast", not a number such as 412.5 (line 2, column 1):
 ```
 
-A file of [SIFT](https://github.com/avin-lang/sift) says itself what its values are, so `types:` is an error for it. A record names
+A file of [SIFT](https://github.com/avin-lang/sift) says itself what its values are, so `types` is an error for it. A record names
 its fields, and one after it has the same ones without their names:
 
 ```text
@@ -311,12 +336,12 @@ it is written as, and a tag before a value is passed over.
 
 ## Dates
 
-A date is a value of its own. `date("2027-05-04")` makes one in an expression, `types={opened:date}` makes them of the fields of
+A date is a value of its own. `date("2027-05-04")` makes one in an expression, `types={opened=date}` makes them of the fields of
 [a file of data](#data-from-a-file), and `today` is the day the document is set. A day is written `YYYY-MM-DD` there and in no
 other way, for `04/05/2027` is two different days, and it has to be one of the calendar.
 
 ```texish
-\set members {\readdata[types=joined:date]{members.csv}}
+\set members {\readdata[types={joined=date}]{members.csv}}
 \set first {\minimum[by=joined]{\members}}
 \first.name\ joined on \format{\first.joined}{D MMMM YYYY}, \the{today.year - first.joined.year} years ago.
 \set d = {date("2027-05-04")}
@@ -385,57 +410,67 @@ it, so that a finished document is the same every time.
 
 ## Macros
 
-`\newcommand{\name}[…]{…}` makes a command. What it takes stands in brackets after its name, by name, and `\name` in the braces is
-what the call gives:
+`\newcommand{\name}[…]{…}` makes a command. The brackets have what it takes, and in the last braces `\name` is what the call gives for `name`:
 
 ```texish
-\newcommand{\TheBell}{The bell}                                  // no parameters
-\newcommand{\bell}[name, color=navy]{\textcolor{\color}{\name}}  // an argument, and an option
+\newcommand{\TheBell}{The bell}                                  // takes nothing
+\newcommand{\bell}[color=navy, name]{\textcolor{\color}{\name}}  // an option, and an argument
 \TheBell{} \bell{Ash} and \bell[color=firebrick]{Birch}
+```
 
+LaTeX's own form, with a number in the brackets and `#1` in the body, works too: see [parameters by numbers](#parameters-by-numbers). With names there may be any number of
+options, and a call says which it means.
+
+What stands in the brackets, parted by commas:
+
+| Written | What the command takes |
+|---|---|
+| `name` | an argument: a text, in braces |
+| `color=navy` | an option, and what it is where a call does not give it; with `short=` it is then empty |
+| `loud=false` | a switch: `\shout[loud]{…}` turns it on. The body asks for it with `\if {loud}` |
+| `beats: value` | an argument that is an expression, worked out at the call |
+| `pad: value = 3pt` | an option that is one |
+| `at place=middle` | an option that a call names `at` and the body `\place` |
+| `code: verbatim` | an argument that is read [as it is written](#text-as-it-is-written) |
+| `site: address` | the same, but the commands in it are carried out |
+| `*`, before the others | a star may stand after the command: `\star` is 1 with it, and 0 without |
+
+A comma may stand after the last. A default with a comma in it stands in braces, `sep={, }`. A name has letters, and `_` between them.
+
+**In a call** the arguments stand in braces, in their order. The options stand in brackets before the first of them, or at the place where the definition has them. The first option may be given without its
+name:
+
+```texish
+\newcommand{\recipe}[serves=4, time=30, name, quick=false]{\textbf{\name}\if {quick} (quick)\fi, for \serves, \time{} minutes. }
+\recipe{Bread}
+\recipe[serves=8, time=20]{Bread}
+\recipe[8]{Bread}
+\recipe[8]{Bread}[quick]
+```
+
+- A name that is nearly that of an option is an error at its place: `\recipe: unknown option 'serve' (it takes serves, time, quick); did you mean serves?` Any other text with an `=` in it is
+  the first option without its name, as in `\recipe[4 = 2 + 2]{Bread}`.
+- After the last argument a bracket belongs to the command only straight after the brace, so in `\bell{Ash} [sic]` it is text.
+- Where an argument is wanted and the command has no option, a `[` is an error; a bracket itself is written `{[}`.
+- An argument has no name in a call and cannot be left out. In `\oven{425}, and`, where `\oven` takes two, the second is the comma, and there is a warning of that. An empty argument is written `{}`.
+
+**A parameter with `value`** takes an expression, and is the number, the length or the list that it gives. Without `value` a parameter is a text, and nothing can be computed with `n + 1`:
+
+```texish
 \set n = {3} \set gap = {6pt}
-\newcommand{\sq}[x: value]{\the{x * x}}                          // an argument that is computed
+\newcommand{\sq}[x: value]{\the{x * x}}
 \sq{n + 1}                         // 16
 \the{sq(n + 1) / 2}                // 8: the same macro, called as a function
 
 \newcommand{\room}[pad: value = 3pt, w: value]{\the{w - 2 * pad}}
 \room[pad=2 * gap]{hsize}
-\the{room(hsize, pad: 2 * gap)}
+\the{room(hsize, pad: 2 * gap)}    // in an expression an option has a colon, for = compares
 ```
 
-| In the brackets | Is |
-|---|---|
-| `name` | an argument, a text given in braces |
-| `color=navy` | an option, with what it is when it is not given; `short=` is then empty |
-| `loud=false` | a switch: `true` or `false`, and in a call the name alone is `true`. A condition asks for it, `\if {loud}` |
-| `beats: value` | an argument that is an expression, computed at the call |
-| `pad: value = 3pt` | an option that is one |
-| `at place=middle` | an option that a call names `at`, and the body `\place` |
-| `code: verbatim` | an argument that is read as it is written, with no comment and no command in it |
-| `site: address` | the same, with the commands in it carried out |
-| `*`, as the first | a star after the command: `\star` is 1 with it, and 0 without |
+A text for it stands in quotes, `\f{"red"}`. Where the default is a word in quotes, `width: value = "auto"`, that word may be written in a call as it is, `width=auto`. A macro called as a
+function gives the value it ends with, or else the text it writes. What it sets is gone when it returns, also what it sets with `\keep`.
 
-A comma parts two of them, and one may stand after the last. A default with a comma in it stands in braces, `sep={, }`. A name has letters, and `_` between them.
-
-**In a call** the arguments stand in braces in their order. An option is written in brackets by its name, before the first argument or where it was
-declared, and there the first may leave out its name:
-
-```texish
-\newcommand{\recipe}[serves=4, time=30, name]{\textbf{\name}, for \serves, \time{} minutes. }
-\recipe{Bread}
-\recipe[serves=8, time=20]{Bread}
-\recipe[8]{Bread}
-```
-
-One that the command does not have is an error at its place: `\recipe: unknown option 'serve' (it takes serves, time); did you mean serves?`. An option that is given twice is
-an error too.
-
-- A comma parts two options where the name of one comes after it, and is a part of the text else: `[title=Bells, and how they ring]`. A comma in braces, in parentheses, in brackets
-  or in a formula parts nothing. Braces around a whole value are no part of it, and hold what would be misread.
-- After the last argument a bracket is one of the command only straight after the brace, so in `\bell{Ash} [sic]` it is text.
-- Where an argument is wanted and the command has no option, a `[` is an error; a bracket itself is written `{[}`.
-- An option that is a number or a length takes a calculation, `\hbox[to=hsize / 2]{…}`. A macro of your own gets this with `value`, as `pad` above. Where its default is a word in quotes,
-  `width: value = "auto"`, that word may be written in a call as it is, `width=auto`.
+### New, renewed and provided
 
 **`\newcommand` refuses a name that has a meaning**, so that nothing is replaced unawares: a command of texish, a sign of a formula, an accent such as `\b`, a macro, a
 variable. `\renewcommand` replaces one, and refuses a name that has none. `\providecommand` defines a command only where there is none:
@@ -449,9 +484,11 @@ variable. `\renewcommand` replaces one, and refuses a name that has none. `\prov
 - `\headline` and the other [macros that texish runs](commands.md#settings-that-are-macros) have their name before you define them, so they are replaced.
 - The same definition once more is no error, as in a loop.
 - What a macro defines for itself ends with it, so there only the names count that the same call has defined, and those of texish. With `\keep` or `\global` before it, those outside count too.
+- There is no `\newcommand*`. An argument may always have a blank line in it.
 
-**Definitions by numbers.** A number in the brackets makes a definition as LaTeX has it: so many parameters, `#1` to `#9`, of which the first is an option if a second pair of brackets follows. They are
-texts. For all else the parameters have names.
+### Parameters by numbers
+
+A number in the brackets makes a definition as LaTeX has it: so many parameters, `#1` to `#9`, all of them texts. If a second pair of brackets follows, the first is an option:
 
 ```texish
 \newcommand{\greet}[2][Ann]{#1 greets #2}
@@ -461,49 +498,9 @@ texts. For all else the parameters have names.
 In such a body `##` is a `#`, and `#` with six hexadecimal digits is a color, `\textcolor{#14213d}{#1}`. In every other body `#` is a character, but a single digit after it is an
 error, since `[1]` was forgotten; `\#1` is the text.
 
-### Parameters one after another
-
-`\def name … {…}` makes a macro too, whether or not there is one of the name, with its parameters one after another, and `\newenvironment name … {…}{…}` an environment:
-`name`, `beats=` for a value, `[color:navy]`, `[pad=3pt]` for an option that is a value, `*`, `<code>` for what is read as it is written and `<site=>` for an address.
-
-Options may stand before the arguments without brackets, `name=value`, with braces around a value that has a space in it: `\room pad:{2 * gap} {hsize}`. A
-part of a length needs none, `width=0.5\hsize`.
-
-A text may have a colon in it too, so a word is taken for an option only where it can be nothing else: it is a name, a colon
-and straight after that a value, and behind it there is an argument in braces for each that the macro takes. What does
-not fit this is an argument or text:
-
-```texish
-\newcommand{\shout}[words]{<\words> }
-\shout note: words         // the argument is `note`, as a space comes after the colon
-\shout 12:30 {x}           // the argument is `12:30`, which begins with no name
-\shout a:b                 // the argument is `a:b`, as no other comes after it
-
-\newcommand{\pair}[a, b]{<\a, \b>}
-\pair a:b {c}              // two arguments
-```
-
-Where the word may be an argument and is nearly the name of an option, `\room pda:4`, there is a warning. An argument in
-braces, `\shout{a:b} {x}`, is never taken for an option.
-
-The commands of the engine read their options by one rule. One that a command does not have is an error, and after `\hrule` and
-`\vrule`, which text may follow, one that is nearly an option or has a length: `\vrule widht:3pt`. An option that is on or off
-takes one of these two words. The name of an option without its colon is an error too where it can be nothing else:
-
-| Written | What texish says |
-|---|---|
-| `\glyph ancor:left {0 0}{65}` | `\glyph: unknown option 'ancor:' (it takes anchor:); did you mean anchor:?` |
-| `\geometry landscape` | `\geometry: the option 'landscape' is written with a colon and its value, landscape:on` |
-| `\hbox to 3cm {…}` | `\hbox: the option 'to' is written with a colon and its value, to:3cm` |
-| `\geometry{landscape=yes}` | `\geometry: landscape: is on or off, not 'yes'` |
-
-Before content, which may be a word without braces, that word is an option only where an argument in braces comes after it on the
-line, with an amount between them or nothing: `\hbox to` sets the word "to". This holds for macros as well.
-
 ### Parameters in the body
 
-**An option with the name of a command.** In a body `\name` is the parameter `name`, whatever else has that name, so new
-commands of the engine break no macro. Where the body needs the command, the option is declared with two names, that for the
+In a body `\name` is the parameter `name`, whatever else has that name, so a new command of texish breaks no macro. Where the body needs the command, the option gets two names, that for the
 call and that for the body:
 
 ```texish
@@ -512,10 +509,7 @@ call and that for the body:
 ```
 
 In an expression it is the second as well, `{size(place)}`. With one name, `[color=black]`, the body `{\color{\color}…}` would
-give the option to itself, and the macro's definition warns of that.
-
-A parameter that is computed with is a `value`. A text for it stands in quotes, `\f{"red"}`. A macro called as a
-function gives the value it ends with, or else the text it writes. What it sets is gone when it returns, also what it sets with `\keep`.
+give the option to itself, and there is a warning of that.
 
 A parameter is a variable of the call, which begins with the argument. The macro may set it by its name, and from then on
 `n` and `\n` are the new value; the caller's own variables stay as they are:
@@ -529,8 +523,21 @@ It is the same for a parameter that is a text and for an option. The setting end
 group in it. For a text, `\set\name {…}` sets the variable whose name was given: `\store{total}` with
 `\newcommand{\store}[name]{\keep\set\name {5}}` sets `total`. `\newcommand{\name}{…}` defines a command by it in the same way.
 
-An argument may be left out only where it has a default. In `\oven{425}, and`, where `\oven` takes two arguments, the second
-is the comma. There is a warning of that; an empty argument is written `{}`.
+### Text as it is written
+
+`code: verbatim` is an argument that is read as it is written: no command in it is run, and `//`, `%` and `#` are themselves. `address: address` is the same, but the commands in it are carried out, and the text may
+come from another macro too. It is for addresses and data:
+
+```texish
+\newcommand{\folder}{tides}
+\newcommand{\show}[address: address]{\texttt{\address}}
+\show{https://example.com/\folder/%20#noon}
+
+\newcommand{\keys}[text: verbatim]{\texttt{\text}}
+\keys{\section{Beats} // 5%}
+```
+
+A macro that reads such a text can say what is wrong with it, [as below](#what-the-messages-mean).
 
 ## Calculations without a result
 
@@ -596,13 +603,13 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\if n > 2` | `a condition stands in braces: \if {n > 2} … \fi` |
 | `\if {n > 2}yes` | `\if without a matching \fi`, at the `\if` |
 | `yes\fi` | `\fi without a matching \if`; the same of `\else` |
-| `\the{stations.sould}` | `stations has no column 'sould'; there are name, line, sold` |
+| `\the{stations.sould}` | `stations has no column 'sould'; there are name, line, opened, sold, Unit price` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}; …` |
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
 | `\set w {0.5\hsize}` | `0.5\hsize is not computed in a text; \set w = {0.5 * hsize} computes it` |
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
 | `\the{\calc{n + 1}}` | ``Unknown command: \calc; \the{…} sets what an expression gives, and \set x = {…} keeps it`` |
-| `\newcommand{\f}[x]{\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
+| `\newcommand{\f}[x]{\the{x * 2}}\f{1 + 2}` | `x is the text "1 + 2", not a number; a parameter declared x: value takes one` |
 | `\newcommand{\f}[x: value]{\the{x * 2}}\f{"red"}` | `\f: x is the text "red", not a number`, at the argument |
 | `\set hsize {textwidht}` | `hsize: 'textwidht' is not a number or a dimension; did you mean \set hsize = {textwidth}?` |
 | `\set headline {The Bell}` | `headline is read as a macro, and \set gives it nothing to run; write \renewcommand{\headline}{…}` |
@@ -615,27 +622,17 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\the{costs.Boat}` | `'costs.Boat' is not set; did you mean costs.Boats?` |
 | `\costs.Boat` | the same |
 | `\MakeUppercase{\titel}`, `\set x {\titel}` | `'titel' is not set; did you mean title?` |
-| `\def m a = {…}` | `the = of a parameter stands straight after its name, with no space: a=` |
 | `\for\c{\cots}{…}` | `'cots' is not set; did you mean costs?` |
-| `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, sold` |
-| `\def step-two {x}` | `\newcommand: 'step-two' cannot be a name — a control sequence is letters only, so \step-two would read as \step followed by text` |
+| `\join{\stations.sould}{, }` | `stations has no column 'sould'; there are name, line, opened, sold, Unit price` |
+| `\newcommand{\step-two}{x}` | `\newcommand{\step} has the name of the command alone in its braces` |
 | `\AddToHook{my-hook}{x}` | `\AddToHook: 'my-hook' cannot be a name — a name is a letter, and after it letters, digits and _ between them` |
 | `\value{figre}`, `\stepcounter{figre}` | `there is no counter 'figre'; did you mean figure?` |
 | `\the{10 ^ 21}` | `this number is too large: whole numbers are exact up to 9007199254740991` |
 | `\newcommand{\a}{\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |
 
-A macro of your own says what is wrong with `\error{…}`. One that reads a text as it is written, `<text>`, can show the
+A macro of your own says what is wrong with `\error{…}`. One that reads a text [as it is written](#text-as-it-is-written) can show the
 place in it: `\errorat{\text}{5}{…}` is an error at its fifth character. For an ordinary argument the number counts
 the items that `\seq` makes of it. `\warningat{\text}{5}{…}` is a warning there.
-
-With an equals sign, `<text=>`, the commands in such a text are carried out, and all else is as it is written: `//`, `%`
-and `#` are themselves. The text may then come from another macro too. It is for addresses and data:
-
-```texish
-\newcommand{\folder}{tides}
-\newcommand{\show}[address: address]{\texttt{\address}}
-\show{https://example.com/\folder/%20#noon}
-```
 
 Where a macro runs `\ref`, `\pageref`, `\cutout` or `\wrapbox` and one of them has something to say, `\onbehalf{sight}{\ref{\key}}` has
 the message name `\sight`, the macro that was written.
