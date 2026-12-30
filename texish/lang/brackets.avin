@@ -1,0 +1,515 @@
+module texish.lang
+
+// Options in brackets, `[name=value, name=value]`: the one form in which built-in commands, macros and environments are
+// given them.
+//
+// A comma parts two options, but not in braces, in parentheses, in brackets of its own or in a formula, and only where the
+// name of an option comes after it; otherwise it belongs to the value before it. The first `=` ends the name. Braces around
+// a whole value are no part of it. What has no name stands first, and is the value of the first option there is room for.
+// The `]` that ends it all is the one that belongs to the `[`.
+
+// What a command says of the names in its brackets: those of its options, `known`, and those that may stand without a value,
+// `alone`. Where it `takesText`, a first part with an equals sign after a name that is no option is a text, `x = 3`. Where a
+// value of it can have no comma in it, it `partsAll`: each comma parts two options.
+private data BracketNames(
+    command: string,
+    known: Vector[string],
+    alone: Vector[string] = [],
+    takesText: bool = false,
+    partsAll: bool = false,
+)
+
+// What stands between two commas: an option, or what has no name. One that `isAlone` is a name without a value. One that
+// `hasColon` was written with a colon after its name.
+private data BracketPart(
+    name: Option[string],
+    value: Vector[Token],
+    place: Option[Position],
+    isAlone: bool = false,
+    hasColon: bool = false,
+)
+
+// The options of a built-in command, as [Processor.optionsOf] has them.
+private data OptionRules(
+    command: string,
+    known: Vector[string],
+    switches: Vector[string] = [],
+    lengths: Vector[string] = [],
+    asWritten: Vector[string] = [],
+    inOrder: Vector[string] = [],
+    alone: Vector[string] = [],
+    partsAll: bool = false,
+)
+
+impl OptionRules
+  private names -> BracketNames =
+    BracketNames(command, known, alone = switches ++ alone, partsAll = partsAll)
+
+impl Processor
+  // Reads the options of `command`, as every command with options does: those in `known`. Any other is an error that names
+  // the nearest. `before` says what comes after the options.
+  //
+  // The `switches` are `true` or `false`, and the name alone is `true`. Those in `lengths` have to say their unit: a number
+  // alone, other than 0, is an error. Those in `asWritten` are not evaluated, and are kept only as they are written. A value
+  // without a name is that of the first of `inOrder` that is not given yet; without any such a value is an error.
+  optionsOf(
+      command: string,
+      known: Vector[string],
+      place: Option[Position],
+      switches: Vector[string] = [],
+      lengths: Vector[string] = [],
+      before: AfterOptions = SettingsFollow,
+      asWritten: Vector[string] = [],
+      inOrder: Vector[string] = [],
+  ) -> Result[GivenOptions, TexishError]
+    val rules = OptionRules(command, known, switches, lengths, asWritten, inOrder)
+    val given = readBracketOptions(rules, GivenOptions({}, {}), before, place)?
+    withColonOptions(rules, given, before, place)
+
+  // As [optionsOf], for options that are written in brackets alone.
+  bracketsOf(
+      command: string,
+      known: Vector[string],
+      place: Option[Position],
+      switches: Vector[string] = [],
+      inOrder: Vector[string] = [],
+  ) -> Result[GivenOptions, TexishError] =
+    readBracketOptions(
+      OptionRules(command, known, switches, inOrder = inOrder),
+      GivenOptions({}, {}),
+      SettingsFollow,
+      place,
+    )
+
+  // The options that `written`, what `command` has in braces, is, as [optionsOf] has them. No value of theirs has a comma in
+  // it. Those in `alone` are names that stand without a value besides the `switches`, and are given as `true`.
+  optionsIn(
+      written: Vector[Token],
+      command: string,
+      known: Vector[string],
+      place: Option[Position],
+      switches: Vector[string] = [],
+      lengths: Vector[string] = [],
+      inOrder: Vector[string] = [],
+      alone: Vector[string] = [],
+  ) -> Result[GivenOptions, TexishError] =
+    withOptions(
+      OptionRules(command, known, switches, lengths, [], inOrder, alone, partsAll = true),
+      GivenOptions({}, {}),
+      written,
+      place,
+    )
+
+  // The options that the text `written` gives by name, each as it is written, for what is no source of the document, as the
+  // first line of a listing is.
+  optionTexts(
+      written: string,
+      command: string,
+      known: Vector[string],
+      inOrder: Vector[string] = [],
+  ) -> Result[Map[string, string], TexishError]
+    val parts = namedParts(BracketNames(command, known), inOrder, [], tokensOf(written), None)?
+    Ok(parts.map((name, part) -> (name, sourceText(part.value).trim)).toMap)
+
+  // `given` and the options in brackets that come next. Before an argument there may be white space before a bracket. After
+  // the last there is not, but that a command which takes nothing else may have it before the first.
+  private readBracketOptions(
+      rules: OptionRules,
+      given: GivenOptions,
+      before: AfterOptions,
+      place: Option[Position],
+  ) -> Result[GivenOptions, TexishError]
+    val isLast = before is TextFollows
+    var all = given
+    var isAfter = not given.isEmpty
+    loop
+      val hasRoom = not isLast
+        or not isAfter
+        or rules.inOrder.exists(name -> not all.contains(name))
+      if not hasRoom or not bracketNext(mayBeSpaced = not (isLast and isAfter)) then return Ok(all)
+      val at = peekToken().position orElse place
+      all = withOptions(rules, all, readOptionalArg()?.getOrElse([]), at)?
+      isAfter = true
+
+  // `given` and the options that `written`, which stands in brackets at `place`, has.
+  private withOptions(
+      rules: OptionRules,
+      given: GivenOptions,
+      written: Vector[Token],
+      place: Option[Position],
+  ) -> Result[GivenOptions, TexishError]
+    var all = given
+    for (name, part) in namedParts(rules.names, rules.inOrder, given.keys, written, place)?
+      all = withOption(rules, all, name, part, part.place orElse place)?
+    Ok(all)
+
+  private withOption(
+      rules: OptionRules,
+      given: GivenOptions,
+      name: string,
+      part: BracketPart,
+      place: Option[Position],
+  ) -> Result[GivenOptions, TexishError]
+    val written = Code(part.value).whole()
+    if part.isAlone then return Ok(given.adding(name, Text("true"), None))
+    if rules.asWritten.contains(name) then return Ok(given.adding(name, Nil, Some(written)))
+    if rules.lengths.contains(name) and part.value is [Text(number, _)] and isNumber(number)
+      if number.toReal != 0.0
+        return failure(
+          s"\\${rules.command}: $name=$number has no unit; write $name=${number}pt, or mm, cm or in",
+          place,
+        )
+    val group = [BeginGroup(place)] ++ withMeasures(part.value) ++ [EndGroup(place)]
+    val value = evalQuantity(group, place, true, sources.length)?
+    if rules.switches.contains(name) and not isSwitchValue(value, part.hasColon)
+      return failure(s"\\${rules.command}: $name is true or false, not '$value'", place)
+    Ok(given.adding(name, value, Option.when(value is Text(_, _), written)))
+
+  // The options that a macro is given where the parameter at `i` is the first of several optional ones: those in `given`, and
+  // what comes next in brackets, by name for any option of the macro, and without one for those that begin at `i`.
+  //
+  // There may be white space before the brackets, but not where the macro has had an argument and takes no other: there it is
+  // of the text, and so is a bracket after it.
+  private readOptions(
+      command: string,
+      params: Vector[MacroParam],
+      i: int,
+      given: Vector[(string, Span)],
+      place: Option[Position],
+  ) -> Result[Vector[(string, Span)], TexishError]
+    val run = params.drop(i).takeWhile(_.isOptional)
+    val isLast = not params.drop(i).exists(_.isArgument)
+    val isAfterArgument = params.take(i).exists(_.isArgument)
+    var all = given ++ colonOptionsAt(params, i, place)?
+    var count = 0
+    loop
+      val hasRoom = count == 0 or run.exists(param -> not all.exists(_.0 == param.calledBy))
+      val mayBeSpaced = not isLast or count == 0 and not isAfterArgument
+      if not hasRoom or not bracketNext(mayBeSpaced) then return Ok(all)
+      all = readGiven(command, params, run, all, place)?
+      all = all ++ colonOptionsAfter(params, i, place)?
+      count += 1
+
+  // Reads the brackets that come next before the argument at `i` of a macro, which has no option there. Before its first
+  // argument they may give by name what is declared after one. Anything else is an error.
+  private optionsBefore(
+      command: string,
+      params: Vector[MacroParam],
+      i: int,
+      given: Vector[(string, Span)],
+      place: Option[Position],
+  ) -> Result[Vector[(string, Span)], TexishError]
+    var all = given
+    while (peekToken() is not BeginGroup(_)
+        and bracketNext(mayBeSpaced = true)
+        and not top.isInArgument)
+      if not params.exists(_.isOptional) or params.take(i).exists(_.kind is not Star)
+        return failure(takesNoOptions(s"\\$command"), peekToken().position orElse place)
+      all = readGiven(command, params, [], all, place)?
+    Ok(all)
+
+  // `given` and what the brackets give that come next: options of the macro by name, and one of `run` without.
+  private readGiven(
+      command: string,
+      params: Vector[MacroParam],
+      run: Vector[MacroParam],
+      given: Vector[(string, Span)],
+      place: Option[Position],
+  ) -> Result[Vector[(string, Span)], TexishError]
+    val at = peekToken().position orElse place
+    val written = readOptionalArg()?.getOrElse([])
+    val inOrder = run.map(_.calledBy)
+    val have = given.map(_.0)
+    val names = BracketNames(
+      command,
+      optionNames(params),
+      alone = params.filter(param -> param.isSwitch or param.isColonSwitch).map(_.calledBy),
+      takesText = inOrder.exists(name -> not have.contains(name)),
+    )
+    Ok(given ++ namedParts(names, inOrder, have, written, at)?.map((name, part) ->
+      val value = if part.isAlone then [Token.Text("true", part.place)] else part.value
+      val param = params.find(_.calledBy == name)
+      (name, Code(param.fold(value, _.asDeclared(value))).whole())))
+
+  // The options that `written` gives, which stands in brackets at `place`, each by its name. One without a name is the first
+  // of `inOrder` that is not given before it, in `have` or here. To give one twice is an error.
+  private namedParts(
+      names: BracketNames,
+      inOrder: Vector[string],
+      have: Vector[string],
+      written: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Vector[(string, BracketPart)], TexishError]
+    val found = Vector.newBuilder[(string, BracketPart)]()
+    var given = have
+    for part in partsOf(names, written, place)?
+      val at = part.place orElse place
+      val open = inOrder.find(name -> not given.contains(name))
+      // empty brackets give a command nothing that has no first option
+      if part.name.isEmpty and part.value.isEmpty and open.isEmpty then continue
+      if part.name orElse open is not Some(name)
+        val text = sourceText(part.value).trim
+        return failure(notAnOption(names, text), at)
+      if given.contains(name)
+        return failure(s"\\${names.command}: the option '$name' is given twice", at)
+      given = given :+ name
+      found.addOne((name, part))
+    Ok(found.result())
+
+  private partsOf(
+      names: BracketNames,
+      written: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Vector[BracketPart], TexishError]
+    if colonParts(names, written, place)? is Some(parts) then return Ok(parts)
+    val pieces = partedAtCommas(written)
+    // a comma may stand after the last
+    val several =
+      if pieces.length > 1 and pieces.last.forall(_.isBlank) then pieces.init else pieces
+    var parts: Vector[BracketPart] = []
+    for (piece, i) in several.zipWithIndex
+      val option = writtenOption(piece, ["="])
+      val at = piece.find(not _.isBlank).flatMap(_.position) orElse place
+      if option.filter(o -> names.known.contains(o.name)) is Some(known)
+        parts = parts :+ BracketPart(Some(known.name), bareValue(known.value), at)
+      elif option.filter(o ->
+        i > 0 or not names.takesText or nearestTo(o.name, names.known).isDefined) is Some(other)
+        return failure(notAnOption(names, other.name), at)
+      elif wordOf(piece).filter(names.alone.contains(_)) is Some(name)
+        parts = parts :+ BracketPart(Some(name), [], at, isAlone = true)
+      elif i == 0 then parts = [BracketPart(None, bareValue(piece), at)]
+      elif names.partsAll or parts.last.isAlone
+        return failure(notAnOption(names, sourceText(piece).trim), at)
+      else
+        // the comma is a part of the value before it
+        val last = parts.last
+        val value = (last.value :+ Token.Text(",", None)) ++ piece
+        parts = parts.init :+ (last with {value = trimBlanks(value)})
+    Ok(parts)
+
+  // Whether something in brackets comes next, or after spaces and one line end where it `mayBeSpaced`. These are taken
+  // where it does, and stay where it does not.
+  bracketNext(mayBeSpaced: bool) -> bool
+    if not mayBeSpaced or not peekToken().isBlank then return opensBracket(peekToken())
+    val skipped = Buffer[TakenAhead]()
+    passBlanks(skipped)
+    if opensBracket(peekToken()) then return true
+    putBack(skipped)
+    false
+
+  // Reads what is in brackets, if a bracket comes next, or after spaces and one line end: what stands between it and the
+  // `]` that belongs to it. Both may be a part of a longer run of text, and what follows the `]` stays.
+  //
+  // The brackets have to end before an empty line, before the group ends that they are in, and before the input does.
+  readOptionalArg() -> Result[Option[Vector[Token]], TexishError]
+    skipArgumentSpaces(opensBracket)
+    if not opensBracket(peekToken()) then return Ok(None)
+    val bracket = nextToken()
+    if bracket is Text(s, at)
+      val rest = s.sliceFrom(1)
+      pushBack(textTokens(rest, rest.placeIn(s, at)))
+    readToBracket(bracket.position).map(tokens -> Some(tokens))
+
+  // As [readOptionalArg], for a value that has no name: without the white space around it, and without the braces that hold
+  // the whole of it.
+  readOptionalValue() -> Result[Option[Vector[Token]], TexishError] =
+    readOptionalArg().map(_.map(bareValue))
+
+  private readToBracket(opened: Option[Position]) -> Result[Vector[Token], TexishError]
+    val tokens = Vector.newBuilder[Token]()
+    val scan = BracketScan()
+    var isLineEnded = false
+    while hasMoreTokens()
+      val token = take()
+      if scan.isInBraces then isLineEnded = false
+      elif token is EndGroup(_) then return failure(unclosedBracket, opened)
+      elif token is Newline(_)
+        if isLineEnded then return failure(emptyLineInBrackets, opened)
+        isLineEnded = true
+      elif not token.isBlank then isLineEnded = false
+      scan.endIn(token) match
+        Some(end) if token is Text(s, at) ->
+          val rest = s.sliceFrom(end + 1)
+          tokens.addAll(textTokens(s.sliceUntil(end), at))
+          pushBack(textTokens(rest, rest.placeIn(s, at)))
+          return Ok(tokens.result())
+        _ -> tokens.addOne(token)
+      for kept in keepLiteral(token)?
+        tokens.addOne(kept)
+        _ = scan.endIn(kept)
+    failure(unclosedBracket, opened)
+
+private val unclosedBracket: string =
+  "there is no ] for this [; a bracket itself is written {[}"
+
+private val emptyLineInBrackets: string =
+  "an empty line comes before the ] of this [; a bracket itself is written {[}"
+
+// The error of brackets where the command `written`, which has its backslash, takes none.
+private takesNoOptions(written: string) -> string =
+  s"$written takes no options in brackets here; a bracket itself is written {[}"
+
+// The error of `written` in the brackets of a command, which is the name of no option there.
+private notAnOption(names: BracketNames, written: string) -> string
+  if names.known.isEmpty then return takesNoOptions(s"\\${names.command}")
+  val nearest = meantBy(written, names.known ++ names.alone)
+  s"\\${names.command}: unknown option '$written' (it takes ${names.known.mkString(", ")})$nearest"
+
+private opensBracket(token: Token) -> bool = token is Text(s, _) and s.startsWith("[")
+
+// The one word that `piece` is, with white space around it or not.
+private wordOf(piece: Vector[Token]) -> Option[string] =
+  joinedFrom(trimBlanks(piece), 0, isName) match
+    [Text(s, _)] -> Some(s)
+    _ -> None
+
+// A value as it is meant: without the white space around it, and without braces that hold the whole of it.
+private bareValue(value: Vector[Token]) -> Vector[Token]
+  val bare = trimBlanks(value)
+  if isWrappingGroup(bare) then stripOuterBraces(bare) else bare
+
+// Follows the brackets, the braces and the formulas in tokens, to find the `]` that belongs to a `[` before them.
+private class BracketScan
+  private var open = 0
+  private var braces = 0
+  private var isInFormula = false
+
+  isInBraces -> bool = braces > 0
+
+  // Takes the next token, and answers the byte offset in it of the `]` that is looked for, where that is in it.
+  endIn(token: Token) -> Option[int]
+    // what an environment has in it is no group, and one that is read as it is written has its end in its text
+    token match
+      BeginGroup(_) -> braces += 1
+      EndGroup(_) -> braces -= 1
+      _ -> ()
+    if braces > 0 then return None
+    token match
+      Active('$', _) -> isInFormula = not isInFormula
+      Text(s, _) if not isInFormula ->
+        for i in 0..<s.byteLength
+          // every character looked for is one byte, which no part of a longer character equals
+          char(int(s.byteAt(i))) match
+            '[' -> open += 1
+            ']' ->
+              if open == 0 then return Some(i)
+              open -= 1
+            _ -> ()
+      _ -> ()
+    None
+
+// The index of the token that has the `]` in it which belongs to the bracket that the token at `from` begins with, and
+// whether that ends the token. None where there is none before `until`.
+private bracketEnd(tokens: Vector[Token], from: int, until: int) -> Option[(int, bool)]
+  if from >= until or tokens(from) is not Text(first, at) or not first.startsWith("[")
+    return None
+  val scan = BracketScan()
+  for i in from..<until
+    // that of the token begins after its bracket
+    val skipped = if i == from then 1 else 0
+    val token = if i == from then Token.Text(first.sliceFrom(1), at) else tokens(i)
+    if scan.endIn(token) is Some(end)
+      return Some((i, tokens(i) is Text(s, _) and end + skipped == s.byteLength - 1))
+  None
+
+// What is in the brackets that `tokens` begin with, and what comes after them. None where they begin with none.
+takeBracketed(tokens: Vector[Token]) -> Option[(Vector[Token], Vector[Token])]
+  if tokens.headOption is not Some(Text(first, from)) or not first.startsWith("[") then return None
+  val opened = first.sliceFrom(1)
+  val after = textTokens(opened, opened.placeIn(first, from)) ++ tokens.tail
+  val scan = BracketScan()
+  for (token, i) in after.zipWithIndex
+    if scan.endIn(token) is Some(end) and token is Text(s, at)
+      val rest = s.sliceFrom(end + 1)
+      return Some((
+        after.take(i) ++ textTokens(s.sliceUntil(end), at),
+        textTokens(rest, rest.placeIn(s, at)) ++ after.drop(i + 1),
+      ))
+  None
+
+// What is in the brackets that the text `written` begins with, and what comes after them.
+takeBracketedText(written: string) -> Option[(string, string)] =
+  takeBracketed([Token.Text(written, None)]).map((inside, rest) ->
+    (sourceText(inside), sourceText(rest)))
+
+// An option as it is written: its name, the sign after that, and the value. It `isDirect` where the value stands straight
+// after the sign.
+private data WrittenOption(name: string, sign: string, value: Vector[Token], isDirect: bool)
+
+// The option that `tokens` begin with, a name and one of the `signs` after it.
+private writtenOption(tokens: Vector[Token], signs: Vector[string]) -> Option[WrittenOption]
+  val begun = joinedFrom(tokens.dropWhile(_.isBlank), 0, isName)
+  if begun.headOption is not Some(Text(s, at)) then return None
+  val name = s.takeWhile(isNameChar)
+  if not isName(name) then return None
+  val after = s.sliceFrom(name.byteLength)
+  val (written, place, rest) =
+    if after.nonEmpty then (after, after.placeIn(s, at), begun.tail)
+    else begun.tail.dropWhile(_.isBlank) match
+      // `width = 3in`
+      [Text(sign, signAt), others*] if sign.startsWith("=") -> (sign, signAt, others)
+      _ -> return None
+  if ["::", "://", "=="].exists(written.startsWith(_)) then return None
+  val sign = signs.find(written.startsWith(_))?
+  val value = textTokens(written.sliceFrom(1), place) ++ rest
+  Some(WrittenOption(name, sign, value, value.headOption.exists(not _.isBlank)))
+
+// `tokens` parted at each comma that is in no group, in no parentheses, in no brackets and in no formula. A parenthesis
+// without its partner counts for nothing.
+partedAtCommas(tokens: Vector[Token]) -> Vector[Vector[Token]]
+  val paired = pairedParentheses(tokens)
+  val parts = Vector.newBuilder[Vector[Token]]()
+  var part: Vector[Token] = []
+  var count = 0
+  var depth = 0
+  outsideFormulas(tokens, (token, isPlain) ->
+    if isPlain and token is Text(s, at)
+      var from = 0
+      for i in 0..<s.byteLength
+        char(int(s.byteAt(i))) match
+          c @ ('(' | ')') ->
+            if paired.contains(count) then depth += (if c == '(' then 1 else -1)
+            count += 1
+          '[' -> depth += 1
+          ']' -> if depth > 0 then depth -= 1
+          ',' if depth == 0 ->
+            val rest = s.sliceFrom(from)
+            part = part ++ textTokens(s.sliceUntil(i).sliceFrom(from), rest.placeIn(s, at))
+            parts.addOne(part)
+            part = []
+            from = i + 1
+          _ -> ()
+      val rest = s.sliceFrom(from)
+      part = part ++ textTokens(rest, rest.placeIn(s, at))
+    else part = part :+ token)
+  parts.addOne(part)
+  parts.result()
+
+// Which of the parentheses in `tokens` that are in no group and no formula have a partner, counted from 0.
+private pairedParentheses(tokens: Vector[Token]) -> Set[int]
+  val open = Buffer[int]()
+  val paired = Buffer[int]()
+  var count = 0
+  outsideFormulas(tokens, (token, isPlain) ->
+    if isPlain and token is Text(s, _)
+      for c in s.charIterator()
+        if c == '(' then open += count
+        if c == ')' and open.nonEmpty
+          paired += open.remove(open.length - 1)
+          paired += count
+        if c == '(' or c == ')' then count += 1)
+  paired.toVector.toSet
+
+// Gives `look` each of `tokens`, and whether it is in no group and in no formula.
+private outsideFormulas(tokens: Vector[Token], look: (Token, bool) -> unit)
+  var braces = 0
+  var isInFormula = false
+  for token in tokens
+    braces += token.nesting
+    if braces == 0 and token is Active('$', _) then isInFormula = not isInFormula
+    look(token, braces == 0 and not isInFormula)
+
+impl string
+  // Where the end `self` of `whole` stands, which stands at `at`.
+  private placeIn(whole: string, at: Option[Position]) -> Option[Position] =
+    at.flatMap(_.along(whole.sliceUntil(whole.byteLength - byteLength))).orElse(at)

@@ -3,7 +3,7 @@ module texish.typeset
 import avin.collections.mutable
 
 import texish.lang.{
-  Outcome, Position, Processor, TexishError, Token, Value, failure, stripOuterBraces
+  Outcome, Position, Processor, TexishError, Token, Value, failure, stripOuterBraces, takeBracketed
 }
 
 import texish.layout.{Box, hbox}
@@ -48,14 +48,15 @@ private val placedBlocks: Set[string] = {"aligned", "alignedat", "gathered"}
 
 // Reads the `[t]`, `[b]` or `[c]` that a block may have, and answers which row its baseline is that of. Anything else in
 // brackets is left for the first cell.
-private readPlace(t: Typesetting) -> Option[RowChoice] =
-  t.processor.readOptionalArg().flatMap(tokens -> sourceText(tokens).trim match
-    "t" -> Some(First)
-    "b" -> Some(Last)
-    "c" -> None
+private readPlace(t: Typesetting) -> Result[Option[RowChoice], TexishError]
+  if t.processor.readOptionalArg()? is not Some(tokens) then return Ok(None)
+  sourceText(tokens).trim match
+    "t" -> Ok(Some(First))
+    "b" -> Ok(Some(Last))
+    "c" -> Ok(None)
     _ ->
       t.processor.pushBack([Token.Text("[", None)] ++ tokens ++ [Token.Text("]", None)])
-      None)
+      Ok(None)
 
 // The row whose baseline is that of the whole.
 private data RowChoice
@@ -77,7 +78,7 @@ private registerMathArrays(t: Typesetting)
       addArray(t, formula, kind, t.processor.readBareArgument(place)?, place))
   for kind in matrices ++ blocks
     mathEnvironment(t, kind.name, (formula, place) ->
-      val row = if placedBlocks contains kind.name then readPlace(t) else None
+      val row = if placedBlocks contains kind.name then readPlace(t)? else None
       // `\begin{alignedat}{2}` says how many equations a line has, which the rows show
       if kind.name == "alignedat" then t.processor.readBareArgument(place)?
       addArray(t, formula, kind, t.processor.collectEnvBody(kind.name, place)?, place, row))
@@ -191,7 +192,7 @@ arrayCells(
 // `\begin{array}{l|cr}`: an array with its columns said, and rules between them with `|` and between the rows
 // with `\hline`. A `[t]` or `[b]` before the columns is as for a block.
 private columnArray(t: Typesetting, formula: FormulaMode, place: Option[Position]) -> Outcome
-  val row = readPlace(t)
+  val row = readPlace(t)?
   val columns = sourceText(t.processor.readBareArgument(place)?)
   val spec = ColumnSpec.parse(columns).mapErr(message -> TexishError(message, place))?
   val body = writtenOut(t, t.processor.collectEnvBody("array", place)?, place)?
@@ -255,7 +256,7 @@ private dotsAcross(
     tokens: Vector[Token],
     place: Option[Position],
 ) -> Result[(int, real), TexishError]
-  val (given, rest) = takeBrackets(tokens).getOrElse(([], tokens))
+  val (given, rest) = takeBracketed(tokens).getOrElse(([], tokens))
   val stretch = sourceText(given).trim
   val apart = if stretch.isEmpty then Some(1.0) else stretch.toRealOption.filter(_ >= 0.0)
   if apart.isEmpty then
@@ -380,7 +381,7 @@ private everyRow(t: Typesetting, body: Vector[Token]) -> Vector[SourceRow]
         val rest = s.sliceFrom(1)
         (true, (if rest.isEmpty then [] else [Token.Text(rest, at)]) ++ part.tail)
       _ -> (false, part)
-    val (extra, rest) = takeBrackets(after)
+    val (extra, rest) = takeBracketed(after)
       .flatMap((inside, others) ->
         t.lengthIn(inside, "\\\\", None).ok.map(length -> (length, others)))
       .getOrElse((0.0, after))
@@ -391,26 +392,6 @@ private everyRow(t: Typesetting, body: Vector[Token]) -> Vector[SourceRow]
 private isText(token: Token, holds: string -> bool) -> bool = token match
   Token.Text(s, _) -> holds(s)
   _ -> false
-
-// What the `[…]` that `tokens` begin with holds, and what comes after it.
-private takeBrackets(tokens: Vector[Token]) -> Option[(Vector[Token], Vector[Token])]
-  if not tokens.headOption.exists(token -> isText(token, _.startsWith("["))) then return None
-  val ends = tokens.indexWhere(token -> isText(token, _.contains("]")))
-  if ends < 0 then return None
-  tokens(ends) match
-    Token.Text(s, at) ->
-      val close = s.indexOf(']')
-      val inside = tokens.take(ends) :+ Token.Text(s.sliceUntil(close), at)
-      inside.head match
-        Token.Text(first, from) ->
-          val held = Token.Text(first.sliceFrom(1), from) +: inside.tail
-          val rest = s.sliceFrom(close + 1)
-          Some((
-            held,
-            (if rest.isEmpty then [] else [Token.Text(rest, at)]) ++ tokens.drop(ends + 1),
-          ))
-        _ -> None
-    _ -> None
 
 // The cells of a row.
 splitCells(row: Vector[Token]) -> Vector[Vector[Token]] =
@@ -464,14 +445,15 @@ private takeRules(
   val found = rest.result()
   Ok((if found.last.isBlank then found.init else found, rules.result()))
 
-// The `thickness:` that `tokens`, what comes after an `\hline`, begin with, if they do, and the rest of them.
+// The thickness that `tokens`, what comes after an `\hline`, begin with, if they do, and the rest of them. It is in
+// brackets straight after the command, or has its name and a colon.
 private takeThickness(
     t: Typesetting,
     tokens: Vector[Token],
     place: Option[Position],
 ) -> Result[(Option[real], Vector[Token]), TexishError]
-  if tokens.headOption is Some(Token.Text(s, at)) and s.startsWith("[")
-    return failure(ruleInBrackets("hline"), at)
+  if takeBracketed(tokens) is Some((written, rest))
+    return Ok((thicknessIn(t, "hline", written, tokens.head.position orElse place)?, rest))
   val line = tokens.dropWhile(_ is Token.Space(_, _))
   if line.headOption is not Some(Token.Text(s, at)) or not s.startsWith("thickness:")
     return Ok((None, tokens))
