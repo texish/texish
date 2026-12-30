@@ -12,7 +12,7 @@ The names are those of LaTeX's package microtype, where texish has the same idea
 that every font has them, also one that a document brings. This page uses the names of the design for [LaTeX's names](latex-names.md) and of that for [typefaces](document-typefaces.md).
 It is built after these, in one release with the optical sizes of Latin Modern, since both change where lines break.
 
-What is said here to be tested was tested on a prototype, a change of 470 lines to texish 0.0.4, which is not part of the engine.
+What is said here to be tested was tested on a prototype, a change of 470 lines to texish 0.0.4. The engine has the amounts and the lines, turned off: what the user writes, and having it on, are still to come ([the work](#7-the-work)).
 
 ## 1. In the engine
 
@@ -44,11 +44,13 @@ the ink goes past it. TeX's `\protrudechars=2` works in the same way.
 | a change of color, a point for a label, a penalty | passed over, as all that shows nothing |
 | a box, an image, a rule, a formula | nothing. The edge of a box is an edge that the document has made. A comma after a formula, `$x$,`, is text and hangs, and the formula ends at the margin |
 | a label that hangs beside an item | nothing at that end of that line: a quotation mark would stand against the bullet or the number, as an indent and a mark are. The lines below hang |
-| the indent of a paragraph, `\hspace` | nothing: what follows is not at the margin |
+| the indent of a paragraph, `\hspace` | nothing: what follows is not at the margin. At the end of a line a kern is passed over |
+| something of no width that is drawn, as `\rlap` makes | nothing at that end, as for a label: a mark would stand on it |
+| a line of nothing but light marks | nothing: there is no letter to make the edge |
 
 **Text read from the right** needs no rule of its own. The amounts are for the left and the right of a glyph, and a Hebrew line ends at its left. Tested: the comma and the full
 stop hang there. Where a line ends in words that run the other way, the letter that is read last is not the one at the edge. There nothing hangs at that end, in the
-breaker as in the line, so that both have the same width.
+breaker as in the line, so that both have the same width. A mark that comes after such words and goes the way of the paragraph is at the edge, and hangs: the comma of `nn אב,` where the line ends.
 
 **Chinese and Japanese are left alone.** A line ends there with the mark itself, without the empty half of its square, as JLREQ has it, and that brings its
 ink to the edge. Putting `。` and `、` wholly outside, which some Japanese houses do, is another custom and would be a setting of `cjk`. So nothing hangs that is an ideograph, a
@@ -148,6 +150,9 @@ microtype is under the LaTeX Project Public License 1.3c, which would allow its 
 less, nothing hangs on that side: a mark would stand on the rule of a frame or against the next thing, and one that hangs in part is what this design is there to prevent. The room is known before the text is broken, as it
 is the padding or the gap that the command has.
 
+**The em is the size of the type that is outermost at that end of the line**, so a title needs more room than a footnote. The room is what is free outside of the measure and the margins of the line itself, `\leftskip`
+and a hanging indent among them. On a page it is no more than the margin of the page, on a page printed on both sides than the narrower of the two. At the side of a cell that has something of its own in the place of `\tabcolsep`, as `@{}`, there is taken to be none.
+
 | Place | | Why |
 |---|---|---|
 | body text, footnotes, quotations, captions, theorems | yes | it is what this is for |
@@ -155,7 +160,7 @@ is the padding or the gap that the command has.
 | lists | yes | the edge of an item is an edge. The line with the bullet or the number does not hang on that side |
 | ragged text | yes | its straight side is an edge. At the other the widest lines end where the letters do |
 | centered text | yes, at both ends | a line is centered by its letters, and not by its letters and a comma |
-| narrow columns, `multicols` | yes | the most lines with hyphens. Marks hang into a gap from both sides, `.”` from the left and `“` from the right, 1.1 em together in most fonts. So the gap is 1.5 em by itself, and in one of less than that nothing hangs |
+| narrow columns, `multicols` | yes | the most lines with hyphens. Marks hang into a gap from both sides, `.”` from the left and `“` from the right, 1.1 em together in most fonts. So the gap is 1.5 em by itself, and in one of less than that nothing hangs: two thirds of the gap count as the room of each side. The outer sides are treated alike, so that all columns look the same |
 | beside figures | yes | the gap is 12pt |
 | beside an initial | no, on the side of the initial | the gap is 3pt, and a `“` would touch the initial |
 | boxes with a frame or a ground, `\fbox{\parbox…}` | where the padding is an em or more | it is 3pt by itself, so there nothing hangs. A box without a frame or a ground hangs |
@@ -217,8 +222,8 @@ not named, has what the rule gives. A letter with an accent goes with the letter
 - **PDF.** Letters keep their order, and a negative kern is no space. The text of the 107 pages is the same to the letter with and without, but for hyphens. A tagged PDF, when there is one, sees no difference. There is
   no HTML output.
 - **PNG** is drawn from the same boxes.
-- **Speed.** 107 pages of text only took 1.54s with the prototype and 1.15s without, 4 thousandths of a second for a page. It asks for the amount of every piece of text, twice and at both sides, though a line can end
-  only at some; asked for once, at places where a line may end, and kept with the glyph, it is to cost less than 5 in 100. The white of a glyph is reckoned once for each font file, in about 7 millionths of a second after its outline has been read, which takes 30.
+- **Speed.** 107 pages of text only take 0.95s with it and 0.92s without, 3 in 100 more. The amounts are asked for once, at the places where a line may end, and not for a line that is too loose even without them; what hangs leaves it
+  more room still. The prototype, which asked for those of every piece of text, twice and at both sides, took a third more. The white of a glyph is reckoned once for each font file, in about 7 millionths of a second after its outline has been read, which takes 30.
 - **A paragraph set twice**, as one beside a figure, asks for nothing anew.
 - **Every justified page changes** a little, in every document. The page comparisons of the tests are looked through and made anew once, together with the optical sizes.
 
@@ -237,9 +242,10 @@ in `pre_linebreak_filter` finds the amount of each mark where it stands and give
 | ragged | 202 | 201 | 206 |
 
 The two that differ without ragged lines are the same paragraphs in all, in the narrowest column. The others differ at the end of a paragraph: LuaTeX does not count what the last full stop hangs by, and sends `us.` to a line of its own, where texish
-ends the line before with it and sets the letters flush. That is a difference by intention. The 24 paragraphs have no quotation marks, so the tool gets some that have, with `.”` and `“‘`.
+ends the line before with it and sets the letters flush. That is a difference by intention. The 24 paragraphs have no quotation marks, so `corpus-marks.txt` has three more with `.”` and `“‘`: of their 108 settings that are not ragged all agree with it. The engine
+has the numbers of the prototype. `compare.py --protrusion` makes the comparison.
 
-**Tests**, in `tests/layout/protrusion.avin` with letters of known outlines:
+**Tests**, in `tests/layout/protrusion.avin` and `line_edges.avin` with letters of known outlines, and in `tests/typeset/margin_marks.avin`:
 
 - the letters flush: over the lines of a page the last letter stands where it would without the marks after it, for one mark, a double one, `.”`, `,”`, `?’”`, `“‘`, a hyphen, a mark kerned to the letter, marks in another font than the letter;
 - the amounts: a dash and an ellipsis by the white at their side, `...` as `…`, `”` outside of a dash, a mark that is a word by itself, `« oui »`, a letter by its white, nothing under nothing, the depth of half an x, a glyph without an outline;
@@ -268,16 +274,19 @@ Each piece is one agent's, with its tests, its pages of the reference and its ro
 
 1 comes before 2, and both may be made before the renaming, since nothing in them has a name for the user. 3 needs its brackets and piece 4 of the typefaces. 4 comes last, in one pass with the optical sizes.
 
-**For who builds piece 2.** `GlyphRun.sideAt(right, width)` says what a piece of text has at one side, as it is seen: `LetterAt(hang, beside)` has what goes out if the edge is there, and how much of the text is outside of its letter if a mark comes next to it; `AllMarks` is light
+**For who builds piece 3.** The switch is the parameter `protrusion`, 0 or 1, and the factor is `protrusionfactor`, in thousandths, 0 to 1000: `params.set(Param.protrusion, 1.0)`. Both are read when a paragraph ends (`styleOf`
+in `engine/paragraph.avin`), and go with the group. Nothing checks the factor yet. `edgeroom` is the room beside the text, which the commands for frames, cells and columns set, and is not for the user. The `box` package, in a repository of its own, frames text with
+a padding of 6pt and does not set it: where the box has a frame or a ground it needs `\set edgeroom {\boxpad}` before its text.
+
+**How the line gets its amounts.** `LineEdges` in `layout/line_edges.avin` says what hangs at both ends of a line between two places, `Solver` counts it in the width, and `TextLine.hang` has it for `packed`.
+
+`GlyphRun.sideAt(right, width)` says what a piece of text has at one side, as it is seen: `LetterAt(hang, beside)` has what goes out if the edge is there, and how much of the text is outside of its letter if a mark comes next to it; `AllMarks` is light
 marks alone, out by the whole width; `HeldSpace` a space that no line can end at, and `Unseen` nothing that shows. `protrusionOf(font, glyph, c)` is for one glyph, as the hyphen of hyphenation. All are at the size of the font, and `factor` is not in them.
 
 The kern at the beginning of a line belongs right beside the first thing that shows, inside of labels and of all that has no width, or a bullet moves with the letter.
 
-Marks may be in another box than their letter, as after `\emph{said}.”`. So the prototype goes through the items of the paragraph once in each direction, and keeps for each place two numbers: what hangs if a line ends there, and how much is outside of
-the letter if a mark comes next. A mark adds its width to both; a letter begins anew; a space that a line can end at leaves nothing for the second; a kern, or a space that no line can end at, adds to the second only. The hyphen of
-hyphenation adds what it makes the word wider by.
-
-The prototype does not have: the room of section 3, the first line of an item, the amounts of a document, the hyphen after a break in a ligature to the last digit, and the four functions that measure a word.
+Marks may be in another box than their letter, as after `\emph{said}.”`. So from a place where a line may end `LineEdges` goes inward through the items, box by box, until something settles what hangs there, and keeps the answer. A mark adds its width, and so do a kern and a space that
+no line can end at once there is a mark outside of them; a letter settles it; at a space that a line can end at nothing hangs. The hyphen of hyphenation adds what it makes the word wider by.
 
 ## 8. Font expansion
 
