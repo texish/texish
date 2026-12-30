@@ -86,7 +86,8 @@ These typefaces come with texish:
 | Alegreya Sans | `alegreyasans` | in which slides are set |
 
 Latin Modern Math (`lmmath`), New Computer Modern Math (`newcmmath`), Bravura, Noto Sans Symbols 2 (`chess`) and Noto Emoji (`emoji`) have only signs, and are used
-by the engine and the packages. Formulas are set in the first, and the signs that it lacks in the second. With `texish-fonts`
+by the engine and the packages. [Formulas](formulas.md#the-math-font) are set in the first, or beside New Computer Modern in the second, which also has the signs
+that a math font lacks. With `texish-fonts`
 [installed](start.md#installing) there are also:
 
 - for Latin letters EB Garamond, Alegreya, Gentium Plus (`gentium`), Gentium Book Plus (`gentiumbook`), Cinzel, PT Sans Narrow (`pt`), Nosifer and
@@ -94,6 +95,7 @@ by the engine and the packages. Formulas are set in the first, and the signs tha
 - for other scripts Ezra SIL (`ezra`) and Amiri, and of Noto Serif Hebrew, Devanagari, Bengali, Gujarati, Gurmukhi, Kannada, Telugu, Tamil and Ethiopic, each with
   its script for a short name; Noto Naskh Arabic (`arabic`), Charm (`thai`), Noto Serif SC (`cjksc`, Chinese, simplified), Noto Serif TC
   (`cjktc`, Chinese, traditional), Noto Serif JP (`cjkjp`) and Noto Serif KR (`cjkkr`);
+- Garamond-Math (`garamondmath`), in which formulas beside EB Garamond are set;
 - Petaluma, for music that looks handwritten;
 - Charis SIL (`charis`), Petrona and Playfair Display (`playfair`) for text, Great Vibes and MonteCarlo, which are written with a pen, Roboto, a
   sans-serif, and Galatia SIL (`galatia`), for Greek.

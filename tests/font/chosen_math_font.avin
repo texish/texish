@@ -1,0 +1,164 @@
+module tests.font
+
+// `\setmathfont` with the real fonts: what formulas are set in after it, how large, in which hand, and with which empty set.
+import tests.typeset.{Run, runsIn, start}
+import texish.assets.DirectoryAssets
+import texish.font.{DocumentFonts, FontFiles}
+import texish.lang.Value
+import texish.layout.{Box, Font, GlyphRun}
+
+private val mathFile = "NewComputerModernMath/NewCMMath-Regular.otf"
+
+private withDocument(source: string, body: Run -> unit) = withFontTree(tree ->
+  val assets = DirectoryAssets("tests/fonts", ["tests", tree])
+  val files = FontFiles(assets, library)
+  defer files.close()
+  val run = start(assets, fonts = DocumentFonts(files))
+  run.read(source)
+  body(run))
+
+// The runs of glyphs that `text` is set in, after what `run` has read.
+private set(run: Run, text: string) -> Vector[GlyphRun]
+  run.read(s"\\setbox probe \\hbox{$text}")
+  run.sound.value("probe") match
+    Value.Native(box: Box) -> runsIn(box).flatMap(_.byFont)
+    _ -> fail("no box")
+
+private fontOf(run: Run, text: string) -> Font = set(run, text).head.font
+
+private typefaceOf(run: Run, text: string) -> string = fontOf(run, text).typeface
+
+@test("the font that is said holds to the end of the group, over that of the main typeface")
+holds()
+  withDocument(raw"\setmathfont{New Computer Modern Math}", run ->
+    assertEq(typefaceOf(run, "$x$"), "newcmmath")
+    assertEq(typefaceOf(run, raw"\setmathfont{lmmath}$$x$$"), "lmmath")
+    assertEq(typefaceOf(run, "$x$"), "newcmmath")
+    run.read(raw"\setmathfont{Latin Modern Math}\typeface{newcm}")
+    assertEq(typefaceOf(run, "$x$"), "lmmath")
+    assertEq(run.warnings, []))
+
+@test("it may be a font file, with the options before the name or after it")
+mathFontFile()
+  for command in [
+    s"\\setmathfont{$mathFile}[Scale=0.9]",
+    s"\\setmathfont[Scale=0.9]{$mathFile}",
+    s"\\setmathfont[ Scale = 0.9 , mathscr=ss01, ]{$mathFile}[]",
+    s"\\setmathfont[Scale=3]{$mathFile}[Scale=0.9]",
+    s"\\def\\mine{$mathFile}\\setmathfont{\\mine}[Scale=0.9]",
+  ]
+    withDocument(command, run ->
+      val font = fontOf(run, "$x$")
+      assertEq((font.typeface, font.size), ("NewCMMath-Regular.otf", 9.0), command)
+      assertEq(run.sound.warnings, []))
+
+@test("the scale is that of scripts too, and goes with the size of the text")
+scaledFormulas()
+  withDocument(raw"\setmathfont{lmmath}[Scale=0.5]", run ->
+    assertEq(set(run, "$x^x$").map(_.font.size), [5.0, 3.5])
+    assertEq(fontOf(run, raw"\fontsize{20}$$x$$").size, 10.0)
+    // what stands in for it is as large as goes with it
+    assertNear(fontOf(run, "$★$").size, 5.0))
+
+@test("MatchLowercase and MatchUppercase make a letter as high as in the main typeface, which may be chosen later")
+matching()
+  heightOf(font: Font, letter: char) -> real
+    val extents = font.glyphExtents(font glyphIndex letter)
+    extents.ascent + extents.descent
+  for (option, letter) in [("MatchLowercase", 'x'), ("MatchUppercase", 'H')]
+    withDocument(s"\\setmathfont{lmmath}[Scale=$option]\\typeface{ebgaramond}", run ->
+      val text = run.typesetting.engine.font
+      val formula = fontOf(run, "$x$")
+      assert(formula.size < 10.0, s"$option ${formula.size}")
+      assertNear(heightOf(formula, letter), heightOf(text, letter)))
+  // a typeface of signs has no x
+  withDocument(raw"\setmathfont{lmmath}[Scale=MatchLowercase]\typeface{bravura}$$x$$", run ->
+    assertEq(run.failure.0, "Scale=MatchLowercase: there is no x in typeface 'bravura'"))
+
+// The index of the one glyph that `formula` sets, and its typeface.
+private glyphOf(run: Run, formula: string) -> (int, string)
+  val made = set(run, s"$$$formula$$").head
+  (made.glyphs.head.glyph, made.font.typeface)
+
+@test("without a word on the hands the font is asked for the selectors of Unicode")
+handsBySelectors()
+  withDocument(s"\\setmathfont{$mathFile}", run ->
+    // the font of the same file, which texish's own description says the feature of
+    for letter in ["A", "B", "Z"]
+      val file = [raw"\mathscr", raw"\mathcal"].map(command -> glyphOf(run, s"$command{$letter}").0)
+      val described =
+        [raw"\mathscr", raw"\mathcal"].map(command ->
+          val source = s"{\\setmathfont{newcmmath}$$$command{$letter}$$}"
+          set(run, source).head.glyphs.head.glyph)
+      assertEq(file, described, letter)
+      assert(file(0) != file(1), letter)
+    // it has one small alphabet
+    assertEq(glyphOf(run, raw"\mathscr{a}"), glyphOf(run, raw"\mathcal{a}"))
+    assertEq(run.warnings, []))
+
+@test("the options change the hands about, and none takes one from New Computer Modern Math")
+handsByOption()
+  withDocument(s"\\setmathfont{$mathFile}", run ->
+    val (cal, scr) = (glyphOf(run, raw"\mathcal{A}"), glyphOf(run, raw"\mathscr{A}"))
+    run.read(s"\\setmathfont{$mathFile}[mathcal=ss01,mathscr=cv02]")
+    assertEq(glyphOf(run, raw"\mathcal{A}"), scr)
+    assertEq(run.warnings.length, 1)
+    assert(
+      run.warnings.head.startsWith(s"\\setmathfont: the feature 'cv02' of '$mathFile' has no script letters, and mathscr changes nothing"),
+      run.warnings.head,
+    )
+    run.read(raw"\setmathfont{lmmath}[mathcal=none]")
+    assertEq(glyphOf(run, raw"\mathcal{A}"), (cal.0, "newcmmath")))
+
+@test(
+  "where a font has the zero with a stroke beside the round empty set, each command has its own"
+)
+emptySetOfEach()
+  withDocument(raw"\setmathfont{newcmmath}", run ->
+    val font = fontOf(run, "$x$")
+    val (round, slashed) = (glyphOf(run, raw"\varnothing").0, glyphOf(run, raw"\emptyset").0)
+    assertEq(round, font.glyphIndex('\u{2205}'))
+    assertEq(glyphOf(run, "∅").0, round)
+    assert(slashed != round and slashed != font.glyphIndex('\u{2300}'))
+    // both are copied as the empty set, in a script and where a formula is set again too
+    for command in [raw"\varnothing", raw"\emptyset"]
+      assertEq(set(run, s"$$$command$$").map(_.text), ["∅"])
+      assertEq(set(run, s"$$x_$command$$").last.text, "∅")
+    assertEq(set(run, raw"$$\varnothing\over x$$").head.glyphs.head.glyph != slashed, true)
+    val again = set(run, raw"$$\emptyset\over x$$").head
+    assertEq(again.glyphs.head.glyph, set(run, raw"$$\frac{\emptyset}{x}$$").head.glyphs.head.glyph)
+    assertEq(run.warnings, []))
+  // Latin Modern Math has it at U+2205, and the round one as a diameter
+  withDocument("", run ->
+    val font = fontOf(run, "$x$")
+    assertEq(glyphOf(run, raw"\varnothing").0, font.glyphIndex('\u{2300}'))
+    assertEq(glyphOf(run, raw"\emptyset").0, font.glyphIndex('\u{2205}')))
+
+private widthOf(run: Run, formula: string) -> real
+  run.read(s"\\setbox probe \\hbox{$$$formula$$}")
+  run.sound.value("probe") match
+    Value.Native(box: Box) -> box.width
+    _ -> fail("no box")
+
+@test("an ordinary symbol is kerned to the symbol next to it as the font has it for the pair, where neither a script nor a space parts them")
+kernedPairs()
+  withDocument(raw"\setmathfont{newcmmath}", run ->
+    kern(pair: string, first: string, second: string) -> real =
+      widthOf(run, pair) - widthOf(run, first) - widthOf(run, second)
+    assertNear(kern(raw"∂A", raw"∂", "A"), -0.5)
+    assertNear(kern("N,", "N", ","), -0.8)
+    // the glyph for a script has the kern of its own, which is of its size
+    assertNear(kern(raw"x^{∂A}", raw"x^{∂}", raw"\scriptstyle A"), -0.5 * 0.7)
+    for (pair, first) in [
+      (raw"∂^2A", raw"∂^2"),
+      (raw"∂{}A", raw"∂"),
+      (raw"\hat∂A", raw"\hat∂"),
+      (raw"∂\kern 0ptA", raw"∂"),
+    ]
+      assertNear(kern(pair, first, "A"), 0.0))
+  // Latin Modern Math has no such kerns
+  withDocument("", run ->
+    assertNear(
+      widthOf(run, raw"∂A"),
+      widthOf(run, raw"∂") + widthOf(run, "A"),
+    ))

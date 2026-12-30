@@ -128,7 +128,7 @@ typeface {
 - `style` is only for what the file does not say of itself, as in `\loadfont`. Without `faces`, every font in `fonts/`
   is one. The document names the typeface in `packages` and says `\typeface{ebgaramond}`, with no `\use`. One that a
   package brings is there too.
-- `title`, `kind`, `sans` and `mono` are its full name, what it is itself, and the typefaces that go with it
+- `title`, `kind`, `sans`, `mono` and `math` are its full name, what it is itself, and the typefaces that go with it
   ([the typefaces of a document](document-typefaces.md#2-the-model)).
 - `baseline` and `ligatures` are for what the engine has to know of some typefaces: Gentium stands lower than its files say, and
   a font of small capitals has no fi. `ligatures` may be said of one face too.

@@ -27,6 +27,9 @@ A new typeface is a repository, a row in `fonts.tsv`, and a description in `type
 full name, `title`, and one design alone: a sans-serif that goes with it is a typeface too, which `sans` names. One that
 is not to stand in for the letters of other typefaces is named there under `separate` too.
 
+Garamond-Math is version 2022-01-03, from its release at CTAN, `https://mirrors.ctan.org/fonts/garamond-math.zip`; its repository `YuanshengZhao/Garamond-Math` has no
+releases, and an older font. SHA-256 of `Garamond-Math.otf`: `c6161377e97084152b948f62abe874cbe27405938956346b54a4c6488a5009f1`.
+
 A font goes in only with the text of its license beside it, and never one under the GPL: `archives.py` stops and names it.
 
 ## The packages

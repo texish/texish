@@ -7,11 +7,16 @@ import texish.layout.{
 }
 
 import texish.opentype.{
-  BottomLeft, BottomRight, GlyphCorner, MathTable, Substitution, TopLeft, TopRight
+  BottomLeft, BottomRight, GlyphCorner, MathTable, PairKerns, Substitution, TopLeft, TopRight,
+  VariationSequences
 }
 
 // The character of a root sign.
 val rootSign = '\u{221A}'
+
+// The character of the empty set, and the first of the variation selectors.
+private val emptySetSign = '\u{2205}'
+private val firstSelector = '\u{FE00}'
 
 // The most times the extenders of a built glyph are repeated, which bounds the glyph where the overlap
 // leaves a repeat adding nothing.
@@ -39,21 +44,35 @@ trait MathStandIns
   // `command` that asks for it if one does, and there is none.
   fontFor(c: char, command: Option[string]) -> Option[MathFont]
 
-  // The font whose feature `variant` has another glyph for `c`, with that in force. None is told of where there is none.
-  variantFont(c: char, variant: string) -> Option[MathFont] = None
+  // The font that has the letter `c` in the hand of `alphabet`, set to that. None is told of where there is none.
+  handFont(c: char, alphabet: MathAlphabet) -> Option[MathFont] = None
 
   // The fonts that have been needed so far.
   inUse -> Vector[MathFont]
 
+// Which of its glyphs for a character a font sets.
+data GlyphVariety
+  Plain
+
+  // That of a feature, `ss01`.
+  Featured(feature: string)
+
+  // That of the character with this variation selector after it.
+  Selected(selector: char)
+
 // A font at a size, with the metrics for math it has at that size, and its `forms` for scripts where it is one that
-// scripts are set in. A character that it lacks is set by its `standIns`, by the metrics of the font that has it. The
-// feature `variant` is in force, where one is named.
+// scripts are set in. A character that it lacks is set by its `standIns`, by the metrics of the font that has it. What it sets is
+// of the `variety` that is in force. `hands` says where it has the two hands of script letters, and `sequences` what it has for
+// characters with a variation selector.
 data MathFont(
     font: Font,
     metrics: MathMetrics,
     forms: Option[ScriptForms] = None,
     standIns: Option[MathStandIns] = None,
-    variant: string = "",
+    variety: GlyphVariety = Plain,
+    hands: MathHands = MathHands(),
+    sequences: Option[VariationSequences] = None,
+    pairKerns: Option[PairKerns] = None,
 )
 
 object MathFont
@@ -81,22 +100,68 @@ impl MathFont
     if font.glyphIndex(c) != 0 then self
     else standIns.flatMap(_.fontFor(c, command)).getOrElse(self)
 
-  // The font that sets `c` with the feature `feature`, which is in force there: this one or one that stands in for it. Where
-  // none has another glyph for it by that, it is this one as it is, and so it is where no feature is named.
-  varied(c: char, feature: string) -> MathFont =
-    if feature.isEmpty then self
-    elif hasVariant(c, feature) then self with {variant = feature}
-    else standIns.flatMap(_.variantFont(c, feature)).getOrElse(self)
+  // The font that sets the letter `c` of the script alphabet `alphabet` in the hand of that, set to it: this one, or where it is said
+  // that this one has it not, one that stands in for it and has. Where none has, it is this one with the letters that it has.
+  // For any other alphabet it is this one.
+  inHand(c: char, alphabet: MathAlphabet) -> MathFont =
+    hands.of(alphabet) match
+      None -> self
+      Some(Unsaid) -> ownHand(c, alphabet) getOrElse self
+      Some(_) ->
+        ownHand(c, alphabet).orElse(standIns.flatMap(_.handFont(c, alphabet))) getOrElse self
+
+  // This font set to the hand of `alphabet`, where it is known to have the letter `c` in that: by a feature or a selector, or as its
+  // plain letter, where the other hand is the one that has a feature or a selector.
+  handFor(c: char, alphabet: MathAlphabet) -> Option[MathFont]
+    val other = alphabet.otherHand
+    val isPlain = hands.of(alphabet) == Some(Unsaid)
+      and (hands.of(other) is Some(ByFeature(_)) or ownHand(c, other).isDefined)
+      and font.glyphIndex(c) != 0
+    ownHand(c, alphabet) orElse Option.when(isPlain, self)
+
+  private ownHand(c: char, alphabet: MathAlphabet) -> Option[MathFont]
+    val variety = hands.of(alphabet)? match
+      Unsaid -> Selected(alphabet.handSelector)
+      ByFeature(feature) -> Featured(feature)
+      Lacking -> return None
+    Option.when(glyphIn(variety, c).isDefined, self with {variety = variety})
+
+  // The font and the character that `symbol` is drawn with, as a letter of `alphabet` where it was asked for as one.
+  drawing(symbol: MathSymbol, alphabet: Option[MathAlphabet]) -> (MathFont, char) =
+    alphabet.fold(signOf(symbol), letters -> (inHand(symbol.code, letters), symbol.code))
+
+  // The font and the character that `symbol` is drawn with. Its character is that of `code`, but for the two signs of the empty set.
+  // Unicode has the zero with a stroke as U+2205 with U+FE00 after it, and in a font with a glyph of its own for that U+2205 is the round
+  // sign. In any other U+2205 may be either, and is taken for the zero, and the round sign is that of a diameter, U+2300. `command` is
+  // the command that asks for it, where one does.
+  signOf(symbol: MathSymbol, command: Option[string] = None) -> (MathFont, char) =
+    symbol.emptySet match
+      None -> (setting(symbol.code, command), symbol.code)
+      Some(sign) ->
+        val from = setting(emptySetSign, command)
+        val slashed = from.glyphIn(Selected(firstSelector), emptySetSign)
+        if slashed.exists(_ != from.font.glyphIndex(emptySetSign))
+          (
+            if sign is SlashedZero then from with {variety = Selected(firstSelector)} else from,
+            emptySetSign,
+          )
+        else (setting(symbol.code, command), symbol.code)
 
   // Whether the feature `feature` of this font has another glyph for `c`.
-  hasVariant(c: char, feature: string) -> bool =
-    forms.exists(_.variantOf(font glyphIndex c, feature).isDefined)
+  hasFeature(feature: string, c: char) -> bool = glyphIn(Featured(feature), c).isDefined
 
-  // The glyph this font has for a character, by the feature in force and in the form for the script this font is for.
-  glyphOf(c: char) -> int
+  // The glyph of the variety `variety` that this font has for `c`, where it has one.
+  private glyphIn(variety: GlyphVariety, c: char) -> Option[int]
     val usual = font glyphIndex c
-    forms.fold(usual, forms ->
-      forms.formOf(if variant.isEmpty then usual else forms.variantOf(usual, variant).getOrElse(usual)))
+    variety match
+      Plain -> Some(usual)
+      Featured(feature) -> forms.flatMap(_.variantOf(usual, feature))
+      Selected(selector) -> sequences.flatMap(_.glyphOf(c, selector, usual))
+
+  // The glyph this font has for a character, of the variety in force and in the form for the script this font is for.
+  glyphOf(c: char) -> int
+    val index = glyphIn(variety, c) getOrElse font.glyphIndex(c)
+    forms.fold(index, _ formOf index)
 
   // The box of that glyph. `text` is the character that a reader has there, where that is another.
   glyphBox(c: char, color: Color, text: Option[char] = None) -> Box =
@@ -143,6 +208,13 @@ impl MathFont
   attachmentIn(mark: Box, c: char) -> Option[real]
     val from = setting(c)
     soleGlyph(mark, from.font).flatMap(from.metrics.topAccentAttachment)
+
+  // The kern between two symbols that stand next to each other, by rule 14 of appendix G of the TeXbook: that which the
+  // font has for the pair of glyphs, where both are of this font.
+  kernBetween(left: Box, right: Box) -> real = pairKern(left, right) getOrElse 0.0
+
+  private pairKern(left: Box, right: Box) -> Option[real] =
+    Some(pairKerns?.between(soleGlyph(left, font)?, soleGlyph(right, font)?) * font.size)
 
   // The kern at a corner of `box`, at a height above its baseline, where it is one glyph of this font or of one that
   // stands in for it.
@@ -363,7 +435,7 @@ impl MathFamily
     ScriptScript -> scriptScript
 
 // A glyph built up from pieces, on its baseline with nothing below it, `height` high where its pieces allow it, as
-// [joined] puts them together. All the pieces together stand for `text`.
+// [joined] puts them together. The font draws them so that they line up where each begins at the same place. All the pieces together stand for `text`.
 assembled(
     font: Font,
     assembly: GlyphAssembly,
@@ -373,11 +445,10 @@ assembled(
     text: string = "",
 ) -> Box
   val (pieces, _) = joined(assembly, height, overlap)
-  val width =
-    pieces.map((part, _) -> font.glyphExtents(part.glyph).advance).maxOption.getOrElse(0.0)
-  val glyphs = pieces.map((part, start) ->
-    val extents = font glyphExtents part.glyph
-    PlacedGlyph(part.glyph, (width - extents.advance) / 2.0, -start - extents.descent)
+  val extents = pieces.map((part, _) -> font glyphExtents part.glyph)
+  val width = extents.map(_.advance).maxOption.getOrElse(0.0)
+  val glyphs = pieces.zip(extents).map((piece, extent) ->
+    PlacedGlyph(piece.0.glyph, 0.0, -piece.1 - extent.descent)
   )
   glyphRun(GlyphRun(font, glyphs, color, text, inPieces = true), width)
 

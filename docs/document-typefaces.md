@@ -247,7 +247,7 @@ A typeface without an x, and `MatchLowercase` for the main family itself, are er
 It is any OpenType font with a table `MATH`; without one it is an error. `texish add "google:STIX Two Math"` brings the first. It holds to the
 end of the group.
 
-**The engine is nearly there.** A folder `fonts/lmmath/` in a project takes the place of Latin Modern Math today. STIX Two Math, XITS Math, TeX Gyre Pagella
+**The engine was nearly there** before `\setmathfont`. A folder `fonts/lmmath/` in a project took the place of Latin Modern Math. STIX Two Math, XITS Math, TeX Gyre Pagella
 Math, Euler Math, Garamond-Math, Libertinus Math and Fira Math were set so, with fractions, roots, limits, fences, accents, matrices and all alphabets. To the
 eye the pages are right but for what the table below has.
 
@@ -267,17 +267,22 @@ eye the pages are right but for what the table below has.
 What it takes:
 
 - **The two hands.** The description of a math typeface may say which feature has which hand: `mathcal = "ss01"`, `mathscr = "ss01"`. A document
-  says the same as an option. Where nobody says anything, the selectors of Unicode for the two hands are asked, U+FE00 and U+FE01; New Computer
-  Modern Math has the second. A font that says nothing at all has one hand, for both commands.
+  says the same as an option, which comes before the description, for each hand by itself. `none` says that the font lacks that hand, which then comes from New Computer Modern Math:
+  so it is for the round hand of Latin Modern Math. In Garamond-Math `mathcal` is `ss03`, whose capitals are those of Computer Modern. Where nobody says anything, the selectors of Unicode for the two hands are asked, U+FE00 and U+FE01; New Computer
+  Modern Math has the second. A font that says nothing at all has one hand, for both commands. STIX Two Math is one: it has its second hand by `ss01` alone, and needs `mathscr=ss01`.
 - **The empty set.** Unicode has the slashed zero as U+2205 with U+FE00 after it. Where a font has that, as STIX Two Math, Euler Math and New Computer
-  Modern Math do, it is `\emptyset`, and `\varnothing` is U+2205. In all others the two stay as they are.
+  Modern Math do, it is `\emptyset`, and `\varnothing` is U+2205. In all others the two stay as they are, and in those that have the usual glyph for the sequence.
 - For both the table `cmap` is read in its format 14, which is not read now.
 
 **`\mathrm`, `\mathsf`, `\mathtt` and `\sin` stay letters of the math font**, as they are now, so that `\mathrm{lim}` and `\lim` are alike.
 `\text` is there for the letters of the text.
 
-**A typeface may have a math font for a companion**, `math = "…"` in its description, a font file that comes in the same package. Then
-`\setmainfont` changes the formulas too, until `\setmathfont` says another. New Computer Modern has one.
+- **Pairs of letters and the pieces of fences.** Garamond-Math has kerns for ordinary letters next to each other, as in 𝑉𝐴, by the feature `kern` of the script `math`: rule 14 of
+  appendix G of The TeXbook uses them. Its brace is built of pieces of unlike widths, which line up at their left ends.
+
+**A typeface may have a math font for a companion**, `math = "…"` in its description: another typeface by its name, or a font file that comes in the same package. Then
+`\setmainfont` changes the formulas too, until `\setmathfont` says another. New Computer Modern and EB Garamond have one. A math font that is named and is not there is an error at the
+first formula, with what brings it.
 
 Left out at first is a bold math font for headings. The letters of a formula in a heading are of the usual weight, as now.
 
@@ -371,7 +376,7 @@ Each piece is one agent's work, with its tests, its pages of the reference and i
 | 6 | **Optical sizes**, with the cuts of Latin Modern in all formats of release | 7, 3 descriptions, 32 fonts, 4 of tests | no |
 
 1 comes before 2, and 2 before 4, and 4 before 5. 3 needs only 1, and can be made beside 2. In 1 and 2 no page changes in a document that says
-nothing new and meets none of the faults; in 3 only the formulas of a document in New Computer Modern, which
+nothing new and meets none of the faults; in 3 only the formulas of a document in New Computer Modern or EB Garamond, which
 get the math font that goes with it. Between 2 and 5 `\docfont` still
 holds the name of a typeface, so the packages stay right.
 

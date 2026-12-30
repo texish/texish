@@ -8,7 +8,12 @@ import texish.assets.{Asset, unreadable, whyUnread}
 import texish.engine.FontChoice
 import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Color, Font, Glyphs, Reporter, Surroundings, textRun}
-import texish.opentype.{MathTable, ScriptShape, Sfnt, Substitution, languageSystems}
+import texish.math.MathHands
+
+import texish.opentype.{
+  MathTable, PairKerns, ScriptShape, Sfnt, Substitution, VariationSequences, languageSystems
+}
+
 import texish.text.didYouMean
 
 // What a font was chosen as, and what it is to do with text.
@@ -77,6 +82,9 @@ private class Shelf(
 
   // The name of the typeface that goes with it for the member `role`, `sans` or `mono`.
   companion(role: string) -> Option[string] = traits companion role
+
+  // The folder that the font files it names are in, where it is from a project.
+  root -> Option[string] = brought.map(_.root)
 
   traits -> TypefaceTraits = brought.fold(family.traits, _.traits)
 
@@ -218,6 +226,9 @@ class DocumentFonts(
   // in, in text of a language.
   private val loaded = Buffer[string]()
   private val standIns = MutableMap[(Option[Script], Option[string]), Vector[string]]()
+
+  // The names of the typefaces that are one font file each, by the files.
+  private val ofFiles = MutableMap[string, string]()
 
   // What has been warned of.
   private val warned = mutable.Set[string]()
@@ -413,8 +424,8 @@ class DocumentFonts(
       Ok(())
 
   // A typeface that stands in for no other is the document's own once it loads a face of that name, so that it is the
-  // same on a machine that happens to have the font.
-  private add(typeface: string, cut: FoundCut) -> Outcome
+  // same on a machine that happens to have the font. One that `standsIn` sets what other typefaces lack.
+  private add(typeface: string, cut: FoundCut, standsIn: bool = true) -> Outcome
     if shelves.get(typeface).exists(_.isUnclaimed) then _ = shelves.remove(typeface)
     val shelf = shelves.getOrElseUpdate(typeface, Shelf(Family(typeface, []), files))
     if shelf.cut(cut.style).isDefined then
@@ -427,7 +438,7 @@ class DocumentFonts(
     shelf.add(cut)
     val isKnown = families.exists(family -> family.isNamed(typeface) and not family.isSeparate)
       or namedAmong(brought, typeface).isDefined
-    if not isKnown and not loaded.contains(typeface) then loaded += typeface
+    if standsIn and not isKnown and not loaded.contains(typeface) then loaded += typeface
 
     // What was settled for want of this face is settled again.
     standIns.clear()
@@ -452,6 +463,43 @@ class DocumentFonts(
 
   override mathForms(font: Font) -> Option[Substitution] =
     settingOf(font).flatMap(_.tables.substitutions).map(_ forScript "math")
+
+  override mathKerns(font: Font) -> Option[PairKerns] =
+    settingOf(font).flatMap(setting ->
+      setting.tables.positioning.map(PairKerns(_, setting.tables.unitsPerEm)))
+
+  override mathSequences(font: Font) -> Option[VariationSequences] =
+    settingOf(font).flatMap(_.tables.variationSequences)
+
+  override mathHands(name: string) -> MathHands =
+    shelfNamed(name).fold(MathHands(), _.traits.hands)
+
+  override mathTypeface(name: string) -> Result[Option[string], TexishError]
+    val shelf = shelfNamed(name)
+    if shelf.flatMap(_.traits.math) is not Some(named) then return Ok(None)
+    val found =
+      if isFontFile(named) then
+        ofFile(named, shelf.flatMap(_.root).toVector, standsIn = false).mapErr(_.message)
+      else companionNamed(named).filter(not _.isEmpty).map(_.name).okOr(whyNot(named))
+    found.map(typeface -> Some(typeface)).mapErr(why ->
+      TexishError(s"typeface '$name' has its formulas from another: $why"))
+
+  override typefaceOfFile(file: string, from: Vector[string]) -> Result[string, TexishError] =
+    ofFile(file, from)
+
+  // As [typefaceOfFile]. One that `standsIn` sets what other typefaces lack.
+  private ofFile(
+      file: string,
+      from: Vector[string],
+      standsIn: bool = true,
+  ) -> Result[string, TexishError]
+    val found = files.find(file, from).mapErr(unfound(file, _))?
+    if ofFiles.get(found.identity) is Some(name) then return Ok(name)
+    val last = file.afterLast("/").getOrElse(file)
+    val name = if shelves.contains(last) then found.path else last
+    add(name, FoundCut(found, Set.empty(), Ligatures.body), standsIn)?
+    ofFiles(found.identity) = name
+    Ok(name)
 
   // Inferior figures sit lower than subscripts in a font that has both, and are looked for where it has no subscripts.
   override scriptFeature(font: Font, text: string, raised: bool) -> Option[string]

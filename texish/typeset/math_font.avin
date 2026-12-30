@@ -1,21 +1,156 @@
 module texish.typeset
 
-import texish.engine.{FontChoice, NumberParam, Param}
-import texish.lang.TexishError
-import texish.math.{MathFamily, MathFont, MathStandIns, ScriptForms}
+import texish.assets.AssetKind
 
-// The typefaces formulas are set in: the first, and after it those that have what it lacks.
-private val mathTypefaces: Vector[string] = ["lmmath", "newcmmath"]
+import texish.engine.{
+  FontChoice, FontScale, FormulaFont, MatchLowercase, MatchUppercase, NumberParam, Param, Times
+}
+
+import texish.font.isFontFile
+
+import texish.lang.{
+  Bracket, Outcome, Position, Setting, TexishError, Token, Value, failure, foldersFor, nearestTo,
+  partedAtCommas, unreadableFile
+}
+
+import texish.layout.Font
+
+import texish.math.{
+  ByFeature, MathAlphabet, MathFamily, MathFont, MathHands, MathStandIns, ScriptForms, ScriptHand,
+  alphabetChar
+}
+
+// The typeface of formulas beside a main typeface that brings none, and the one that has what a math font lacks.
+private val usualMathTypeface = "lmmath"
+private val standInMathTypeface = "newcmmath"
+
+// `\setmathfont{font}[options]`: what formulas are set in, to the end of the group, whatever the main typeface is. It is a typeface or
+// a font file. The options may stand before it too.
+private registerMathFont(t: Typesetting) =
+  t.processor.registerChange("setmathfont", [Bracket, Setting, Bracket], (p, place) ->
+    val from = p.searchDirs
+    val before = t.formulaFontOptions(FormulaFont(""), place)?
+    val at = t.argumentPlace(place)
+    val name = p.evalArgumentExpr(place)? match
+      name @ Value.Text(_, _) -> name
+      _ -> return failure(raw"\setmathfont expects a typeface or a font file", at)
+    val typeface = t.mathTypefaceNamed(name, from, at)?
+    val chosen = t.formulaFontOptions(before with {typeface = typeface}, place)?
+    t.checkFormulaFont(chosen, name.toString.trim, at)?
+    t.engine.setFormulaFont(chosen)
+    Ok(()))
+
+private val formulaFontOptionNames = ["Scale", "mathcal", "mathscr"]
+
+// What does here what options of unicode-math do there.
+private val unicodeMathOptions: Map[string, string] = {
+  "range": "signs that the font lacks come from New Computer Modern Math by themselves",
+  "StylisticSet": "for the letters of \\mathcal and \\mathscr write mathcal=ss03 or mathscr=ss01",
+}
 
 impl Typesetting
+  // The name of the typeface that `name` means for formulas: a typeface, or the font file of that name.
+  private mathTypefaceNamed(
+      name: Value,
+      from: Vector[string],
+      place: Option[Position],
+  ) -> Result[string, TexishError]
+    val written = name.toString.trim
+    if not isFontFile(written) then return typefaceNamed("setmathfont", written, place)
+    val searched = foldersFor(name, from)
+    processor
+      .findFile(AssetKind.Font, written, searched)
+      .mapErr(unreadableFile("setmathfont", written, _, place))?
+    fonts.typefaceOfFile(written, searched).mapErr(_.at(place))
+
+  // `chosen` with what the options in brackets say, where they come next.
+  private formulaFontOptions(
+      chosen: FormulaFont,
+      place: Option[Position],
+  ) -> Result[FormulaFont, TexishError]
+    var font = chosen
+    for entry in partedAtCommas(processor.readOptionalArg().getOrElse([]))
+      val written = sourceText(entry).trim
+      if written.nonEmpty
+        val at = entry.flatMap(_.position).headOption orElse place
+        if written.splitOnce("=") is not Some((name, _))
+          return failure(
+            s"\\setmathfont: an option has a value, name=value, and '$written' has none",
+            at,
+          )
+        val value = valueOf(entry)
+        name.trim match
+          "Scale" -> font = font with {scale = fontScale(value, at)?}
+          "mathcal" ->
+            font = font with {
+              hands = font.hands with {calligraphic = scriptHand("mathcal", value, at)?},
+            }
+          "mathscr" ->
+            font = font with {hands = font.hands with {round = scriptHand("mathscr", value, at)?}}
+          other -> return failure(unknownFontOption(other), at)
+    Ok(font)
+
+  // The scale that `written` asks for.
+  private fontScale(
+      written: Vector[Token],
+      place: Option[Position],
+  ) -> Result[FontScale, TexishError] = sourceText(written).trim match
+    "MatchLowercase" -> Ok(MatchLowercase)
+    "MatchUppercase" -> Ok(MatchUppercase)
+    text ->
+      val word = text.headOption.exists(_.isLetter)
+      val factor = if word then None else amount(processor.evalAmount(written, place)?)
+      factor.filter(by -> by.isFinite and by > 0.0).map(Times).okOr(TexishError(
+        s"\\setmathfont: Scale is a number, MatchLowercase or MatchUppercase, not '$text'",
+        place,
+      ))
+
+  // Checks that the font of `chosen`, which the document calls `name`, is one for formulas, and tells of a feature that has none of the
+  // script letters.
+  private checkFormulaFont(
+      chosen: FormulaFont,
+      name: string,
+      place: Option[Position],
+  ) -> Outcome
+    val font = engine.findFont(FontChoice(chosen.typeface, engine.font.size)).mapErr(_.at(place))?
+    if fonts.mathTable(font).isEmpty
+      return failure(s"\\setmathfont: '$name' is no font for formulas: it has no table MATH", place)
+    val letters = MathFont(font, MathFont.plain(font).metrics, forms = scriptForms(font, 0))
+    for (option, hand) in [("mathcal", chosen.hands.calligraphic), ("mathscr", chosen.hands.round)]
+      if hand is ByFeature(feature) and not letters.hasScriptBy(feature)
+        handler.warnHere(
+          s"\\setmathfont: the feature '$feature' of '$name' has no script letters, and $option changes nothing",
+          place,
+        )
+    Ok(())
+
+  private scriptForms(font: Font, level: int) -> Option[ScriptForms] =
+    fonts.mathForms(font).map(ScriptForms(_, level))
+
+  // The main typeface of the document, which brings the font of its formulas: that of the text.
+  private mainTypeface -> string = engine.fontChoice.typeface
+
+  // What formulas are set in now: what the document says, or else what was drawn for the main typeface, or else Latin Modern Math.
+  private formulaFont() -> Result[FormulaFont, TexishError] = engine.formulaFont match
+    Some(chosen) -> Ok(chosen)
+    None ->
+      fonts.mathTypeface(mainTypeface).map(brought ->
+        FormulaFont(brought getOrElse usualMathTypeface))
+
   // The fonts of a formula in the text as it is now: its size is that of the text, and those of its scripts are the parts of
-  // that which the document asks for, or else those the font names. The typefaces are `typefaces`, the first of which has to
-  // be there; what that lacks is set in the first of the others that has it.
-  mathFamily(typefaces: Vector[string] = mathTypefaces) -> Result[MathFamily, TexishError]
+  // that which the document asks for, or else those the font names. What the math font lacks is set in New Computer Modern Math.
+  mathFamily() -> Result[MathFamily, TexishError]
+    val chosen = formulaFont()?
+    mathFamily(chosen, [standInMathTypeface].filterNot(_ == chosen.typeface))
+
+  // As [mathFamily], in the typeface `chosen`, which has to be there; what that lacks is set in the first of the typefaces `others` that
+  // has it.
+  mathFamily(chosen: FormulaFont, others: Vector[string]) -> Result[MathFamily, TexishError]
+    val size = engine.font.size * scaleOf(chosen)?
     // for a script of `level`, which is 0 in what is no script
     sized(scale: real, level: int = 0) -> Result[MathFont, TexishError] =
-      mathFont(typefaces.head, engine.font.size * scale, level).map(font ->
-        font with {standIns = Some(OtherMathFonts(self, font, typefaces.tail, level))})
+      mathFont(chosen, size * scale, level).map(font ->
+        font with {standIns = Some(OtherMathFonts(self, font, others, level))})
     val text = sized(1.0)?
     val metrics = text.metrics
     // lines that are set solid say nothing of how far apart rows are
@@ -26,15 +161,62 @@ impl Typesetting
         TexishError(s"${Param.scriptScale.name} and ${Param.scriptScriptScale.name}: $message"))?
     Ok(MathFamily(text, sized(first, 1)?, sized(second, 2)?, leading))
 
-  // The font of `typeface` at `size` points as its own `MATH` table has it, for a script of `level`.
-  private mathFont(typeface: string, size: real, level: int) -> Result[MathFont, TexishError] =
-    engine.findFont(FontChoice(typeface, size)).map(font ->
-      val forms = fonts.mathForms(font).map(ScriptForms(_, level))
-      MathFont.of(font, fonts mathTable font, forms))
+  // How large the font of `chosen` is beside the main typeface.
+  private scaleOf(chosen: FormulaFont) -> Result[real, TexishError] = chosen.scale match
+    Times(factor) -> Ok(factor)
+    MatchLowercase -> matching("MatchLowercase", 'x', chosen.typeface)
+    MatchUppercase -> matching("MatchUppercase", 'H', chosen.typeface)
+
+  // The scale at which `letter` is as high in `typeface` as in the main typeface, both upright and of the usual weight, each as it is drawn.
+  private matching(option: string, letter: char, typeface: string) -> Result[real, TexishError]
+    heightIn(name: string) -> Result[real, TexishError]
+      val font = engine.findFont(FontChoice(name, 10.0))?
+      val extents = font.glyphExtents(font glyphIndex letter)
+      val height = extents.ascent + extents.descent
+      if font.glyphIndex(letter) == 0 or height <= 0.0 then
+        failure(s"Scale=$option: there is no $letter in typeface '$name'", None)
+      else Ok(height)
+    Ok(heightIn(mainTypeface)? / heightIn(typeface)?)
+
+  // The font of `chosen` at `size` points as its own `MATH` table has it, for a script of `level`.
+  private mathFont(
+      chosen: FormulaFont,
+      size: real,
+      level: int,
+  ) -> Result[MathFont, TexishError] =
+    engine.findFont(FontChoice(chosen.typeface, size)).map(font ->
+      MathFont.of(font, fonts mathTable font, scriptForms(font, level)) with {
+        hands = chosen.hands orElse fonts.mathHands(chosen.typeface),
+        sequences = fonts mathSequences font,
+        pairKerns = fonts mathKerns font,
+      })
 
   // The part of the size of the text that `param` asks for, where it does.
   private asked(param: NumberParam) -> Option[real] =
     Some(engine.params.number(param)).filter(_ != 0.0)
+
+impl MathFont
+  // Whether the feature `feature` has another glyph for one of the script letters.
+  private hasScriptBy(feature: string) -> bool =
+    (int('A')..int('z')).exists(code -> alphabetChar(MathAlphabet.Script, char(code)).exists(letter ->
+      self.hasFeature(feature, letter)))
+
+// The hand that the value `written` of the option `option` says.
+private scriptHand(
+    option: string,
+    written: Vector[Token],
+    place: Option[Position],
+) -> Result[ScriptHand, TexishError]
+  val text = sourceText(written).trim
+  ScriptHand.read(text).okOr(TexishError(
+    s"\\setmathfont: $option is the feature that has these letters, by its four letters, as ss01, or none where the font has them not, not '$text'",
+    place,
+  ))
+
+private unknownFontOption(name: string) -> string
+  val advice = unicodeMathOptions.get(name).map(way -> s": $way")
+    .orElse(nearestTo(name, formulaFontOptionNames).map(near -> s"; did you mean $near?"))
+  s"\\setmathfont: unknown option '$name' (it takes Scale, mathcal and mathscr)${advice getOrElse ""}"
 
 // The fonts of the typefaces `others` for what `first` lacks, in scripts of `level`, each opened when a character is looked
 // for in it. Its size is that at which its axis is as high as the axis of `first`, by the `AxisHeight` of the two `MATH`
@@ -56,8 +238,8 @@ private class OtherMathFonts(
       t.fonts.tellMissing(c, (first +: opened.toVector).map(_.font), command)
     found
 
-  override variantFont(c: char, variant: string) -> Option[MathFont] =
-    firstOf(_.hasVariant(c, variant)).map(font -> font with {variant = variant})
+  override handFont(c: char, alphabet: MathAlphabet) -> Option[MathFont] =
+    firstOf(_.handFor(c, alphabet).isDefined).flatMap(_.handFor(c, alphabet))
 
   // The first of the fonts that `suits`, each opened when it is come to.
   private firstOf(suits: MathFont -> bool) -> Option[MathFont]
@@ -66,8 +248,9 @@ private class OtherMathFonts(
       val name = others(next)
       next += 1
       if t.fonts.hasTypeface(name) then
-        t.mathFont(name, first.size, level).flatMap(font ->
-          t.mathFont(name, font.sizeBeside(first), level)) match
+        val other = FormulaFont(name)
+        t.mathFont(other, first.size, level).flatMap(font ->
+          t.mathFont(other, font.sizeBeside(first), level)) match
           Ok(font) ->
             opened += font
             if suits(font) then found = Some(font)

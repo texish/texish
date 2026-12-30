@@ -32,6 +32,12 @@ class Font:
         count = self.u16(self.tables["hhea"][0] + 34)
         return self.u16(self.tables["hmtx"][0] + 4 * min(glyph, count - 1)) / self.units
 
+    def script_scales(self):
+        """The parts of the size of the text that a script and a script of that have, as the constants of the font say."""
+        math = self.tables["MATH"][0]
+        constants = math + self.u16(math + 4)
+        return self.u16(constants) / 100, self.u16(constants + 2) / 100
+
     def describe(self, glyph):
         """A glyph in words: its number, its character, and what it is a form of."""
         char = self.glyph_to_char.get(glyph)
