@@ -1,6 +1,6 @@
 # math-shakedown
 
-Compares how texish sets 1268 formulas with how TeX does, glyph by glyph.
+Compares how texish sets 1286 formulas with how TeX does, glyph by glyph.
 
     python3 tools/math-shakedown/compare.py --engine PATH --home DIR
     python3 tools/math-shakedown/compare.py --only '^sqrt' --show
@@ -103,6 +103,8 @@ TeX's rules are the measure, and LuaTeX stands for them. It departs from TeX82 i
 - **`\xrightarrow` in a script.** amsmath measures what is over the arrow in the size of a script always, so that in a script,
   as in a fraction in a line, the arrow is longer than what is set over it needs.
 - **`aligned` of one line** is 10pt wider at the right.
+- **An `align` with less than 10pt to share out** beside a numbered line. amsmath centres that line in what its number leaves, though the display moves towards the numbers by that: a
+  wider line may run over the margin, or one that has a number up to it. texish never moves one towards them. `room-align-cramped` has it in STIX Two Math.
 
 Unicode-math chooses other characters than texish for `\bullet` and `\perp`, which look the same, and for `:`. That one is
 the ratio sign, centred on the axis, and TeX has the colon of the text.
@@ -115,6 +117,3 @@ In fonts that have more tables than Latin Modern Math, as Garamond-Math and STIX
 - **Large operators whose foot is above the baseline**, as ⋃ in STIX Two Math: LuaTeX centres them as though they reached down to it.
 - **The empty set.** Unicode-math has U+2205 for `\emptyset` too, and texish the zero with a stroke, where the font has one.
 - **Fences and roots in a script.** LuaTeX takes the font's form for scripts where it is large enough. texish takes the first of the font's sizes, which in Latin Modern Math has the same measures.
-
-One difference in Garamond-Math is of texish and not of the font: in `flalign-none` the widest cell is in a line without a number, and texish leaves room beside it for the number, where
-amsmath adds the number to the width of its own line. The columns stand 0.7pt further left.
