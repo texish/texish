@@ -1,0 +1,500 @@
+module tests.layout
+
+// What hangs in the margin at the edge of a line, and by how much.
+import tests.opentype.gsub.referenceFont
+import texish.layout.{AllMarks, Box, Color, Contour, Edge, Font, GlyphExtents, GlyphRun, Glyphs}
+import texish.layout.{HeldSpace, LetterAt, LightMark, PlacedGlyph, Protrusion, RunPart, RunSide}
+
+import texish.layout.{
+  EdgeAmounts, SideAmounts, Stays, Unseen, asNamed, protrusionOf, textRun, whiteIn
+}
+
+import texish.render.{FontLibrary, Typeface}
+
+private polygon(corners: (real, real)*) -> Contour =
+  Contour(corners(0).0, corners(0).1, corners.drop(1).map((x, y) -> Edge([], x, y)).toVector)
+
+private inkedBar(left: real, right: real, bottom: real, top: real) -> Contour =
+  polygon((left, bottom), (right, bottom), (right, top), (left, top))
+
+// How wide each character is in type of 10 points, and its outline: `None` for an image.
+private shapeOf(c: char) -> (real, Option[Vector[Contour]]) = c match
+  ' ' | '\u{a0}' -> (3.0, Some([]))
+  '\u{301}' -> (0.0, Some([inkedBar(-3.0, -1.0, 8.0, 9.0)]))
+  '\u{200b}' -> (0.0, Some([]))
+  'x' -> (6.0, Some([inkedBar(1.0, 5.0, 0.0, 4.0)]))
+  'T' -> (8.0, Some([inkedBar(3.0, 5.0, 0.0, 8.0), inkedBar(0.0, 8.0, 8.0, 10.0)]))
+  'A' -> (8.0, Some([polygon((0.0, 0.0), (4.0, 10.0), (8.0, 0.0))]))
+  'r' | 'р' | 'ρ' | 'ر' | 'र' | 'ր' -> (8.0, Some([inkedBar(1.0, 3.0, 0.0, 4.0)]))
+  'o' -> (6.0, Some([inkedBar(0.5, 5.5, 0.0, 4.0)]))
+  'f' -> (6.0, Some([inkedBar(1.0, 7.0, 0.0, 10.0)]))
+  'J' -> (6.0, Some([inkedBar(-1.0, 3.0, 0.0, 10.0)]))
+  'i' -> (5.0, Some([inkedBar(2.0, 3.0, 0.0, 6.0), inkedBar(1.0, 4.0, 8.0, 10.0)]))
+  '_' -> (6.0, Some([inkedBar(2.0, 4.0, -2.0, -1.0)]))
+  '*' -> (6.0, None)
+  '–' | '—' | '…' -> (10.0, Some([inkedBar(0.5, 9.0, 3.0, 4.0)]))
+  '―' -> (10.0, Some([inkedBar(-1.0, 11.0, 3.0, 4.0)]))
+  '一' | 'あ' | '。' | '한' | '’' -> (10.0, Some([inkedBar(2.0, 4.0, 0.0, 8.0)]))
+  '.' -> (3.0, Some([inkedBar(0.5, 2.0, 0.0, 1.0)]))
+  ',' | '-' | '”' | '“' | '،' -> (4.0, Some([inkedBar(1.0, 3.0, -1.0, 1.0)]))
+  // n and H among them, with a white of 1 at both sides
+  _ -> (6.0, Some([inkedBar(1.0, 5.0, 0.0, 10.0)]))
+
+// A font of these shapes, which has every character but the `missing`. The index of a glyph is its character.
+private class Shapes(
+    val size: real = 10.0,
+    missing: string = "一",
+    fixedWidth: bool = false,
+    bolder: real = 0.0,
+    edges: EdgeAmounts = EdgeAmounts(),
+): Font
+  override edgeAmounts -> EdgeAmounts = edges
+  override monospace -> bool = fixedWidth
+  override emboldenWidth -> real = bolder
+  override typeface -> string = "shapes"
+  override space -> real = 0.3 * size
+  override xHeight -> real = 0.4 * size
+  override glyphIndex(c: char) -> int = if missing contains c then 0 else int(c)
+
+  override glyphExtents(glyph: int) -> GlyphExtents
+    val (advance, shape) = shapeOf(char(glyph))
+    val by = size / 10.0
+    val points = shape.getOrElse([inkedBar(1.0, 5.0, 0.0, 10.0)]).flatMap(_.points)
+    if points.isEmpty then GlyphExtents(advance * by, 0.0, 0.0, 0.0, 0.0)
+    else
+      GlyphExtents(
+        advance * by,
+        points.map(_.0).min * by,
+        points.map(_.0).max * by,
+        points.map(_.1).max * by,
+        -points.map(_.1).min * by,
+      )
+
+  override outline(glyph: int) -> Option[Vector[Contour]]
+    val by = size / 10.0
+    shapeOf(char(glyph)).1.map(_.map(contour ->
+      Contour(
+        contour.x * by,
+        contour.y * by,
+        contour.edges.map(edge -> Edge([], edge.x * by, edge.y * by)),
+      )))
+
+private val shapes = Shapes()
+
+private at(c: char, font: Font = shapes) -> Protrusion = protrusionOf(font, font glyphIndex c, c)
+
+private assertStays(found: Protrusion, left: real, right: real, tolerance: real = 0.000000001) =
+  found match
+    Stays(l, r) ->
+      assertNear(l, left, tolerance)
+      assertNear(r, right, tolerance)
+    LightMark -> fail("it is a light mark")
+
+// What `text`, set plainly, has at its right or its left.
+private side(text: string, right: bool, font: Font = shapes) -> RunSide
+  val run = textRun(font, text, Color.black)
+  runOfBox(run).sideAt(right, run.width)
+
+private runOfBox(box: Box) -> GlyphRun = box.content match
+  Glyphs(run) -> run
+  _ -> fail("it is no text")
+
+private assertLetter(found: RunSide, hang: real, beside: Option[real]) = found match
+  LetterAt(h, b) ->
+    assertNear(h, hang)
+    assertEq(b.isDefined, beside.isDefined)
+    assertNear(b.getOrElse(0.0), beside.getOrElse(0.0))
+  _ -> fail(s"it is $found")
+
+@test("the stops, the hyphens and the quotation marks of all scripts are light marks")
+lightMarks()
+  for c in ".,:;·-‐‑\u{ad}'\"‘’‚“”„‹›«»،؛۔־׃׳״։՝·፣።".chars do
+    assertEq(at(c), LightMark, c.toString)
+
+@test("figures, brackets, tall marks and signs are no light marks")
+heavySigns() =
+  for c in "a0([{)]}!?¿¡&%@/|–—―…‥+=؟।*".chars do assert(at(c) != LightMark, c.toString)
+
+@test(
+  "a dash and an ellipsis go out by the white at their sides, and not at all where there is none"
+)
+dashSides()
+  for c in "–—…".chars do assertStays(at(c), 0.5, 1.0)
+  assertStays(at('―'), 0.0, 0.0)
+
+@test("the line that makes a dash bolder is counted as its ink")
+bolderDash() =
+  assertStays(at('–', Shapes(bolder = 0.4)), 0.3, 0.8)
+
+@test("a letter goes out by half of the white that it has more than n and H")
+letterSides()
+  assertStays(at('n'), 0.0, 0.0)
+  assertStays(at('H'), 0.0, 0.0)
+  // eight tenths of its height have a white of 2, the depth, and the rest none
+  assertStays(at('T'), 0.3, 0.3)
+  // from nothing to 2 over the lower half, and 2 above
+  assertStays(at('A'), 0.25, 0.25)
+
+@test("white deeper than half an x counts as that")
+deepWhite() = assertStays(at('r'), 0.0, 0.5)
+
+@test("a letter with less white than a stem, or with ink outside of its width, is not moved in")
+neverMovedIn()
+  assertStays(at('o'), 0.0, 0.0)
+  assertStays(at('f'), 0.0, 0.0)
+  assertStays(at('J'), 0.0, 0.5)
+
+@test("heights without ink do not count, as between an i and its dot")
+gapInLetter() = assertStays(at('i'), 0.375, 0.375)
+
+@test("a glyph without an outline, an empty one and one below the baseline stay where they are")
+noInk()
+  for c in "* _\u{200b}".chars do assertStays(at(c), 0.0, 0.0)
+  assertEq(shapes.white(int('*')), None)
+  assertEq(shapes.white(int('_')), None)
+  assertEq(shapes.white(int(' ')), None)
+
+@test("letters go out in Latin, Greek and Cyrillic, and no others do")
+scriptsOfLetters()
+  for c in "rρр".chars do assertStays(at(c), 0.0, 0.5)
+  for c in "رरր".chars do assertStays(at(c), 0.0, 0.0)
+
+@test("ideographs, kana, Hangul and their marks stay where they are")
+squareCharacters() =
+  for c in "一あ。한、「，".chars do assertStays(at(c, Shapes(missing = "")), 0.0, 0.0)
+
+@test("a mark or a dash as wide as an ideograph stays where it is in a font that has them")
+marksInSquares()
+  val ideographic = Shapes(missing = "")
+  for c in "’—…".chars do assertStays(at(c, ideographic), 0.0, 0.0)
+  assertEq(at(',', ideographic), LightMark)
+  assertEq(at('’'), LightMark)
+
+@test("nothing hangs in a monospaced font")
+monospaced()
+  val typewriter = Shapes(fixedWidth = true)
+  for c in ",-T–”".chars do assertStays(at(c, typewriter), 0.0, 0.0)
+  assertLetter(side("T,", true, typewriter), 0.0, Some(0.0))
+
+@test("a font without n or without H has the other for its stem, and without both or without x letters stay")
+missingStems()
+  assertStays(at('T', Shapes(missing = "n")), 0.3, 0.3)
+  assertStays(at('T', Shapes(missing = "H")), 0.3, 0.3)
+  for missing in ["nH", "x"]
+    val font = Shapes(missing = s"一$missing")
+    assertStays(at('T', font), 0.0, 0.0)
+    assertStays(at('–', font), 0.5, 1.0)
+    assertEq(at(',', font), LightMark)
+
+@test("what a font does not have stays where it is, a mark too")
+missingGlyph() =
+  for c in ",T—".chars do assertStays(at(c, Shapes(missing = ",T—")), 0.0, 0.0)
+
+@test("the amounts grow with the size, and are nothing at a size of nothing")
+sizes()
+  assertStays(at('T', Shapes(size = 25.0)), 0.75, 0.75)
+  assertStays(at('–', Shapes(size = 25.0)), 1.25, 2.5)
+  for c in "TA–".chars do assertStays(at(c, Shapes(size = 0.0)), 0.0, 0.0)
+
+@test("the amount is that of the glyph, whatever character it is drawn for")
+glyphAsked()
+  // a small capital T, drawn for t
+  assertStays(protrusionOf(shapes, int('T'), 't'), 0.3, 0.3)
+
+@test("a run that ends in a letter goes out by the letter")
+letterAtEdge()
+  assertLetter(side("nT", true), 0.3, Some(0.3))
+  assertLetter(side("Tn", false), 0.3, Some(0.3))
+  assertLetter(side("nT", false), 0.0, Some(0.0))
+
+@test("light marks go out whole, all that are together, and the letter as it does without them")
+marksAtEdge()
+  assertLetter(side("n,", true), 4.0, Some(4.0))
+  assertLetter(side("T,”", true), 8.3, Some(8.3))
+  assertLetter(side("““T", false), 8.3, Some(8.3))
+  assertLetter(side("“T,", true), 4.3, Some(4.3))
+
+@test("a mark inside of a tall one, of a dash or of an ellipsis stays")
+marksInside()
+  assertLetter(side("n.!”", true), 4.0, Some(4.0))
+  assertLetter(side("n,—", true), 1.0, Some(1.0))
+  assertLetter(side("n—”", true), 5.0, Some(5.0))
+  assertLetter(side("n…”", true), 5.0, Some(5.0))
+
+@test("full stops side by side are an ellipsis, and go out by the white at their side")
+stopsTogether()
+  // the last of them has a white of 1 at its right, and the first one of 0.5 at its left
+  assertLetter(side("n...", true), 1.0, Some(1.0))
+  assertLetter(side("...n", false), 0.5, Some(0.5))
+  assertLetter(side("n...”", true), 5.0, Some(5.0))
+  assertLetter(side("n.", true), 3.0, Some(3.0))
+
+@test("a run of light marks alone, one of nothing that shows and an empty one say so")
+runsWithoutLetter()
+  for right in [false, true]
+    assertEq(side(".”", right), AllMarks)
+    assertEq(side("", right), Unseen)
+    assertEq(side("\u{301}", right), Unseen)
+    assertEq(side("\u{200b}", right), Unseen)
+    assertEq(side("\u{a0}", right), HeldSpace)
+
+@test(
+  "a space that no line can end at goes out with the mark outside of it, and by itself does not"
+)
+heldSpaces()
+  assertLetter(side("T\u{a0}”", true), 7.3, Some(7.3))
+  assertLetter(side("“\u{a0}T", false), 7.3, Some(7.3))
+  assertLetter(side("T\u{a0}", true), 0.0, Some(3.3))
+  assertEq(side("\u{a0}”", true), AllMarks)
+  assertEq(side("\u{a0}”", false), HeldSpace)
+
+@test("a mark beyond a space that a line can end at is a word by itself and has no letter")
+markAsWord()
+  assertLetter(side("T ”", true), 0.0, None)
+  assertLetter(side("T ", true), 0.0, None)
+
+@test("a mark over a letter is passed over, placed on it by the font or not")
+accents()
+  assertLetter(side("T\u{301}", true), 0.3, Some(0.3))
+  assertLetter(side("T\u{301},", true), 4.3, Some(4.3))
+  val placed = [PlacedGlyph(int('T'), 0.0), PlacedGlyph(int('\u{301}'), 6.0, bearer = 1)]
+  val run = GlyphRun(shapes, placed, Color.black, "T\u{301}", [RunPart(2, 2)])
+  assertLetter(run.sideAt(true, 8.0), 0.3, Some(0.3))
+
+@test(
+  "kerns between marks and letter go out with the marks, and one at the edge of a letter does not"
+)
+kernedMarks()
+  val run =
+    GlyphRun(shapes, [PlacedGlyph(int('T'), 0.5), PlacedGlyph(int(','), 7.0)], Color.black, "T,")
+  // the comma is drawn 1.5 nearer to the T
+  assertLetter(run.sideAt(true, 11.0), 2.8, Some(2.8))
+  assertLetter(run.sideAt(false, 11.0), 0.3, Some(0.8))
+
+@test("a ligature is asked as the one glyph it is, and marks in it with a letter stay")
+ligatures()
+  drawnAs(text: string, sign: char) = GlyphRun(
+    shapes,
+    [PlacedGlyph(int('n'), 0.0), PlacedGlyph(int(sign), 6.0)],
+    Color.black,
+    s"n$text",
+    [RunPart(1, 1), RunPart(text.charCount, 1)],
+  )
+  assertLetter(drawnAs("ffi", 'T').sideAt(true, 14.0), 0.3, Some(0.3))
+  assertLetter(drawnAs("f’", 'T').sideAt(true, 14.0), 0.3, Some(0.3))
+  assertLetter(drawnAs("''", '”').sideAt(true, 10.0), 4.0, Some(4.0))
+  // several hyphens in one glyph are a dash, and full stops an ellipsis
+  assertLetter(drawnAs("---", '—').sideAt(true, 16.0), 1.0, Some(1.0))
+  assertLetter(drawnAs("...", '…').sideAt(true, 16.0), 1.0, Some(1.0))
+
+@test("a run read from the right ends at its left")
+sidesFromTheRight()
+  // `T` is read first, and the comma after it is at the left
+  val run = GlyphRun(
+    shapes,
+    [PlacedGlyph(int('T'), 4.0), PlacedGlyph(int('،'), 0.0)],
+    Color.black,
+    "T،",
+    fromRight = true,
+  )
+  assertLetter(run.sideAt(false, 12.0), 4.3, Some(4.3))
+  assertLetter(run.sideAt(true, 12.0), 0.3, Some(0.3))
+  assertLetter(run.asSeen.sideAt(false, 12.0), 4.3, Some(4.3))
+
+@test("a glyph of another font than its run's has the amounts of its own")
+otherFont()
+  val large = Shapes(size = 20.0)
+  val run = GlyphRun(shapes, [PlacedGlyph(int('T'), 0.0, font = Some(large))], Color.black, "T")
+  assertLetter(run.sideAt(true, 16.0), 0.6, Some(0.6))
+
+@test("a run whose text is not known, and a sign in pieces, stay where they are")
+unknownText()
+  val run = GlyphRun(shapes, [PlacedGlyph(int('T'), 0.0)], Color.black, "")
+  assertLetter(run.sideAt(true, 8.0), 0.0, Some(0.0))
+  assertLetter((run with {text = "T", inPieces = true}).sideAt(true, 8.0), 0.0, Some(0.0))
+
+@test("where nothing says which glyphs set which characters, they are paired from the edge")
+unpaired()
+  val run =
+    GlyphRun(shapes, [PlacedGlyph(int('T'), 0.0), PlacedGlyph(int(','), 8.0)], Color.black, "ffi,")
+  assertLetter(run.sideAt(true, 12.0), 4.3, Some(4.3))
+
+@test("the white beside a curve is measured along it, quadratic or cubic, and closed or not")
+curvedSide()
+  // the left side bulges out from 2 to 1 half way up, by four thirds on average
+  val measures = GlyphExtents(6.0, 1.0, 5.0, 10.0, 0.0)
+  for controls in [[(0.0, 5.0)], [(2.0 / 3.0, 10.0 / 3.0), (2.0 / 3.0, 20.0 / 3.0)]]
+    val open = [Edge(controls, 2.0, 10.0), Edge([], 5.0, 10.0), Edge([], 5.0, 0.0)]
+    for edges in [open, open :+ Edge([], 2.0, 0.0)]
+      val white = whiteIn([Contour(2.0, 0.0, edges)], measures, 2.0).get
+      assertNear(white.left, 4.0 / 3.0, 0.005)
+      assertNear(white.right, 1.0)
+  assertEq(whiteIn([], measures, 2.0), None)
+
+private opened(file: string) -> Typeface =
+  FontLibrary.make().ok.get.open(file, "test").ok.get
+
+// The amounts of characters in thousandths of an em: the left and the right, or the width of a light mark twice.
+private assertAmounts(face: Typeface, expected: (char, int, int)*)
+  // a size of nothing asked for first leaves nothing wrong behind
+  for (c, _, _) in expected do at(c, face at 0.0)
+  for size in [10.0, 24.0]
+    val font = face at size
+    for (c, left, right) in expected
+      val (l, r) = at(c, font) match
+        LightMark ->
+          val width = font.glyphExtents(font glyphIndex c).advance
+          (width, width)
+        Stays(l, r) -> (l, r)
+      // to the thousandth, as they are written
+      if (l * 1000.0 / size - real(left)).abs > 0.6 or (r * 1000.0 / size - real(right)).abs > 0.6 then
+        fail(s"$c has ${l * 1000.0 / size} and ${r * 1000.0 / size}, not $left and $right")
+
+@test("the amounts of Latin Modern Roman")
+latinModern() =
+  assertAmounts(
+    opened("tests/fonts/lmroman10-regular.otf"),
+    ('.', 278, 278),
+    (',', 278, 278),
+    (':', 278, 278),
+    ('-', 333, 333),
+    ('’', 278, 278),
+    ('A', 38, 38),
+    ('V', 35, 34),
+    ('W', 31, 30),
+    ('T', 23, 22),
+    ('k', 0, 28),
+    ('t', 0, 26),
+    ('n', 0, 0),
+    ('H', 7, 7),
+    ('l', 0, 0),
+    ('o', 0, 0),
+    ('—', 0, 1),
+    ('…', 86, 86),
+  )
+
+@test("the amounts of EB Garamond")
+ebGaramond() =
+  referenceFont("EB_Garamond/static/EBGaramond-Regular.ttf") foreach (file ->
+    assertAmounts(
+      opened(file),
+      ('.', 230, 230),
+      (',', 230, 230),
+      (':', 248, 248),
+      ('-', 274, 274),
+      ('’', 242, 242),
+      ('A', 33, 31),
+      ('V', 28, 30),
+      ('W', 30, 22),
+      ('k', 0, 27),
+      ('t', 0, 9),
+      ('—', 50, 50),
+    ))
+
+@test("the marks of a font of Arabic are light, and its letters stay")
+arabicFont()
+  val font = opened("tests/fonts/NotoNaskhArabic-Regular.ttf") at 10.0
+  for c in "،؛۔".chars do assertEq(at(c, font), LightMark)
+  for c in "اردو".chars do assertStays(at(c, font), 0.0, 0.0)
+  assertEq(at('־', opened("tests/fonts/NotoSerifHebrew-Regular.ttf") at 10.0), LightMark)
+
+@test("the characters of a Chinese font and the marks as wide as they are stay where they are")
+chineseFont() =
+  referenceFont("NotoSerifCJK/NotoSerifSC-Regular.ttf") foreach (file ->
+    val font = opened(file) at 10.0
+    for c in "一あ。、「’”…".chars do assertStays(at(c, font), 0.0, 0.0)
+    assertEq(at(',', font), LightMark))
+
+@test("nothing hangs in a monospaced font from a file")
+monospacedFile()
+  val font = opened("tests/fonts/lmmono10-regular.otf") at 10.0
+  for c in ",-A".chars do assertStays(at(c, font), 0.0, 0.0)
+
+// ---- Amounts that are said ----
+
+// A font with `named` as its amounts.
+private naming(named: Map[string, SideAmounts], missing: string = "一") -> Shapes =
+  Shapes(missing = missing, edges = EdgeAmounts(named = named))
+
+private bothSides(left: real, right: real) -> SideAmounts = SideAmounts(Some(left), Some(right))
+
+// What a run of `text` in `font` has at its right, or its left.
+private sideOf(font: Font, text: string, right: bool = true) -> RunSide
+  val box = textRun(font, text, Color.black)
+  box.content match
+    Glyphs(run) -> run.sideAt(right, box.width)
+    _ -> fail("no text")
+
+@test("an amount that is said is a part of the width, and what is inside of a mark with less than all stays")
+saidAmounts()
+  val font = naming({",": bothSides(0.0, 0.5), "—": bothSides(0.2, 0.2), "A": bothSides(0.05, 0.1)})
+  assertEq(sideOf(font, "n,"), LetterAt(2.0, Some(2.0)))
+  // the full stop is inside of the comma, and the quotation mark outside of it
+  assertEq(sideOf(font, "n.,"), LetterAt(2.0, Some(2.0)))
+  assertEq(sideOf(font, "n,”"), LetterAt(6.0, Some(6.0)))
+  assertEq(sideOf(font, "n—"), LetterAt(2.0, Some(2.0)))
+  assertEq(sideOf(font, "nA"), LetterAt(0.8, Some(0.8)))
+  assertEq(sideOf(font, "An", right = false), LetterAt(0.4, Some(0.4)))
+
+@test("all of its width puts any character outside, and less than nothing moves it in")
+extremeAmounts()
+  val font = naming({"—": bothSides(1.0, 1.0), "n": bothSides(-0.5, 0.0)})
+  assertEq(sideOf(font, "o—"), LetterAt(10.0, Some(10.0)))
+  assertEq(sideOf(font, "—"), AllMarks)
+  assertEq(sideOf(font, "no", right = false), LetterAt(-3.0, Some(-3.0)))
+
+@test("a side of which nothing is said, and a character that is not named, go by the rule")
+restByTheRule()
+  val font = naming({",": SideAmounts(None, Some(0.5)), "r": SideAmounts(Some(0.5), None)})
+  assertEq(sideOf(font, ",n", right = false), sideOf(shapes, ",n", right = false))
+  assertEq(sideOf(font, "nr"), sideOf(shapes, "nr"))
+  assertEq(sideOf(font, "n."), sideOf(shapes, "n."))
+
+@test("a letter with a mark on it goes with the letter, unless it is named itself")
+markedLetters()
+  val font = naming({"n": bothSides(0.5, 0.5), "ñ": SideAmounts(None, Some(0.25))})
+  assertEq(sideOf(font, "xñ"), LetterAt(1.5, Some(1.5)))
+  assertEq(sideOf(font, "ñx", right = false), LetterAt(3.0, Some(3.0)))
+  assertEq(sideOf(font, "xń"), LetterAt(3.0, Some(3.0)))
+  // the mark as a character of its own
+  assertEq(sideOf(font, "xn\u{301}"), LetterAt(3.0, Some(3.0)))
+  val acute = naming({"n": bothSides(0.5, 0.5), "ń": bothSides(0.25, 0.25)})
+  assertEq(sideOf(acute, "xn\u{301}"), LetterAt(1.5, Some(1.5)))
+
+@test("a full stop of an ellipsis has not the amount of a full stop")
+namedStops()
+  val font = naming({".": bothSides(0.5, 0.5)})
+  assertEq(sideOf(font, "n."), LetterAt(1.5, Some(1.5)))
+  assertEq(sideOf(font, "n..."), sideOf(shapes, "n..."))
+
+@test("nothing hangs in a font of which that is said, and in a monospaced one what is named does")
+hangsByWord()
+  val none = Shapes(edges = EdgeAmounts(hangs = Some(false), named = {",": bothSides(1.0, 1.0)}))
+  assertEq(sideOf(none, "n,”"), LetterAt(0.0, Some(0.0)))
+  val columns = Shapes(fixedWidth = true, edges = EdgeAmounts(named = {",": bothSides(1.0, 1.0)}))
+  assertEq(sideOf(columns, "n,"), LetterAt(4.0, Some(4.0)))
+  assertEq(sideOf(columns, "n."), LetterAt(0.0, Some(0.0)))
+
+@test("a mark as wide as an ideograph hangs where it is named")
+namedSquare()
+  val font = naming({"。": SideAmounts(None, Some(0.5))}, missing = "")
+  assertEq(sideOf(font, "一。"), LetterAt(5.0, Some(5.0)))
+
+@test("amounts over others hold where they say something, side by side")
+amountsOver()
+  val below = EdgeAmounts(Some(false), {"A": bothSides(0.1, 0.2), "r": bothSides(0.3, 0.3)})
+  val above = EdgeAmounts(None, {"A": SideAmounts(None, Some(0.5))})
+  assertEq(
+    above over below,
+    EdgeAmounts(Some(false), {"A": bothSides(0.1, 0.5), "r": bothSides(0.3, 0.3)}),
+  )
+  assertEq(EdgeAmounts() over below, below)
+  assertEq(below over EdgeAmounts(), below)
+  assertEq((EdgeAmounts(Some(true)) over below).hangs, Some(true))
+
+@test("a name is one character with its marks, in one way of writing")
+nameOfOne()
+  assertEq(asNamed("e\u{301}"), Some("é"))
+  assertEq(asNamed("—"), Some("—"))
+  for text in ["", "ab", " ", "\u{a0}", "\u{301}", "\u{200d}"]
+    assertEq(asNamed(text), None, text)

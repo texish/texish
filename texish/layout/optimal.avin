@@ -100,8 +100,9 @@ impl Break
 // which has to come to something.
 private data Pass(tolerance: real, emergency: real = 0.0, isLast: bool = false)
 
-// The items a paragraph is broken at, the last being its end, and whether every line is within the tolerance.
-private data Breaking(places: Vector[int], isGood: bool)
+// The items a paragraph is broken at, the last being its end, how far the ends of each line hang, and whether every line is
+// within the tolerance.
+private data Breaking(places: Vector[int], hangs: Vector[LineHang], isGood: bool)
 
 // What a break at a place adds to the line it ends, what it costs, whether it leaves a hyphen or the like, and how wide
 // what it puts at the head of the next line is.
@@ -112,7 +113,7 @@ private val atEnd = Ending(Span(), real(forceBreak), true, 0.0)
 private endingAt(item: Item) -> Ending = item match
   Cost(penalty, hyphen, width, _, short) -> Ending(Span(width, short), penalty, hyphen, 0.0)
   Parted(opening) -> Ending(Span(), 0.0, false, opening)
-  Inside(_, _, width, _, _, opening, penalty) -> Ending(Span(width), penalty, true, opening)
+  Inside(_, _, width, _, _, opening, penalty, _) -> Ending(Span(width), penalty, true, opening)
   Choice(pre, post, _, penalty) -> Ending(Span(widthOf(pre)), penalty, true, widthOf(post))
   _ -> Ending(Span(), 0.0, false, 0.0)
 
@@ -128,13 +129,19 @@ private spansBefore(items: Vector[Item], fixed: bool) -> Array[Span] =
     val span = spanOf(item)
     sum plus (if fixed and item is Gap(_, _) then span with {stretch = 0.0, shrink = 0.0} else span)).toArray()
 
-private settledFrom(measures: Vector[real]) -> int =
-  measures.lastIndexWhere(_ != measures.last) + 1
+private settledFrom(rooms: Vector[LineRoom]) -> int = rooms.lastIndexWhere(_ != rooms.last) + 1
 
-// Finds the breaks of least cost through `items`, line `n` having the room `measures(n)`. There is a
-// measure for each item and one more. Of ways that cost the same it takes the one with the most even lines, where
+// Finds the breaks of least cost through `items`, line `n` having the room `rooms(n)`. There is a
+// room for each item and one more. Of ways that cost the same it takes the one with the most even lines, where
 // all lines stretch without limit, and otherwise the one with the fuller earlier lines.
-private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vector[real])
+//
+// Where `edges` are given, what hangs at the ends of a line takes no room in it.
+private class Solver(
+    items: Vector[Item],
+    style: ParagraphStyle,
+    rooms: Vector[LineRoom],
+    edges: Option[LineEdges],
+)
   private val count = items.length
 
   private val margins =
@@ -160,7 +167,7 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
 
   // The first line from which every line has the same room. Breaks at one place that are both past it
   // have the same future, whatever lines they end.
-  private val settled = settledFrom(measures)
+  private val settled = settledFrom(rooms)
 
   // Whether no line is loose and all are as good as each other.
   private val ragged = endless and not weighed
@@ -214,8 +221,12 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
         val found = Buffer[Break]()
         for from in active
           val line = lineTo(i, from, room) plus ending.extra
-          val change = roomAfter(from) - line.width
-          val badness = line badness change
+          val left = roomAfter(from) - line.width
+          val alone = line badness left
+          // what hangs leaves more room, so of a line that is too loose without it nothing is asked
+          val hangs = edges.isDefined and (left <= 0.0 or alone <= pass.tolerance)
+          val change = if hangs then left + hangOf(from, i).total else left
+          val badness = if hangs then line badness change else alone
           if badness < hopeless and not forced then kept += from
           if badness <= pass.tolerance
             val fitness = fitnessOf(change, badness)
@@ -227,7 +238,7 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
           isGood = false
           val from = active.last
           val line = lineTo(i, from, room) plus ending.extra
-          val change = roomAfter(from) - line.width
+          val change = roomAfter(from) - line.width + hangOf(from, i).total
           val tooLong = (line badness change) == hopeless
           val place = if tooLong then lastResort(i, from, give).getOrElse(i) else i
           val fitness = fitnessOf(change, if tooLong then hopeless else line badness change)
@@ -236,8 +247,8 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
           i = place
         active = inOrder(kept, found)
       i += 1
-    active.reduceOption((best, next) -> if next isAsGoodAs best then next else best).map(last ->
-      Breaking(placesTo(last), isGood))
+    active.reduceOption((best, next) -> if next isAsGoodAs best then next else best)
+      .map(breakingTo(_, isGood))
 
   // The break at the item `at` after a line from the break `from`, which adds so much to what the lines before cost.
   private breakAt(
@@ -270,23 +281,28 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
     val space = (from.start..<end).reverse.find(isWordSpace)
     val begin = space.fold(from.start, at -> resume(at + 1))
     val room = roomAfter(from)
-    val next = if space.isDefined then measures(from.lines + 1) - style.runOverIndent else room
+    val next = if space.isDefined then rooms(from.lines + 1).width - style.runOverIndent else room
+    // what hangs of a line to `at` that begins after the space
+    hangAfterSpace(at: int) -> LineHang = space match
+      Some(place) -> hangBetween(place, begin, at, from.lines + 1, follows = true)
+      None -> hangOf(from, at)
     val after = (end..<count)
       .find(i -> isWordSpace(i) or endsLine(items(i)))
       .getOrElse(count)
-    // whether the text from `start` fits a line `measure` wide that ends at `at`
-    fits(start: int, at: int, opening: real, measure: real) -> bool
+    // whether the text from `start` fits a line `measure` wide that ends at `at`, where so much of it hangs
+    fits(start: int, at: int, opening: real, measure: real, hang: LineHang) -> bool
       val extra = if at == count then Span() else endingAt(items(at)).extra
       val line = before(at) minus before(start) plus give plus extra
-      not line.isOverfull(measure - (line.width + opening))
+      not line.isOverfull(measure - (line.width + opening) + hang.total)
     val inside = (begin + 1..<after).filter(mayBreak)
-    val isTooWide = not fits(begin, after, 0.0, next)
+    val isTooWide = not fits(begin, after, 0.0, next, hangAfterSpace(after))
     val ends = inside
       .filter(at -> at < end and (isTooWide or partsFreely(at)))
-      .filter(at -> fits(from.start, at, from.opening, room))
+      .filter(at -> fits(from.start, at, from.opening, room, hangOf(from, at)))
     if ends.nonEmpty and (isTooWide or not isResort(ends.last)) then Some(ends.last)
     else if ends.nonEmpty and space.isDefined then space
-    else if isTooWide and inside.exists(at -> fits(begin, at, 0.0, next)) then space
+    else if isTooWide and inside.exists(at ->
+      fits(begin, at, 0.0, next, hangAfterSpace(at))) then space
     else None
 
   // Whether the item at `i` is a space between words that a line may end at.
@@ -313,14 +329,34 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
   private missing(change: real, last: bool) -> real =
     if ragged and not (last and endsShort) then change * change else 0.0
 
-  // The items broken at on the way to `last`, which is the last of them.
-  private placesTo(last: Break) -> Vector[int]
+  // The breaking whose last break is `last`.
+  private breakingTo(last: Break, isGood: bool) -> Breaking
     val places = Buffer[int]()
+    val hangs = Buffer[LineHang]()
     var at = last
     while at.previous.isDefined
+      val from = at.previous.get
       places += at.at
-      at = at.previous.get
-    places.reverse
+      hangs += hangOf(from, at.at)
+      at = from
+    Breaking(places.reverse, hangs.reverse, isGood)
+
+  // What hangs at the ends of the line from the break `from` to the item at `end`.
+  private hangOf(from: Break, end: int) -> LineHang =
+    if edges.isEmpty then unhung
+    else hangBetween(from.at, from.start, end, from.lines, runsOn(from))
+
+  // The same, of the line `n` that begins with the item at `start` after a break at `at`.
+  private hangBetween(
+      at: int,
+      start: int,
+      end: int,
+      n: int,
+      follows: bool,
+  ) -> LineHang = edges match
+    None -> unhung
+    Some(found) ->
+      found.hangOf(at, start, end, rooms(n), if follows then style.runOverIndent else 0.0)
 
   // What the line from the break `from` to the item at `end` comes to, with `give` added.
   private lineTo(end: int, from: Break, give: Span) -> Span
@@ -328,9 +364,12 @@ private class Solver(items: Vector[Item], style: ParagraphStyle, measures: Vecto
     line with {width = line.width + from.opening}
 
   // The room of the line that begins at the break `from`.
-  private roomAfter(from: Break) -> real =
-    if from.at < 0 or endsLine(items(from.at)) then measures(from.lines)
-    else measures(from.lines) - style.runOverIndent
+  private roomAfter(from: Break) -> real
+    val room = rooms(from.lines).width
+    if runsOn(from) then room - style.runOverIndent else room
+
+  // Whether the text runs on after the break `from` to the next line.
+  private runsOn(from: Break) -> bool = from.at >= 0 and not endsLine(items(from.at))
 
   // Glue is a place to break only after something that is not discardable, so a penalty that forbids a
   // break holds for the glue after it.
@@ -400,13 +439,14 @@ impl LineBreaker
   // gives lines, with as few bad ones as there have to be.
   // The first of the lines is line `from` of the paragraph.
   private broken(boxes: Vector[Box], from: int = 0) -> (Vector[TextLine], bool)
-    solving(items: Vector[Item]) -> Solver =
-      Solver(items, style, Vector.tabulate(items.length + 2, n -> measure(from + n)))
+    solving(items: Vector[Item]) -> Solver
+      val rooms = Vector.tabulate(items.length + 2, n -> roomOf(from + n))
+      Solver(items, style, rooms, edgesOf(items, boxes))
     val whole = itemsOf(boxes, hyphenated = false)
     if whole.isEmpty then return ([], true)
     if style.preTolerance >= 0.0
       if solving(whole).solve(Pass(style.preTolerance)) is Some(found)
-        return (linesOf(whole, found.places), true)
+        return (linesOf(whole, found), true)
     val items = itemsOf(boxes, hyphenated = true)
     val solver = solving(items)
     val lent = style.emergencyStretch
@@ -418,16 +458,16 @@ impl LineBreaker
       .foldLeft(none, (found, pass) -> found.orElse(solver.solve(pass)))
       .orElse(solver.solve(tries.last with {isLast = true}))
       .get
-    (linesOf(items, found.places), found.isGood)
+    (linesOf(items, found), found.isGood)
 
-  // The lines `items` make when broken at `breaks`.
-  private linesOf(items: Vector[Item], breaks: Vector[int]) -> Vector[TextLine]
+  // The lines `items` make when broken so.
+  private linesOf(items: Vector[Item], breaking: Breaking) -> Vector[TextLine]
     val lines = Buffer[TextLine]()
     var line = Buffer[Box]()
     var start = 0
     // the next box of a word whose last line ended inside a ligature, with the rest of that before it
     var joined: Option[Box] = None
-    for end in breaks
+    for (end, hang) in breaking.places.zip(breaking.hangs)
       // whether the last of the line is a part of a ruby that goes on
       var goesOn = false
       for i in start..<end
@@ -451,13 +491,14 @@ impl LineBreaker
           Choice(pre, post, _, _) ->
             addPre(line, pre)
             next ++= post
-          Inside(replaced, ending, _, post, whole, _, _) ->
+          Inside(replaced, ending, _, post, whole, _, _, _) ->
             endInside(line, replaced, ending)
             next += post
             joined = whole
           Gap -> if line.lastOption.exists(_.isSpace) then line.trimEnd(1)
           Cost | Solid | Parted -> ()
-      lines += TextLine(line.toVector, ended = end < items.length and endsLine(items(end)))
+      val isEnded = end < items.length and endsLine(items(end))
+      lines += TextLine(line.toVector, ended = isEnded, hang = hang)
       line = next
       if items.lift(end).exists(_ is Inside) then start = afterInside(items, end)
       else

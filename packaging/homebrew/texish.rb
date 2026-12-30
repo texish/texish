@@ -42,8 +42,8 @@ class Texish < Formula
 
     # The package, its typeface and the grammar come from share/texish.
     (testpath/"page.texish").write <<~'EOS'
-      \use{base}
-      \use{barcode}
+      \usepackage{base}
+      \usepackage{barcode}
       A formula, $x^2 + \sqrt{y}$, and a bar code:
       \isbn{978-1-4028-9462-6}
     EOS

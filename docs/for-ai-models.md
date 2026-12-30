@@ -1,15 +1,15 @@
 # Writing texish: a page for language models
 
 texish sets documents to PDF or PNG: `texish paper.texish` writes `paper.pdf`. Its source looks like LaTeX, but it is another language.
-What you know of LaTeX paragraphs, sections, lists, tables and the inside of formulas holds, but for what is in the table below. What you know of its preamble, its classes,
-its lengths and its way to define commands does not. Read this page to the end before writing; then write only commands that are
+What you know of LaTeX's paragraphs, sections, lists, tables, floats, references, typefaces and formulas holds, but for what is in the table below: a command that is in both has the name and the
+arguments of LaTeX. What you know of its classes, its packages, and how it computes, decides and repeats does not. Read this page to the end before writing; then write only commands that are
 on it, or that you have looked up in [the list of all commands](reference/commands.md) or the page of a package.
 
 ## A whole document
 
 ```texish
-\use{document}                          // the package with title, sections, lists, figures
-\geometry paper:a4 margin:1in           // letter and one inch where it is not said
+\usepackage{document}                          // the package with title, sections, lists, figures
+\geometry{a4paper, margin=1in}                 // letter and one inch where it is not said
 
 \title{The Harbor Bell}
 \author{Ann Lee}
@@ -40,41 +40,45 @@ t = \frac{n}{2} + 1. \label{t}
 \end{equation}
 ```
 
-There is no `\documentclass`, no preamble and no `\begin{document}`: settings stand at the top, and the text follows. Without `\use{document}`
+There is no `\documentclass`, no preamble and no `\begin{document}`: settings stand at the top, and the text follows. Without `\usepackage{document}`
 there are no sections and no lists.
+
+Where the folder has a `texish.hocon`, [the manifest of a project](reference/projects.md), its section `defaults` may say the paper, the margin, the fonts,
+hyphenation and marks in the margin for all its documents: `defaults { paper = "a5", margin = "18mm", mainfont = "EB Garamond", hyphenation = false }`. It acts as
+the commands do on a line before the first, so look there before you say these again. What the document says holds over it.
 
 ## What differs from LaTeX
 
 | Not this | but this |
 |---|---|
-| `\documentclass{article}` | `\use{document}`; `\use{book}` has `\chapter` |
-| `\usepackage{graphicx}` | nothing: images, colors, links, tables, formulas and code are in the engine. `\use{name}` loads one of [the packages below](#the-packages), and there are no others |
+| `\documentclass{article}` | `\usepackage{document}`; `\usepackage{book}` has `\chapter` |
+| `\usepackage{graphicx}` | nothing: images, colors, links, tables, formulas and code are in the engine. `\usepackage{name}` loads one of [the packages below](#the-packages), and there are no others |
 | `\begin{document}` `\end{document}` | nothing |
 | `% a comment` | `// a comment`. A `%` is printed. In an address use `\url{…}` |
-| `\newcommand{\greet}[2][Ann]{#1 greets #2}` | it works, but better with names, `\newcommand{\greet}[who=Ann, whom]{\who{} greets \whom}`, called `\greet[who=Bob]{Eve}` |
+| `\newcommand{\greet}[2][Ann]{#1 greets #2}` | it works; with names it is clearer, and takes more than one option: `\newcommand{\greet}[who=Ann, whom]{\who{} greets \whom}`, called `\greet{Eve}` or `\greet[who=Bob]{Eve}` |
 | `\newcommand*{\greet}{…}` | `\newcommand{\greet}{…}` |
-| `\setlength{\parindent}{0pt}` | `\set parindent {0pt}`; the other works too |
-| `\geometry{margin=1in}` | `\geometry margin:1in paper:a5 bottom:22mm`, options without braces or commas, before the first words. There is no setting `margin` |
-| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\setmainfont{Noto Serif}\fontsize{11}{13}`, which works at once, after `\use`. `\setsansfont`, `\setmonofont`, `\newfontfamily`, `\fontspec` and `\addfontfeatures` are there too, with `[Scale=0.9, BoldFont=…, Numbers=OldStyle]` |
-| `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}` | `\bold{x}` `\italic{x}` `\mono{x}` `\smallcaps{x}` `\sans{x}`; `\emph{x}` is the same |
-| `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}`, `\mono{x}` |
-| `\vspace{6pt}` `\hspace{6pt}` | `\vskip 6pt` or `\vskip {6pt}`, `\hskip 6pt` |
+| `\setlength{\parindent}{0pt}` | it works, and so does `\set parindent {0pt}` |
+| `\usepackage[margin=1in]{geometry}` | `\geometry{margin=1in}` before the first words. No package takes options in brackets |
+| `\usepackage{fontspec}` `\usepackage{times}` | nothing: `\setmainfont{Noto Serif}`, `\setsansfont`, `\setmonofont`, `\newfontfamily`, `\fontspec` and `\addfontfeatures` are there, with `[Scale=0.9, BoldFont=…, Numbers=OldStyle]` |
+| `\fontsize{11}{13}\selectfont` | `\fontsize{11}{13}`, which works at once. For the whole document it stands after `\usepackage{document}` |
+| `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}` `{\ttfamily x}` |
 | `\ifnum\n>2 … \fi` | `\if {n > 2} … \else … \fi` |
 | `\advance` `\numexpr` `\pgfmathsetmacro` | `\set n = {n + 1}` |
 | `\foreach \x in {1,2,3} {…}` | `\for\x{1 2 3}{…}`: spaces, no commas |
+| `\thetask` for a counter of your own | `\arabic{task}` |
 | `\lstlisting` `minted` | `\begin{code}[python]…\end{code}` |
-| `tikzpicture` | `\picture {…}`, or the packages `diagram`, `plot`, `circuit` |
+| `tikzpicture` | `\picture{…}`, or the packages `diagram`, `plot`, `circuit` |
 | `\framebox[60pt]{x}` | `\fbox{\makebox[60pt]{x}}` |
-| `\bibliography{refs}` | `\use{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
-| `\input{part}` | `\include{part.texish}` |
+| `\bibliography{refs}` | `\usepackage{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
 | `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
+| `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | `\microtypesetup{protrusion=true}`, and nothing to load; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
-| `\begin{figure}[htbp]` `[H]` | `\begin{figure}[ht]` `[h]`; the places are `h`, `t` and `b` |
-| `\clearpage` `\pagestyle{empty}` | `\newpage`, `\def footline {}` |
+| `\begin{figure}[htbp]` `[H]` `[!t]` | `\begin{figure}[ht]` `[h]`; the places are `h`, `t` and `b`, and nothing else |
+| `\pagestyle{empty}`, `fancyhdr` | `\renewcommand{\footline}{}`, `\renewcommand{\headline}{…}` |
+| `\pagebreak` `\linebreak` | `\newpage`, `\\` |
 | `\definecolor{ink}{HTML}{14213d}` `red!50` | `\set ink {#14213d}` and `\textcolor{\ink}{…}`, `\mixcolor{red}{white}{0.5}` |
-| `\rule{60pt}{1pt}` | `\vrule width:60pt height:1pt` |
 
 `#`, `&`, `_`, `^` and `%` are printed as they are in the text, though `\#`, `\&`, `\_` and `\%` do no harm. Only `\ { } $ ~` have a meaning
 there, and `//`, which begins a comment. Type accents and signs as themselves: é, ß, €, →. Quotation marks are typed curly, or as ``` ``these'' ```, for a straight `"` stays straight.
@@ -97,10 +101,10 @@ There are \the{n + 1} songs in \title.  // \the prints an expression, \name a va
 \set xs {\seq{3 1 2}}
 \the{beats["Ash"]}, \the{xs[1]}, \the{size(xs)}, \the{total(xs)}, \join{\sort{\xs}}{; }
 
-\def bell [color:navy] name beats= {\textcolor{\color}{\name} rings \the{beats * 2}}
-\bell{Ash}{4}. \bell color:firebrick {Birch}{n + 2}.
+\newcommand{\bell}[color=navy, loud=false, name, beats: value]{\textcolor{\color}{\name} rings \the{beats * 2}\if {loud}!\fi}
+\bell{Ash}{4}. \bell[color=firebrick, loud]{Birch}{n + 2}.     // name is a text, beats is computed, loud is a switch
 
-\newenvironment aside who {\par\begin{quote}\bold{\who:} } {\end{quote}}
+\newenvironment{aside}[who]{\par\begin{quote}\textbf{\who:} }{\end{quote}}
 ```
 
 Two rules explain it:
@@ -108,8 +112,8 @@ Two rules explain it:
 1. Braces hold **text**, unless something says *expression*: an `=` before them, `\the{…}`, `\if {…}`, `\while {…}`, and places that take
    only a number. There a word is the name of a variable, without its backslash, and a text stands in quotes. `=` compares; `and`, `or`,
    `not`, `in`; `2 * n`, never `2n`.
-2. **Options** stand before the arguments as `name:value`, with no space after the colon, and a value with spaces in braces:
-   `\picture width:200pt {…}`, `gap:{2 * n}`.
+2. **Options** stand in brackets before the arguments, `\picture[width=2 * n, height=40pt]{…}`. A value with a comma in it stands in braces, and the name of a switch alone turns it on.
+   In an expression an option has a colon, `sort(rows, by: "sold")`.
 
 More rules that are easily missed:
 
@@ -124,8 +128,8 @@ More rules that are easily missed:
 ## The usual forms
 
 ```texish
-\use{document}
-\bold{b} \italic{i} \mono{m} \smallcaps{s} \underline{u} \textcolor{navy}{c} \href{https://example.com}{a link}
+\usepackage{document}
+\textbf{b} \textit{i} \texttt{m} \textsc{s} \underline{u} \textcolor{navy}{c} \href{https://example.com}{a link}
 A note\footnote{At the foot.} and code, \verb|x_1|.
 
 {\Large Larger.\par}
@@ -146,7 +150,7 @@ In the middle.
 def ring(beats): return beats * 2
 \end{code}
 
-\columns gap:18pt {2}{Text that runs in two columns, balanced at the end.}
+\begin{multicols}[gap=18pt]{2}Text that runs in two columns, balanced at the end.\end{multicols}
 
 \fcolorbox{navy}{lightyellow}{A box around words.}
 
@@ -164,11 +168,11 @@ Ash & 4.25 & Text in a column of this width goes on in further lines. \\
 \multicolumn{2}{c}{both} & \\ \bottomrule
 \end{tabular}
 
-\picture width:160pt height:60pt {      // points, y goes up
+\picture[width=160pt, height=60pt]{      // points, y goes up
   \stroke{navy} \fill{lightblue}
-  \rect name:a radius:4 {5 15 50 30}
-  \circle name:b {130 30 18}
-  \connector arrow:end {a}{b}
+  \rect[name=a, radius=4]{5 15 50 30}
+  \circle[name=b]{130 30 18}
+  \connector[arrow=end]{a}{b}
   \at {(a)}{Ash} \at {(b)}{B}
   \for\i{1 2 3}{\line{(i * 10, 0) (i * 10, 5)}}   // a calculation stands in parentheses
 }
@@ -177,7 +181,7 @@ Ash & 4.25 & Text in a column of this width goes on in further lines. \\
 An image is `\includegraphics[width=0.5\linewidth]{bell.png}`. Data from a file: `\set rows = {readdata("bells.csv")}`, then
 `\datatable{rows}`, or a loop with `\r.name` for a column of the name `name`.
 
-The usual settings, each `\set name {…}`: `docfont`, `headingfont`, `parindent`, `parskip`, `baselineskip`, `language`, `linkcolor`, `codebackground`.
+The usual settings, each `\set name {…}`: `parindent`, `parskip`, `baselineskip`, `language`, `linkcolor`, `codebackground`.
 In a drawing or a table a color is a name of the web, `navy`, or a code, `#14213d`.
 
 ## The packages
@@ -189,28 +193,28 @@ other.
 |---|---|---|
 | `document` | articles and reports | `\section{Beats} Four.` |
 | `book` | books: `\frontmatter`, `\mainmatter`, `\part`, `\chapter`, `\backmatter` | `\chapter{The Bell} It rings.` |
-| `letter` | letters | `\sender{Ann Lee \\ 4 Harbor Street} \begin{letter} to:{The Harbor Office \\ Quay 2} date:{May 4, 2027} greeting:{Dear Mr. Hale,} closing:{Yours sincerely,} The gate does not close. \end{letter}`; without `date:` it has the date of `\date`, or else that of the day |
-| `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry} place:{Harbor Office} dates:{2021–2027} [Engineer] Rebuilt the bells. \end{entry}` |
+| `letter` | letters | `\sender{Ann Lee \\ 4 Harbor Street} \begin{letter}[to={The Harbor Office \\ Quay 2}, date={May 4, 2027}, greeting={Dear Mr. Hale,}, closing={Yours sincerely,}] The gate does not close. \end{letter}`; without `date` it has the date of `\date`, or else that of the day |
+| `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry}[Engineer, place=Harbor Office, dates=2021–2027] Rebuilt the bells. \end{entry}` |
 | `slides` | a talk | `\title{Bells} \author{Ann Lee} \titleslide \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
 | `bibliography` | citations from BibTeX, | `\bibliographydata{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
-| `box` | framed boxes over pages | `\begin{framed} [For the night shift] Words. \end{framed}` |
+| `box` | framed boxes over pages | `\begin{framed}[For the night shift] Words. \end{framed}` |
 | `math` | theorems, proofs | `\begin{theorem}[Euclid]\label{e} There are infinitely many primes. \end{theorem} \begin{proof} Multiply, and add 1. \end{proof}` |
 | `exercises` | exercises and solutions | `\begin{exercise} Reverse a list. \end{exercise} \begin{solution} Fold it. \end{solution} \printsolutions` |
-| `glossary` | terms and abbreviations | `\newacronym {doi} {DOI} {digital object identifier} A \term{doi}. \printacronyms` |
+| `glossary` | terms and abbreviations | `\newacronym{doi}{DOI}{digital object identifier} A \term{doi}. \printacronyms` |
 | `units` | quantities | `\quantity{1.5}{V} and \quantity{-10..50}{°C}` |
-| `calendar` | months | `\calendar mark:{3 10} weekstart:monday {2027}{6}` |
-| `barcode` | codes to scan | `\qrcode width:1in {https://example.com}` |
-| `diagram` | flowcharts, automata, trees | `\flowchart {\start{a}{Train passes} \decision{b}{Tail lamp?} \process{c}{Close} \arrow{a b} \arrow[yes]{b c}}` |
-| `venn` | one to three sets | `\venn sets:{singers actors} {\shade{actors and not singers} \mark{singers and actors}{Jo} \cross{singers and not actors}}` |
-| `plot` | curves, points, bars | `\plot width:260 height:150 {\xaxis {hour} \yaxis {beats} \function{sin(x) * 2} \points [measured]{0 1  1 2  2 1.5}}` |
-| `circuit` | electronics | `\circuit {\coordinate{top}{(0,60)} \coordinate{bottom}{(0,0)} \supply [5 V]{top} \resistor [$R_1$]{top bottom} \ground{bottom}}` |
-| `timing` | signals over time | `\timing {\clock{clock}{CLK}{4} \signal{strobe}{/AS}{hl.h}}` |
-| `railroad` | grammars | `\railroad {list ::= item ("," item)*}` |
+| `calendar` | months | `\calendar[mark=3 10, weekstart=monday]{2027}{6}` |
+| `barcode` | codes to scan | `\qrcode[width=1in]{https://example.com}` |
+| `diagram` | flowcharts, automata, trees | `\flowchart{\start{a}{Train passes} \decision{b}{Tail lamp?} \process{c}{Close} \arrow{a b} \arrow[yes]{b c}}` |
+| `venn` | one to three sets | `\venn[sets=singers actors]{\shade{actors and not singers} \mark{singers and actors}{Jo} \cross{singers and not actors}}` |
+| `plot` | curves, points, bars | `\plot[width=260, height=150]{\xaxis{hour} \yaxis{beats} \function{sin(x) * 2} \points[measured]{0 1  1 2  2 1.5}}` |
+| `circuit` | electronics | `\circuit{\coordinate{top}{(0,60)} \coordinate{bottom}{(0,0)} \supply[5 V]{top} \resistor[$R_1$]{top bottom} \ground{bottom}}` |
+| `timing` | signals over time | `\timing{\clock{clock}{CLK}{4} \signal{strobe}{/AS}{hl.h}}` |
+| `railroad` | grammars | `\railroad{list ::= item ("," item)*}` |
 | `chemistry` | formulas and molecules | `\ce{CH4 + 2 O2 ->[heat] CO2 + 2 H2O}, \structure{CH3-CH2-CH3}` |
-| `map` | maps, from GeoJSON files | `\drawmap west:18.2 south:-34.4 east:18.9 north:-33.8 width:260 {\graticule step:0.2 \place {18.42 -33.92}{Cape Town}}` |
-| `music` | staff notation | `\score key:G time:3/4 {d4 \| g2 b4 \| a2. \|\|}` |
-| `chords` | chord boxes | `\chord fingers:{. 3 2 . 1 .} {C}{x 3 2 0 1 0}` |
-| `chess` | games and positions | `\newgame \moves{1.e4 e5 2.Nf3 Nc6} \board mark:{f3 c6}` |
+| `map` | maps, from GeoJSON files | `\drawmap[west=18.2, south=-34.4, east=18.9, north=-33.8, width=260]{\graticule[step=0.2] \place{18.42 -33.92}{Cape Town}}` |
+| `music` | staff notation | `\score[key=G, time=3/4]{d4 \| g2 b4 \| a2. \|\|}` |
+| `chords` | chord boxes | `\chord[fingers=. 3 2 . 1 .]{C}{x 3 2 0 1 0}` |
+| `chess` | games and positions | `\newgame \moves{1.e4 e5 2.Nf3 Nc6} \board[mark=f3 c6]` |
 | `usfm` | Scripture | `\usfm{ruth.usfm}` |
 
 ## Mistakes, and what is said of them
@@ -219,14 +223,13 @@ These stop the run:
 
 | Written | Message |
 |---|---|
-| `\textbf{x}`, `\newcommand…`, `\usepackage…`, `\vspace…` | `Unknown command: \textbf` |
-| `\section{x}` without `\use{document}` | `Unknown command: \section`, and `Unknown environment 'itemize'` for a list |
+| `\section{x}` without `\usepackage{document}` | `Unknown command: \section`, and `Unknown environment 'itemize'` for a list |
 | `\begin{document}` | `Unknown environment 'document'` |
-| `\use{tikz}` | `\use: module 'tikz' not found` |
+| `\usepackage{tikz}` | `\usepackage: module 'tikz' not found` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}` |
 | `\set n += {1}` | `what is computed stands in braces: \set n = {n + …}` |
 | `\color[HTML]{14213d}` | `a colour is written with its code or its parts and no model, as \color{#14213d}` |
-| `\set margin {1in}` | a warning: `it is an option of \geometry` |
+| `\set margin {1in}` | a warning: `it is an option of \geometry, as in \geometry{margin=…}` |
 | `\set color {red}` | a warning: `\color is a command, and a variable does not take its place` |
 | `\for\x{1,2,3}{…}` `\for\x{1..3}{…}` | a warning, and one turn: `{1 2 3}`, `{\range{1}{3}}` |
 | `\if \n > 2` | `a condition stands in braces: \if {n > 2} … \fi` |
@@ -234,7 +237,11 @@ These stop the run:
 | `\the{2n}` | `expected an operator before 'n'; 2 times n is written 2 * n` |
 | `\set w {n + 1}\the{w * 2}` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
 | `\if {style = bold}` | `'bold' is not set; a text in an expression stands in quotes, "bold"` |
-| `\[ x \]`, `\and`, `\clearpage` | `Unknown command: \[` |
+| `\[ x \]`, `\and`, `\definecolor`, `\bf`, `\pagestyle` | `Unknown command: \[` |
+| `\usepackage[draft]{document}` | `a package takes no options in brackets` |
+| `\newcommand*{\greet}{…}` | `\newcommand takes no star` |
+| `\hbox[too=100pt]{x}` | `unknown option 'too' (it takes to, …); did you mean to?` |
+| `\framebox[60pt]{x}` | `\framebox takes no option in brackets; a box of a width is \framebox{\hbox[to=60pt]{…}}` |
 | `7 mod 2` | `write '%', not 'mod'` |
 | `\begin{table}[htbp]` | `'p' is no place for a float`; `[h]`, `[t]`, `[b]` or nothing |
 | `it costs $5` | `a formula cannot have a blank line in it`; a dollar sign is `\$` |
@@ -245,8 +252,5 @@ These give **no message**, and a page that is wrong. Look for them before you ha
 | Written | What comes out |
 |---|---|
 | `% a comment` | the comment, printed |
-| `\def\greet#1{Hello #1}` | `#1` printed. Parameters have names: `\def greet name {Hello \name}` |
-| `\geometry{margin=1in}` | `margin=1in` printed |
-| `\framebox[60pt]{x}` | `[60pt]` in a frame |
 | `\set sum = {…}` in a table, used after it | the value from before the table; write `\global\set` |
 | `word// note` and a word on the next line | the two words joined: a comment takes the end of its line. Leave a space before it |

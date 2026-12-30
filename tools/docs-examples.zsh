@@ -10,7 +10,7 @@
 #   ```texish error   a mistake: the engine has to complain. A ```text block that follows it, with nothing but
 #                     words between, is the message, and each of its lines has to be in what the engine says.
 #
-# Any other block is not run. A page in a directory `packages`, and the README.md of a repository, has `\use` of its package put before each
+# Any other block is not run. A page in a directory `packages`, and the README.md of a repository, has `\usepackage` of its package put before each
 # block that does not have it. A block that only sets variables or defines macros gives no page, and that is no fault. The files that examples
 # read, as stations.csv, are in docs/reference/files, which each block is set beside; for a README.md they are in the folder
 # `examples` of its repository.
@@ -79,7 +79,7 @@ def run(job):
     if info == "unclosed": return f"{shown}: the block is not closed"
     package, data = package_of(page)
     source, shift = "\n".join(body) + "\n", 0
-    if package and not re.search(r"\\use(package)?\{%s\}" % package, source): source, shift = f"\\use{{{package}}}\n" + source, 1
+    if package and not re.search(r"\\use(package)?\{%s\}" % package, source): source, shift = f"\\usepackage{{{package}}}\n" + source, 1
     name = f"{package or os.path.basename(page)[:-3]}-{line}"
     place = os.path.join(work, str(abs(hash(page))), str(line))
     os.makedirs(place)
