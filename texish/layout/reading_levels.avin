@@ -1,0 +1,111 @@
+module texish.layout
+
+import avin.unicode.{BidiClass, bidiClass}
+import texish.shaping.{BidiParagraph, needsBidi}
+
+// What stands for a box that is not text among the characters of a paragraph.
+private val objectCharacter = '\u{fffc}'
+
+// The levels that the Unicode Bidirectional Algorithm gives to what is in each line of a paragraph, whose boxes are in the
+// order they are read in: one for each character of a text, and one for any other box. `fromRight` is whether the
+// paragraph is read from the right; the level of what goes the way of the paragraph is then 1, and else 0.
+//
+// Of the boxes that are not text a space is a space, but for glue that
+// stretches without limit, which parts a line as a tab does: what is on either side of it is where the reading has it;
+// and glue of no width, as that between the digits of a number that a line may end in, which is no more to the order
+// than the zero width space is.
+// What only marks a point goes with what comes before it. A formula runs from the left whatever is around it: what is
+// between its edges is isolated. An address runs from the left too. A linked box, and text with a line over or under it, goes the way of its
+// letters where they all run one way. Any other box, a formula or an `\hbox` among them, is an object, which goes the
+// way of the text around it.
+readingLevels(lines: Vector[Vector[Box]], fromRight: bool) -> Vector[Array[int]]
+  val chars = Buffer[char]()
+  val classes = Buffer[BidiClass]()
+  // Where the characters of each line begin.
+  val starts = Buffer[int]()
+  for line in lines
+    starts += chars.length
+    for box in line
+      runText(box) match
+        Some(text) ->
+          val address = isAddress(box)
+          for c in text.chars
+            chars += c
+            val own = bidiClass(c)
+            classes += if address and not isStrong(own) then BidiClass.LeftToRight else own
+        None ->
+          chars += objectCharacter
+          classes += readingClass(box)
+    // The space that the line ended at is gone from it, and still parts the text on either side.
+    chars += ' '
+    classes += BidiClass.WhiteSpace
+  val base = if fromRight then 1 else 0
+  val paragraph = BidiParagraph(chars.toArray(), classes.toArray(), Some(base))
+  lines.zip(starts).map((line, start) ->
+    paragraph.lineLevels(start, start + line.map(levelCount).sum))
+
+// How many levels [readingLevels] gives to `box`.
+levelCount(box: Box) -> int = runText(box).fold(1, _.charCount)
+
+// Whether `box` is the text of an address. It is read from the left, its digits and marks with it, whatever is around it.
+private isAddress(box: Box) -> bool = box.content match
+  Glyphs(run) -> run.division == InAddress
+  _ -> false
+
+// The text of `box` where it is a run of characters. A glyph chosen by its index has none.
+runText(box: Box) -> Option[string] = box.content match
+  Glyphs(run) if run.text.nonEmpty -> Some(run.text)
+  _ -> None
+
+// What `box`, which is not text, is among the characters around it.
+readingClass(box: Box) -> BidiClass =
+  if box.content is FormulaEdge(begins) then
+    if begins then BidiClass.LeftToRightIsolate else BidiClass.PopDirectionalIsolate
+  else if partsLine(box) then BidiClass.SegmentSeparator
+  else if box.isControl or isWidthless(box) then BidiClass.BoundaryNeutral
+  else if box.isSpace then BidiClass.WhiteSpace
+  else (box.content match
+    Ruby(_) -> strongClasses(box)
+    _ -> lined(box).map(strongClasses).getOrElse([])
+  ).distinct match
+    [only] -> only
+    _ -> BidiClass.OtherNeutral
+
+// Whether `box` is glue that stretches without limit, or what is drawn along such: it parts a line as a tab does.
+private partsLine(box: Box) -> bool = box.content match
+  Flex(glue) -> glue.stretchOrder != Finite
+  Filled(_, glue) -> glue.stretchOrder != Finite
+  _ -> false
+
+// Whether `box` is glue that is only a place for a line to end, and to stretch at.
+private isWidthless(box: Box) -> bool = box.content match
+  Flex(glue) -> glue.natural == 0.0 and glue.stretchOrder == Finite
+  _ -> false
+
+// What a link or a line over or under text is put on.
+private lined(box: Box) -> Option[Box] = box.content match
+  Link(inner, _) -> Some(inner)
+  Overline(inner, _, _, _) -> Some(inner)
+  Underline(inner, _, _) -> Some(inner)
+  _ -> None
+
+// The ways the letters in `box` run.
+private strongClasses(box: Box) -> Vector[BidiClass] = box.content match
+  Glyphs(run) -> run.text.chars.map(c -> bidiClass(c)).filter(isStrong)
+  HBox(boxes) -> boxes.flatMap(strongClasses)
+  Ruby(ruby) -> ruby.characters.flatMap(strongClasses)
+  _ -> lined(box).map(strongClasses).getOrElse([])
+
+private isStrong(c: BidiClass) -> bool = c match
+  BidiClass.LeftToRight | BidiClass.RightToLeft | BidiClass.ArabicLetter -> true
+  _ -> false
+
+// Whether there is text in `box`, itself text or with a line over or under it or in a link, whose order has to be worked out.
+runsFromRight(box: Box) -> bool = box.content match
+  Glyphs(run) -> needsBidi(run.text)
+  HBox -> false
+  Ruby(ruby) -> ruby.characters.exists(runsFromRight)
+  _ -> lined(box).exists(inner -> inner.content match
+    HBox(boxes) -> boxes.exists(runsFromRight)
+    _ -> runsFromRight(inner)
+  )
