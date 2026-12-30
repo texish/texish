@@ -2123,6 +2123,8 @@ IS_SANS = {'alegreyasans', 'lmsans', 'notosans', 'pt', 'roboto'}
 IS_MONO = {'jetbrains', 'lmmono'}
 STYLES = {'regular': '', 'bold': r'\bfseries', 'italic': r'\itshape', 'slanted': r'\slshape', 'smallcaps': r'\scshape',
           'sans': r'\sffamily', 'mono': r'\ttfamily', 'bolditalic': r'\bfseries\itshape'}
+WEIGHTS = {'thin': 'Thin', 'extralight': 'ExtraLight', 'light': 'Light', 'medium': 'Medium', 'semibold': 'SemiBold', 'demibold': 'SemiBold',
+           'extrabold': 'ExtraBold', 'black': 'Black'}
 NUMBERS = {'oldstyle': 'OldStyle', 'onum': 'OldStyle', 'lining': 'Lining', 'lnum': 'Lining', 'proportional': 'Proportional',
            'pnum': 'Proportional', 'tabular': 'Monospaced', 'tnum': 'Monospaced', 'zero': 'SlashedZero'}
 LIGATURES = {'liga': 'Common', 'dlig': 'Rare', 'hlig': 'Historic', 'calt': 'Contextual'}
@@ -2203,31 +2205,37 @@ class Faces:
                 return [node], i + 1
             raise Skip(f'\\font {written}: its size cannot be read')
         s = past(items, end, 0)
-        style = ''
-        if s < len(items) and items[s].kind == 'txt' and items[s].text in STYLES:
-            style, end = STYLES[items[s].text], s + 1
-        elif is_group(items, s) and show(items[s].items).split() and all(w in STYLES for w in show(items[s].items).split()):
-            style, end = ''.join(STYLES[w] for w in show(items[s].items).split()), s + 1
+        style, weight = '', None
+        words = show([items[s]]).strip('{}').split() if s < len(items) and (items[s].kind == 'txt' or is_group(items, s)) else []
+        if words and all(w in STYLES or w in WEIGHTS for w in words):
+            weight = next((WEIGHTS[w] for w in words if w in WEIGHTS), None)
+            style, end = ''.join(STYLES.get(w, '') for w in words), s + 1
         elif s < len(items) and is_cs(items[s]) and c.is_value(items[s].text):
             raise Skip(f'\\font {written}: its style is given to it')
-        if is_space(items, end) and not style:
-            del items[end]
         after = f'\\fontsize{{{size}}}{style}'
         name = written.strip()
+        title = Faces.title(c, name)
+        face = f'{{{title}}}'
+        if weight:
+            if not title or style not in ('', '\\itshape'):
+                raise Skip(f'\\font {written} {" ".join(words)}: the options of \\fontspec name the face of a weight, as in [UprightFont=Cinzel Medium]')
+            face += f'[ItalicFont={title} {weight} Italic]' if style else f'[UprightFont={title} {weight}]'
         if name in ('\\docfont', 'docfont'):
             now = '\\normalfont' + after
         elif name in ('\\headingfont', 'headingfont'):
             now = '\\normalfont\\headingfont' + after
-        elif not Faces.title(c, name):
+        elif not title:
             raise Skip(f'\\font {written}: the name that this typeface has in \\setmainfont or \\fontspec is not known')
         elif len(c.scopes) > 1:
-            now = f'\\normalfont\\fontspec{{{Faces.title(c, name)}}}{after}'
+            now = f'\\normalfont\\fontspec{face}{after}'
         elif Faces.is_begin(c, items, i):
-            now = f'\\setmainfont{{{Faces.title(c, name)}}}{after}'
+            now = f'\\setmainfont{face}{after}'
         else:
             raise Skip(f'\\font {written} after text: \\setmainfont is for the document from here on, \\fontspec for these words')
         if style and end < len(items) and items[end].kind == 'txt' and items[end].text[:1].isalpha():
             now += ' '
+        if is_space(items, end) and not style:
+            end += 1
         return read(now, strict=False, base=node.at), end
 
     @staticmethod

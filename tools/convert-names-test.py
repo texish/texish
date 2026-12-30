@@ -504,6 +504,11 @@ class Typefaces(Case):
         self.becomes(r'\newcommand{\f}{\font \docfont 9 italic}', r'\newcommand{\f}{\normalfont\fontsize{9}\itshape}')
         self.becomes(r'\newcommand{\f}{\font \headingfont 14 {sans bold}}', r'\newcommand{\f}{\normalfont\headingfont\fontsize{14}\sffamily\bfseries}')
         self.lists(r'{\font mine 11 regular}', 'is not known')
+        self.lists('{\\font mine 11 regular a}', 'is not known')
+        self.becomes(r'{\font cinzel 22 medium Medium}', r'{\normalfont\fontspec{Cinzel}[UprightFont=Cinzel Medium]\fontsize{22}Medium}')
+        self.becomes(r'{\font ebgaramond 22 {semibold italic} a}',
+                     r'{\normalfont\fontspec{EB Garamond}[ItalicFont=EB Garamond SemiBold Italic]\fontsize{22}\itshape a}')
+        self.lists(r'\newcommand{\f}{\font \headingfont 14 medium}', 'the face of a weight')
         self.lists(r'words \font cinzel 11 regular', 'after text')
 
     def test_headings_and_the_document(self):
