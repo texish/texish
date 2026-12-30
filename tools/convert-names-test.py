@@ -70,6 +70,24 @@ class Names(Case):
     def test_a_command_as_the_argument_of_another(self):
         self.becomes(r'\newcommand{\f}[a]{\a}\f\bold', r'\newcommand{\f}[a]{\a}\f\textbf')
 
+    def test_a_name_that_a_macro_hands_on_is_in_braces(self):
+        for old, new in {'usehook': 'UseHook', 'addtohook': 'AddToHook', 'use': 'usepackage', 'include': 'input', 'begin': 'begin',
+                         'language': 'selectlanguage', 'stepcounter': 'stepcounter'}.items():
+            self.becomes(f'\\newcommand{{\\f}}[name]{{\\{old}\\name}}', f'\\newcommand{{\\f}}[name]{{\\{new}{{\\name}}}}')
+        self.becomes(r'\newcommand{\f}[name]{\usehook \name x}', r'\newcommand{\f}[name]{\UseHook{\name} x}')
+        self.becomes(r'\newcommand{\f}[name]{\bold\name}', r'\newcommand{\f}[name]{\textbf\name}')
+
+    def test_a_call_by_a_name_that_the_document_uses_itself(self):
+        self.lists(r'\set mono {3}\mono{x}', '1: \\mono is a variable here, and stays; if texish\'s is meant, it is \\texttt')
+        self.lists(r'\let\bold\bfseries \bold{x}', '\\bold is given a meaning by \\let here, and stays')
+        self.stays(r'\set mono {3}\mono and \the{mono}')
+        self.stays(r'\let\bold\bfseries {\bold x}')
+
+    def test_the_types_of_a_file_of_data(self):
+        self.becomes(r'\readdata types:joined:date {a.csv}', r'\readdata[types={joined=date}]{a.csv}')
+        self.becomes(r'\readdata[types={sold:number, Unit price: number}]{a.csv}', r'\readdata[types={sold=number, Unit price=number}]{a.csv}')
+        self.becomes(r'\set v = {readdata("a.csv", types: "sold:number")}', r'\set v = {readdata("a.csv", types: "sold=number")}')
+
     def test_ifx_and_let(self):
         self.becomes(r'\ifx\bold\italic x\fi \let\strong\bold \let\old=\italic',
                      r'\ifx\textbf\textit x\fi \let\strong\textbf \let\old\textit')

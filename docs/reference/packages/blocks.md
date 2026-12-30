@@ -68,4 +68,4 @@ Then the gate opens.
 
 ## What it does not do
 
-It sets no margins, no font and no frame. A frame is in [`box`](https://github.com/texish/box/blob/v1.0.0/README.md). An environment with a number also needs [`currentlabel`](currentlabel.md).
+It sets no margins, no font and no frame. A frame is in [`box`](https://github.com/texish/box/blob/v1.1.0/README.md). An environment with a number also needs [`currentlabel`](currentlabel.md).
