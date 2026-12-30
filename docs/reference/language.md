@@ -408,6 +408,7 @@ what the call gives:
 | `name` | an argument, a text given in braces |
 | `color=navy` | an option, with what it is when it is not given; `short=` is then empty |
 | `loud=false` | a switch: `true` or `false`, and in a call the name alone is `true`. A condition asks for it, `\if {loud}` |
+| `loud: switch = rings` | a switch that is what the setting `rings` says where a call does not give it |
 | `beats: value` | an argument that is an expression, computed at the call |
 | `pad: value = 3pt` | an option that is one |
 | `at place=middle` | an option that a call names `at`, and the body `\place` |
