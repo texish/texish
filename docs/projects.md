@@ -115,6 +115,7 @@ packages that a manifest names are fetched; nothing in a source can cause it.
 ```hocon
 package { name = "ebgaramond", version = "1.0.0", license = "OFL-1.1", texish = "0.1.0" }
 typeface {
+  title = "EB Garamond"                // its full name, by which a document may name it
   license = "OFL.txt"                  // the file, which must be there
   script = "Latn"
   faces = [
@@ -127,6 +128,8 @@ typeface {
 - `style` is only for what the file does not say of itself, as in `\loadfont`. Without `faces`, every font in `fonts/`
   is one. The document names the typeface in `packages` and says `\typeface{ebgaramond}`, with no `\use`. One that a
   package brings is there too.
+- `title`, `kind`, `sans` and `mono` are its full name, what it is itself, and the typefaces that go with it
+  ([the typefaces of a document](document-typefaces.md#2-the-model)).
 - `baseline` and `ligatures` are for what the engine has to know of some typefaces: Gentium stands lower than its files say, and
   a font of small capitals has no fi. `ligatures` may be said of one face too.
 - **A folder in the project's `fonts/` is a typeface of that name**, with no manifest. `\loadfont` stays, for one file.

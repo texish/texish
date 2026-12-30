@@ -2,7 +2,7 @@
 
 Which letters the text is set in, how large, and by the rules of which language.
 
-A font has a **typeface**, as `ebgaramond`; a **size**, in points; and a **style**, as `bold italic`. Each can be changed by
+A font has a **typeface**, as EB Garamond; a **size**, in points; and a **style**, as `bold italic`. Each can be changed by
 itself. A change holds to the end of the group it is made in: `{\bfseries four} beats`.
 
 ## Shapes
@@ -39,11 +39,14 @@ fewer; it is 0 otherwise. `monobreaklimit` is the same for `\mono`, and 20.
 | Command | What it does |
 |---|---|
 | `\font ebgaramond 11 regular` | typeface, size and style at once. The style is one word; one of several words is in braces, `\font ebgaramond 11 {bold italic}`, since a word after the style is text. It is `regular` where the line or the group ends before it |
-| `\typeface{ebgaramond}` | another typeface, in the size and style of the text. In the sans-serif or the typewriter it goes on in that of the new typeface; where that has none, its roman is set, with a warning |
+| `\typeface{EB Garamond}` | another typeface, in the size and style of the text. In the sans-serif or the typewriter it goes on in that of the new typeface; where that has none, its roman is set, with a warning |
 | `\fontsize{14}` | another size; `\fontsize{0.8em}` is a part of the size there is. The lines are 1.2 times that apart, or what `\set baselineskip {13pt}` after it says; the size is the only argument |
 | `\fontscale{0.8}{italic}` | the typeface of the text at a part of its size, in the style named |
 | `\loadfont {harbor}{Harbor-Regular.otf}` | a font file beside the document, or in a [project](projects.md#naming-files) from its root, as a typeface `harbor`. Each file of a family is loaded so, under one name; its weight and slope are what the file says, or what `style:{bold italic}` before the name says |
 | `\fontfeatures{oldstyle ss01 -liga}` | features of the font: `oldstyle` or `lining`, and `proportional` or `tabular`, for figures, or any four letters that the font knows. A `-` leaves one out. It holds through changes of font |
+
+**A typeface goes by its full name**, `EB Garamond`, wherever one is named, and capitals, spaces and hyphens in it do not count: `ebgaramond` is
+the same. Many have a short name besides, `cjksc` for Noto Serif SC; the [typefaces of a project](projects.md#typefaces) are found first.
 
 A font is set by its tables `GSUB` and `GPOS`, which nearly every font has. Some of those that come with a Mac have only Apple's own,
 `morx` and `kerx`; letters are then not joined and not kerned, and a warning says so.
@@ -55,6 +58,7 @@ sizes by name, `\small`, `\large` and the rest, are those of [the package `base`
 ```texish
 \font newcm 11 regular
 New Computer Modern, {\fontsize{16}larger}, {\fontscale{0.8}{bold} smaller and bold}, and {\fontfeatures{oldstyle}1998}.
+{\typeface{Noto Sans} One} and {\typeface{Latin Modern Mono} another}.
 ```
 
 A document that changes the typeface of its text should change that of its headings too, which the package
@@ -70,24 +74,31 @@ texish add "google:Lora"
 
 These typefaces come with texish:
 
-| Name | What it is |
-|---|---|
-| `lmroman` | Latin Modern, with sans-serif and monospaced letters; what a document starts in, at 10 points |
-| `newcm` | New Computer Modern, which has Greek and Cyrillic too |
-| `noto` | Noto Serif and Noto Sans |
-| `jetbrains` | JetBrains Mono, for code |
-| `alegreyasans` | Alegreya Sans, in which slides are set |
+| Name | Short name | What it is |
+|---|---|---|
+| Latin Modern Roman | `lmroman` | what a document starts in, at 10 points. `\sans` and `\mono` in it are the next two |
+| Latin Modern Sans | `lmsans` | its sans-serif |
+| Latin Modern Mono | `lmmono` | its monospaced |
+| New Computer Modern | `newcm` | has Greek and Cyrillic too |
+| Noto Serif | `noto` | has Noto Sans for its `\sans` |
+| Noto Sans | `notosans` | a sans-serif in nine weights |
+| JetBrains Mono | `jetbrains` | for code |
+| Alegreya Sans | `alegreyasans` | in which slides are set |
 
-`lmmath`, `newcmmath`, `bravura`, `chess` and `emoji` have only signs, and are used by the engine and the packages. Formulas are set in
-`lmmath`, Latin Modern Math, and the signs that it lacks in `newcmmath`, New Computer Modern Math. With `texish-fonts`
-[installed](start.md#installing) there are also, for Latin letters, `ebgaramond`, `alegreya`, `gentium`, `gentiumbook`,
-`cinzel`, `pt`, `nosifer` and `rubik-wet-paint`; for other scripts `hebrew`, `ezra`, `arabic`, `amiri`, `devanagari`, `bengali`, `gujarati`,
-`gurmukhi`, `kannada`, `telugu`, `tamil`, `ethiopic`, `thai`, `cjksc` (Chinese, simplified), `cjktc` (Chinese, traditional), `cjkjp` (Japanese)
-and `cjkkr` (Korean); and `petaluma`, for music that looks handwritten.
+Latin Modern Math (`lmmath`), New Computer Modern Math (`newcmmath`), Bravura, Noto Sans Symbols 2 (`chess`) and Noto Emoji (`emoji`) have only signs, and are used
+by the engine and the packages. Formulas are set in the first, and the signs that it lacks in the second. With `texish-fonts`
+[installed](start.md#installing) there are also:
 
-`texish-fonts` has besides `charis`, `petrona` and `playfair` for text,
-`greatvibes` and `montecarlo`, which are written with a pen, `roboto`, a sans-serif, and `galatia`, for Greek. A document may give one of these names to
-a font of its own with `\loadfont`.
+- for Latin letters EB Garamond, Alegreya, Gentium Plus (`gentium`), Gentium Book Plus (`gentiumbook`), Cinzel, PT Sans Narrow (`pt`), Nosifer and
+  Rubik Wet Paint;
+- for other scripts Ezra SIL (`ezra`) and Amiri, and of Noto Serif Hebrew, Devanagari, Bengali, Gujarati, Gurmukhi, Kannada, Telugu, Tamil and Ethiopic, each with
+  its script for a short name; Noto Naskh Arabic (`arabic`), Charm (`thai`), Noto Serif SC (`cjksc`, Chinese, simplified), Noto Serif TC
+  (`cjktc`, Chinese, traditional), Noto Serif JP (`cjkjp`) and Noto Serif KR (`cjkkr`);
+- Petaluma, for music that looks handwritten;
+- Charis SIL (`charis`), Petrona and Playfair Display (`playfair`) for text, Great Vibes and MonteCarlo, which are written with a pen, Roboto, a
+  sans-serif, and Galatia SIL (`galatia`), for Greek.
+
+With `\loadfont` a document may give a font of its own the short name of one of the last group, or `lmsans`, `lmmono` or `notosans`.
 
 A character that the typeface of the text does not have
 is taken from one of those that are installed, and a warning says which for a whole script. One that no typeface has is not printed, and is warned of:
@@ -114,7 +125,7 @@ A typeface that is not here is an error where it is set:
 ```
 
 ```text
-monofont: typeface 'jetbrain' is not loaded (did you mean 'jetbrains'?) (line 1, column 1):
+monofont: there is no typeface 'jetbrain' (did you mean 'jetbrains'?); if it is a family of Google Fonts: texish add google:Jetbrain (line 1, column 1):
 \set monofont {jetbrain}
 ```
 

@@ -85,8 +85,13 @@ typeface {
 
 A package of a typeface that you make fills all roles in the same way, with `sans`, `mono` and `math`.
 
-`kind = "sans"` or `"mono"` says there what a typeface is itself. Without it a font counts as monospaced where its tables say so, and
-as sans-serif where the serif style in its PANOSE is one of 11 to 15. Many fonts leave that empty; for them rule 4 holds. The
+`kind = "sans"` or `"mono"` says there what a typeface is itself, and `"serif"` that it is neither, for a font whose tables are wrong. Without it a
+font counts as monospaced where its tables say so, and
+as sans-serif where its PANOSE is that of letters for text, with a serif style of 11 to 15. Many fonts leave that empty; for them rule 4 holds. A
+typeface is not its own companion: that is what `kind` is for, and a `sans` beside `kind = "sans"` is an error.
+
+A companion may be given by any of its names. One that is not there is an error where it is set. A package names those that texish does not bring in its
+own `packages`. Of the typefaces of the project the one with that name is meant, as everywhere. The
 style words `sans` and `mono` go, since they are names of typefaces then.
 
 **A change for a few words does not change the three.** After `\fontspec{Cinzel}` the letters are in Cinzel; `\textsf` in it is in the
@@ -151,7 +156,11 @@ A **font** is one of these:
   that a document names.
 
 The name in full is what the documentation uses, since it is what people know and what `texish add` takes. A typeface is looked for in the
-folders of `fonts/` of the project, in its packages, among which are the families of Google Fonts, and in what is installed. **The fonts of the machine
+folders of `fonts/` of the project, in its packages, among which are the families of Google Fonts, and in what texish knows, whether it is installed or
+not. **The first place that has the name settles what it means**, and within one place short names come before full ones, and then what is named first.
+So a folder that has the files of EB Garamond is `EB Garamond` on every machine. One exception keeps a short name for its owner: written exactly as in `texish.hocon` or in texish's
+list, it is that typeface, and no font file is opened to compare names. Without this a font in the project whose family is called Chess would take the place of `chess`,
+which the package of that name asks for. **The fonts of the machine
 are never looked for**: one name would give two fonts on two machines. A name that nobody knows is an error where it is written:
 
 ```text
@@ -159,7 +168,8 @@ are never looked for**: one name would give two fonts on two machines. A name th
 ```
 
 Every typeface that comes with texish has its full name in its description, `title`. That of a family of Google Fonts is its name there.
-For a folder it is the name of the folder, and the family name in its font files does as well.
+For a folder it is the name of the folder, and the family name in its font files does as well. A package of the project that takes the place of one that texish
+knows has the full name of that too, as well as its own.
 
 ### What becomes of the present ones
 
