@@ -697,14 +697,14 @@ in two columns. `\index` stands on one line of the source.
 | `\index{tide}` | an entry with this page |
 | `\index{tide!neap}` | an entry under "tide" |
 | `\index{Tempest@The Tempest}` | the entry printed as after the `@`, in the place of what is before it |
-| `\index{tide\|bold}` | this page number in bold; any command that takes a text will do |
+| `\index{tide\|textbf}` | this page number in bold; any command that takes a text will do |
 | `\index{tide\|(}` … `\index{tide\|)}` | all pages between the two, as a range |
 | `\index{flood\|see{tide}}` | "see tide" in place of a page |
 | `\index{ebb\|seealso{tide!neap; moon}}` | "see also", with two entries, one of them under another |
 
 ```texish
 \section{Tides}
-The tide\index{tide} is highest at the full moon.\index{tide!spring}\index{moon|bold}\index{flood|see{tide}}
+The tide\index{tide} is highest at the full moon.\index{tide!spring}\index{moon|textbf}\index{flood|see{tide}}
 
 \printindex[note=Pages in bold have the explanation.]
 ```
