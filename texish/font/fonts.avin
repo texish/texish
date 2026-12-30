@@ -9,7 +9,12 @@ import texish.assets.{Asset, unreadable, whyUnread}
 import texish.engine.{FamilyFont, FontChoice}
 import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Color, Font, Glyphs, Reporter, Surroundings, textRun}
-import texish.opentype.{MathTable, ScriptShape, Sfnt, Substitution, languageSystems}
+import texish.math.MathHands
+
+import texish.opentype.{
+  MathTable, PairKerns, ScriptShape, Sfnt, Substitution, VariationSequences, languageSystems
+}
+
 import texish.text.didYouMean
 
 // What a font was chosen as, and what it is to do with text.
@@ -86,6 +91,9 @@ private class Shelf(
       searched = true
       found ++= own
     found
+
+  // The folder that the font files it names are in, where it is from a project.
+  root -> Option[string] = brought.map(_.root)
 
   traits -> TypefaceTraits = brought.fold(family.traits, _.traits)
 
@@ -276,27 +284,35 @@ class DocumentFonts(
     ownNames(what) = name
     Ok(name)
 
-  // As [ownTypeface], for one that is made of the font files `faces`. It is asked for what other typefaces lack, after all those that
-  // were there before.
+  // As [ownTypeface], for one that is made of the font files `faces`. One that `standsIn` is asked for what other typefaces lack, after
+  // all those that were there before.
   private ownFiles(
     what: string,
     called: string,
     faces: () -> Result[Vector[FoundCut], TexishError],
+    standsIn: bool = true,
   ) -> Result[string, TexishError] = ownTypeface(what, called, () ->
     val cuts = faces()?
     val shelf = Shelf(Family(called, []), files)
     for cut in cuts do shelf.add(cut)
     Ok(shelf)).map(name ->
-      if not loaded.contains(name)
+      if standsIn and not loaded.contains(name)
         loaded += name
         standIns.clear()
         setBefore.clear()
       name)
 
-  override openFile(file: Asset) -> Result[string, TexishError] =
-    ownFiles(file.identity, fs.fileName(file.path).getOrElse(file.path), () ->
-      files.face(file)?
-      Ok([FoundCut(file, Set.empty(), Ligatures.body)]))
+  override openFile(file: Asset) -> Result[string, TexishError] = ownFile(file)
+
+  private ownFile(file: Asset, standsIn: bool = true) -> Result[string, TexishError] =
+    ownFiles(
+      file.identity,
+      fs.fileName(file.path).getOrElse(file.path),
+      () ->
+        files.face(file)?
+        Ok([FoundCut(file, Set.empty(), Ligatures.body)]),
+      standsIn,
+    )
 
   override openFolder(folder: string, fonts: Vector[Asset]) -> Result[string, TexishError] =
     ownFiles(s"folder\n${fonts.map(_.identity).mkString("\n")}", folder, () ->
@@ -344,8 +360,13 @@ class DocumentFonts(
   // The name that texish's own typeface `name` goes by where the document has loaded another of that name.
   private besideOwn(name: string) -> string = s"$name of texish"
 
-  // A companion is looked for among the typefaces as they were before the document loaded any: one that it loads under the name of
-  // a companion goes with nothing.
+  // The name that fonts are chosen by for the typeface that a description calls `name`, where it is here. It is looked for among
+  // the typefaces as they were before the document loaded any: one that it loads under the name of a companion goes with nothing.
+  private companionNamed(name: string) -> Option[string]
+    val short = if begun contains name then name else names.find(name).getOrElse(name)
+    [besideOwn(short), short].find(called ->
+      shelves.get(called).exists(shelf -> not shelf.isEmpty and shelf.problem.isEmpty))
+
   override companion(
       font: FamilyFont,
       role: TypefaceKind,
@@ -357,13 +378,12 @@ class DocumentFonts(
     shelf.traits.companion(word) match
       _ if shelf.has(word) -> Ok(Some(companion with {member = Some(word)}))
       Some(name) ->
-        val short = if begun contains name then name else names.find(name).getOrElse(name)
-        val there = [besideOwn(short), short].find(called ->
-          shelves.get(called).exists(shelf -> not shelf.isEmpty and shelf.problem.isEmpty))
-        if there is Some(called) then return Ok(Some(companion with {typeface = called}))
-        Err(TexishError(
-          s"typeface '${shownName(font.typeface)}' has its $called from another: ${whyNot(name)}"
-        ))
+        if companionNamed(name) is Some(typeface) then
+          Ok(Some(companion with {typeface = typeface}))
+        else
+          Err(TexishError(
+            s"typeface '${shownName(font.typeface)}' has its $called from another: ${whyNot(name)}"
+          ))
       None -> Ok(Option.when(kindOf(font.typeface) == Some(role), font))
 
   // The nearest there is to `choice`: the face of its very style, or that which [distance] is least for. A heavy weight
@@ -532,6 +552,30 @@ class DocumentFonts(
 
   override mathForms(font: Font) -> Option[Substitution] =
     settingOf(font).flatMap(_.tables.substitutions).map(_ forScript "math")
+
+  override mathKerns(font: Font) -> Option[PairKerns] =
+    settingOf(font).flatMap(setting ->
+      setting.tables.positioning.filter(_ knowsScript "math").map(PairKerns(_, setting.tables.unitsPerEm)))
+
+  override mathSequences(font: Font) -> Option[VariationSequences] =
+    settingOf(font).flatMap(_.tables.variationSequences)
+
+  override mathHands(name: string) -> MathHands =
+    shelfNamed(name).fold(MathHands(), _.traits.hands)
+
+  override mathTypeface(name: string) -> Result[Option[string], TexishError]
+    val shelf = shelfNamed(name)
+    if shelf.flatMap(_.traits.math) is not Some(named) then return Ok(None)
+    val found =
+      if isFontFile(named) then
+        files
+          .find(named, shelf.flatMap(_.root).toVector)
+          .mapErr(unfound(named, _))
+          .flatMap(file -> ownFile(file, standsIn = false))
+          .mapErr(_.message)
+      else companionNamed(named).okOrElse(() -> whyNot(named))
+    found.map(typeface -> Some(typeface)).mapErr(why ->
+      TexishError(s"typeface '${shownName(name)}' has its formulas from another: $why"))
 
   // Inferior figures sit lower than subscripts in a font that has both, and are looked for where it has no subscripts.
   override scriptFeature(font: Font, text: string, raised: bool) -> Option[string]

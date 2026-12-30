@@ -126,17 +126,19 @@ BOX = re.compile(rb"^(?:n )?(\S+) (\S+) (\S+) (\S+) rectangle$")
 IGNORED = re.compile(rb"^(paint|save|restore|fill|n|/.*|null set-font-face|//\w+ set-fill-rule|1 1 scale)$")
 
 
-def words_key(char, math):
+def words_key(char, math, apart=False):
     """What stands for a glyph of the text font. The upright letters of the math font are the same as those of
     the text font, and a trace does not name its fonts, so it is the glyph the math font has for the character;
-    where that has none, "t" and the character."""
-    return math.char_to_glyph.get(char, ("t", chr(char)))
+    where that has none, "t" and the character. The letters of a math font of another design are `apart` from them, and are
+    never taken for one another."""
+    return ("t", chr(char)) if apart else math.char_to_glyph.get(char, ("t", chr(char)))
 
 
-def pages(trace, math, words):
+def pages(trace, math, words, stand_in=None):
     """The pages of a trace: for each its items, in points, with y down as they were drawn.
 
-    An item is ("g", key, x, y, size) or ("r", x, y, width, height)."""
+    An item is ("g", key, x, y, size) or ("r", x, y, width, height). A `stand_in` is the font that has what `math` lacks,
+    where that is of another design than `words`; the key of a glyph of it is "s" and its number."""
     with open(trace, "rb") as f:
         data = f.read()
 
@@ -164,13 +166,23 @@ def pages(trace, math, words):
             runs = _glyphs(m["array"])
             flat = [g for run in runs for g in run[2]]
             # a form of a character for scripts is of the math font as the character is, and so is a larger form or a
-            # piece of one, whatever its text, where the text font has no such glyph
+            # piece of one, whatever its text, where the text font has no such glyph; and so is every form of a character
+            # that the text font has not
             def is_math(c, g):
                 larger = g in math.variant_of and g not in words.glyph_to_char
-                return larger or math.char_to_glyph.get(ord(c)) in (g, math.base_of.get(g, g))
+                alone = ord(c) in math.char_to_glyph and ord(c) not in words.char_to_glyph
+                return larger or alone or math.char_to_glyph.get(ord(c)) in (g, math.base_of.get(g, g))
+            def is_stand_in(c, g):
+                return ord(c) not in words.char_to_glyph and ord(c) in stand_in.char_to_glyph
             is_words = text is not None and not all(map(is_math, text, flat))
-            font = words if is_words else math
-            keys = [words_key(words.glyph_to_char.get(g, g), math) for g in flat] if is_words else flat
+            is_other = is_words and stand_in is not None and all(map(is_stand_in, text, flat))
+            font = stand_in if is_other else words if is_words else math
+            if is_other:
+                keys = [("s", g) for g in flat]
+            elif is_words:
+                keys = [words_key(words.glyph_to_char.get(g, g), math, stand_in is not None) for g in flat]
+            else:
+                keys = flat
             i = 0
             for x, y, glyphs in runs:
                 for g in glyphs:
@@ -180,7 +192,7 @@ def pages(trace, math, words):
         elif m := WORDS.match(line):
             x, y = float(m["x"]), float(m["y"])
             for c in _text(m["text"]):
-                items.append(("g", words_key(ord(c), math), x, y, size))
+                items.append(("g", words_key(ord(c), math, stand_in is not None), x, y, size))
                 x += words.advance(words.char_to_glyph.get(ord(c), 0)) * size
         elif line.endswith((b" stroke", b"stroke", b" lineto", b" l", b" c", b" h", b"matrix", b"translate", b"transform")):
             items.append(("?", line.decode("latin-1")))

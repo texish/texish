@@ -3,8 +3,8 @@ module texish.typeset
 import texish.assets.{AssetKind, isRefusal, unreadable, whyUnread}
 
 import texish.engine.{
-  BoldItalicText, BoldText, FamilyFont, FeatureStyle, FontScale, ItalicText, MatchLowercase,
-  MatchUppercase, SmallCapsText, Times, UprightText
+  BoldItalicText, BoldText, FamilyFont, FeatureStyle, FontScale, FormulaFont, ItalicText,
+  MatchLowercase, MatchUppercase, SmallCapsText, Times, UprightText
 }
 
 import texish.font.{
@@ -15,6 +15,8 @@ import texish.lang.{
   GivenOptions, HostObject, Position, TexishError, Token, Value, failure, foldersFor, meantBy,
   unreadableFile
 }
+
+import texish.math.{MathHands, ScriptHand, Unsaid}
 
 // How a font is written that a command takes, `{EB Garamond}[Numbers=OldStyle]`: the name of a typeface, a font file or a folder of
 // them, and the options in brackets after it or before it.
@@ -99,9 +101,32 @@ private val featureNames: Vector[string] = featureOptions.map(_.0)
 private val fontOptions: Vector[string] =
   faceOptions.map(_.0) ++ ["Scale"] ++ featureNames ++ styleOptions.map(_.0)
 
-// Options that fonts have in LaTeX and not here, and how the same is said.
-private val elsewhere: Map[string, string] =
-  val ofLanguage = raw"the script and the language are those of the text, \language{…}"
+// What a font is for that a command takes, by which it has its options.
+private data FontUse
+  OfText
+  OfFormulas
+
+impl FontUse
+  // The names of the options.
+  private options -> Vector[string] = if self is OfText then fontOptions else formulaOptions
+
+  // Options that such fonts have in LaTeX and not here, and how the same is said.
+  private elsewhere -> Map[string, string] =
+    if self is OfText then textElsewhere else formulasElsewhere
+
+private val formulaOptions: Vector[string] = ["Scale", "mathcal", "mathscr"]
+
+private val formulasElsewhere: Map[string, string] =
+  val asFile = raw"a file is named with its folder, \setmathfont{type/Harbor-Math.otf}"
+  {
+    "range": "signs that the font lacks come from New Computer Modern Math by themselves",
+    "StylisticSet": raw"for the letters of \mathcal and \mathscr write mathcal=ss03 or mathscr=ss01",
+    "Path": asFile,
+    "Extension": asFile,
+  }
+
+private val textElsewhere: Map[string, string] =
+  val ofLanguage = raw"the script and the language are those of the text, \selectlanguage{…}"
   val asFolder = raw"a file is named with its folder, BoldFont=type/Harbor-Bold.otf, or a folder of fonts is the font, \setmainfont{type/harbor/}"
   {
     "Color": raw"the color of text is \color{…}",
@@ -114,12 +139,16 @@ private val elsewhere: Map[string, string] =
   }
 
 // A font that has been read, for a command to find where the font was written.
-// It `isByPackage` where a package said it as it was read.
+// It `isByPackage` where a package said it as it was read. `hands` is what the options of one for formulas say of its script letters.
+// Two are equal that are the same font, whoever said it.
 private class GivenFont(
     val font: FamilyFont,
     val called: string,
     val isByPackage: bool = false,
-): HostObject
+    val hands: MathHands = MathHands(),
+): HostObject, Eq, Hash
+  override equals(other: GivenFont) -> bool = font == other.font and hands == other.hands
+  override hash -> long = (font, hands).hash
   override kind -> string = "a font"
   override toString -> string = s"<font $called>"
 
@@ -127,14 +156,18 @@ impl Display for GivenFont
   display(out: Writer, spec: FormatSpec) = out.writeField(toString, spec)
 
 impl Typesetting
-  // Reads the font that `command` takes, with its options before the name or after it.
-  private fontArgument(command: string, place: Option[Position]) -> Result[GivenFont, TexishError]
+  // Reads the font that `command` takes for `use`, with its options before the name or after it.
+  private fontArgument(
+      command: string,
+      place: Option[Position],
+      use: FontUse = OfText,
+  ) -> Result[GivenFont, TexishError]
     val from = processor.searchDirs
-    val before = fontOptionsNext(command, place)?
+    val before = fontOptionsNext(command, use, place)?
     val at = argumentPlace(place)
     val named = processor.evalArgumentExpr(place)?
     if named is Value.Native(given: GivenFont) then return Ok(given)
-    val after = fontOptionsNext(command, place)?
+    val after = fontOptionsNext(command, use, place)?
     if after.keys.find(before.contains) is Some(twice)
       return failure(
         s"\\$command: the option '$twice' is given twice",
@@ -162,7 +195,28 @@ impl Typesetting
       Times(_) -> None
     if letter is Some(c) then _ = fonts.heightOf(font, c).mapErr(e ->
       TexishError(s"\\$command: ${e.message}", place))?
-    Ok(GivenFont(font, fonts.shownName(typeface)))
+    val hands =
+      MathHands(
+        handGiven(command, options, "mathcal", place)?,
+        handGiven(command, options, "mathscr", place)?,
+      )
+    if use is OfFormulas then
+      checkFormulaFont(command, FormulaFont(font, hands), named.toString.trim, at)?
+    Ok(GivenFont(font, fonts.shownName(typeface), hands = hands))
+
+  // The hand that the option `name` says, one of the two of script letters.
+  private handGiven(
+      command: string,
+      options: GivenOptions,
+      name: string,
+      place: Option[Position],
+  ) -> Result[ScriptHand, TexishError]
+    if options.get(name) is not Some(value) then return Ok(Unsaid)
+    val text = value.toString.trim
+    ScriptHand.read(text).okOr(TexishError(
+      s"\\$command: $name is the feature that has these letters, by its four letters, as ss01, or none where the font has them not, not '$text'",
+      placeOf(options, name, place),
+    ))
 
   // The features that the option `name` has for one style, `BoldFeatures={Numbers=OldStyle}`.
   private featuresOfStyle(
@@ -179,19 +233,21 @@ impl Typesetting
   // The options in brackets that come next, if there are any.
   private fontOptionsNext(
       command: string,
+      use: FontUse,
       place: Option[Position],
   ) -> Result[GivenOptions, TexishError]
     val written = processor.readOptionalArg()?.getOrElse([])
     val at = written.flatMap(_.position).headOption orElse place
-    optionsAmong(written, command, fontOptions, at)
+    optionsAmong(written, command, use.options, at, use.elsewhere)
 
-  // The options that `written` gives `command`, those in `known`. For one that fonts have in LaTeX alone the error says what is
-  // written here.
+  // The options that `written` gives `command`, those in `known`. For one of `elsewhere`, which fonts have in LaTeX alone, the error
+  // says what is written here.
   private optionsAmong(
       written: Vector[Token],
       command: string,
       known: Vector[string],
       place: Option[Position],
+      elsewhere: Map[string, string] = textElsewhere,
   ) -> Result[GivenOptions, TexishError]
     if written.forall(_.isBlank) then return Ok(GivenOptions({}, {}))
     processor.optionsIn(written, command, known, place).mapErr(e ->

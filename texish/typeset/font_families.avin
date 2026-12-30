@@ -10,9 +10,9 @@ import texish.engine.{
 import texish.font.{Mono, Sans, TypefaceKind, featureNamed, withFeature}
 
 import texish.lang.{
-  AfterOptions, BeginGroup, Code, ControlSeq, EndGroup, Held, Here, Macro, OfValue, Outcome, Part,
-  Position, Processor, Setting, Target, Text, TexishError, Token, Undefined, Value, Variable,
-  assign, failure, foldersFor, nearestTo, takeReach, unreadableFile
+  AfterOptions, Always, BeginGroup, Code, ControlSeq, DefinedWhen, EndGroup, Held, InPlaceOfOne,
+  Macro, OfValue, Outcome, Part, Position, Setting, TexishError, Token, UnlessThere, Value,
+  Variable, WhereNone, failure, foldersFor, giveMacro, takeReach, unreadableFile
 }
 
 // The commands that say what the three families of the document are, the main one, the sans-serif and the monospaced, those that set
@@ -63,16 +63,6 @@ private registerFontFamilies(t: Typesetting)
 
   registerOldNames(t)
 
-// Which names a command that makes another is for.
-private data MadeWhen
-  // Those that have no meaning. Any other is an error.
-  WhereNone
-  // Those that have one. Any other is an error.
-  InPlaceOfOne
-  // Those that have none. One that has keeps it.
-  UnlessThere
-  Always
-
 // The command that goes on in the typeface `given`: a macro with nothing but that, which is changed, copied and added to as others
 // are.
 private fontCommand(name: string, given: GivenFont, place: Option[Position]) -> Value
@@ -93,23 +83,6 @@ private fontOfCommand(value: Value) -> Option[GivenFont] = value match
     _ -> None
   _ -> None
 
-// Whether a command that is `before` goes on in `made` already, or was made at `place` too, as in the turns of a loop.
-private isSameCommand(before: Value, made: GivenFont, place: Option[Position]) -> bool =
-  val isMadeHere = (before, place) match
-    (Value.Macro(_, _, Some(there)), Some(here)) ->
-      there.source === here.source and there.offset == here.offset
-    _ -> false
-  isMadeHere or fontOfCommand(before).exists(_.font == made.font)
-
-// What there is by the name `name`, which has the meaning `value`, as an error at `place` says it.
-private meaningThere(name: string, value: Value, place: Option[Position]) -> string = value match
-  Value.Macro(_, _, Some(there)) ->
-    val file = if place.exists(_.source === there.source) then ""
-      else there.source.name.fold("", file -> s" of $file")
-    s"a command \\$name already, defined in line ${there.line}$file"
-  Value.Macro(_, _, None) -> s"a command \\$name already"
-  _ -> s"a variable $name already"
-
 impl Typesetting
   // Has the main family be `font` from here on, with what goes with it.
   private setMainFont(font: FamilyFont, byPackage: bool) -> Outcome
@@ -122,70 +95,29 @@ impl Typesetting
     engine.selectText(engine.textFont, change(engine.families))
 
   // `\newfontfamily\signs{font}[options]`, or `{\signs}`, and the others that `command` is one of. The command that is made holds as
-  // far as one of `\newcommand` does.
+  // far as one of `\newcommand` does, and is for the same names.
   //
   // What the document says holds over what a package says, whichever comes first: where the command is one that the document has made in
   // this way, a package that is read leaves it.
-  private defineFontFamily(command: string, when: MadeWhen, place: Option[Position]) -> Outcome
+  private defineFontFamily(
+      command: string,
+      when: DefinedWhen,
+      place: Option[Position],
+  ) -> Outcome
     val reach = takeReach(processor)
-    val target = commandToMake(command, place)?
-    val name = target.name
+    val begun = processor.codeBegun
+    val target = processor.readCommandName(command, place)?
     val given = fontArgument(command, place)?
     val made = GivenFont(given.font, given.called, engine.isInPackage)
-    val before = processor.handler.variables.look(name)
-    val isOfTexish = processor.lookupPrimitive(name).isDefined or handler.hasCommand(name)
-    val isThere = before is not Undefined or isOfTexish
-    if target is not OfValue(_)
-      when match
-        WhereNone ->
-          // in a macro only what it has defined itself is in the way, which ends with it as this does
-          val isOwn = reach == Here and processor.handler.variables.running >= 0
-          if before is not Undefined and not isOwn and not isSameCommand(before, made, place)
-            return failure(
-              s"there is ${meaningThere(name, before, place)}; \\renewfontfamily\\$name{…} replaces it",
-              place,
-            )
-          if before is Undefined and isOfTexish
-            return failure(
-              s"there is a command \\$name already, of texish; \\renewfontfamily\\$name{…} replaces it",
-              place,
-            )
-        InPlaceOfOne -> if not isThere
-          val names = processor.handler.variables.namesOf(_ is Value.Macro(_, _, _))
-          val advice = nearestTo(name, names)
-            .fold(s"\\newfontfamily\\$name{…} makes one", near -> s"did you mean \\$near?")
-          return failure(s"there is no command \\$name to replace; $advice", place)
-        UnlessThere -> if isThere then return Ok(())
-        Always -> ()
-      if made.isByPackage and fontOfCommand(before).exists(not _.isByPackage) then return Ok(())
-      processor.noteMaker(name, place)
-    assign(processor, target, fontCommand(name, made, place), reach)
-
-  // Reads the name of the command that `command` is to make, `\signs` or `{\signs}`.
-  private commandToMake(
-      command: string,
-      place: Option[Position],
-  ) -> Result[Target, TexishError]
-    processor.skipArgumentSpaces()
-    val isInBraces = processor.peekToken() is BeginGroup(_)
-    if isInBraces
-      processor.nextToken()
-      processor.skipSpaces()
-    if processor.peekToken() is Text(s, at) and at.flatMap(_.call).isEmpty
-      return failure(
-        s"\\$command: a command is named with its backslash, \\$command\\${s.takeWhile(_.isLetter)}{…}",
-        at orElse place,
-      )
-    val target = processor.readTarget(command, place)?
-    if isInBraces
-      processor.skipSpaces()
-      if processor.peekToken() is not EndGroup(_)
-        return failure(
-          s"\\$command{\\${target.name}} has the name of the command alone in its braces",
-          processor.peekToken().position orElse place,
-        )
-      processor.nextToken()
-    Ok(target)
+    val macro = fontCommand(target.name, made, place)
+    val before = processor.handler.variables.look(target.name)
+    val isDocuments = target is not OfValue(_)
+      and made.isByPackage
+      and fontOfCommand(before).exists(not _.isByPackage)
+    if processor.mayDefine(target, macro, when, "fontfamily", reach, begun, place)?
+        and not isDocuments
+      giveMacro(processor, target, macro, reach, place)
+    else Ok(())
 
   // What `text` is set in now, with its family.
   private fontOfText(text: TextFont) -> Result[FamilyFont, TexishError] =

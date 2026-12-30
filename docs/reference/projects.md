@@ -305,6 +305,8 @@ typeface {
 | `title` | its full name. Without it only the name of the package is one |
 | `sans` `mono` | the typefaces that go with it, by one of their names: `\sans` and `\mono` in this one are set in them. The package names those that texish does not bring in its own `packages` |
 | `kind` | what it is itself, `sans` or `mono`, or `serif`; for one whose font files do not say so. A sans-serif has no `sans`, nor a monospaced a `mono` |
+| `math` | what formulas beside it are set in: a typeface by one of its names, or a font file of the package, `"fonts/Signs-Math.otf"`, which is none of its `faces`. Without it that is Latin Modern Math |
+| `mathcal` `mathscr` | for a typeface that is itself a math font: its feature with the letters of `\mathcal` or `\mathscr`, as `"ss01"`, or `none` where it has them not ([the math font](formulas.md#the-math-font)) |
 | `license` | the file with the text of the license. It has to be there: a typeface without it is refused |
 | `faces` | the font files, by their paths in the package. Without it they are all the `.ttf` and `.otf` files in `fonts/` itself |
 | `script` | the script it is made for, by its code in ISO 15924, as `Grek`; where another typeface lacks letters of that script, this one is asked for them first. A typeface for Latin letters is asked last |
