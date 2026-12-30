@@ -1,13 +1,12 @@
 # typefaces
 
-`typefaces` holds the two settings that say in which typeface the packages set their own words: headings, titles, labels, running heads, page numbers, the names of months, the numbers
-at the axis of a plot.
+`typefaces` holds the command `\headingfont`, by which headings and titles may have a typeface of their own.
 
 ```text
-\use{typefaces}
+\usepackage{typefaces}
 ```
 
-Every package that sets words loads it, so a document seldom has to.
+Every package that sets headings loads it, so a document seldom has to.
 
 ## Example
 
@@ -23,44 +22,47 @@ Every package that sets words loads it, so a document seldom has to.
 We set out at first light.
 ```
 
-The title and the heading are in Cinzel; the author and the page number are in EB Garamond, and so is the text.
+The title and the heading are in Cinzel; the author, the page number and the text are in EB Garamond.
 
-## The settings
+## The command
 
-| Name | What it is | Default |
+| Command | What it does | Default |
 |---|---|---|
-| `\docfont` | the typeface of all that the packages set besides the text | the main family of the document, `\maintypeface` |
-| `\headingfont` | that of headings and titles | `\docfont` |
+| `\headingfont` | goes on in the typeface of the headings, as `\sffamily` does in the sans-serif | `\rmfamily`, the main family of the document |
 
-Both are made with `\newcommand` and hold the name of a typeface, as `\font` takes it.
+The styles of headings and titles have it in them, `\sectionstyle` as `\normalfont\headingfont` with a size and a weight. A document says what it is in one of two ways:
 
-**[`\setmainfont`](../fonts.md#the-families-of-a-document) changes the text and all that the packages set**, so a document in another typeface needs no `\docfont`. Only `slides` has a typeface of its own for `\docfont`, Alegreya Sans, and is given another there. `\docfont` is for a document whose text is
-in another typeface than the rest: the text itself is not changed by either setting. In the packages `letter`, `resume` and `usfm` it is, since they choose `\docfont` for the text, unless the document has chosen a typeface
-for it with `\setmainfont`, `\typeface` or `\font`.
+```texish
+\usepackage{document}
+\renewcommand{\headingfont}{\sffamily}
+\section{In the sans-serif of the document}
+\setfontfamily\headingfont{Cinzel}[Scale=0.95]
+\section{In a typeface of its own}
+```
 
-`\maintypeface` gives the short name of the main typeface, as `\setmainfont` says it, or `lmroman`. What `\typeface` and `\font` choose is not it.
-
-They may be set before the packages are loaded or after, and again anywhere. A setting holds from there to the end of its group. A running head and a page number are set when the page is
-full, in the typeface that holds then. What `\setmainfont` says in a group does not change them.
-
-The sizes are not here. Each piece has a style in its package, `\sectionstyle` or `\headlinestyle`, that holds its size and weight; [Styling](../../styling.md) tells of them.
+- [`\setfontfamily`](../fonts.md#the-families-of-a-document) takes a typeface, a font file or a folder, with the options of a font. `\newfontfamily` is an error here, since the package has the
+  command already.
+- What the document says holds over what a package says, whether it stands before the `\usepackage` or after it. It holds from there to the end of the group.
+- **All else that the packages set is in the main family**, which is that of `\setmainfont`: labels, running heads, page numbers, the names of months, the numbers at the axis of a plot. Only `slides` proposes a
+  typeface for all of its text, Alegreya Sans, and a `\setmainfont` of the document holds over that.
+- The size and the weight are not here. Each piece has a style in its package, `\sectionstyle` or `\headlinestyle`; [styling](../../styling.md) tells of them, and how one element alone is given another typeface.
 
 ## Messages
 
-**`there is no typeface '…'`**. The name is not that of a typeface that comes with texish, that the project names, or that was loaded with `\loadfont`. `\docfont` and `\headingfont` are looked at when something is set in
-them, a heading or the end of a page, and the message points at the line with the `\newcommand`.
+**`there is no typeface '…'`**. The name is not that of a typeface that comes with texish or that the project names.
 
 ```texish error
 \usepackage{document}
-\renewcommand{\headingfont}{cinzell}
+\setfontfamily\headingfont{Cinzell}
 \section{The walk}
 ```
 
 ```text
-\font: there is no typeface 'cinzell' (did you mean 'cinzel'?); if it is a family of Google Fonts: texish add google:Cinzell (line 2, column 1):
+\setfontfamily: there is no typeface 'Cinzell' (did you mean 'Cinzel'?); if it is a family of Google Fonts: texish add google:Cinzell (line 2, column 27):
+\setfontfamily\headingfont{Cinzell}
 ```
 
 ## What it does not do
 
-- It does not set the typeface of formulas or of code.
+- It does not set the typeface of formulas or of code: that is `\setmathfont` and `\setmonofont`.
 - A typeface without the weight or slant that a style asks for gives the nearest it has.
