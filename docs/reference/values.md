@@ -17,16 +17,14 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\newcommand{\name}[a, b: value, c=3]{…}` | a macro; see [macros](language.md#macros). An error where there is a command or a variable of the name |
 | `\renewcommand{\name}[…]{…}` | replaces one there is |
 | `\providecommand{\name}[…]{…}` | makes one only where there is none |
-| `\newcommand{\name}[a, b: value, c=3]{…}` | a macro, whether or not there is one of the name |
-| `\keep` `\global` | before a `\set`, `\newcommand` and the two like it, `\newcommand`, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
-| `\newcommand` | is `\global\newcommand` |
-| `\let\new\old` | another name for a command; `\let\new\old` is the same |
+| `\keep` `\global` | before a `\set`, `\newcommand` and the two like it, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
+| `\let\new\old` | another name for a command |
 | `\addto\name{…}` | puts code at the end of a macro |
 | `\UseName{name}` | runs the command whose name is worked out, in a formula a sign too, `\UseName{alpha}` |
 | `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it; nothing where there is no such macro, as `\inplace{name}` with a name worked out |
 | `\newlength{\gap}` `\setlength{\gap}{6pt}` `\addtolength{\gap}{2pt}` | a length, set and added to; `\set gap = {gap + 2pt}` does the same |
 | `\detokenize{…}` | its argument as it is written, nothing in it run |
-| `\scantokens{…}` | the reverse: reads a text as source. `dir` is where the files in it are looked for |
+| `\scantokens{…}` | the reverse: reads a text as source. `\scantokens[dir=notes]{…}` looks for the files in it there |
 
 ## Conditions and loops
 
@@ -95,13 +93,13 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 
 ### Order and groups
 
-`by` says what `\sort`, `\minimum`, `\maximum`, `\total` and `\groupby` go by. Without it that is the item itself.
+The option `by` says what `\sort`, `\minimum`, `\maximum`, `\total` and `\groupby` go by. Without it that is the item itself.
 
 | Written | Goes by |
 |---|---|
 | `by=sold` | the field `sold` of each item, which is a map such as a row of a table |
-| `by={line sold}` | the first field, and the second where the first is the same; a name with a space stands in braces, `by={{Unit price}}` |
-| `by={_.sold * 2}` | what the expression gives for each item, which is the `_` in it; without a space it needs no braces, `by=_.sold` |
+| `by={line sold}` | the first field, and the second where the first is the same; the name of a field that has a space in it stands in braces of its own, `by={{Unit price}}` |
+| `by={_.sold * 2}` | what the expression gives for each item, which is the `_` in it. It needs no braces where it has no comma and no `]` in it: `by=_.sold * 2` |
 | `by={r -> r.sold / r.days}` | the same, where the item has the name `r` |
 | `by={line {-_.sold}}` | several of these, each with a space in it in braces of its own |
 
@@ -150,8 +148,8 @@ take an item or a part of a text, `\nth`, `\head`, `\last`, `\tail`, `\slice`, `
 ```
 
 ```text
-_ stands for one item each time: name it, r -> r.sold / r.days (line 2, column 34):
-\set best {\maximum by:{_.sold * _["Unit price"]} {\stations}}
+_ stands for one item each time: name it, r -> r.sold / r.days (line 2, column 33):
+\set best {\maximum[by=_.sold * _["Unit price"]]{\stations}}
 ```
 
 A field that no item has is an error that names those there are:
@@ -163,7 +161,7 @@ A field that no item has is an error that names those there are:
 
 ```text
 \maximum: no item has a field 'sould'; there are name, line, opened, sold, Unit price (line 2, column 12):
-\set best {\maximum by:sould {\stations}}
+\set best {\maximum[by=sould]{\stations}}
 ```
 
 ## Maps
@@ -171,8 +169,8 @@ A field that no item has is an error that names those there are:
 | Command | What it does |
 |---|---|
 | `\map{Ash 4 Birch 5}` | gives a map of keys and values; `days["Ash"]` and `days.Ash` are an entry, and `\days.Ash` prints it |
-| `\mapset days {Cedar} {6}` | adds or changes one |
-| `\mapdel days {Ash}` | takes one out |
+| `\mapset\days{Cedar}{6}` | adds or changes one |
+| `\mapdel\days{Ash}` | takes one out |
 | `\keys{\days}` `\values{\days}` | the keys, and the values, as lists |
 
 ## Texts
@@ -227,25 +225,6 @@ The gate does not close.
 | `\typeout{…}` | prints a line where texish runs |
 | `\warning{…}` | prints a warning with the place |
 | `\error{…}` | stops with a message |
-| `\errorat{\text}{5}{…}` | the same, at the fifth character of what a parameter `<text>` was given |
+| `\errorat{\text}{5}{…}` | the same, at the fifth character of what the parameter `text: verbatim` was given |
 | `\warningat{\text}{5}{…}` | a warning at that place |
 | `\codesyntax` | in a package: spaces and line ends in what follows are only layout |
-
-## Other names
-
-Some commands have a second name, which does the same:
-
-| Name | Also |
-|---|---|
-| `\textbf` `\textit` `\textsl` `\textsc` | `\textbf` `\textit` `\textsl` `\textsc` |
-| `\textsf` `\textrm` `\texttt` `\em` | `\textsf` `\textrm` `\texttt` `\em` |
-| `\vspace{…}` `\hspace{…}` | `\vspace` `\hspace`, whose length may stand without braces |
-| `\input` `\usepackage` | `\input` `\usepackage` |
-| `\clearpage` `\-` `\/` | `\clearpage` `\-` `\/` |
-| `\selectlanguage` `\foreignlanguage` `\languagename` | `\selectlanguage` `\foreignlanguage` `\languagename` |
-| `\begin{multicols}` `\begin{landscape}` | `\begin{multicols}{n}…\end{multicols}` `\begin{landscape}…\end{landscape}` |
-| `\typeout` `\UseName` `\AddToHook` `\UseHook` | `\typeout` `\UseName` `\AddToHook` `\UseHook` |
-| `\MakeUppercase` `\MakeLowercase` | `\MakeUppercase` `\MakeLowercase` |
-| `\verbatiminput` `\nolinkurl` `\addlistentry` | `\verbatiminput` `\nolinkurl` `\addlistentry` |
-| `\hypersetup{pdftitle={…}}` | `\hypersetup{pdftitle={…}}` |
-| `\linethickness` in a drawing | `\linewidth` |
