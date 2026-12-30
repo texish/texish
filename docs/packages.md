@@ -37,7 +37,7 @@ packages {
 took one from the installation would change with the next `brew upgrade`. The message says what to type:
 
 ```text
-\use: the package 'music' is not in texish.hocon: add it with texish add music
+\usepackage: the package 'music' is not in texish.hocon: add it with texish add music
 ```
 
 A file beside the document, as `\usepackage{mymacros}` finds today, needs no entry, and neither does a package that
@@ -170,14 +170,14 @@ document's language, or of the one that `\set sortlanguage` names.
 - **Any other list** is given by `\sortedgroups\w{items}{text}`, with the text to sort each item by. It is a sequence of
   maps, one for each group: `\g.kind`, `\g.label` and `\g.items`.
 
-`levelsep=macro` names what stands between an entry and its subentry in a cross-reference, `continued=macro` is run after an
+The option `levelsep=macro` of `\indexlist` names what stands between an entry and its subentry in a cross-reference, `continued=macro` is run after an
 entry that has subentries, and `ranges=marked` leaves pages one after another apart.
 
 A list with nothing in it sets nothing, not even its heading, and is warned of, as an empty glossary is.
 
-A command that prints a list takes `note:`, text to stand between the heading and the list, and gives it to `\documentHeadNote{\note}`
-of `document` after the heading, so that the notes of all lists look alike: `\printindex note:{…}`, `\printglossary note:{…}`,
-`\printacronyms note:{…}` and `\printbibliography note:{…}` do.
+A command that prints a list takes `note`, text to stand between the heading and the list, and gives it to `\documentHeadNote{\note}`
+of `document` after the heading, so that the notes of all lists look alike: `\printindex[note=…]`, `\printglossary[note=…]`,
+`\printacronyms[note=…]` and `\printbibliography[note=…]` do.
 
 The kind is `letter`, with the heading of the language beside it, or `number`, `symbol` or `other` with none. For these
 `\indexgroupname{kind}{heading}` of `document` has the words, which a document may change; so a package uses it and

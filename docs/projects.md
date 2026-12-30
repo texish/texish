@@ -47,12 +47,12 @@ assets = ["images", "data"]
 ```texish
 \usepackage{book} \usepackage{plot} \usepackage{barcode}
 \setmainfont{EB Garamond}
-\set stations {\readdata[types=opened:date]{stations.csv}}
+\set stations {\readdata[types={opened=date}]{stations.csv}}
 \maketitle
 \includegraphics{harbor.jpg}
 \input{chapters/lines}
-\plot[width=260, height=150]{ \bars[x=name, y=sold]{\stations} }
-{\typeface{harborsigns} Mind the gap.}
+\plot[width=260, height=150]{\bars[x=name, y=sold]{\stations}}
+{\fontspec{harborsigns} Mind the gap.}
 \the{document.press}, edition \the{document.edition}. \isbn{\the{document.isbn}}
 ```
 
@@ -125,14 +125,14 @@ typeface {
 }
 ```
 
-- `style` is only for what the file does not say of itself, as in `\loadfont`. Without `faces`, every font in `fonts/`
+- `style` is only for what the file does not say of itself. Without `faces`, every font in `fonts/`
   is one. The document names the typeface in `packages` and says `\setmainfont{EB Garamond}`, with no `\usepackage`. One that a
   package brings is there too.
 - `title`, `kind`, `sans`, `mono` and `math` are its full name, what it is itself, and the typefaces that go with it
   ([the typefaces of a document](document-typefaces.md#2-the-model)).
 - `baseline` and `ligatures` are for what the engine has to know of some typefaces: Gentium stands lower than its files say, and
   a font of small capitals has no fi. `ligatures` may be said of one face too.
-- **A folder in the project's `fonts/` is a typeface of that name**, with no manifest. `\loadfont` stays, for one file.
+- **A folder in the project's `fonts/` is a typeface of that name**, with no manifest. One file is named itself, `\setmainfont{type/Signs.otf}`.
 - **One name, one typeface.** A folder of the project comes before a typeface that a package brings, and with a package that the
   manifest names it is an error. Either comes before the installed typeface of that name, so that every machine sets the same.
 - **The engine's own list is such blocks**, one file for each typeface in `typefaces/`, with `list.hocon` for their order, for
@@ -188,7 +188,7 @@ With a manifest, a name is looked for so, for every command that reads a file:
 | `json`, `yaml`, `hocon` | what the file holds | number, text, truth value, sequence, map; no dates |
 
 - **Nothing is guessed in a CSV file.** A postal code `04101` keeps its zero. A text of digits already counts as a number
-  where one is needed, so only dates need `types={opened:date}`. A field that does not fit is an error at its line.
+  where one is needed, so only dates need `types={opened=date}`. A field that does not fit is an error at its line.
 - An empty field is an empty text, and `null` is `none`; `given(r.note)` is false for both. A column whose name has a
   space is `r["Unit price"]`.
 - **A whole number too long for the engine's numbers stays a text**, so an identifier of 18 digits is not rounded.
@@ -196,9 +196,9 @@ With a manifest, a name is looked for so, for every command that reads a file:
 
 **Rows into pages.** `\groupby[by=line]{\stations}` gives a sequence of maps with `key` and `items`, in the order in
 which the keys first come; items without the field are a group whose key is nothing. `\total[by=sold]{\rows}` adds a field. `\tablerows\r{rows}{cells}` writes one row of a table
-for each item and ends it. In a plot, `x:` and `y:` name fields or are keys.
+for each item and ends it. In a plot, `x` and `y` name fields or are keys.
 
-**Dates** are a new kind of value. `date("2027-05-04")` or `types:` makes one; only `YYYY-MM-DD` is read, for
+**Dates** are a new kind of value. `date("2027-05-04")` or `types` makes one; only `YYYY-MM-DD` is read, for
 `04/05/2027` is two different days. `d.year`, `d.month`, `d.day` and `d.weekday` are numbers; `d < f` compares; `f - d`
 is a number of days, `d + 30` a date; `format(d, "D MMMM YYYY")` writes it in the language of the text,
 of which only the English names are known until avin has others; a pattern of numbers is written in every language.
@@ -218,14 +218,14 @@ written and counts as a number.
 
 - **Bare words are fields, `->` begins an expression.** In a function the field stands in quotes, and a key as it is:
   `sort(stations, by: "sold")`, `sort(stations, by: r -> r.sold)`.
-- `order:` is one word for all fields, or one for each. In both directions equal items keep their order, and items
+- `order` is one word for all fields, or one for each. In both directions equal items keep their order, and items
   without the field come last.
 - **What a column is, is decided once for the whole column**: numbers if all are, else truth values if all are, else dates if
   all are, else texts. If each pair decided for itself, 9, 10 and `1a` would go in a circle: 9 before 10
   as numbers, `10` before `1a` and `1a` before `9` as texts.
 - **Texts go in the order of the document's language**, so Évans is beside Evans; `order=characters` is the order of the
   code points. `\sortby` and `\sortwords` are gone; `\sortedgroups` stays for lists with letters as headings.
-- `\minimum by:` and `\maximum by:` give the item and not the field; `\groupby` takes the same `by:`.
+- `\minimum[by=…]` and `\maximum[by=…]` give the item and not the field; `\groupby` takes the same `by`.
 - **A comparison, `a, b -> …`, is a mistake, I think.** For a thousand items it runs some ten thousand times, a key a
   thousand; one that contradicts itself gives an order that means nothing; and fields and a key say all I could find a
   use for. `->` leaves room for it.
@@ -295,8 +295,8 @@ Pieces of about a day for one person. Numbers 1 to 4 follow one another; 5 needs
 | 4, built | The commands `add`, `remove`, `update`, `packages`, `vendor`; `texish` with no file |
 | 5, built | Typefaces: the block, `fonts/`, licenses, the engine's own list read from such files |
 | 6 | The typeface repositories, the small installation, `texish-fonts` |
-| 7, built | `\readdata` for CSV, TSV, JSON and JSONL, with `types:` |
-| 8, built | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by:` a field or a key; the old commands converted |
+| 7, built | `\readdata` for CSV, TSV, JSON and JSONL, with `types` |
+| 8, built | `\sort`, `\minimum`, `\maximum`, `\total`, `\groupby` with `by`, a field or a key; the old commands converted |
 | 9, built | Dates, with numbers and English names; SIFT |
 | 10, built | `\tablerows`, fields and keys in plots, axes of dates |
 | 11, built | `chess` moved to its repository from end to end |

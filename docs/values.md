@@ -1,6 +1,6 @@
 # Values: what a variable holds
 
-A variable, an item of a sequence, an entry of a map and the value of a macro's `name=` parameter all hold a `Value`
+A variable, an item of a sequence, an entry of a map and the value of a macro's parameter `name: value` all hold a `Value`
 (`texish/lang/value.avin`). Most are data: a number, a length, a glue, a point, a sequence, a map, a box. Two are what a
 document writes:
 
@@ -89,7 +89,7 @@ written, and what it drew at random it draws again. `\whereused{…}` makes any 
 the font it is in: the `\LaTeX` and `\TeXish` logos are in one. A name that the body makes up while it runs, as `\value{\cat{a}{b}}`
 does, is looked up where the material is used, but for a counter's.
 
-`\includegraphics`, `\includegraphics` and `\usebitmap` are recorded with their image, which is found where they are written.
+`\includegraphics` and `\usebitmap` are recorded with their image, which is found where they are written.
 
 **Another thing with a layout of its own is made where it is written** and held as its box: a `\vbox`, a table, a bar code. So is what any other command adds.
 
@@ -103,7 +103,7 @@ superscript 12.
 
 Passed on whole: `\set`, `\let`, `\the`, `\seq`, `\map`, `\mapset`, `m[key]` and `\m.key`, `\nth`, `\head`, `\last`,
 `\slice`, `\append`, `\prepend`, `\put`, `\concat`, `\reverse`, `\sort`, `\filter`, `\transform`, `\for` over a sequence, a
-`name=` parameter, a macro's argument. An argument that is content, as that of `\section`, `\caption` or a picture's `\at`,
+parameter `name: value`, a macro's argument. An argument that is content, as that of `\section`, `\caption` or a picture's `\at`,
 sets it like anything else written there.
 
 These read its `text`, as they would a `Text` with the same characters:

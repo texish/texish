@@ -58,7 +58,8 @@ own, a list with bullets, and the page number at the foot.
 
 What is in it:
 
-- **A command** begins with a backslash: `\section{…}`. What it works on stands in braces after it.
+- **A command** begins with a backslash: `\section{…}`. What it works on stands in braces after it, and its options in
+  brackets before that, as in `\hbox[to=60pt]{…}`.
 - **`\usepackage{document}`** loads the package `document`, which has the title, the sections, the lists and the page number. The
   document begins at its first line: there is no other opening, and nothing to write at the end.
 - **A blank line** ends a paragraph. Any other line end is a space.
@@ -135,7 +136,7 @@ A **warning** is something that was set but may not look right. The document is 
 
 ```text
 Warning: bell.texish: overfull \hbox (24.48pt too wide): "The bell at berth 12" (line 1, column 1):
-\hbox to:60pt{The bell at berth 12}
+\hbox[to=60pt]{The bell at berth 12}
 ^
 ```
 

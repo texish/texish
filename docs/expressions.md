@@ -18,7 +18,7 @@ There are \the{n + 1} songs.         // a computed value in running text
 \hbox[to=hsize / 2 - gap]{…}       // whatever takes a number takes an expression
 \line{(x - 8, y) (x + 8, y)}         // so do the parts of a point
 
-\newcommand{\sq}[x: value]{\the{x * x}}             // x= takes a value: its argument is an expression
+\newcommand{\sq}[x: value]{\the{x * x}}             // `value`: its argument is an expression
 \sq{n + 1}                           // 16
 \set area = {sq(n + 1) * 2}          // the same macro, called as a function: 32
 
@@ -45,8 +45,8 @@ songs.texish: 'bold' is not set; a text in an expression stands in quotes, "bold
 
 Four rules carry all of it:
 
-1. **Braces hold text, unless something says "expression".** An `=` says it (`\set x = {…}`, a parameter `x=`), and so
-   does a place that can only take a number or a condition (`\if`, `\while`, `to:`, `\vspace`, `\the{…}`).
+1. **Braces hold text, unless something says "expression".** An `=` says it (`\set x = {…}`), and `value` of a parameter, `x: value`, and so
+   does a place that can only take a number or a condition (`\if`, `\while`, `[to=…]`, `\vspace`, `\the{…}`).
 2. **In an expression a word is a name and a text stands in quotes.** `n` and `\n` are the same variable.
 3. **A macro call and a written group each make a scope. Nothing else does**: no `\if` branch and no turn of a loop.
 4. **An expression is parsed once.** Its tree is kept with the macro's body and only evaluated afterwards.
@@ -150,7 +150,7 @@ it.
 | `n > ` | `something is missing after '>'` |
 | `n 2` | `expected an operator before '2'` |
 | `w * 2`, `w` being the text `n + 1` | `w is the text "n + 1", not a number; \set w = {n + 1} computes it` |
-| `x * 2`, `x` a plain parameter given `1 + 2` | `x is the text "1 + 2", not a number; a parameter written x= takes a value` |
+| `x * 2`, `x` a plain parameter given `1 + 2` | `x is the text "1 + 2", not a number; a parameter declared x: value takes one` |
 | `\if {title}` | `title is a text, not true or false; given(title) asks whether there is one` |
 | `sq(1, 2)` | `\sq takes 1 argument, and 2 are given` |
 | `sqr(2)` | `there is no function or macro 'sqr'; did you mean sqrt?` |
@@ -167,7 +167,7 @@ grouping.
 
 | Need | Form |
 |---|---|
-| a condition, a number, a length, an index, a coordinate | the expression itself: `\if {…}`, `to={…}`, `\vspace{…}`, `(x, y)` |
+| a condition, a number, a length, an index, a coordinate | the expression itself: `\if {…}`, `[to=…]`, `\vspace{…}`, `(x, y)` |
 | a variable | `\set x = {…}` |
 | running text, or an argument that is text | `\the{…}` |
 
@@ -181,18 +181,15 @@ it has a trap: in a line of text nothing says where it ends. `\set n = 5 - and s
 `\set n = n (see below)` a call. TeX has exactly this trouble with `\hskip 3pt plus…`, and needs `\relax` against it.
 Braces are also what the tree is kept on. `\set x = 5` is an error that shows the right form, never a guess.
 
-**The `=` means the same thing three times**: `\set x = {…}`, a parameter `x=` and `[x=default]`. A parameter with an
-`=` was decided on 2026-12-24 to take a value once, evaluated as `\set x {…}` would; now it is evaluated as
-`\set x = {…}` would, so `\sq{n + 1}` works and a text is passed as `\f{"red"}` or by a variable. No package uses one
-yet.
+**A parameter `x: value`**, or an option `x: value = default`, is evaluated at the call as
+`\set x = {…}` would, so `\sq{n + 1}` works and a text is passed as `\f{"red"}` or by a variable.
 
 **A plain parameter in an expression is the value of its argument as text**: what `\set x {argument}` would hold. A
 number, a length, a lone variable and a command are what they are; `1 + 2` is the text `1 + 2`, and doing sums with it
 is an error. So the bug of `\x * 2` meaning 1 + 2 * 2 cannot be written any more, and authors need no defensive
-`((\v) - xmin)`. In packages 197 of 1,370 parameters are used in sums; they become `x=`.
+`((\v) - xmin)`. In packages 197 of 1,370 parameters are used in sums; they become `x: value`.
 
-**Arguments without braces** are one token, as ever, and read as an expression where a number is wanted: `to=hsize`,
-`\vspace{12pt}`. **Lists of numbers and points** are parted by spaces: each item is an expression without a space in it,
+**Arguments without braces** are one token, as ever, and read as an expression where a number is wanted: `\kern\gap`. **Lists of numbers and points** are parted by spaces: each item is an expression without a space in it,
 or a point `(x - 8, y)`, which may have spaces and already works today, or an expression in braces.
 
 ### Old and new, from packages/
@@ -216,8 +213,8 @@ or a point `(x - 8, y)`, which may have spaces and already works today, or an ex
 | 15 | railroad, a computed key | `\set a {\mapget rrChild {\calc{\sid * 1000 + 1}}}` | `\set a = {rrChild[sid * 1000 + 1]}` |
 | 16 | datamatrix, a loop | `\while {\< {\size{\dmxCw}} {\dmxDCap}} {\dmxpadone}` | `\while {size(dmxCw) < dmxDCap} {\dmxpadone}` |
 | 17 | barcode, bits | `\calc{xor(shl(bcZ, 1), and(shr(\y, \i), 1))}` | `bitxor(shl(bcZ, 1), bitand(shr(y, i), 1))` |
-| 18 | book, a dimension | `\vspace{\calc}{vsize * dedicationdrop}` | `\vspace{vsize * dedicationdrop}` |
-| 19 | document, a label | `\if {\label}\hspace{\calc}{0 - listindent}…` | `\if {given(label)}\hspace{-listindent}…` |
+| 18 | book, a dimension | `\vspace{\calc{vsize * dedicationdrop}}` | `\vspace{vsize * dedicationdrop}` |
+| 19 | document, a label | `\if {\label}\hspace{\calc{0 - listindent}}…` | `\if {given(label)}\hspace{-listindent}…` |
 | 20 | base, a box too wide | `\if {\> {\wd centerparbox} {\calc{hsize}}}` | `\if {wd("centerparbox") > hsize}` |
 | 21 | calendar, inside a style macro | `\normalfont\headingfont\fontsize{\caltitlesize}\bfseries` | unchanged; the size could be `{caltitlesize * 1.2}` |
 
@@ -239,7 +236,7 @@ something else. Typst's `#` switch: it parts markup from code, which texish does
   `\range{0}{calRows}` are expressions.
 - **`\filter\x{…}{…}`** takes a condition, **`\transform`** and the key of `\sort[by=x -> …]` an expression. Only one of their bodies in
   packages has more than one statement; it becomes a macro.
-- **The item is `_` where it has no name**: `by={_.sold}` is `by={r -> r.sold}`, and `\filter{xs}{_ > 1}` is `\filter\x{xs}{x > 1}`.
+- **The item is `_` where it has no name**: `by=_.sold` is `by=r -> r.sold`, and `\filter{xs}{_ > 1}` is `\filter\x{xs}{x > 1}`.
   Each `_` is the next parameter, as in Scala and avin, and a function here has one, so a second `_` is an error. It reaches
   over the whole expression given there, through calls; the option of a call that takes a function has its own.
 - **`\ifx`** stays: it asks what names mean, not what they are worth.
@@ -291,10 +288,10 @@ once, after which any `\set` of them reaches the group: `\newcommand{\note}{\set
 fault to be cured. Making `\set` change the outer variable where there is one: that is today's trouble under another
 name.
 
-**Engine parameters belong to the group.** `\set parindent {0}` in a macro lasts to the end of the group, like `\font`
+**Engine parameters belong to the group.** `\set parindent {0}` in a macro lasts to the end of the group, like `\fontsize`
 and `\color`, without `\keep`. They are the state of the page being set, not variables, and
 `\renewcommand{\centering}{\set leftskip …}` or `\small` would be useless otherwise. The list is fixed: the 51 names in
-`texish/engine/parameters.avin`. Names of things in a picture (`name:`, `\coordinate`) and `\setbox` boxes belong to the
+`texish/engine/parameters.avin`. Names of things in a picture (`name`, `\coordinate`) and `\setbox` boxes belong to the
 group for the same reason. **Counters** are in no scope, as today.
 
 **A body reads its caller's variables.** `\calendar` works out `calGridTop` and calls `\calGridLines`, which reads it;
@@ -357,7 +354,7 @@ parameters keeps its trees too, where today its body is copied for every call.
 
 | Event | What happens to trees |
 |---|---|
-| `\def f …` again | the old body's go with it |
+| `\renewcommand{\f}…` | the old body's go with it |
 | a language or category switch (`"` active in German) | nothing: tokens were settled when they were read, and an active character in an expression is the character |
 | `\newcommand` inside a macro whose parameters its body names | a new `Code` with the arguments put in, and a table of its own. It must never share the table of the body it was written in |
 | `\scantokens`, a file, text from a string | fresh tokens, a fresh `Code` |
@@ -368,13 +365,13 @@ one that was written.
 
 **An argument.** A plain one is the caller's span: its value as text is found once a call site and kept there, and it is
 evaluated each time the body names it. A macro may set a variable of the same name first, so that
-`\newcommand{\f}[v]{\set t 3 \v}` with `\f{\t}` gives 3, as in TeX. One with `=` is evaluated at the call and does not have this
+`\newcommand{\f}[v]{\set t 3 \v}` with `\f{\t}` gives 3, as in TeX. One that is a `value` is evaluated at the call and does not have this
 trouble. Passed on through several macros, a lone `{\x}` hands on the same argument, so no chain grows.
 
-**Values in token lists.** The value of an `=` parameter is kept today in a variable that lives to the end of the pass,
-one a call. With `=` in common use that would grow without end. A token that carries the variable itself,
+**Values in token lists.** The value of a `value` parameter is kept today in a variable that lives to the end of the pass,
+one a call. With these in common use that would grow without end. A token that carries the variable itself,
 `Held(variable, place)`, replaces it: the variable has no name, and goes when the token does. It is a variable and not a
-bare value because a body may set it, as `\set\n{…}` does where `n=` is a parameter. A command that wants a name, such
+bare value because a body may set it, as `\set\n{…}` does where `n: value` is a parameter. A command that wants a name, such
 as `\setbox`, is given one for it then. A variable in a stored formula is such a token too.
 
 **Setting a parameter by its name.** `\set n …`, where the macro has a parameter `n`, sets the parameter, however it is
@@ -420,7 +417,7 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 |---|---|---|---|
 | 1 | `Code` and spans in place of copied token lists; `Held` tokens in place of `give` | new `code.avin`; `token_source`, `arguments`, `expansion`, `primitives_control`, `primitives_environment` | no page changes; tests change only where they call what was replaced (`give`, a macro made by hand) |
 | 2 | The tree: parser with places, evaluator, functions on values. `\calc` and coordinates use it; the string parser goes | new `expression.avin`, `expression_parser.avin`, `functions.avin`; `math_expr` and `Expression` go; `coordinates`, `connectors`, `named_places` | `math_expr` tests move to the tree |
-| 3 | `\if`, `\while`, `\filter`, `\sortby`, `\transform` and all numbers take expressions; `\set x = {…}`, `\the{…}`, `x=`; calls, `[…]`, `in`, `given` | `primitives_*`, `quantities`, `typeset/arguments` | new tests |
+| 3 | `\if`, `\while`, `\filter`, `\sortby`, `\transform` and all numbers take expressions; `\set x = {…}`, `\the{…}`, `x: value`; calls, `[…]`, `in`, `given` | `primitives_*`, `quantities`, `typeset/arguments` | new tests |
 | 4 | Convert packages/, tests, scripts/ and docs | no engine file | the same pages |
 | 5 | Scopes: package loading at the outermost level; `\keep`; loops without a scope; `\keep` into the macros that need it; macro scopes | `scopes`, `processor`, `handler`, `typeset/handler`, `engine/parameters` | tests of leaking `\set` change, each named in the report |
 | 6 | Remove `\calc`, the prefix commands and the old reading of conditions; make the condition strict | `primitives_arithmetic`, `tokenizer` | `given` where the strict rule asks for it |
@@ -429,7 +426,7 @@ collide, so **step 1 begins when the first stage of `seq-math` has landed**.
 `-\gap`. Glue has no other form.
 
 **A plain parameter is a text everywhere**, in a coordinate too: `\x * 2` with the argument `1 + 2` is an error that names
-`x=`. A coordinate that is a plain parameter alone may still be given a whole point, `(3, 4)`.
+`x: value`. A coordinate that is a plain parameter alone may still be given a whole point, `(3, 4)`.
 
 **What went is answered once.** `\calc`, `\round`, `\mapget`, `\maphas` and `\ifgiven` are unknown commands, and the message
 says what to write.
@@ -444,7 +441,6 @@ says what to write.
   says what it expects: `\vspace gap` gives `\vspace expects a dimension or glue`.
 - A macro called as a function has a scope of its own already. Its mandatory parameters take the arguments in order,
   its options go only by name. In a clash of names a macro comes before a function of numbers.
-- An option in brackets is a value without a name; `\f[pad=3pt]` is an error that shows `pad:`.
 - `textwidth`, `linewidth` and `columnwidth` are the length `hsize`, and `textheight` is `vsize`, unless the document gives the name a meaning of its own.
 - A word that names a parameter keeps its value where a command takes the text of the body along, `\hbox{\the{gap + 1}}`,
   `\typeout{…}` and a `\newcommand` inside of the macro: the word's place in the source carries the call. A `\x` there is
@@ -479,7 +475,7 @@ the command of that name, which knowing the macro's parameters settles. The tool
 
 - turns `\calc` in `\set` into `\set x = {…}`, in a number's place into the bare expression, elsewhere into `\the{…}`;
   pairs of coordinates with a sum in them into `(x, y)`;
-- marks a parameter `=` where it is only used in sums, and lists those used both ways for a person;
+- marks a parameter as a `value` where it is only used in sums, and lists those used both ways for a person;
 - writes `given(x)` for a lone name in a condition where the package only ever puts text in it, and lists the doubtful
   ones. About 150 conditions are a lone name, field or call.
 
@@ -517,6 +513,6 @@ Not in this item. They fit without changing a tree or a scope:
   obeys the scope rules like any assignment.
 - **Rows of a data file** are such maps, and `rows[2].name` and `row.name` read them.
 - **One `\sort`** with `by=name`, `order=descending`, a key or a comparison: as a command its options are read by it, so
-  `by:` may take a bare field name, and `->` is free for an expression with bound items, `a, b -> a.age < b.age`. Called
+  `by` may take a bare field name, and `->` is free for an expression with bound items, `a, b -> a.age < b.age`. Called
   as a function, `sort(xs, by: name)`, the word would be a variable by the rule of section 1, so there the field is a
   text, `by: "name"`.
