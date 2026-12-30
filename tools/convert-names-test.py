@@ -174,6 +174,17 @@ class Special(Case):
         self.becomes(r'\addcontentsline outline:off {rules}{1}{2}{x}', r'\addlistentry[outline=false]{rules}{1}{2}{x}')
         self.stays(r'\addcontentsline{toc}{section}{x}')
 
+    def test_a_number_before_the_end_of_a_row(self):
+        self.becomes(r'\halign{#\cr\vrule height:20 depth:5\cr}', r'\halign{#\cr\vrule[height=20, depth=5]\cr}')
+
+    def test_a_key_that_a_macro_is_given(self):
+        self.becomes(r'\def m [by:] {\sort by:{\by} {\v}}', r'\newcommand{\m}[by=]{\sort[by={\by}]{\v}}')
+        self.becomes(r'\def m [by:] {\sort by:{line \by} {\v}}', r'\newcommand{\m}[by=]{\sort[by=line {\by}]{\v}}')
+        self.becomes(r'\def m n {\sort by:{r -> r.a - \n} {\v}}', r'\newcommand{\m}[n]{\sort[by=r -> r.a - \n]{\v}}')
+
+    def test_a_command_with_which_a_string_ends(self):
+        self.becomes('val x = raw"\\set raggedbottom {1}" + y', 'val x = raw"\\raggedbottom{}" + y', name='tests/a/x.avin')
+
     def test_settings_that_are_commands_or_counters(self):
         self.becomes(r'\set raggedbottom {1}\set raggedbottom {0}x', r'\raggedbottom\flushbottom{}x')
         self.becomes(r'— \the\pageno — \pageno x', r'— \arabic{page} — \value{page} x')
@@ -499,6 +510,10 @@ class Typefaces(Case):
         self.becomes(r'{\font cinzel 14 bold a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}\bfseries a}')
         self.becomes(r'\newcommand{\f}{\font \docfont 9 italic}', r'\newcommand{\f}{\normalfont\fontsize{9}\itshape}')
         self.becomes(r'\newcommand{\f}{\font \headingfont 14 {sans bold}}', r'\newcommand{\f}{\normalfont\headingfont\fontsize{14}\sffamily\bfseries}')
+        self.becomes(r'{\font cinzel 14 {bold  Italic}a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}\bfseries\itshape a}')
+        self.becomes(r'{\font cinzel 14 Regular a}', r'{\normalfont\fontspec{Cinzel}\fontsize{14}a}')
+        # one that is left is left as it was written, with its spaces
+        self.lists(r'\font mine 14 regular a', 'is not known')
         self.lists(r'{\font mine 11 regular}', 'is not known')
         self.lists(r'words \font cinzel 11 regular', 'after text')
 

@@ -141,7 +141,7 @@ CALLED = {name: count for count, names in {
 OF_A_BOX = {'wd', 'ht', 'dp'}
 # Commands that no amount goes on with, `width:70\hfil`, as it does with a length, `0.5\gap`.
 NO_AMOUNT = set('''hfil hfill hss vfil vfill vss hskip vskip hspace vspace kern penalty par quad qquad hrule vrule rule hbox vbox vtop
-    eject clearpage newpage indent noindent hrulefill dotfill color textcolor fi else if ifx \\ , ; : ! /'''.split()) | {' '}
+    eject clearpage newpage indent noindent hrulefill dotfill color textcolor fi else if ifx cr \\ , ; : ! /'''.split()) | {' '}
 # The macros of packages that take as an argument what was an option.
 NOW_ARGUMENTS = {'letter', 'wrapfigure', 'wraptable', 'newtheorem', 'glossaryentry', 'newglossaryentry', 'printbibliography'}
 # Macros that texish runs. They have a meaning from the beginning.
@@ -1094,7 +1094,7 @@ class Converter:
             elif word in ('on', 'off') and option.name and macro:
                 self.note(option.at, f'\\{name}: {option.name}={word}, but {option.name} is not declared as a switch, with true or false')
             is_new |= option.is_old or now != option.name or value != (None if option.value is None else show(option.value))
-            turned.append(Option(now, value, option.gap, option.at))
+            turned.append(Option(now, self.keyed(value) if now == 'by' and option.is_old else value, option.gap, option.at))
         if not is_new:
             return items[start:end]
         lead, turned = self.unnamed(name if not macro else '', turned) if any(o.is_old for o in found) else ('', turned)
@@ -1110,9 +1110,18 @@ class Converter:
         shown = ''
         for n, option in enumerate(turned):
             separator = '' if not n else ',' + option.gap if '\n' in option.gap else ', '
-            value = None if option.value is None else held(option.value, names)
+            is_key = option.name == 'by' and re.fullmatch(r'\{\\\w+\}', option.value or '')
+            value = option.value if option.value is None or is_key else held(option.value, names)
             shown += separator + (option.name if value is None else value if option.name is None else f'{option.name}={value}')
         return [text(lead + ('[' + shown + ']' if turned else ''), items[start].at)]
+
+    def keyed(self, value):
+        """The keys that `by` says, each parameter among them in braces: brackets have what was given for it, whose words would be keys of their own."""
+        words = value.split()
+        is_given = lambda word: re.fullmatch(r'\\[A-Za-z]+', word) and self.kind_of(word[1:]) == 'param'
+        if not all(is_given(word) or re.fullmatch(r'\w+', word) for word in words):
+            return value
+        return ' '.join('{' + word + '}' if is_given(word) else word for word in words)
 
     def unnamed(self, name, options):
         """The options without the names that LaTeX does not write, in brackets of their own, and the others."""
@@ -2191,14 +2200,13 @@ class Faces:
             raise Skip(f'\\font {written}: its size cannot be read')
         s = past(items, end, 0)
         style = ''
-        if s < len(items) and items[s].kind == 'txt' and items[s].text in STYLES:
-            style, end = STYLES[items[s].text], s + 1
-        elif is_group(items, s) and show(items[s].items).split() and all(w in STYLES for w in show(items[s].items).split()):
-            style, end = ''.join(STYLES[w] for w in show(items[s].items).split()), s + 1
+        words = show(items[s].items).lower().split() if is_group(items, s) else []
+        if s < len(items) and items[s].kind == 'txt' and items[s].text.lower() in STYLES:
+            style, end = STYLES[items[s].text.lower()], s + 1
+        elif words and all(w in STYLES for w in words):
+            style, end = ''.join(STYLES[w] for w in words), s + 1
         elif s < len(items) and is_cs(items[s]) and c.is_value(items[s].text):
             raise Skip(f'\\font {written}: its style is given to it')
-        if is_space(items, end) and not style:
-            del items[end]
         after = f'\\fontsize{{{size}}}{style}'
         name = written.strip()
         if name in ('\\docfont', 'docfont'):
@@ -2215,6 +2223,9 @@ class Faces:
             raise Skip(f'\\font {written} after text: \\setmainfont is for the document from here on, \\fontspec for these words')
         if style and end < len(items) and items[end].kind == 'txt' and items[end].text[:1].isalpha():
             now += ' '
+        # the space after a size or a style that is not there any more would be one of the text
+        if is_space(items, end) and not style:
+            del items[end]
         return read(now, strict=False, base=node.at), end
 
     @staticmethod
@@ -2555,6 +2566,8 @@ class Files:
             c.beside = self.around.names
             turned = c.convert(words, path, found, strict=False, known_packages=['document'])
             c.beside = {}
+            if turned != words and re.search(r'\\(?:raggedbottom|flushbottom)\Z', turned) and re.match(r'\s*\+', source[together[-1].end:]):
+                turned += '{}'
         if turned == words:
             return whole
         pieces = turned.split(JOIN)
