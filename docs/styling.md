@@ -6,7 +6,7 @@ anything a package sets that has a name: a section, a quotation, a caption, the 
 1. **What it does**, in its command: `\section` numbers, marks, lists, bookmarks and keeps the heading with its text. No
    document redefines it.
 2. **Its layout**: one macro that is given the pieces and arranges them.
-3. **Its settings**: typeface and colour, the space above and below, and the like.
+3. **Its settings**: how the letters look, their size, weight and colour, the space above and below, and the like.
 
 A document changes the third often, the second when it wants another design, and the first never.
 
@@ -16,30 +16,56 @@ The name of the element comes first and the part last, always spelled out, so a 
 
 | Name | Made with | What it is |
 |---|---|---|
-| `\sectionstyle` | `\newcommand` | how the letters look: `\font`, `\color`, the leading. It takes nothing and sets nothing |
+| `\sectionstyle` | `\newcommand` | how the letters look: `\normalfont`, `\fontsize`, `\bfseries`, `\color`. It takes nothing and sets nothing |
 | `\sectionnumberstyle` | `\newcommand` | the same for one piece, set over the element's own style |
 | `sectionabove`, `sectionbelow` | `\set` | the space around the element, which may stretch: `{14pt plus 3pt}` |
 | `sectionnumbersep` | `\set` | the space after a piece, before the next: here after the number |
 | `quoteindent` | `\set` | how far it is set in from the margins around it |
 | `indexentryhang` | `\set` | how much further in its run-over lines are |
-| `\sectionlayout num title` | `\newcommand` | the arrangement of its pieces |
+| `\sectionlayout{num}{title}` | `\newcommand` | the arrangement of its pieces |
 | `\quoteopen`, `\quoteclose` | `\newcommand` | the layout of an environment: what is set over its text and under it |
 | `\chaptername` | `\newcommand` | a word the package prints itself, for another language |
 | `boxfill`, `boxrulecolor` | `\set` | the colour of an area, and of a line or a drawing |
 | `boxrule`, `boxpad`, `boxradius` | `\set` | the thickness of a rule, the room inside a frame, the radius of its corners |
 
 What is a measure or a colour is a variable, made with `\set`. What sets something, or changes how things are set, is a
-macro, made with `\newcommand`. There is no `…font`, `…size` or `…format`: typeface, size and ink are one thing to whoever
+macro. The package makes it with `\newcommand`, and a document that replaces it says `\renewcommand`. There is no `…font`, `…size` or `…format`: typeface, size and ink are one thing to whoever
 chooses them, and are in the style.
 
 An element that is a variant of another follows it until it is set itself: `\renewcommand{\quotationstyle}{\inplace\quotestyle}`,
-`\renewcommand{\quotationabove}{\quoteabove}`. That is how `\headingfont` follows `\docfont`. The `\inplace` lets what the other style
+`\renewcommand{\quotationabove}{\quoteabove}`. That is how `\headingfont` follows `\rmfamily`. The `\inplace` lets what the other style
 sets hold here too: a macro run without it ends with what it has set, but for fonts, colors and the parameters of the page.
+
+## Styles
+
+**A style says how large and how heavy, and names no typeface**:
+
+```texish
+\usepackage{document}
+\renewcommand{\sectionstyle}{\normalfont\headingfont\fontsize{14}{17}\bfseries}
+\renewcommand{\footlinestyle}{\normalfont\fontsize{9}\itshape}
+\section{Four beats}
+```
+
+`\normalfont` is the start of a style: the main family of the document, upright and in the usual weight, whatever the text around has. So what a package sets follows `\setmainfont` by itself.
+`\headingfont` after it goes on in the typeface of the headings, which is the main family until the document says something else.
+
+Three things may be wanted, and each has its own way:
+
+| Wanted | Written |
+|---|---|
+| a document in another typeface | `\setmainfont{EB Garamond}` |
+| all headings and titles in one of their own | `\setfontfamily\headingfont{Cinzel}`, or `\renewcommand{\headingfont}{\sffamily}` |
+| one element in one of its own | `\addto\titlestyle{\fontspec{Cinzel}}` |
+
+What the document says holds over what a package says, and its `\setmainfont` may stand before the packages or after them. See
+[the families of a document](reference/fonts.md#the-families-of-a-document).
 
 ## Layouts
 
 ```texish
-\newcommand{\sectionlayout}[num, title]{
+\usepackage{document}
+\renewcommand{\sectionlayout}[num, title]{
   \leftline{\sectionstyle\if {given(num)}{\sectionnumberstyle\num}\hspace{\sectionnumbersep}\fi\title}
 }
 ```
@@ -64,13 +90,14 @@ write `\nobreak`, `\mark` or `\label`.
 A design for several levels is one macro that each calls:
 
 ```texish
+\usepackage{document}
 \newcommand{\ruled}[style, num, title]{
   \leftline{\style\if {given(num)}\num\quad\fi\title}
   \vspace{3pt}
   \hrule
 }
-\newcommand{\sectionlayout}[num, title]{\ruled{\sectionstyle}{\num}{\title}}
-\newcommand{\subsectionlayout}[num, title]{\ruled{\subsectionstyle}{\num}{\title}}
+\renewcommand{\sectionlayout}[num, title]{\ruled{\sectionstyle}{\num}{\title}}
+\renewcommand{\subsectionlayout}[num, title]{\ruled{\subsectionstyle}{\num}{\title}}
 ```
 
 **An environment's layout is in two halves**, `…open` and `…close`, because its text cannot be handed over as a piece: it
@@ -93,7 +120,7 @@ Run-in headings begin the paragraph that the text goes on in, so `\section` cann
 
 `\addto` puts code at the end of a macro and leaves the rest of it. Two packages that both do so both have their way, and
 where they disagree the later one holds, as it is set last. The code may name the parameters of the macro, as the pieces of
-a layout. It lasts to the end of the group. A misspelt name is an error, where `\newcommand` would define a macro nobody uses.
+a layout. It lasts to the end of the group. A misspelt name is an error, with `\renewcommand` as with `\addto`.
 
 `\let\old\sectionstyle` and then `\renewcommand{\sectionstyle}{\inplace\old\color{navy}}` works once. Done twice with the same name `\old`,
 the style calls itself without end, and neither of two packages can know what name the other took. That is why there is a
@@ -165,7 +192,7 @@ What the document says after `\usepackage{mytheme}` holds over the theme. Of two
 
 Packages could have been made to leave alone what is defined already. But then the order of packages would matter in
 another way, as `book` replaces the title styles of `document`, and a theme could only replace a style and never add to
-one. `\docfont` and `\headingfont` alone may be set before anything is loaded.
+one. Only the typefaces may be said before anything is loaded: what the document says of them holds over every package.
 
 ## What the engine has for it
 
@@ -185,12 +212,14 @@ the three: it cannot reach the body of another, does not know what is loaded, an
   and layout as two things, one way for all elements, themes as plain code. Left: `show` rules that match by pattern, for
   which an element would have to be a value that is styled after it is made, and texish sets things as it reads them.
 
-## For whoever writes or converts a package
+## For whoever writes a package
 
 - Give every element that has type a `…style`, a `…layout` if it has pieces, and settings for each measure that is written
   into a macro as a number. A drawing (a chart, a chess board) has styles, colours and measures, and mostly no layout.
-- Take the typeface in a style from `\docfont` or `\headingfont`. A package that needs the height of its type measures the
+- Begin a style with `\normalfont`, that of a heading with `\normalfont\headingfont`, and name no typeface in it. A package with a class of elements that
+  may have a typeface of its own makes a command for it, `\providecommand{\signfont}{\rmfamily}`. A package that needs the height of its type measures the
   text it has set, and does not keep the size apart.
+- Make the package's own macros with `\newcommand`: it refuses a name that texish or another package has.
 - Set the element in a group. In an environment run the style first.
 - Build a heading from `\headinglabel`, `\headingset`, `\headingend` of `document`, which hold the promises above.
 - Set a title once. Measure it with `\widthof`, give what names it elsewhere `\currentlabelname`, and print it a second time
@@ -198,11 +227,10 @@ the three: it cannot reach the body of another, does not know what is loaded, an
 - Names used only inside the package must not look like these: `box` begins every box with `\beginbox`, since `\boxopen` is what a
   document sets over the text.
 - Test each part alone: that it changes what it says and that numbers, contents, bookmarks and marks stay.
-- With nothing styled, the pages must be as they were.
 
 ## Drawings
 
-The package `drawing` holds the settings that all drawings follow, and the packages that draw load it as they are converted.
+The package `drawing` holds the settings that all drawings follow, and the packages that draw load it.
 Each has settings of its own beside these, `\newcommand{\circuitcolor}{\drawingcolor}`, which follow until they are set.
 
 | Name | Is |
@@ -218,17 +246,17 @@ Each has settings of its own beside these, `\newcommand{\circuitcolor}{\drawingc
 
 A package draws with `\drawingInk{\circuitcolor}` and `\drawingPaint{\circuitfill}`, which give the colors that `auto` stands for.
 
-`\levelwords at:above align:left {x}{y}{\drawinglabelstyle}{words}` sets words in a drawing on a baseline that does not
-depend on their letters, so that those in a row stand on one line. `at:` says what of them is at y, `align:` what is at x, and
+`\levelwords[at=above, align=left]{x}{y}{\drawinglabelstyle}{words}` sets words in a drawing on a baseline that does not
+depend on their letters, so that those in a row stand on one line. `at` says what of them is at y, `align` what is at x, and
 `\\` parts their lines.
 
 **Sides** are `above`, `below`, `left` and `right`, and the corners `above-left`, `above-right`, `below-left` and `below-right`, for
 every anchor, point of a border and loop: `\at[anchor=above-right]`, `(a.below 24)`, `loop=left`. The baseline has `baseline`,
-`baseline-center` and `baseline-right`. The compass is left to the package `map`, where it is a direction: the window of `\drawmap west: south: east: north:`.
+`baseline-center` and `baseline-right`. The compass is left to the package `map`, where it is a direction: the window of `\drawmap` has `west`, `south`, `east` and `north`.
 
 ## Where the names are listed
 
 The page of each package in [`reference/packages`](reference/packages) has a table of its styles, layouts and settings, with their defaults. Those of sections, lists, quotations, captions, the contents and the index are on the page of
 [`document`](reference/packages/document.md#settings-and-styles), and those of chapters, parts and covers on that of [`book`](https://github.com/texish/book/blob/v1.0.0/README.md#settings-and-styles).
 
-A name that LaTeX has too is kept where it fits the pattern, as `marginparsep` and `\chaptername`, and not otherwise.
+Where LaTeX has a name for exactly the same thing, that is the name here too, `marginparsep`, `\chaptername`, `\labelitemi`, `abovecaptionskip`. All others follow the pattern.
