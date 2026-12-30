@@ -21,7 +21,7 @@ from theirs, and why.
 The brackets, with `=` and commas, are those of the whole language ([requests](requests.md#latexs-names-for-what-comes-from-plain-tex-or-latex)).
 The page on [styling](styling.md) says what a style and a theme are.
 
-## 1. What follows what today
+## 1. What follows what without the three families
 
 Tested with texish 0.0.4: which command changes the typeface of what.
 
@@ -44,7 +44,8 @@ Tested with texish 0.0.4: which command changes the typeface of what.
 `code` has a setting of its own, `codefont`, and is in JetBrains Mono. Formulas are always in Latin Modern Math.
 So a document in EB Garamond needs `\font`, `\def docfont` and `\set monofont`.
 
-Seven things go wrong today. The design does away with all of them, and piece 2 of the [work](#9-the-work) has a test for each:
+Seven things go wrong in it. The design does away with all of them, with piece 2 of the [work](#9-the-work); `tests/typeset/font_families.avin` and
+`tests/packages/typefaces/families.avin` have a test for each:
 
 | Input | What happens |
 |---|---|
@@ -92,7 +93,7 @@ typeface is not its own companion: that is what `kind` is for, and a `sans` besi
 
 A companion may be given by any of its names. One that is not there is an error where it is set. A package names those that texish does not bring in its
 own `packages`. Of the typefaces of the project the one with that name is meant, as everywhere. The
-style words `sans` and `mono` go, since they are names of typefaces then.
+style words `sans` and `mono` go [in the end](#9-the-work), since they are names of typefaces then.
 
 **A change for a few words does not change the three.** After `\fontspec{Cinzel}` the letters are in Cinzel; `\textsf` in it is in the
 sans-serif of the document, at the same weight and size. **A change for a part of the document is `\setmainfont` in a group.** It
@@ -106,10 +107,12 @@ changes the main family and its companions, to the end of the group:
 leaves those of `\fontspec`, as `\setsansfont` changes only what is in the sans-serif.
 
 **Heads, feet and page numbers have the families of the document, outside all groups.** A page may be full in the midst of such a group,
-and its number is not to change for that, as it does today.
+and its number does not change for that.
 
 **A scale belongs to the family.** The text keeps the size that was asked for, and the letters are drawn at that times the
-scale of the family that they are in. So there is nothing to undo on the way back. `em` and `ex` are those of the letters as drawn; in
+scale of the family that they are in. So there is nothing to undo on the way back. **A companion has the scale of the main family**, `\setmainfont{Noto Serif}[Scale=0.9]`,
+since the two are drawn to go together. A family is matched to the main one, upright and in the weight of text, and it does not matter which of
+the two is said first; the main one takes a number only. A listing that has a size of its own, `\set codesize {8}`, is drawn at that size. `em` and `ex` are those of the letters as drawn; in
 `\fontsize` alone `em` is the size asked for, or `1em` there would make scaled letters smaller.
 
 **What packages set follows by itself.** A style says how large and how heavy, and names no typeface. `\normalfont` is the
@@ -188,7 +191,7 @@ knows has the full name of that too, as well as its own.
 | `\loadfont{harbor}{Harbor.otf}` | `\newfontfamily\harbor{Harbor.otf}`, or a folder `fonts/harbor/` |
 | `\fontfeatures{oldstyle ss01 -liga}` | `\addfontfeatures{Numbers=OldStyle, StylisticSet=1, Ligatures=CommonOff}` |
 
-None of the names on the left stays. LaTeX's own `\sfdefault` and `\familydefault` hold codes that mean nothing here, so a document that
+None of the names on the left stays in the end; [the work](#9-the-work) says which hold until the packages are converted. LaTeX's own `\sfdefault` and `\familydefault` hold codes that mean nothing here, so a document that
 defines them is told of `\setsansfont` and `\setmainfont`. The package `typefaces` keeps one thing, `\headingfont`.
 
 If the renaming has a `\fontfamily`, it takes the same names. `\fontspec` does all that it could, in one step and not two, so it is not needed.
@@ -364,10 +367,10 @@ Each piece is one agent's work, with its tests, its pages of the reference and i
 | | Piece | Files, about | The renaming first? |
 |---|---|---|---|
 | 1 | **Names of typefaces.** `title`, `kind`, `sans`, `mono` in descriptions and manifests; full names, names without capitals and spaces, family names of files; messages. Latin Modern and Noto parted into their designs, the style words `sans` and `mono` still leading there | 8 of the engine, 45 descriptions, 6 of tests | no |
-| 2 | **The three families.** The text knows which family it is in; `\setmainfont`, `\setsansfont`, `\setmonofont` with a name and `Scale`; `\fontspec`; the document over packages; heads and feet. `\typeface`, `\sfdefault`, `\ttdefault`, `monofont`, `monoscale` and the two style words go. The seven faults of section 1 | 15 and 12 | no: options in brackets are read already in some places. `\textsf` or `\sans`, whichever is there |
+| 2 | **The three families.** The text knows which family it is in; `\setmainfont`, `\setsansfont`, `\setmonofont` with a name and `Scale`; `\fontspec`; the document over packages; heads and feet. The seven faults of section 1. The older names stay for a while, [as below](#the-older-names-until-the-packages-are-converted) | 15 and 12 | no: options in brackets are read already in some places. `\textsf` or `\sans`, whichever is there |
 | 3 | **The math font.** `\setmathfont`, `cmap` 14, the two hands, the empty set, `math` in a description. Compared with LuaLaTeX by `tools/math-shakedown` in three fonts | 9 and 5 | no |
 | 4 | **Files, features and commands for families.** The options of section 4, folders, `\newfontfamily` and the others, `\addfontfeatures`. `\loadfont` and `\fontfeatures` go | 8 and 8 | yes: brackets with nested braces, and a command as an argument |
-| 5 | **The packages.** `\docfont` goes and `\headingfont` becomes a command in all styles; `\codefont` and `\verbatimfont`; `base` chooses no typeface; examples | 4 packages here, 13 in repositories of their own, 5 of the engine, 12 of tests, 30 examples | yes: every line of a style changes in both, so it is best done in the pass that renames the packages |
+| 5 | **The packages.** `\docfont` goes and `\headingfont` becomes a command in all styles; `\codefont` and `\verbatimfont`; the older names of piece 2 go; examples | 4 packages here, 13 in repositories of their own, 5 of the engine, 12 of tests, 30 examples | yes: every line of a style changes in both, so it is best done in the pass that renames the packages |
 | 6 | **Optical sizes**, with the cuts of Latin Modern in all formats of release | 7, 3 descriptions, 32 fonts, 4 of tests | no |
 
 1 comes before 2, and 2 before 4, and 4 before 5. 3 needs only 1, and can be made beside 2. In 1 and 2 no page changes in a document that says
@@ -376,6 +379,23 @@ get the math font that goes with it. Between 2 and 5 `\docfont` still
 holds the name of a typeface, so the packages stay right.
 
 The packages in repositories of their own are not right with an older texish after piece 5. Their new versions and that of texish come out together.
+
+### The older names, until the packages are converted
+
+**`\typeface`, `\font` with a typeface, `\sfdefault`, `\ttdefault`, `monofont`, `monoscale` and the style words `sans` and `mono` stay until piece 5.** The packages
+in repositories of their own and the books use them, and all are converted in one pass. Each only says one of the things of section 2 in another way,
+with no way of its own to a font, so that taking them away is a deletion:
+
+| Name | What it is in the model |
+|---|---|
+| `\typeface{x}`, `\font x 11 regular` | x in the place of the main family, with its companions, for a passage: heads and `\docfont` do not follow. Said by a package while it is read, it is what the package proposes for the document, whose own choice holds |
+| `\sfdefault{x}` | `\setsansfont` with the companion of x |
+| `\ttdefault{x}`, `monofont`, `monoscale` | `\setmonofont` with the companion of x and a `Scale`, where nobody has said `\setmonofont`; `code` does not follow |
+| the style words | `\sffamily` and `\ttfamily` |
+| `\docfont` | the name of the main typeface, by `\maintypeface`, until a package or the document defines it otherwise |
+
+The code of all but the style words and `\docfont` stands together at the end of `texish/typeset/font_families.avin`.
+
 
 ## 10. Decided by the user
 

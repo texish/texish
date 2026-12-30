@@ -77,7 +77,8 @@ are those of the letters as they are drawn. A typeface that has no x cannot be m
 ```
 
 ```text
-\setsansfont: typeface 'bravura' has no x by which its letters could be matched to others: give Scale a number
+\setsansfont: typeface 'bravura' has no x by which its letters could be matched to others: give Scale a number (line 1, column 1):
+\setsansfont{Bravura}[Scale=MatchLowercase]
 ```
 
 ## Typeface and size
@@ -165,6 +166,9 @@ These say less than `\setmonofont` and `\setsansfont`, and do not reach `code`:
 | `\set monoscale {0.9}` | its scale, a number or `matchlowercase` | 1 |
 | `\ttdefault{lmroman}` | as `monofont`, by the typeface that has this one for its companion | |
 | `\sfdefault{noto}` | as `\setsansfont`, in the same way: Noto Sans | |
+
+`\maintypeface` gives the short name of the main typeface that `\setmainfont` has said, `lmroman` where it has not. The package
+[`typefaces`](packages/typefaces.md) takes it for `\docfont`.
 
 A typeface that is not here is an error where it is set:
 

@@ -73,7 +73,7 @@ themselves.
 |---|---|---|---|
 | `codetheme` | | the colors: `onelight`, `onedark`, `monokai`, `dracula`, `solarized-light`, `solarized-dark`, `github-light`, `github-dark`, `gruvbox-light`, `gruvbox-dark`, `nord`, `tokyo-night`, `catppuccin-mocha`, or `print` for black ink | `onelight` |
 | `codelang` | | the language where a `code` names none | |
-| `codefont` | `verbatimfont` | the typeface; `mono` is the monospaced one of the text | `jetbrains`, `mono` |
+| `codefont` | `verbatimfont` | the typeface; `mono` is the monospaced one of the text | `jetbrains`, or what `\setmonofont` says; `mono` |
 | `codesize` | `verbatimsize` | the size | that of the text |
 | `codefeatures` | `verbatimfeatures` | features of the font, as for [`\fontfeatures`](fonts.md#typeface-and-size) | |
 | `codeleading` | `verbatimleading` | from line to line | 1.2 times the size |
