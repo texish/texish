@@ -55,7 +55,7 @@ them, a heading or the end of a page, and the message points at the line with th
 ```
 
 ```text
-\typeface: there is no typeface 'cinzell' (did you mean 'cinzel'?); if it is a family of Google Fonts: texish add google:Cinzell (line 2, column 1):
+\font: there is no typeface 'cinzell' (did you mean 'cinzel'?); if it is a family of Google Fonts: texish add google:Cinzell (line 2, column 1):
 ```
 
 ## What it does not do
