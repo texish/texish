@@ -428,6 +428,7 @@ What stands in the brackets, parted by commas:
 | `name` | an argument: a text, in braces |
 | `color=navy` | an option, and what it is where a call does not give it; with `short=` it is then empty |
 | `loud=false` | a switch: `\shout[loud]{…}` turns it on. The body asks for it with `\if {loud}` |
+| `loud: switch = rings` | a switch that is what the setting `rings` says where a call does not give it |
 | `beats: value` | an argument that is an expression, worked out at the call |
 | `pad: value = 3pt` | an option that is one |
 | `at place=middle` | an option that a call names `at` and the body `\place` |

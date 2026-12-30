@@ -381,12 +381,13 @@ def held(value, names=()):
 class Param:
     """A parameter: `kind` is arg, opt, raw, address or star. A call gives an option by `call`, and the body names it by `name`."""
 
-    def __init__(self, name, kind, value=False, default='', call=None):
+    def __init__(self, name, kind, value=False, default='', call=None, is_called_switch=False):
         self.name, self.kind, self.value, self.default, self.call = name, kind, value, default, call or name
+        self.is_called_switch = is_called_switch
 
     @property
     def is_switch(self):
-        return self.kind == 'opt' and self.default.strip() in ('on', 'off', 'true', 'false')
+        return self.kind == 'opt' and (self.is_called_switch or self.default.strip() in ('on', 'off', 'true', 'false'))
 
     def listed(self):
         """As it stands in the list of a \\newcommand."""
@@ -398,6 +399,8 @@ class Param:
             return self.name + (': value' if self.value else '')
         name = self.name if self.call == self.name else f'{self.call} {self.name}'
         default = held(self.default) if self.default else ''
+        if self.is_called_switch:
+            return f'{name}: switch = {default}'
         return f'{name}: value = {default or "{}"}' if self.value else f'{name}={default}'
 
 
@@ -448,10 +451,10 @@ def new_params(inside, second=None):
         piece = piece.strip()
         if piece == '*':
             params.append(Param('star', 'star'))
-        m = re.match(r'(%s)(?:\s+(%s))?\s*(?::\s*(value|verbatim|address)\s*)?(?:(=)(.*))?\Z' % (WORD, WORD), piece, re.S)
+        m = re.match(r'(%s)(?:\s+(%s))?\s*(?::\s*(value|switch|verbatim|address)\s*)?(?:(=)(.*))?\Z' % (WORD, WORD), piece, re.S)
         if m:
             kind = 'opt' if m[4] else {'verbatim': 'raw', 'address': 'address'}.get(m[3], 'arg')
-            params.append(Param(m[2] or m[1], kind, m[3] == 'value', bare(m[5] or ''), m[1]))
+            params.append(Param(m[2] or m[1], kind, m[3] == 'value', bare(m[5] or ''), m[1], m[3] == 'switch'))
     return params
 
 

@@ -272,6 +272,10 @@ class Options(Case):
                      r'\newenvironment{wrapfigure}[side, width]{}{}\begin{wrapfigure}{l}{3cm}a\end{wrapfigure}')
         self.lists(r'\newenvironment{wrapfigure}[side, width]{}{}\begin{wrapfigure} side:left a\end{wrapfigure}', 'has no width:')
 
+    def test_a_switch_that_a_setting_gives(self):
+        self.becomes(r'\newcommand{\f}[grid: switch = lines, a]{\if {grid}A\fi}\f grid:on {x}\f grid:off {y}',
+                     r'\newcommand{\f}[grid: switch = lines, a]{\if {grid}A\fi}\f[grid]{x}\f[grid=false]{y}')
+
     def test_on_for_an_option_that_is_no_switch(self):
         self.lists(r'\def f [grid] a {}\f grid:on {x}', 'grid is not declared as a switch', r'\newcommand{\f}[grid=, a]{}\f[grid=on]{x}')
 

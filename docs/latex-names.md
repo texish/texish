@@ -276,6 +276,7 @@ The signs `:` and `=` do each one thing here: `:` says what kind it is, `=` what
 - **Every comma parts two parameters**, and one may stand after the last. So a default with a comma in it has braces, `sep={, }`.
 - A name has letters, and `_` between them, which an expression reads. A digit is an error, since `\x1` would be `\x` and a 1. A name that is there twice is an error, `star` beside a star too.
 - **`loud=false` and `loud=true` declare a switch, whose value is `true` or `false`** and no text, so `\if {\loud}` asks for it, `\if {loud}` as well.
+  `loud: switch = rings` declares one that has what a setting says until a call gives it.
 - What is read as it is written is an argument and never an option.
 - What a definition does stands in braces. A word there is an error that shows the brackets, since `\newcommand{\greet} person {…}` would define `\greet` as "person".
 - `\newcommand*` is an error that says to leave the star out: in LaTeX it forbids a paragraph in an argument, which nothing here does.
