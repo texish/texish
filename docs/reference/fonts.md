@@ -149,7 +149,7 @@ its tables can be copied. They count where marks hang in the margin:
 - It holds for all styles of the font, a small capital by the letter that is typed. `\addfontfeatures{Protrusion=…}` changes some characters for a passage and leaves the others.
 - What a document says holds over [the description of a typeface](projects.md#packages-with-a-typeface).
 
-A few details:
+With all the options:
 
 - A style that the font has no face for is set in the nearest, with a warning, and a bold is drawn heavier.
 - A feature that the font has not is warned of.
