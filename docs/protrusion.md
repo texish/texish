@@ -52,7 +52,7 @@ breaker as in the line, so that both have the same width.
 
 **Chinese and Japanese are left alone.** A line ends there with the mark itself, without the empty half of its square, as JLREQ has it, and that brings its
 ink to the edge. Putting `。` and `、` wholly outside, which some Japanese houses do, is another custom and would be a setting of `cjk`. So nothing hangs that is an ideograph, a
-kana, Hangul, or a glyph as wide as its square, as the `’` in Noto Serif CJK is. A Latin word in such text hangs as elsewhere.
+kana, Hangul, or a mark or a dash as wide as the square of an ideograph in a font that has ideographs, as the `’` in Noto Serif CJK is. (In a font of letters a long dash is that wide too, and goes by its rule.) A Latin word in such text hangs as elsewhere.
 
 **Other scripts.** The marks of all scripts hang, `،` and `۔` and the maqaf among them. Letters hang in Latin, Greek and Cyrillic only. The rule for letters compares them with n and
 H; which letter it would be in Arabic or Devanagari, whose letters join or have a line along the top, is to be said by one who reads them.
@@ -82,7 +82,8 @@ its amounts would come before the rule below.
 
 **1. Light marks hang whole.** A line is set as if its last letter were the end of it, and the marks come after that. Light marks are
 
-`. , : ; ·`, the hyphens, `' " ‘ ’ ‚ “ ” „ ‹ › « »` and their like in other scripts.
+`. , : ; ·`, the hyphens, `' " ‘ ’ ‚ “ ” „ ‹ › « »` and their like in other scripts: the raised dot of Greek and its question mark, which is a semicolon; the comma, the full stop and the hyphen of Armenian; maqaf, sof pasuq, geresh and
+gershayim of Hebrew; the comma, the semicolon and the full stop of Arabic and Urdu; the dots of Syriac and Ethiopic; the comma of N'Ko. A mark as tall as a letter is none, as the danda and `؟` are.
 
 The amount is what the marks add to the line: their widths and the kerns between them and the letter, and then what the letter would hang by itself (rule 2). After `d` in Latin Modern Roman a comma hangs by 0.278 em, its width; after `y`, which
 the font draws nearer to it, by 0.215. The small white that a mark has beside the letter is outside with it. That is what makes the letters flush. If the *ink* of the mark began at the margin, the letter would stand in by
@@ -100,17 +101,18 @@ Measured on the sample pages, from the places of the letters in the PDF, in poin
 
 What the letters go out by is rule 2, and it is the same whether a mark follows or not.
 
-**The dashes and the ellipsis** end at the margin with their ink. They go out by the white that they have at their side, 0.05 em in EB Garamond and nothing in Latin Modern. Whole they would stick out by up to an em, and by half they would be cut by the margin.
+**The dashes and the ellipsis** end at the margin with their ink. They go out by the white that they have at their side: a dash by 0.05 em in EB Garamond and by nothing in Latin Modern, `…` by 0.06 and 0.086. Whole they would stick out by up to an em, and by half they would be cut by the margin.
 
-A full stop that stands beside another is a piece of an ellipsis.
+A full stop that stands beside another in the same piece of text is a piece of an ellipsis.
 
 **2. A letter hangs by half of the white that it has more than a stem has.** At each height from the baseline to the top of the letter, the white is the distance from its edge to its ink, and
-counts at most half the height of an x: what is deeper is inside the letter. The mean of that, less the mean for n and H in the same font, is halved. It is never
-less than nothing, so no letter is moved in. Figures, brackets, `!`, `?` and all other signs go by this rule.
+counts at most half the height of an x: what is deeper is inside the letter. A height at which there is no ink, as between an i and its dot, does not count. The mean of that, less the mean for n and H in the same font, is halved. It is never
+less than nothing, so no letter is moved in. Figures, brackets, `!`, `?` and all other signs go by this rule. A font that has only one of n and H is compared with that one. Where it has neither, or no x, or no outline of the glyph, nothing is known of
+the white and the letter stays where it is.
 
 ```text
-A   left  0.038 em     T   left  0.023 em     n, H, l, o   0
-V   left  0.035 em     k   right 0.029 em     E, B         0.01 or less
+A   left  0.038 em     T   left  0.023 em     n, l, o      0
+V   left  0.035 em     k   right 0.028 em     E, B, H      0.01 or less
 ```
 
 There is no constant in rule 1. There are two in rule 2, and neither was fitted to a table: the half, and the half of an x for the depth. Left free, the factor that
@@ -120,11 +122,11 @@ brings the white nearest to the tables of microtype is 0.4.
 
 | | `.` | `,` | `:` | `-` | `’` at the end | A | V | W | k right | t right |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Latin Modern Roman, rule | 278 | 278 | 278 | 333 | 278 | 38 | 35 | 31 | 29 | 26 |
+| Latin Modern Roman, rule | 278 | 278 | 278 | 333 | 278 | 38 | 35 | 31 | 28 | 26 |
 | microtype | 195 | 139 | 139 | 166 | 111 | 38 | 38 | 51 | 26 | 27 |
-| EB Garamond, rule | 230 | 230 | 248 | 274 | 242 | 33 | 28 | 29 | 27 | 9 |
+| EB Garamond, rule | 230 | 230 | 248 | 274 | 242 | 33 | 28 | 30 | 27 | 9 |
 | microtype | 138 | 115 | 99 | 137 | 97 | 35 | 34 | 46 | 23 | 22 |
-| Charis SIL, rule | 280 | 280 | 280 | 320 | 247 | 35 | 37 | 24 | 33 | 19 |
+| Charis SIL, rule | 280 | 280 | 280 | 320 | 247 | 36 | 37 | 24 | 39 | 19 |
 | microtype | 168 | 140 | 112 | 160 | 99 | 34 | 33 | 47 | 27 | 17 |
 
 Of the letters and figures in these three, 292 of 372 amounts are within 0.015 em of the table, 0.15pt in type of 10 points. In the tables most of them are 50 thousandths of the width of a letter,
@@ -216,7 +218,7 @@ not named, has what the rule gives. A letter with an accent goes with the letter
   no HTML output.
 - **PNG** is drawn from the same boxes.
 - **Speed.** 107 pages of text only took 1.54s with the prototype and 1.15s without, 4 thousandths of a second for a page. It asks for the amount of every piece of text, twice and at both sides, though a line can end
-  only at some; asked for once, at places where a line may end, and kept with the glyph, it is to cost less than 5 in 100. The white of a glyph is reckoned once for each font file.
+  only at some; asked for once, at places where a line may end, and kept with the glyph, it is to cost less than 5 in 100. The white of a glyph is reckoned once for each font file, in about 7 millionths of a second after its outline has been read, which takes 30.
 - **A paragraph set twice**, as one beside a figure, asks for nothing anew.
 - **Every justified page changes** a little, in every document. The page comparisons of the tests are looked through and made anew once, together with the optical sizes.
 
@@ -266,7 +268,10 @@ Each piece is one agent's, with its tests, its pages of the reference and its ro
 
 1 comes before 2, and both may be made before the renaming, since nothing in them has a name for the user. 3 needs its brackets and piece 4 of the typefaces. 4 comes last, in one pass with the optical sizes.
 
-**For who builds piece 2.** The kern at the beginning of a line belongs right beside the first thing that shows, inside of labels and of all that has no width, or a bullet moves with the letter.
+**For who builds piece 2.** `GlyphRun.sideAt(right, width)` says what a piece of text has at one side, as it is seen: `LetterAt(hang, beside)` has what goes out if the edge is there, and how much of the text is outside of its letter if a mark comes next to it; `AllMarks` is light
+marks alone, out by the whole width; `HeldSpace` a space that no line can end at, and `Unseen` nothing that shows. `protrusionOf(font, glyph, c)` is for one glyph, as the hyphen of hyphenation. All are at the size of the font, and `factor` is not in them.
+
+The kern at the beginning of a line belongs right beside the first thing that shows, inside of labels and of all that has no width, or a bullet moves with the letter.
 
 Marks may be in another box than their letter, as after `\emph{said}.”`. So the prototype goes through the items of the paragraph once in each direction, and keeps for each place two numbers: what hangs if a line ends there, and how much is outside of
 the letter if a mark comes next. A mark adds its width to both; a letter begins anew; a space that a line can end at leaves nothing for the second; a kern, or a space that no line can end at, adds to the second only. The hyphen of
@@ -284,9 +289,7 @@ with it. microtype's name for it is `expansion`, in the same `\microtypesetup`.
 
 1. **How far a comma goes out: decided by the user, all the way.** Marks stand wholly outside, as in Gutenberg's Bible, and the letters alone make the edge. A mark that the margin cuts looks like poor typesetting, as if parts of some signs had been let
    out by mistake; with all of it outside, the column looks flush. `\microtypesetup{factor=500}` is there for who wants half.
-2. **Open: do letters hang too, or only marks?** With letters, A, T, V, W and Y at an edge go out by a third of a point, which nobody sees by itself.
-   - Both, as microtype has it. It costs nothing more. *Recommended.*
-   - Marks only, which is easier to explain.
+2. **Letters hang too: decided by the user**, by rule 2, as microtype has it. A, T, V, W and Y at an edge go out by a third of a point, which nobody sees by itself.
 
 **Decided here**, and to be changed by a word: amounts from the outlines and no tables; names and units of microtype; centered lines are centered by their letters; nothing hangs in rows with `\hfill` and in the contents, in
 boxes, in monospaced text, after an indent or a label, and in Chinese and Japanese; all light marks at an edge hang together; `!`, `?`, dashes and the ellipsis stay in; nothing hangs where there is less than an em of room, so not in `\fbox`, in cells and at an initial as they are

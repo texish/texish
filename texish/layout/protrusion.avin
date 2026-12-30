@@ -1,0 +1,267 @@
+module texish.layout
+
+import avin.math
+import avin.unicode.{GeneralCategory, Script, generalCategory, script}
+
+// How far what is at the edge of a line goes past the margin.
+//
+// The letters make the edge of a text, and light marks stand outside of it. A mark hangs by all that it adds to the line. What
+// is as wide as a letter stays inside and goes out by a part of the white at its side, which is reckoned from its outline.
+// So every font has its amounts, and no table is needed.
+
+// What a glyph is at the edge of a line.
+data Protrusion
+  // A light mark, as a comma, a hyphen or a quotation mark is. It hangs by its whole width, with all that is outside of it, and
+  // what is inside of it is at the edge in its place.
+  LightMark
+  // Anything else. It goes past the margin by `left` where a line begins with it and by `right` where one ends with it,
+  // whether marks are outside of it or not. Neither is less than 0.0.
+  Stays(left: real, right: real)
+
+private val staysWhole = Stays(0.0, 0.0)
+
+// The white at the two sides of a glyph, from the edges of its width to its ink, on average over the heights it has ink at.
+// It is negative where the ink goes past the edge.
+data SideWhite(left: real, right: real)
+
+impl SideWhite
+  scaledBy(factor: real) -> SideWhite = SideWhite(left * factor, right * factor)
+
+// What a run has at one of its sides, seen from there inward.
+data RunSide
+  // Nothing that shows: what is beside the run is at the edge in its place.
+  Unseen
+  // Light marks and nothing else that shows. They hang by the whole width of the run, and what is inside of them goes out as it
+  // would without them.
+  AllMarks
+  // A space that no line can end at, outermost, and no letter. It hangs by nothing itself. Where a mark is outside of it, it
+  // is outside with the mark, by the whole width of the run.
+  HeldSpace
+  // Something that stays. The run goes out by `hang` where the line has its edge at this side: by the marks outside of what
+  // stays, the kerns between them, and what that goes out by itself. `beside` is how much of the run is outside where a mark
+  // follows in another one, which is to be added to what that hangs by. It is `None` where a space that a line can end at is
+  // between, so that the mark would be a word by itself.
+  LetterAt(hang: real, beside: Option[real])
+
+// What a character is, for the edge of a line.
+private data EdgeSign
+  Light
+  // As wide as letters, with its ink at the margin.
+  Wide
+  // By the white at its side against that of a stem.
+  Lettered
+  // Never moved.
+  Kept
+
+// Whether `c` is a full stop, a comma, a colon, a semicolon, a hyphen or a quotation mark, of any script.
+private isLightMark(c: char) -> bool =
+  if c < '\u{80}' then ".,:;-'\"" contains c
+  else lightMarks contains c
+
+private val lightMarks: Set[char] = [
+  "·‧\u{ad}‐‑⸗", // the dot in the middle, and the hyphens
+  "‘’‚‛“”„‟‹›«»",
+  "\u{37e}\u{387}", // Greek: the question mark, which is a semicolon, and the raised dot
+  "\u{55d}\u{589}\u{58a}", // Armenian: the comma, the full stop and the hyphen
+  "\u{5be}\u{5c3}\u{5f3}\u{5f4}", // Hebrew: maqaf, sof pasuq, geresh and gershayim
+  "\u{60c}\u{61b}\u{6d4}", // Arabic: the comma, the semicolon and the full stop of Urdu
+  "\u{701}\u{702}\u{703}\u{704}\u{705}\u{706}\u{707}\u{708}", // Syriac: the stops and the colons
+  "\u{7f8}", // N'Ko: the comma
+  "\u{1361}\u{1362}\u{1363}\u{1364}\u{1365}\u{1366}", // Ethiopic: the dots between words, the stop, the comma and the colons
+].flatMap(_.chars).toSet
+
+// The dashes and the signs for what is left out.
+private isWideSign(c: char) -> bool =
+  '\u{2012}' <= c <= '\u{2015}' or c == '…' or c == '‥' or c == '⸺' or c == '⸻'
+
+private signOf(c: char) -> EdgeSign =
+  if isLightMark(c) then Light
+  elif isWideSign(c) then Wide
+  elif c < '\u{2c0}' then Lettered
+  elif Cjk.isCjk(c) then Kept
+  else script(c) match
+    Script.Latin | Script.Greek | Script.Cyrillic | Script.Common -> Lettered
+    _ -> Kept
+
+// What `glyph` is at the edge of a line, where it is drawn for `c`. The amounts are those of the glyph, so that a small capital
+// has its own; `c` only says which rule it goes by.
+//
+// Nothing hangs in a monospaced font, whose characters stand in columns, and none of the ideographs, the kana and Hangul, nor a
+// mark that fills the square of an ideograph. Letters go out in Latin, Greek and Cyrillic alone. What a font does not have stays
+// where it is.
+protrusionOf(font: Font, glyph: int, c: char) -> Protrusion = protrusionAs(font, glyph, signOf(c))
+
+private protrusionAs(font: Font, glyph: int, sign: EdgeSign) -> Protrusion
+  if sign == Kept or font.monospace or glyph == 0 then return staysWhole
+  sign match
+    Lettered -> beyondStems(font, glyph)
+    _ ->
+      val extents = font glyphExtents glyph
+      if fillsSquare(font, extents) then staysWhole
+      elif sign == Light then LightMark
+      elif not extents.hasInk then staysWhole
+      else
+        // a line round the glyph that makes it bolder is half outside of it
+        val bolder = font.emboldenWidth / 2.0
+        Stays(
+          math.max(0.0, extents.inkLeft - bolder),
+          math.max(0.0, extents.advance - extents.inkRight - bolder),
+        )
+
+// Whether a glyph is as wide as the square of the ideographs of its font. A font of letters has none, and its long dash is as
+// wide as its size by itself.
+private fillsSquare(font: Font, extents: GlyphExtents) -> bool =
+  extents.advance >= font.size - slack and font.glyphIndex('一') != 0
+
+// A glyph goes out by half of the white that it has more than a stem has.
+private beyondStems(font: Font, glyph: int) -> Protrusion = (font.stemWhite, font white glyph) match
+  (Some(stem), Some(own)) ->
+    Stays(
+      math.max(0.0, (own.left - stem.left) / 2.0),
+      math.max(0.0, (own.right - stem.right) / 2.0),
+    )
+  _ -> staysWhole
+
+// At how many heights the white of a glyph is measured, evenly from the baseline to its top.
+private val heights = 200
+
+// Further out than any ink.
+private val far = 1.0e300
+
+// The white beside the ink above the baseline of a glyph with this outline and these measures. At a height where the ink is
+// further in than `depth` the white counts as that: what is deeper is inside the letter. A height without ink, as between an i
+// and its dot, does not count. `None` where there is no ink above the baseline.
+whiteIn(contours: Vector[Contour], extents: GlyphExtents, depth: real) -> Option[SideWhite]
+  if contours.isEmpty or extents.ascent <= 0.0 then return None
+  val advance = extents.advance
+  val step = extents.ascent / real(heights)
+  val first = Array.fill(heights, far)
+  val last = Array.fill(heights, -far)
+  // where the outline has been followed to
+  var ax = 0.0
+  var ay = 0.0
+  // the first of the heights that is not below `y`
+  rowAt(y: real) -> int = math.max(0, math.min(heights, math.ceil(y / step - 0.5).toInt))
+  lineTo(bx: real, by: real)
+    for row in rowAt(math.min(ay, by))..<rowAt(math.max(ay, by))
+      val x = ax + ((real(row) + 0.5) * step - ay) * (bx - ax) / (by - ay)
+      first(row) = math.min(first(row), x)
+      last(row) = math.max(last(row), x)
+    ax = bx
+    ay = by
+  // sixteen straight steps, by the weights that a cubic curve has for its points
+  curveTo(px: real, py: real, qx: real, qy: real, bx: real, by: real)
+    val (sx, sy) = (ax, ay)
+    for i in 1..16
+      val t = real(i) / 16.0
+      val u = 1.0 - t
+      val (s, p, q, b) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+      lineTo(s * sx + p * px + q * qx + b * bx, s * sy + p * py + q * qy + b * by)
+  for contour in contours
+    ax = contour.x
+    ay = contour.y
+    for edge in contour.edges do edge.controls match
+      [(px, py), (qx, qy)] -> curveTo(px, py, qx, qy, edge.x, edge.y)
+      [(cx, cy)] ->
+        // the cubic curve that is this quadratic one has its controls two thirds of the way to the one of this
+        curveTo(
+          (ax + 2.0 * cx) / 3.0,
+          (ay + 2.0 * cy) / 3.0,
+          (edge.x + 2.0 * cx) / 3.0,
+          (edge.y + 2.0 * cy) / 3.0,
+          edge.x,
+          edge.y,
+        )
+      _ -> lineTo(edge.x, edge.y)
+    lineTo(contour.x, contour.y)
+  var left = 0.0
+  var right = 0.0
+  var inked = 0
+  for row in 0..<heights
+    if first(row) <= last(row)
+      left += math.min(depth, first(row))
+      right += math.min(depth, advance - last(row))
+      inked += 1
+  if inked == 0 then None else Some(SideWhite(left / real(inked), right / real(inked)))
+
+// The white beside a stem in a font with these glyphs: the mean of n and H, or that of the one there is. `None` where there is
+// neither, or no x, by whose height the depth of the white is measured.
+whiteOfStems(index: char -> int, white: int -> Option[SideWhite]) -> Option[SideWhite]
+  if index('x') == 0 then return None
+  val stems = ['n', 'H'].map(index).filter(_ != 0).flatMap(white)
+  if stems.isEmpty then None
+  else
+    val count = real(stems.length)
+    Some(SideWhite(stems.map(_.left).sum / count, stems.map(_.right).sum / count))
+
+// Whether `c` draws nothing beside a letter: a mark over or under it, or a sign of how letters are joined.
+private isOnLetter(c: char) -> bool = c >= firstMark and (generalCategory(c) match
+  GeneralCategory.NonspacingMark | GeneralCategory.EnclosingMark | GeneralCategory.Format -> true
+  _ -> false)
+
+// The first of the places from `from` to before `until` that `shows`, or the last of them; -1 where none does.
+private outermostPlace(from: int, until: int, first: bool, shows: int -> bool) -> int
+  var at = if first then from else until - 1
+  while from <= at < until
+    if shows(at) then return at
+    at += if first then 1 else -1
+  -1
+
+// What the characters of `chars` from `from` to before `until`, which are drawn together, are at an edge that `outermost` is
+// the nearest of them to.
+private signIn(chars: Vector[char], from: int, until: int, outermost: char) -> EdgeSign
+  if outermost == '.' and (chars.lift(from - 1) == Some('.') or chars.lift(until) == Some('.')) then
+    return Wide
+  if until - from == 1 then return signOf(outermost)
+  val said = chars.slice(from, until).filter(c -> not isOnLetter(c))
+  if said.length > 1 and (said.forall(_ == '.') or said.forall(isHyphen)) then Wide
+  // a mark and a letter in one glyph
+  elif isLightMark(outermost) and not said.forall(isLightMark) then Lettered
+  else signOf(outermost)
+
+impl GlyphRun
+  // What the run, set `width` wide, has at its `right` or its left as it is seen, whichever way it is read.
+  //
+  // A mark over a letter is passed over. A full stop beside another is a piece of an ellipsis, and two or more hyphens that the
+  // font draws as one sign are a dash. Of a run whose text is not known, and of a sign drawn in pieces, nothing hangs.
+  sideAt(right: bool, width: real) -> RunSide
+    if glyphs.isEmpty then return Unseen
+    if text.isEmpty or inPieces or font.monospace then return LetterAt(0.0, Some(0.0))
+    val chars = text.chars
+    val fromStart = right == fromRight
+    val count = if parts.isEmpty then math.min(chars.length, glyphs.length) else parts.length
+    var c = if fromStart then 0 else chars.length
+    var g = if fromStart then 0 else glyphs.length
+    var met: RunSide = Unseen
+    for k in 0..<count
+      // where nothing says which glyphs set which characters, each is taken to have one, from this side on
+      val part =
+        if parts.isEmpty then RunPart(1, 1) else parts(if fromStart then k else count - 1 - k)
+      if not fromStart
+        c -= part.chars
+        g -= part.glyphs
+      val said = outermostPlace(c, c + part.chars, fromStart, i -> not isOnLetter(chars(i)))
+      val drawn = outermostPlace(g, g + part.glyphs, fromStart, i -> not glyphs(i).attached)
+      if said >= 0 and drawn >= 0
+        val glyph = glyphs(drawn)
+        val outermost = chars(said)
+        val itsFont = fontOf(glyph)
+        val extents = itsFont glyphExtents glyph.glyph
+        if outermost.isWhitespace then return LetterAt(0.0, None)
+        elif outermost.isSpaceChar then
+          if met == Unseen then met = HeldSpace
+        elif extents.hasInk or extents.advance > slack
+          protrusionAs(itsFont, glyph.glyph, signIn(chars, c, c + part.chars, outermost)) match
+            LightMark -> if met == Unseen then met = AllMarks
+            Stays(left, rightward) ->
+              val own = if right then rightward else left
+              val inward = if right then width - glyph.x - extents.advance else glyph.x
+              val hang = met match
+                Unseen -> own
+                AllMarks -> inward + own
+                _ -> 0.0
+              return LetterAt(hang, Some(inward + own))
+      if fromStart
+        c += part.chars
+        g += part.glyphs
+    met
