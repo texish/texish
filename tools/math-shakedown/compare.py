@@ -61,19 +61,49 @@ def kpsewhich(name):
 
 
 class Fonts:
-    """The math font, which must be one file for both, and the text font of each: their two releases number the
-    glyphs differently."""
+    """The math font, which must be one file for both, the one that texish takes for what that lacks, and the text font of
+    each: their two releases number the glyphs differently. `chosen` is the file of another math font than Latin Modern
+    Math, and `hands` the features of its two alphabets of script letters, by `mathcal` and `mathscr`."""
 
-    def __init__(self, home):
+    def __init__(self, home, chosen=None, hands=None):
         ours = os.path.join(home, "fonts")
-        self.math = Font(kpsewhich("latinmodern-math.otf"))
-        if Font(os.path.join(ours, "LatinModernMath", "LatinModernMath-Regular.otf")).data != self.math.data:
-            sys.exit("texish and TeX Live do not have the same Latin Modern Math")
+        self.math_file = os.path.abspath(chosen or kpsewhich("latinmodern-math.otf"))
+        self.chosen, self.hands = chosen is not None, hands or {}
+        self.math = Font(self.math_file)
         self.tex_words = Font(kpsewhich("lmroman10-regular.otf"))
         self.words = Font(os.path.join(ours, "LatinModernRoman", "lmroman10-regular.otf"))
+        # the math fonts of the Computer Modern family number the letters as the text font does, and draw them so
+        a = ord("a")
+        self.apart = self.math.char_to_glyph[a] != self.words.char_to_glyph[a]
+        other = os.path.join(ours, "NewComputerModernMath", "NewCMMath-Regular.otf")
+        self.stand_in = Font(other) if self.apart else None
+
+    def word(self, char):
+        """What stands for a character of the text font."""
+        return tracer.words_key(char, self.math, self.apart)
+
+    def for_tex(self, features):
+        """The commands of unicode-math that choose the font."""
+        folder, file = os.path.split(self.math_file)
+        path = f"Path={folder}/" if self.chosen else ""
+        lines = [rf"\setmathfont{{{file}}}[{','.join(filter(None, [path, features]))}]"]
+        for option, ranges in [("mathcal", "cal,bfcal"), ("mathscr", "scr,bfscr")]:
+            if option in self.hands:
+                more = ",".join(filter(None, [path, features, f"RawFeature=+{self.hands[option]}"]))
+                lines.append(rf"\setmathfont{{{file}}}[range={{{ranges}}},{more}]")
+        return "".join(lines)
+
+    def for_texish(self):
+        """The command of texish that does. Latin Modern Math has no round hand."""
+        hands = self.hands if self.chosen else {"mathscr": "none"}
+        options = ",".join(f"{option}={feature}" for option, feature in hands.items())
+        return f"\\setmathfont{{{self.math_file}}}[{options}]"
 
 
 # --- LuaLaTeX
+
+LOST = re.compile(r"Missing character: There is no (\S+)")
+
 
 def set_with_tex(formulas, folder, fonts, script_forms, preamble=""):
     """The places of what LuaLaTeX sets: {(name, style, size): (items, box)}, in points with y up."""
@@ -93,7 +123,9 @@ def set_with_tex(formulas, folder, fonts, script_forms, preamble=""):
     if os.path.exists(out):
         os.remove(out)
     features = "" if script_forms else "script-features={},sscript-features={}"
-    source = (source.replace("@FEATURES@", features).replace("@DUMP@", os.path.join(HERE, "dump.lua"))
+    first, second = fonts.math.script_scales()
+    sizes = "".join(rf"\DeclareMathSizes{{{size}}}{{{size}}}{{{size * first:g}}}{{{size * second:g}}}" for size in SIZES)
+    source = (source.replace("@MATHFONT@", fonts.for_tex(features)).replace("@SIZES@", sizes).replace("@DUMP@", os.path.join(HERE, "dump.lua"))
               .replace("@OUT@", os.path.basename(out)).replace("@PREAMBLE@", preamble)
               .replace("@FORMULAS@", "\n".join(lines)))
     with open(os.path.join(folder, "formulas-run.tex"), "w") as f:
@@ -106,13 +138,15 @@ def set_with_tex(formulas, folder, fonts, script_forms, preamble=""):
     subprocess.run(["lualatex", "-interaction=nonstopmode", "formulas-run.tex"], cwd=folder,
                    capture_output=True, stdin=subprocess.DEVNULL)
 
-    failed, current = {}, None
+    failed, lacking, current = {}, {}, None
     with open(os.path.join(folder, "formulas-run.log"), encoding="utf-8", errors="replace") as f:
         for line in f:
             if line.startswith("@@ "):
                 current = line[3:].strip()
             elif line.startswith("! "):
                 failed.setdefault(current, line[2:].strip())
+            elif lost := LOST.match(line):
+                lacking.setdefault(current, []).append(lost[1])
     if None in failed or not os.path.exists(out):
         sys.exit(f"LuaLaTeX could not start (see {folder}/formulas-run.log)")
 
@@ -128,9 +162,9 @@ def set_with_tex(formulas, folder, fonts, script_forms, preamble=""):
             elif kind == "G":
                 size, file = files[values[0]]
                 glyph = int(values[1])
-                if not file.startswith("latinmodern-math"):
+                if file != os.path.basename(fonts.math_file):
                     char = fonts.tex_words.glyph_to_char.get(glyph) if "lmroman" in file else None
-                    glyph = tracer.words_key(char, fonts.math) if char else ("t", str(glyph))
+                    glyph = fonts.word(char) if char else ("t", str(glyph))
                 items.append(("g", glyph, int(values[2]) / POINT, int(values[3]) / POINT, size))
             elif kind == "R":
                 items.append(("r", *(int(v) / POINT for v in values)))
@@ -141,7 +175,7 @@ def set_with_tex(formulas, folder, fonts, script_forms, preamble=""):
         if text:
             name, style, size = text.split()
             result.pop((name, style, int(size)), None)
-    return result, failed
+    return result, failed, lacking
 
 
 def from_first(items):
@@ -169,7 +203,8 @@ def set_with_texish(formulas, folder, fonts, program, home, size):
     while jobs:
         with open(source, "w") as f:
             f.write(f"\\font lmroman {size} regular\\baselineskip {size * 1.2}pt"
-                    "\\abovedisplayskip 10pt\\belowdisplayskip 10pt\\parskip 0pt\n")
+                    "\\abovedisplayskip 10pt\\belowdisplayskip 10pt\\parskip 0pt"
+                    f"{fonts.for_texish()}\n")
             f.write("\n".join(line for _, _, line in jobs) + "\n")
         error = tracer.run(program, home, source, trace, os.path.join(folder, f"{size}.pdf"))
         if error is None:
@@ -185,10 +220,10 @@ def set_with_texish(formulas, folder, fonts, program, home, size):
     result = {}
     if not jobs:
         return result, failed
-    drawn = [page for page in tracer.pages(trace, fonts.math, fonts.words) if page]
+    drawn = [page for page in tracer.pages(trace, fonts.math, fonts.words, fonts.stand_in) if page]
     if len(drawn) != len(jobs):
         sys.exit(f"{program} made {len(drawn)} pages of {len(jobs)} formulas")
-    marks = tuple(fonts.math.char_to_glyph[ord(c)] for c in "AB")
+    marks = tuple(fonts.word(ord(c)) for c in "AB")
     start = fonts.words.advance(fonts.words.char_to_glyph[ord("A")]) * size
     for (name, style, _), page in zip(jobs, drawn):
         first, last = page[0], page[-1]
@@ -365,13 +400,13 @@ def measure(formulas, program, home, folder, fonts, script_forms, preamble=""):
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         tex = pool.submit(set_with_tex, formulas, folder, fonts, script_forms, preamble)
         texish = [pool.submit(set_with_texish, formulas, folder, fonts, program, home, size) for size in SIZES]
-        theirs, tex_failed = tex.result()
+        theirs, tex_failed, lacking = tex.result()
         ours, failed = {}, {}
         for one in texish:
             items, errors = one.result()
             ours.update(items)
             failed.update(errors)
-    return ours, theirs, failed, tex_failed
+    return ours, theirs, failed, tex_failed, lacking
 
 
 SELF_TEST = r"""
@@ -388,7 +423,7 @@ def self_test(program, home, folder, fonts):
     with open(path, "w") as f:
         f.write(SELF_TEST)
     formulas = corpus(files=[path])
-    ours, theirs, failed, tex_failed = measure(formulas, program, home, folder, fonts, True)
+    ours, theirs, failed, tex_failed, _ = measure(formulas, program, home, folder, fonts, True)
     if failed or tex_failed:
         sys.exit(f"the self-test could not be set: {failed} {tex_failed}")
     checks = []
@@ -442,6 +477,9 @@ def main():
     parser.add_argument("--show", action="store_true", help="list every glyph and rule of each")
     parser.add_argument("--no-script-forms", action="store_true",
                         help="have LuaLaTeX set scripts without the font's forms for them (its ssty feature)")
+    parser.add_argument("--math-font", metavar="FILE", help="the font of the formulas instead of Latin Modern Math")
+    parser.add_argument("--mathcal", metavar="FEATURE", help="its feature that has the letters of \\mathcal, as ss03")
+    parser.add_argument("--mathscr", metavar="FEATURE", help="its feature that has the letters of \\mathscr, as ss01")
     parser.add_argument("--preamble", metavar="FILE",
                         help="TeX code read before the formulas: give LuaLaTeX a fault of texish, and the formulas "
                              "it explains agree")
@@ -455,7 +493,10 @@ def main():
     folder = os.path.abspath(options.out) if options.out else tempfile.mkdtemp(prefix="math-shakedown-")
     os.makedirs(folder, exist_ok=True)
     program = tracer.traced(engine, os.path.join(tempfile.gettempdir(), "math-shakedown-engines"))
-    fonts = Fonts(options.home)
+    hands = {name: value for name, value in [("mathcal", options.mathcal), ("mathscr", options.mathscr)] if value}
+    if hands and not options.math_font:
+        parser.error("--mathcal and --mathscr are of a font that --math-font names")
+    fonts = Fonts(options.home, options.math_font, hands)
     if options.self_test:
         sys.exit(0 if self_test(program, options.home, folder, fonts) else 1)
     styles = [(WHOLE, "")] if options.whole else STYLES
@@ -465,8 +506,10 @@ def main():
     if options.preamble:
         with open(options.preamble) as f:
             preamble = f.read()
-    ours, theirs, failed, tex_failed = measure(formulas, program, options.home, folder, fonts,
+    ours, theirs, failed, tex_failed, lacking = measure(formulas, program, options.home, folder, fonts,
                                                not options.no_script_forms, preamble)
+    # where the font has not all the characters texish takes them from another, and there is nothing to compare with
+    ours = {key: value for key, value in ours.items() if " ".join(map(str, key)) not in lacking}
     show = options.show or options.formula is not None
     records = report(formulas, ours, theirs, fonts, options.tolerance, show)
     with open(os.path.join(folder, "results.json"), "w") as f:
@@ -486,6 +529,11 @@ def main():
         print(f"texish cannot set {name}: {why}")
     for text, why in tex_failed.items():
         print(f"LuaLaTeX cannot set {text}: {why}")
+    lost = {}
+    for text, characters in lacking.items():
+        lost.setdefault(text.split()[0], set()).update(characters)
+    for name, characters in lost.items():
+        print(f"the font has not all of {name}: {' '.join(sorted(characters))}")
     same = sum(r["same"] for r in records)
     print(f"{len(formulas)} formulas, {len(records)} settings compared: {same} the same within "
           f"{options.tolerance}pt, {len(records) - same} not; {time.time() - began:.0f} s; files in {folder}")

@@ -8,14 +8,16 @@ val environmentLimit: int = 10_000
 // Environments, hooks, and the reading of a text as input.
 private registerEnvironments(processor: Processor)
   val hooks = mutable.Map[string, Code]()
-  processor.registerAction("addtohook", (p, place) -> addToHook(p, place, hooks))
-  processor.registerAction("usehook", (p, place) -> useHook(p, place, hooks), Steers)
+  for name in ["AddToHook", "addtohook"]
+    processor.registerAction(name, (p, place) -> addToHook(p, name, place, hooks))
+  for name in ["UseHook", "usehook"]
+    processor.registerAction(name, (p, place) -> useHook(p, name, place, hooks), Steers)
 
   val environments = mutable.Map[string, Environment]()
   define(
       command: string,
       isNew: bool,
-      read: (Processor, Option[Position]) -> Result[Environment, TexishError],
+      read: (Processor, EnvironmentName, Option[Position]) -> Result[Environment, TexishError],
   ) =
     processor.registerNote(command, (p, place) ->
       defineEnvironment(p, place, command, isNew, environments, read))
@@ -45,31 +47,49 @@ private data Environment
 // in the last paragraph of the body.
 data OpenEnvironment(name: string, end: Span, endsInParagraph: bool)
 
-// `\addtohook name {code}`: adds code to what `\usehook name` runs, for good even in a group. The code is
+// `\AddToHook{name}{code}`: adds code to what `\UseHook{name}` runs, for good even in a group. The code is
 // kept as written, so it may use what is defined only later.
 private addToHook(
     processor: Processor,
+    command: string,
     place: Option[Position],
     hooks: mutable.Map[string, Code],
 ) -> Outcome
   processor.handler.reach = Here
-  val name = processor.readNewName("addtohook", place)?
+  val name = processor.nameInBraces(command, place)? match
+    Some(name) -> name
+    None -> processor.readNewName(command, place)?
   val code = processor.moduleBody(processor.readBareArgument(place)?)
   processor.handler.variables.noteEntry(hooks, name)
   hooks(name) = Code(hooks.get(name).fold([], _.tokens) ++ code)
   Ok(())
 
-// `\usehook name`: runs the code added to a hook, in the order it was added. A hook that has none does
+// `\UseHook{name}`: runs the code added to a hook, in the order it was added. A hook that has none does
 // nothing.
 private useHook(
     processor: Processor,
+    command: string,
     place: Option[Position],
     hooks: mutable.Map[string, Code],
 ) -> Outcome
-  val name = processor.readIdentifier(place)?
+  val name = processor.nameInBraces(command, place)? match
+    Some(name) -> name
+    None -> processor.readIdentifier(place)?
   hooks.get(name) match
-    Some(code) -> processor.expandCode(s"usehook $name", [], code, place, hasScope = false)
+    Some(code) -> processor.expandCode(s"$command $name", [], code, place, hasScope = false)
     None -> Ok(())
+
+impl Processor
+  // The name that `command` has in braces, which may be put together by commands and parameters. None, with nothing taken,
+  // where no brace comes next.
+  private nameInBraces(
+      command: string,
+      place: Option[Position],
+  ) -> Result[Option[string], TexishError]
+    skipSpaces()
+    if peekToken() is not BeginGroup(at) then return Ok(None)
+    val name = evalStringArgument(place)?.toString.trim
+    if isName(name) then Ok(Some(name)) else failure(noName(command, name), at orElse place)
 
 // Defines an environment, for good, so that a package can give one to a document. `read` reads the definition
 // after the name.
@@ -84,13 +104,21 @@ private defineEnvironment(
     command: string,
     isNew: bool,
     environments: mutable.Map[string, Environment],
-    read: (Processor, Option[Position]) -> Result[Environment, TexishError],
+    read: (Processor, EnvironmentName, Option[Position]) -> Result[Environment, TexishError],
 ) -> Outcome
   processor.handler.reach = Here
+  val options = if command.endsWith("rawenvironment") then [] else ["endinpar"]
+  val given = processor.bracketsOf(command, options, place, switches = options)?
   // a star may be a part of the name
   processor.partNameFrom(rest -> rest.startsWith("[") or rest.startsWith("<"))
+  processor.skipArgumentSpaces()
+  val isInBraces = processor.peekToken() is BeginGroup(_)
   val name = processor.readEnvName(place)?
-  val environment = read(processor, place)?
+  val named = EnvironmentName(s"\\$command{$name}", isInBraces)
+  val environment = read(processor, named, place)? match
+    Processed(params, begin, end, inParagraph) ->
+      Processed(params, begin, end, inParagraph or given.isOn("endinpar"))
+    other -> other
   val standing = processor.handler.standingOf(name)
   if standing == Fixed
     return failure(s"\\$command: the environment '$name' is built in and cannot be replaced", place)
@@ -125,29 +153,31 @@ private sameEnvironment(x: Environment, y: Environment) -> bool = (x, y) match
   (Verbatim(code), Verbatim(code2)) -> sameBody(code, code2)
   _ -> false
 
-// `\newenvironment name [endinpar:on] [param…] {begin} {end}`.
+// `\newenvironment[endinpar]{name}[parameters]{begin}{end}`, after the name.
 private readEnvironment(
     processor: Processor,
-    place: Option[Position],
-) -> Result[Environment, TexishError]
-  val given =
-    processor.optionsOf("newenvironment", ["endinpar"], place, switches = ["endinpar"])?
-  val inParagraph = given.isOn("endinpar")
-  val params = processor.readMacroParams(place)?
-  val begin = processor.moduleBody(processor.readBareArgument(place)?)
-  val end = processor.moduleBody(processor.readBareArgument(place)?)
-  warnOfHidden(processor, "an environment", params, [begin, end], place)
-  val names = params.map(_.name)
-  Ok(Processed(params, Code(begin, names), Code(end, names), inParagraph))
-
-// `\newrawenvironment name {code}`: an environment whose body is not processed where it stands. The body is put
-// as written in the variable `rawbody`, and the directory of its file in `rawdir`, and the code is run in a
-// group. It may keep both, for a later `\scantokens dir:{…}` to set the body as if it stood in its own file.
-private readRawEnvironment(
-    processor: Processor,
+    named: EnvironmentName,
     place: Option[Position],
 ) -> Result[Environment, TexishError] =
-  Ok(Verbatim(Code(processor.moduleBody(processor.readBareArgument(place)?))))
+  if not named.isInBraces or processor.hasSpacedParams()?
+    readSpacedEnvironment(processor, place)
+  else readListedEnvironment(processor, named.owner, place)
+
+// `\newrawenvironment{name}{code}`: an environment whose body is not processed where it stands. The body is put
+// as written in the variable `rawbody`, and the directory of its file in `rawdir`, and the code is run in a
+// group. It may keep both, for a later `\scantokens[dir=…]` to set the body as if it stood in its own file.
+private readRawEnvironment(
+    processor: Processor,
+    named: EnvironmentName,
+    place: Option[Position],
+) -> Result[Environment, TexishError]
+  val written = processor.readBareArgument(place)?
+  if named.isInBraces then checkSigns(written, "\\newenvironment{…}", isInNumbered = false)?
+  Ok(Verbatim(Code(processor.moduleBody(written))))
+
+// The name that an environment is defined by, as an error has it, with the command before it. It `isInBraces` where it is
+// written so.
+private data EnvironmentName(owner: string, isInBraces: bool)
 
 // `\begin{name}`: opens a group and runs in it the code that begins the environment. An environment whose
 // body is read verbatim is all done here, its `\end` included, and so is one the handler builds.
@@ -227,11 +257,14 @@ private endBody(processor: Processor) -> Outcome
 private val endParagraphName: string = "end@par"
 
 // `\scantokens{text}`: reads the text an argument is worth as if it had been written here, so that the
-// commands in it that read verbatim do. With `dir:D` before the argument it is read as if from a file in
+// commands in it that read verbatim do. With `[dir=D]` before the argument it is read as if from a file in
 // the directory D, from which its listings are then found.
 private scanTokens(processor: Processor, place: Option[Position]) -> Outcome
+  val bracketed = processor.bracketsOf("scantokens", ["dir"], place)?
   processor.skipSpaces()
   val dir = processor.peekToken() match
+    _ if not bracketed.isEmpty ->
+      bracketed.get("dir").map(_.toString.trim).filter(_.nonEmpty)
     Text(s, _) if s.startsWith("dir:") ->
       processor.nextToken()
       val given = s.stripPrefix("dir:")

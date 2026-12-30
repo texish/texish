@@ -2,9 +2,48 @@ module texish.font
 
 import dev.avinlang.hocon
 import texish.lang.nearestTo
+import texish.math.{MathHands, ScriptHand, Unsaid}
 import texish.sections.{SectionReader, kindOf}
 
 // A typeface as a manifest describes it, in its section `typeface`.
+
+// What the letters of a typeface are themselves, whatever typefaces go with it.
+data TypefaceKind
+  Serif
+  Sans
+  Mono
+
+// What a typeface is called in full, what it is, and which others go with it.
+data TypefaceTraits(
+    // Its name as people know it, `EB Garamond`.
+    title: Option[string] = None,
+
+    // `None` where it is for the tables of its fonts to say.
+    kind: Option[TypefaceKind] = None,
+
+    // The names of the typefaces that are its sans-serif and its monospaced.
+    sans: Option[string] = None,
+    mono: Option[string] = None,
+
+    // What formulas beside it are set in: a typeface by its name, or a font file by its path from the folder of the manifest,
+    // which [isFontFile] tells apart.
+    math: Option[string] = None,
+
+    // For a math font, where it has the two hands of script letters.
+    hands: MathHands = MathHands(),
+)
+
+impl TypefaceTraits
+  // The name of the typeface that goes with it for the member `role`, `sans` or `mono`.
+  companion(role: string) -> Option[string] = role match
+    "sans" -> sans
+    "mono" -> mono
+    _ -> None
+
+// `name` as names of typefaces are compared: capitals, spaces and hyphens do not count, nor does a space that holds its words
+// together.
+plainName(name: string) -> string =
+  name.normalize(Nfc).toLower.filter(c -> not c.isWhitespace and c != '\u{a0}' and c != '-')
 
 // One font file of a typeface, by its path from the folder of the manifest. The style is that which the file says it has,
 // where none is given.
@@ -27,6 +66,10 @@ data TypefaceBlock(
 
     // The faces, each with the place of its file; `None` where the section does not list them.
     faces: Option[Vector[(TypefaceFace, hocon.Place)]],
+    traits: TypefaceTraits = TypefaceTraits(),
+
+    // The file of its math font, where it comes with one, and the place of that.
+    mathFile: Option[(string, hocon.Place)] = None,
 )
 
 // A typeface that a project brings: from a package, or from a folder in its own `fonts/`.
@@ -37,6 +80,7 @@ data BroughtTypeface(
     root: string,
     faces: Vector[TypefaceFace],
     script: Option[string] = None,
+    traits: TypefaceTraits = TypefaceTraits(),
 
     // Whether it is from a package. Such a one stands in for what another typeface has not.
     isPackage: bool = true,
@@ -45,7 +89,11 @@ data BroughtTypeface(
     problem: Option[string] = None,
 )
 
-private val typefaceFields = ["license", "script", "ligatures", "faces"]
+private val typefaceFields = [
+  "title", "kind", "sans", "mono", "math", "mathcal", "mathscr", "license", "script", "ligatures",
+  "faces",
+]
+
 private val faceFields = ["file", "style", "ligatures"]
 
 // What a manifest calls the sets of characters that a face may form from those that are typed.
@@ -56,13 +104,17 @@ private val formedNames: Vector[(string, Set[char])] = [
   ("none", Set.empty()),
 ]
 
-// Reads `value`, the section `typeface` of the file that `reader` reads.
+private val kindNames: Vector[(string, TypefaceKind)] =
+  [("serif", Serif), ("sans", Sans), ("mono", Mono)]
+
+// Reads `value`, the section `typeface` of the file that `reader` reads, for the typeface with the short name `called`.
 readTypefaceBlock(
     reader: SectionReader,
     value: hocon.Value,
-) -> Result[TypefaceBlock, string] = BlockReader(reader).read(value)
+    called: Option[string] = None,
+) -> Result[TypefaceBlock, string] = BlockReader(reader, called).read(value)
 
-private class BlockReader(reader: SectionReader)
+private class BlockReader(reader: SectionReader, called: Option[string])
   read(value: hocon.Value) -> Result[TypefaceBlock, string]
     val fields = reader.fieldsOf("typeface", value)?
     for field in fields
@@ -81,7 +133,75 @@ private class BlockReader(reader: SectionReader)
     val faces = given("faces") match
       Some(said) -> Some(facesOf(said, ligatures)?)
       None -> None
-    Ok(TypefaceBlock(license, script, ligatures, faces))
+    val traits = traitsOf(given)?
+    val mathFile =
+      traits.math.filter(isFontFile).map(file -> (file, given("math").fold(value.place, _.place)))
+    Ok(TypefaceBlock(license, script, ligatures, faces, traits, mathFile))
+
+  private traitsOf(given: string -> Option[hocon.Value]) -> Result[TypefaceTraits, string]
+    val title = given("title") match
+      Some(said) -> Some(nameIn("typeface.title", said, "Harbor Signs")?)
+      None -> None
+    val kind = given("kind") match
+      Some(said) -> Some(kindIn(said)?)
+      None -> None
+    isItself(name: string) -> bool =
+      (called.toVector ++ title.toVector).map(plainName) contains plainName(name)
+    // the typeface that `key` names, for one that is not of the kind `own` itself
+    companion(key: string, own: TypefaceKind) -> Result[Option[string], string] =
+      given(key) match
+        Some(said) ->
+          val name = nameIn(s"typeface.$key", said, s"Harbor ${key.capitalize}")?
+          if isItself(name) or kind == Some(own) then
+            reader.wrong(
+              said.place,
+              s"typeface.$key is another typeface that goes with this one; one that is that itself has kind = \"$key\" alone",
+            )
+          else Ok(Some(name))
+        None -> Ok(None)
+    val math = given("math") match
+      Some(said) ->
+        val name = nameIn("typeface.math", said, "Harbor Math")?
+        if isItself(name) then
+          return reader.wrong(
+            said.place,
+            "typeface.math is another typeface, or a font file, that formulas beside this one are set in",
+          )
+        Some(name)
+      None -> None
+    hand(key: string) -> Result[ScriptHand, string] = given(key) match
+      Some(said) -> handIn(s"typeface.$key", said)
+      None -> Ok(Unsaid)
+    Ok(TypefaceTraits(
+      title,
+      kind,
+      companion("sans", Sans)?,
+      companion("mono", Mono)?,
+      math,
+      MathHands(hand("mathcal")?, hand("mathscr")?),
+    ))
+
+  private handIn(what: string, value: hocon.Value) -> Result[ScriptHand, string]
+    val said = reader.textOf(what, value, "ss01")?
+    ScriptHand.read(said) match
+      Some(hand) -> Ok(hand)
+      None -> reader.wrong(
+        value.place,
+        s"$what is the feature that has these letters, by its four letters, such as \"ss01\", or none where the font has them not, and not '$said'",
+      )
+
+  // A name with something in it that counts.
+  private nameIn(what: string, value: hocon.Value, example: string) -> Result[string, string]
+    val name = reader.textOf(what, value, example)?.trim
+    if plainName(name).isEmpty
+      reader.wrong(value.place, s"$what is a name, such as \"$example\", and has no letter")
+    else Ok(name)
+
+  private kindIn(value: hocon.Value) -> Result[TypefaceKind, string]
+    val name = reader.textOf("typeface.kind", value, "sans")?
+    kindNames.find(_.0 == name) match
+      Some((_, kind)) -> Ok(kind)
+      None -> reader.wrong(value.place, s"typeface.kind is serif, sans or mono, and not '$name'")
 
   private checkKey(
       what: string,

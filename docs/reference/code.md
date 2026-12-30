@@ -24,7 +24,7 @@ clear
 | `\codefile lines:3-9 {bell.py}` | some of its lines |
 | `\codefile region:loop {bell.py}` | the part between the comments `tag::loop[]` and `end::loop[]` in it, `# tag::loop[]` in Python |
 | `\begin{verbatim}…\end{verbatim}` | text as it is, without colors, as what a program prints |
-| `\verbatimfile{log.txt}` | the same from a file; it takes `lines:` and `region:` too |
+| `\verbatiminput{log.txt}` | the same from a file; it takes `lines:` and `region:` too |
 
 The options stand in brackets with commas, on the line of the `\begin`; for the commands that read a file they may also stand before
 the braces, without commas:
@@ -73,7 +73,7 @@ themselves.
 |---|---|---|---|
 | `codetheme` | | the colors: `onelight`, `onedark`, `monokai`, `dracula`, `solarized-light`, `solarized-dark`, `github-light`, `github-dark`, `gruvbox-light`, `gruvbox-dark`, `nord`, `tokyo-night`, `catppuccin-mocha`, or `print` for black ink | `onelight` |
 | `codelang` | | the language where a `code` names none | |
-| `codefont` | `verbatimfont` | the typeface; `mono` is the monospaced one of the text | `jetbrains`, `mono` |
+| `codefont` | `verbatimfont` | the typeface; `mono` is the monospaced one of the text. As a command, `\setfontfamily\codefont{…}[…]`, it may be a [file and have options](fonts.md#files-and-features) | `jetbrains`, or what `\setmonofont` says; `mono` |
 | `codesize` | `verbatimsize` | the size | that of the text |
 | `codefeatures` | `verbatimfeatures` | features of the font, as for [`\fontfeatures`](fonts.md#typeface-and-size) | |
 | `codeleading` | `verbatimleading` | from line to line | 1.2 times the size |

@@ -1,0 +1,63 @@
+module texish.opentype
+
+import avin.binary
+import avin.binary.BinaryReader
+
+// The glyphs that a font has for a character with a variation selector after it, such as the empty set U+2205 with U+FE00, which is
+// a zero with a stroke. They are in the subtable of `cmap` in format 14.
+class VariationSequences private (selectors: Map[int, SelectedGlyphs])
+  // The glyph for `c` with `selector` after it, where the font knows the two together. It may say that it is the one that it has for
+  // the character alone, which is `usual`.
+  glyphOf(c: char, selector: char, usual: int) -> Option[int] =
+    selectors.get(int(selector)).flatMap(there ->
+      there.own.get(int(c)).orElse(Option.when(there.isUsual(int(c)), usual)))
+
+// What one selector does: the characters that it leaves as they are, by the first and the last of each run of them, and the
+// glyphs of the others.
+private data SelectedGlyphs(asUsual: Vector[(int, int)], own: Map[int, int])
+
+impl SelectedGlyphs
+  private isUsual(code: int) -> bool = asUsual.exists((first, last) -> first <= code <= last)
+
+object VariationSequences
+  // Those that the table `cmap` in `bytes` has; `None` where it has none, or they are malformed.
+  read(bytes: Array[byte]) -> Option[VariationSequences] = binary.read(bytes, parse).ok.flatten
+
+  private parse(r: BinaryReader) -> Option[VariationSequences]
+    r skip 2
+    val places = Vector.fill(r.u16(), placeOf(r))
+    val start = places.find(at -> r.u16At(at) == sequenceFormat)?
+    r seek start + 6
+    val records = Vector.fill(countOf(r, 11), (r.u24(), r.u32(), r.u32()))
+    val selectors = records.map((selector, usual, own) ->
+      val asUsual = if usual == 0 then [] else rangesAt(r, start + usual)
+      val glyphs = if own == 0 then Map.empty[int, int]() else glyphsAt(r, start + own)
+      (selector, SelectedGlyphs(asUsual, glyphs)))
+    Some(VariationSequences(selectors.toMap))
+
+  // The place of the next subtable that the head of the table names.
+  private placeOf(r: BinaryReader) -> long
+    r skip 4
+    r.u32()
+
+  private rangesAt(r: BinaryReader, at: long) -> Vector[(int, int)]
+    r seek at
+    Vector.fill(countOf(r, 4), rangeFrom(r))
+
+  private rangeFrom(r: BinaryReader) -> (int, int)
+    val first = r.u24()
+    (first, first + r.u8())
+
+  private glyphsAt(r: BinaryReader, at: long) -> Map[int, int]
+    r seek at
+    Vector.fill(countOf(r, 5), (r.u24(), r.u16())).toMap
+
+  // How many records of `size` bytes there are to come, of which the font says the number. One that says more than there is room
+  // for is malformed.
+  private countOf(r: BinaryReader, size: int) -> int
+    val count = r.u32()
+    if count * long(size) > long(r.remaining)
+      r reject "more records than the table has room for"
+    int(count min long(r.remaining / size))
+
+private val sequenceFormat = 14

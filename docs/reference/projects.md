@@ -207,6 +207,13 @@ them needs `\loadfont` or `\use`. There are four ways to have one more:
 | to be kept with the document | put its folder in `fonts/` of the project |
 | a [package](#packages), with a section `typeface` | `texish add` and its name |
 
+**The name in `\typeface` is the short one**, that of the folder or on the left in `packages`, **or the full one**: that of the family in Google
+Fonts, the `title` of a package, or for a folder the family name in its font files. Capitals, spaces and hyphens do not count.
+
+Where several have one name, the first of these places that has it settles which is meant: the folders of the project, its packages, and what texish knows. Within
+one place short names come before full ones. So a document has the same typeface on every machine. Only a short name written
+exactly as it stands in `texish.hocon`, or in [texish's own list](fonts.md#typeface-and-size), is always that typeface.
+
 ### Google Fonts
 
 [Google Fonts](https://fonts.google.com) has more than a thousand families, free to use in print and in PDF. Look there for one that you like, and add it by its
@@ -224,8 +231,8 @@ added lora 37 from Google Fonts: \typeface{lora} chooses it
 
 The document then begins with `\typeface{lora}`, and `\bfseries` and `\itshape` find the bold and the italic of the family. No account is needed.
 
-- **In a document the name is in small letters and without spaces**, as the last line says: `texish add "google:Playfair Display"`
-  gives `\typeface{playfairdisplay}`. The quotes are for the spaces. The address of the page on the family, copied from the
+- **In a document the name of the family does too**: after `texish add "google:Playfair Display"` it is `\typeface{Playfair Display}`, or
+  `\typeface{playfairdisplay}`. The quotes in the command are for the spaces. The address of the page on the family, copied from the
   browser, does as well as its name.
 - The name is that of Google Fonts with its capitals. For one in small letters the same with a capital for each word is tried.
 - **It is fetched once on a machine**, and all documents use it from then on, without the network. Only `texish add`, `texish update`
@@ -235,7 +242,7 @@ The document then begins with `\typeface{lora}`, and `\bfseries` and `\itshape` 
 - Sent are the name of the family and the version of texish, and nothing of you or the document.
 - The license of the family is kept beside its fonts. One for which none is given is not taken.
 
-In the manifest the family has an entry like a package. The name on the left is the one for `\typeface`, and may be another:
+In the manifest the family has an entry like a package. The name on the left is the short one, and may be another. `\typeface{heading}` and `\typeface{Playfair Display}` are here the same:
 
 ```hocon
 packages {
@@ -253,7 +260,7 @@ in `fonts/` of the project, as below.
 
 ### Folders of fonts
 
-**A folder in `fonts/` of the project is a typeface of that name.** It needs no manifest:
+**A folder in `fonts/` of the project is a typeface of that name**, and by the family name in its files. It needs no manifest:
 
 ```text
 harbor-lines/
@@ -283,6 +290,7 @@ another package brings it. In the package:
 ```hocon
 package { name = "signs", version = "1.0.0" }
 typeface {
+  title = "Harbor Signs"
   license = "OFL.txt"
   script = "Latn"
   faces = [
@@ -294,6 +302,11 @@ typeface {
 
 | Field | What it is |
 |---|---|
+| `title` | its full name. Without it only the name of the package is one |
+| `sans` `mono` | the typefaces that go with it, by one of their names: `\sans` and `\mono` in this one are set in them. The package names those that texish does not bring in its own `packages` |
+| `kind` | what it is itself, `sans` or `mono`, or `serif`; for one whose font files do not say so. A sans-serif has no `sans`, nor a monospaced a `mono` |
+| `math` | what formulas beside it are set in: a typeface by one of its names, or a font file of the package, `"fonts/Signs-Math.otf"`, which is none of its `faces`. Without it that is Latin Modern Math |
+| `mathcal` `mathscr` | for a typeface that is itself a math font: its feature with the letters of `\mathcal` or `\mathscr`, as `"ss01"`, or `none` where it has them not ([the math font](formulas.md#the-math-font)) |
 | `license` | the file with the text of the license. It has to be there: a typeface without it is refused |
 | `faces` | the font files, by their paths in the package. Without it they are all the `.ttf` and `.otf` files in `fonts/` itself |
 | `script` | the script it is made for, by its code in ISO 15924, as `Grek`; where another typeface lacks letters of that script, this one is asked for them first. A typeface for Latin letters is asked last |
@@ -510,7 +523,7 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `there is no texish.hocon in …, so it is no package, and no .ttf or .otf file, so it is no typeface` | the same; or name the folder within it that has the fonts |
 | `Google Fonts has no family 'playfair': …` | write the name as it is at [fonts.google.com](https://fonts.google.com), with its capitals and spaces |
 | `'google:a/b': write the name of the family as Google Fonts has it, …` | give the name, or the address of its page |
-| `font for typeface 'lora' not found; if it is a family of Google Fonts: texish add google:Lora` | correct the name, or type the command. Whether there is such a family is not known before |
+| `there is no typeface 'lora'; if it is a family of Google Fonts: texish add google:Lora` | correct the name, or type the command. Whether there is such a family is not known before |
 | `lora 37 is not what texish.sum says: its fonts were changed; for the family as it is now: texish update` | update, and look at the pages again |
 | `lora 37: Google Fonts has Lora-Bold.ttf no longer; for the family as it is now: texish update` | the same |
 | `lora is not on this machine, and cannot be fetched from fonts.google.com: …` | do it again; the reason is that of the connection |
@@ -531,6 +544,7 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `the typeface 'signs' is a package here, and the folder fonts/signs too: …` | rename the folder, or take the package out |
 | `the typeface signs has no license file: its typeface.license names OFL.txt, which is not there` | put the text of the license there, or ask its author |
 | `the typeface signs has no font: …` | put the fonts in `fonts/`, or name them in `faces` |
+| `typeface 'signs' has its sans-serif from another: there is no typeface 'Harbor Sans'` | correct `sans` in the section `typeface`, or name that typeface in `packages` |
 | `typeface.faces: there is no 'fonts/signs.otf'; there is fonts/Signs.otf` | write the name as the file has it |
 | `'blod' is no style; did you mean bold?` | correct the style |
 | `typeface 'signs': fonts/A.otf and fonts/B.otf are both regular: …` | give one its `style`, or take it out of the folder |

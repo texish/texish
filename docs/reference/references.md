@@ -12,9 +12,9 @@ a reader of PDF shows. The headings, captions and citations that use these are i
 | `\href{https://example.com}{the site}` | words that are a link. A command in the address gives its text |
 | `\hypertarget{bell}{…}` | content that a link can lead to |
 | `\hyperlink{bell}{…}` | a link to it. Where nothing in the document has the name, texish warns, unless `optional:on` stands before the arguments |
-| `\breakaddress{…}` | text that is broken into lines as an address, and is no link |
+| `\nolinkurl{…}` | an address in the font of the text, broken into lines as one, and no link |
 
-In an address `%`, `#`, `~` and `//` are themselves. That of `\href` may have commands in it, as may one that a macro is given:
+In an address `%`, `#`, `~` and `//` are themselves. That of `\href` and `\nolinkurl` may have commands in it, as may one that a macro is given:
 
 ```texish
 \def harbor {https://example.com/harbor}
@@ -81,7 +81,7 @@ written by hand.
 
 | Command | What it does |
 |---|---|
-| `\newcounter{rule}` | a counter, at 0 |
+| `\newcounter{rule}` | a counter, at 0; `\newcounter{rule}[section]` is within `section` from the start |
 | `\stepcounter{rule}` | adds 1, and sets back those within it |
 | `\addtocounter{rule}{2}` `\setcounter{rule}{7}` | adds a number, or sets it |
 | `\value{rule}` | what it is, `value("rule")` in an expression |
@@ -90,15 +90,18 @@ written by hand.
 | `\counterexists{rule}` | whether there is one |
 
 A counter belongs to the whole document, whatever group it is changed in. All but `\newcounter` and `\counterexists` are an error where there
-is no such counter. The number of the page is none: `\global\set pageno {7}` sets it.
-`\arabic{4}`, `\roman{4}`, `\Roman{4}`, `\alph{4}`,
-`\Alph{4}` and `\fnsymbol{4}` print a number as 4, iv, IV, d, D and §: `\roman{\value{rule}}`.
+is no such counter. Two are there from the start: `page`, the number of the page, and `footnote`, that of the last footnote. To number the
+footnotes of each page from 1 use the setting [`footnoteperpage`](pages.md#footnotes-and-notes-in-the-margin), since a page is only known to have ended when text of the next has been read.
+
+`\arabic{rule}`, `\roman{rule}`, `\Roman{rule}`, `\alph{rule}`,
+`\Alph{rule}` and `\fnsymbol{rule}` print a counter that is at 4 as 4, iv, IV, d, D and §. They take a number too, `\roman{4}`, and a
+variable, which goes before a counter of the same name.
 
 ## Lists made of the whole document
 
 | Command | What it does |
 |---|---|
-| `\addcontentsline{contents}{1}{\value{rule}}{Nobody speaks}` | adds a line to a list: its level, number and title. The list may be one of your own |
+| `\addlistentry{contents}{1}{\value{rule}}{Nobody speaks}` | adds a line to a list: its level, number and title. The list may be one of your own |
 | `\contentsentry{1}{…}{…}` | the same for the list `contents` |
 | `\contentslist{rules}{ruleline}` | sets the lines of a list, each by a macro that is given the level, the number, the title and the page. Where nothing is ever filed in the list, texish warns, unless `optional:on` stands before the arguments |
 | `\listentries{contents}` | the same for a list of the package `document`, by its macro `contentsformat` |
@@ -120,8 +123,8 @@ A document makes its table of contents with `\tableofcontents` and its index wit
 
 | Command | What it does |
 |---|---|
-| `\pdfbookmark level:2 {…}` | an item in the outline that a reader shows beside the pages. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
-| `\pdfinfo{title}{The Harbor Bell}` | the title that the file has; also `author`, `subject`, `keywords` and `creator`, and nothing else. In a [project](projects.md) the manifest gives the first two and the keywords |
+| `\pdfbookmark[1]{…}{name}` | an item in the outline that a reader shows beside the pages, one level down; one deeper than `outlinedepth` is left out. The name may be left out; a `\hyperlink{name}{…}` leads here. It stands straight after the title: a group after a space is text. Lines of `contents` are in it by themselves, unless `outline:off` stands before their arguments |
+| `\hypersetup{pdftitle={The Harbor Bell}, pdfauthor={Ann Reed}}` | the title and the author that the file has; also `pdfsubject`, `pdfkeywords` and `pdfcreator`, and `linkcolor` and `urlcolor`, which are the settings of these names; nothing else. A value with a comma in it stands in braces. In a [project](projects.md) the manifest gives the first two and the keywords |
 
 The language that the PDF says it is in is that of most of its text, by [`\language`](fonts.md#languages).
 

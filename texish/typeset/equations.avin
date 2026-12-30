@@ -5,7 +5,7 @@ import texish.engine.{Param, VerticalMode}
 
 import texish.lang.{
   Code, FormulaForm, Num, Outcome, Position, Processor, TexishError, Token, Value, failure,
-  stripOuterBraces
+  stripOuterBraces, takeBracketed
 }
 
 import texish.layout.{Box, forceBreak, inhibitBreak, strut}
@@ -108,7 +108,7 @@ private registerEquations(t: Typesetting)
   // readily the larger `n` is, from 0, never, to 4, which it is where it is left out.
   t.processor.registerAction("allowdisplaybreaks", (p, place) ->
     val reach = t.takeReach()
-    val cost = byLevel("allowdisplaybreaks", p.readOptionalArg(), allowedCosts, place)?
+    val cost = byLevel("allowdisplaybreaks", p.readOptionalValue()?, allowedCosts, place)?
     t.assign(Param.interDisplayLinePenalty.name, Num(real(cost)), reach))
 
   for (name, belongs) in [
@@ -493,7 +493,7 @@ private takeBreak(line: Vector[Token]) -> Result[(Option[int], Vector[Token]), T
     depth += token.nesting
     if depth == 0 and token is Token.ControlSeq("displaybreak", at)
       val after = line.drop(i + 1)
-      val (level, rest) = takeBrackets(after) match
+      val (level, rest) = takeBracketed(after) match
         Some((inside, others)) -> (Some(inside), others)
         None -> (None, after)
       return Ok((Some(byLevel("displaybreak", level, breakCosts, at)?), line.take(i) ++ rest))
@@ -564,9 +564,9 @@ impl Typesetting
       params.glue(Param.aboveDisplaySkip).natural,
     ))
 
-// Where the lines of a display stand: how far apart the equations on a line are, and how far the first is from the left
-// margin.
-private data Stands(sep: real, left: real)
+// Where the lines of a display stand: how far apart the equations on a line are, and how far the lines are from the margin
+// that their numbers are not at.
+private data Stands(sep: real, margin: real)
 
 // How wide each of the `count` columns of `lines` is.
 private columnWidths(lines: Vector[SetRow], count: int) -> Vector[real] =
@@ -575,9 +575,10 @@ private columnWidths(lines: Vector[SetRow], count: int) -> Vector[real] =
 // Works out where the lines of a display stand in the width `room`, as amsmath does.
 //
 // The equations are spread over the width of the text, `equationSep` apart at least. A number has to be clear of what is
-// on its own line: twice as far from the margin as it is wide where the display is centred, and half an em from what
-// reaches to the margins. Where one is not, it is what the numbers leave that is shared out; and where that would bring
-// a line within half an em of its number too, the lines stand as if there were none and that number goes below its line.
+// on its own line, which ends twice as far from the margin as the number is wide. Where it does not, the line gives way: what
+// it leaves of the width beside its number is shared out over its own gaps, and all lines stand no further apart and no nearer
+// to the numbers than that. So the width of a line without a number counts for none. A number that would not be half an em
+// from its line however close the equations are goes below it, and moves nothing.
 //
 // Each line of a `gather` is centred by itself.
 private class Spreading(
@@ -595,59 +596,72 @@ private class Spreading(
 
   // How many gaps there are between the equations of a line, which has two columns to each.
   private val gaps =
-    if pattern == Alternating then real(math.max(1, (columns + 1) / 2) - 1) else 0.0
+    if pattern == Alternating and spread != Together then math.max(1, (columns + 1) / 2) - 1 else 0
 
   // Whether the lines reach to the margins, which one equation alone does not.
-  private val reaches = spread == ToMargins and gaps > 0.0
+  private val reaches = spread == ToMargins and gaps > 0
 
-  // How the lines stand where a number `width` wide has its room, or with 0 none has.
-  private standing(width: real) -> Stands
-    val before = if onLeft then width else 0.0
-    if reaches
-      val beside = if width > 0.0 then width + clear else 0.0
-      val sep = math.max(equationSep, (room - beside - content) / gaps)
-      Stands(sep, if onLeft then beside else 0.0)
-    else
-      val free = room - width - content
-      val sep = if spread == Together then 0.0 else math.max(equationSep, free / (gaps + 2.0))
-      Stands(sep, before + math.max(0.0, (free - gaps * sep) / 2.0))
+  // How close two equations on a line may come.
+  private val leastSep = if spread == Evenly or reaches then equationSep else 0.0
 
-  // How far what is on the line `i` is from the margin its number is at.
-  private besideLine(i: int, stands: Stands) -> real
+  // How far a number is from the line it is beside, at least, and where that is centred the line from the other margin.
+  private val besideNumber = if reaches then clear else 2.0 * clear
+
+  // How far the line `i` reaches from the margin its number is not at: past the columns up to the last one that has
+  // something on this line, each as wide as in the widest line, and that one as wide as it is here. With it, how many gaps
+  // there are on the way, which cells with nothing in them have too.
+  private reachOf(i: int) -> (real, int)
     val cells = lines(i).cells
     val shown = cells.indices.filter(j -> cells(j).width > 0.0)
-    if shown.isEmpty then return room
-    // where the cell in the column `j` begins
-    start(j: int) -> real
-      val within = if j rem 2 == 0 then widths(j) - cells(j).width else 0.0
-      stands.left + widths.take(j).sum + real(j / 2) * stands.sep + within
-    if onLeft then start(shown.head) else room - start(shown.last) - cells(shown.last).width
+    // a cell in an even column is at the right of it, and one in an odd column at the left
+    isAtRight(j: int) -> bool = j rem 2 == 0
+    if onLeft
+      val width = shown.headOption.fold(0.0, j ->
+        widths.drop(j + 1).sum + (if isAtRight(j) then cells(j).width else widths(j)))
+      (width, math.max(0, gaps - shown.headOption.getOrElse(0) / 2))
+    else
+      val width = shown.lastOption.fold(0.0, j ->
+        widths.take(j).sum + (if isAtRight(j) then widths(j) else cells(j).width))
+      (width, math.min(gaps, math.max(0, cells.length - 1) / 2))
 
   private numberWidth(i: int) -> real = lines(i).number.fold(0.0, _.width)
 
-  // Whether the number of the line `i` is where TeX has one beside a display in the middle.
-  private isClear(i: int, stands: Stands) -> bool
-    val width = numberWidth(i)
-    width == 0.0
-      or besideLine(i, stands) >= (if reaches then width + clear else 2.0 * width)
+  // Whether the number of the line `i` has room beside it, with the equations there as close as they may be.
+  private isBeside(i: int) -> bool
+    val number = numberWidth(i)
+    val (width, between) = reachOf(i)
+    number == 0.0 or width + real(between) * leastSep + number + besideNumber <= room + 0.0001
 
-  private isBeside(i: int, stands: Stands) -> bool
-    val width = numberWidth(i)
-    width == 0.0 or besideLine(i, stands) >= width + clear - 0.0001
+  // How equations with `between` gaps stand that leave `free` of the room.
+  private share(free: real, between: int) -> Stands
+    if reaches
+      // a line with no gap before its number asks nothing of the gaps
+      Stands(if between == 0 then room else math.max(leastSep, free / real(between)), 0.0)
+    else
+      val sep = if spread == Together then 0.0 else math.max(leastSep, free / real(between + 2))
+      Stands(sep, math.max(0.0, (free - real(between) * sep) / 2.0))
+
+  // `stands`, or what the number of the line `i` makes of it if that is not clear of its line.
+  private besideNumberOf(i: int, stands: Stands) -> Stands
+    val number = numberWidth(i)
+    val (width, between) = reachOf(i)
+    val beside = room - stands.margin - width - real(between) * stands.sep
+    if number == 0.0 or not isBeside(i) or beside >= 2.0 * number then return stands
+    val own = share(room - width - number - (if reaches then clear else 0.0), between)
+    Stands(math.min(stands.sep, own.sep), math.min(stands.margin, own.margin))
 
   // How the lines stand, all but those of a `gather`, which are centred one by one.
   stands -> Stands
-    val alone = standing(0.0)
-    val inTheWay = lines.indices.filter(i -> not isClear(i, alone)).map(numberWidth).maxOption
-    inTheWay match
-      None -> alone
-      Some(width) ->
-        val beside = standing(width)
-        if lines.indices.forall(i -> isBeside(i, beside)) then beside else alone
+    var found = share(room - content, gaps)
+    // from the last line to the first, as amsmath: what one gives way may be enough for the next
+    for i in lines.indices.reverse do found = besideNumberOf(i, found)
+    found
 
   // How far the line `i`, set as wide as the widest, is from the left margin, and whether its number goes below it.
   placeOf(i: int, stands: Stands) -> (real, bool)
-    if pattern != Gathered then return (stands.left, not isBeside(i, stands))
+    if pattern != Gathered
+      val rest = room - stands.margin - content - real(gaps) * stands.sep
+      return (if onLeft then math.max(0.0, rest) else stands.margin, not isBeside(i))
     val own = lines(i).cells.headOption.fold(0.0, _.width)
     val number = numberWidth(i)
     val middle = (room - own) / 2.0

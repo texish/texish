@@ -5,142 +5,6 @@ import avin.regex.Regex
 // Reading arguments that are quantities: numbers, lengths and glue, with the signs and factors TeX allows
 // before them.
 impl Processor
-  // Reads the options of `command`, as every command with options does: those in `known`, and of these the `switches` are on
-  // or off. Any other is an error that names the nearest, as is one that is written without its colon where the word can
-  // be nothing else, for which `before` says what comes after the options. `lengths` are as [readOptionalParams] has them.
-  //
-  // Before the text of the document a word with a colon in it is a word of that, but where it has a value straight after
-  // the colon and is nearly an option, or is written an amount: `widht:3pt`.
-  //
-  // Those in `asWritten` are not evaluated, and are kept only as they are written.
-  optionsOf(
-      command: string,
-      known: Vector[string],
-      place: Option[Position],
-      switches: Vector[string] = [],
-      lengths: Vector[string] = [],
-      before: AfterOptions = SettingsFollow,
-      asWritten: Vector[string] = [],
-  ) -> Result[GivenOptions, TexishError]
-    val isInText = before is TextFollows
-    val given = readOptionalParams(
-      place,
-      name -> not isInText or known.contains(name),
-      known = known,
-      lengths = lengths,
-      endsAtUnit = isInText,
-      asWritten = asWritten,
-    )?
-    val other = given.keys.find(not known.contains(_)) orElse
-      (if isInText then slipNext(known) else None)
-    if other is Some(name) then return failure(unknownOption(command, name, known), place)
-    for name in switches
-      if given.get(name) is Some(value) and not ["on", "off"].contains(value.toString.trim)
-        return failure(s"\\$command: $name: is on or off, not '$value'", place)
-    checkBareOption(command, known, switches, before, place)?
-    Ok(given)
-
-  // The name of the word that comes next in the text after the options `known`, where it is a slip for an option.
-  private slipNext(known: Vector[string]) -> Option[string]
-    if top.isInArgument or optionWord(optionNext()) is not Some((name, rest)) then return None
-    val isSlip = rest.nonEmpty
-      and (nearestTo(name, known).isDefined or parseQuantity(rest, handler.fontUnit) is Dimen(_))
-    Option.when(isSlip, name)
-
-  // Reads the options of a command, `name:value` pairs before its arguments: `\hbox to:100 {…}`. The value
-  // is what follows the colon in the same token, or else the next argument, `to:\hsize` or `to:{…}`.
-  // Reading ends at the first token that is no such pair.
-  //
-  // Reading ends at a name that `takes` does not hold of, which is left where it is: for a command that no argument
-  // comes after, so that a word of the text with a colon in it is no option.
-  //
-  // Those in `known` may be on the lines below too, as far as an empty line. A pair there with another name is taken
-  // where a number is written to it, as in `margn:1in`, which is a slip and no text. Whoever asks reports it.
-  //
-  // Those in `lengths` are lengths that have to say their unit: a number alone, other than 0, is an error.
-  //
-  // Where a command takes lengths alone and stands in the text, `endsAtUnit` says so: what is written after the unit of
-  // a length is text.
-  //
-  // Those in `asWritten` have no value but what is written.
-  readOptionalParams(
-      place: Option[Position],
-      takes: string -> bool = _ -> true,
-      known: Vector[string] = [],
-      lengths: Vector[string] = [],
-      endsAtUnit: bool = false,
-      asWritten: Vector[string] = [],
-  ) -> Result[GivenOptions, TexishError]
-    var params = GivenOptions({}, {})
-    loop
-      skipSpaces()
-      if peekToken() is Newline(_) and not known.isEmpty then toOptionBelow(known, takes)
-      if optionNext() is not Text(s, _) then return Ok(params)
-      if s.splitOnce(":") is not Some((name, written)) or not isName(name) or not takes(name)
-        return Ok(params)
-      nextToken()
-      if asWritten.contains(name)
-        val depth = sources.length
-        val span =
-          if written.nonEmpty then withItemAfter(Code([Text(written, place)]).whole(), depth)
-          else readWordOrGroup(place)?
-        params = params.adding(name, Nil, Some(span))
-        continue
-      val (rest, after) =
-        (if endsAtUnit then lengthAndRest(written) else None).getOrElse((written, ""))
-      if after.nonEmpty then pushBack([Text(after, place)])
-      if lengths.contains(name)
-        if rest.isEmpty then skipSpaces()
-        val number = if rest.nonEmpty then rest else peekToken() match
-          Text(next, _) -> next
-          _ -> ""
-        if isNumber(number) and number.toReal != 0.0
-          return failure(
-            s"$name:$number has no unit; write $name:${number}pt, or mm, cm or in",
-            place,
-          )
-      if rest.isEmpty
-        skipSpaces()
-        // it may be a text, `arabic-indic`, which is not read as an expression before a number is wanted
-        val signed = peekToken() is Text(sign, _) and isSignRun(sign)
-        if not signed
-          val (written, value) = readOptionText(place)?
-          params = params.adding(name, value, Option.when(value is Text(_, _), written))
-          continue
-      val value =
-        if rest.isEmpty then evalSignedArgumentExpr(place)?
-        elif isSignRun(rest) then applySigns(rest, evalSignedArgumentExpr(place)?, place)?
-        else applyFactor([Text(rest, place)], parseScalar(rest, handler.fontUnit), place)?
-      if endsAtUnit and rest.nonEmpty and value is Dimen(_) then endLength()
-      params = params.adding(
-        name,
-        value,
-        Option.when(rest.nonEmpty and value is Text(_, _), Code([Text(rest, place)]).whole()),
-      )
-
-  // Reads the value of an option that stands by itself as it is written: what is in the braces, a word or a command, or a
-  // function of an item without a space in it, `_.sold`.
-  private readWordOrGroup(place: Option[Position]) -> Result[Span, TexishError]
-    skipSpaces()
-    if peekToken() is BeginGroup(_) then return readWrittenSpan(place)
-    joinWord()
-    val depth = sources.length
-    Ok(withItemAfter(writtenOr(place, takeSpan)?, depth))
-
-  // Reads the value of an option that stands by itself, in braces or not, and answers it as it is written and what it is
-  // as a text or as an amount that is written out.
-  private readOptionText(place: Option[Position]) -> Result[(Span, Value), TexishError]
-    if peekToken() is BeginGroup(_)
-      val written = readWrittenSpan(place)?
-      val group = [BeginGroup(place)] ++ withMeasures(written.tokens) ++ [EndGroup(place)]
-      return evalQuantity(group, place, true, sources.length).map(value -> (written, value))
-    if colorCode() is Some(code) then return Ok((Code([code]).whole(), Text(sourceText([code]))))
-    partAfter(lengthAndRest)
-    joinWord()
-    val depth = sources.length
-    val written = Code(readSpan(place)?.tokens).whole()
-    evalQuantity(written.tokens, place, true, depth).map(value -> (written, value))
-
   // `tokens` with the measures of the text in them as the lengths they are. `\linewidth` with a group after it is the
   // command of drawings, and stays.
   private withMeasures(tokens: Vector[Token]) -> Vector[Token] =
@@ -151,18 +15,6 @@ impl Processor
         Held(Variable(name, valueNamed(name)), at)
       _ -> token
     )
-
-  // Goes on to the next line where it begins with an option, one of `known` or, where `takes` holds of it, a slip for one.
-  private toOptionBelow(known: Vector[string], takes: string -> bool = _ -> true)
-    val passed = Buffer[Token](nextToken())
-    while peekToken() is Space(_, _) do passed += nextToken()
-    val begins = optionNext() match
-      Text(s, _) -> s.splitOnce(":") match
-        Some((name, rest)) ->
-          known.contains(name) or (isName(name) and takes(name) and writesNumber(rest))
-        None -> false
-      _ -> false
-    if not begins then pushBack(passed.toVector)
 
   // Reads the `plus` and `minus` parts that may follow a length, `\vskip 12pt plus 2pt minus 1fil`, and
   // answers the glue they make of it, or the length where there is neither. They may be on the lines below, up to a
@@ -227,19 +79,30 @@ impl Processor
     partAfter(lengthAndRest)
     readWrittenSpan(place)
 
-  // The number or the length that comes next, alone in braces and with no space before them, as it is written. Nothing is
-  // taken. What comes after the text being read, as that of a macro, is not looked at, nor what a parameter in it stands for.
-  amountInBracesNext -> Option[string]
-    if top.spent or peekToken() is not BeginGroup(_) then return None
-    val brace = nextToken()
-    if top.spent or peekToken() is not Text(written, _) or top.isInArgument
-      pushBack([brace])
-      return None
-    val text = nextToken()
-    val isAlone = not top.spent and peekToken() is EndGroup(_)
-    pushBack([brace, text])
-    val isAmount = quantityOf(evalText([text])) is Num(_) | Dimen(_)
-    Option.when(isAlone and isAmount, written)
+  // Whether a number or a length comes next, alone in braces and with no space before them: one that is written out, `{13}`,
+  // or a variable that is a length, with a factor before it or not, `{1.2\gap}`. A number in a variable may be the text of a
+  // group, and so may what a parameter stands for. Nothing is taken. What comes after the text being read, as that of a
+  // macro, is not looked at.
+  amountInBracesNext -> bool
+    if top.spent or peekToken() is not BeginGroup(_) then return false
+    val taken = Buffer[Token]()
+    taken += nextToken()
+    val isGiven = not top.spent and hasMoreTokens() and top.isInArgument
+    // the longest is a glue, `{13pt plus 1pt minus 1pt}`
+    while (taken.length < 11
+        and not top.spent
+        and peekToken() is Text(_, _) | Space(_, _) | ControlSeq(_, _) | Held(_, _))
+      taken += nextToken()
+    val isClosed = not top.spent and peekToken() is EndGroup(_)
+    pushBack(taken.toVector)
+    isLength(token: Token) -> bool = meaningOf(token) is Dimen(_) | Glue(_, _, _, _, _)
+    isClosed and not isGiven and (taken.toVector.tail match
+      [text @ Text(_, _)] -> quantityOf(evalText([text])) is Num(_) | Dimen(_)
+      [length] -> isLength(length)
+      [Text(factor, _), length] -> isNumber(factor) and isLength(length)
+      several ->
+        several.forall(_ is Text(_, _) | Space(_, _))
+          and quantityOf(evalText(several)) is Glue(_, _, _, _, _))
 
   // Takes the spaces that come next, and the end of the line with them where the line after it is not blank.
   private takeBlanks() -> Vector[Token]
@@ -431,9 +294,9 @@ impl GivenOptions
 
   contains(name: string) -> bool = values.contains(name)
 
-  // Whether the option `name`, one that is on or off, is on: `usual` where it is not given.
+  // Whether the option `name`, a switch, is on: `usual` where it is not given.
   isOn(name: string, usual: bool = false) -> bool =
-    get(name).fold(usual, _.toString.trim == "on")
+    get(name).fold(usual, value -> ["true", "on"].contains(value.toString.trim))
 
   keys -> Vector[string] = values.keys.toVector
 
@@ -448,11 +311,6 @@ impl GivenOptions
   // These and the `later` ones, which come before them.
   followedBy(later: GivenOptions) -> GivenOptions =
     GivenOptions(values ++ later.values, written ++ later.written)
-
-// Whether `text` begins as a number does.
-private writesNumber(text: string) -> bool
-  val digits = text.stripPrefix("-").stripPrefix(".")
-  digits.headOption.exists(c -> '0' <= c <= '9')
 
 // `value` as the quantity it writes, where it is a text that writes one, with white space around it or not.
 asQuantity(value: Value, fontUnits: FontUnits) -> Value = value.plain match

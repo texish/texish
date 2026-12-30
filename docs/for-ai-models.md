@@ -51,12 +51,11 @@ there are no sections and no lists.
 | `\usepackage{graphicx}` | nothing: images, colors, links, tables, formulas and code are in the engine. `\use{name}` loads one of [the packages below](#the-packages), and there are no others |
 | `\begin{document}` `\end{document}` | nothing |
 | `% a comment` | `// a comment`. A `%` is printed. In an address use `\url{…}` |
-| `\newcommand{\greet}[1]{Hello #1}` | `\def greet name {Hello \name}`: the name bare, parameters with names |
-| `\newcommand{\greet}[2][Ann]{…}` | `\def greet [who:Ann] what {… \who … \what}`, called `\greet who:Bob {x}` |
-| `\renewcommand{\figurename}{Fig.}` | `\def figurename {Fig.}` |
+| `\newcommand{\greet}[2][Ann]{#1 greets #2}` | it works, but better with names, `\newcommand{\greet}[who=Ann, whom]{\who{} greets \whom}`, called `\greet[who=Bob]{Eve}` |
+| `\newcommand*{\greet}{…}` | `\newcommand{\greet}{…}` |
 | `\setlength{\parindent}{0pt}` | `\set parindent {0pt}`; the other works too |
 | `\geometry{margin=1in}` | `\geometry margin:1in paper:a5 bottom:22mm`, options without braces or commas, before the first words. There is no setting `margin` |
-| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\typeface{noto}\fontsize{11pt}\set baselineskip {13pt}` for the text, `\set docfont {noto}` for the headings |
+| `\usepackage{times}` `\fontsize{11}{13}\selectfont` | `\setmainfont{Noto Serif}\fontsize{11}{13}`, which works at once, after `\use`. `\setsansfont`, `\setmonofont`, `\newfontfamily`, `\fontspec` and `\addfontfeatures` are there too, with `[Scale=0.9, BoldFont=…, Numbers=OldStyle]` |
 | `\textbf{x}` `\textit{x}` `\texttt{x}` `\textsc{x}` `\textsf{x}` | `\bold{x}` `\italic{x}` `\mono{x}` `\smallcaps{x}` `\sans{x}`; `\emph{x}` is the same |
 | `{\bf x}` `{\it x}` `{\tt x}` | `{\bfseries x}` `{\itshape x}`, `\mono{x}` |
 | `\vspace{6pt}` `\hspace{6pt}` | `\vskip 6pt` or `\vskip {6pt}`, `\hskip 6pt` |
@@ -69,7 +68,8 @@ there are no sections and no lists.
 | `\bibliography{refs}` | `\use{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\input{part}` | `\include{part.texish}` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
-| `\bm{x}` `\mathscr{L}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathcal{L}` `\mathbf{x}`, `\operatorname{lcm}` |
+| `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
+| `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
 | `\begin{figure}[htbp]` `[H]` | `\begin{figure}[ht]` `[h]`; the places are `h`, `t` and `b` |
 | `\clearpage` `\pagestyle{empty}` | `\newpage`, `\def footline {}` |
@@ -225,7 +225,7 @@ These stop the run:
 | `\use{tikz}` | `\use: module 'tikz' not found` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}` |
 | `\set n += {1}` | `what is computed stands in braces: \set n = {n + …}` |
-| `\fontsize{11pt}{13pt}` | `\fontsize takes the size alone`; `\set baselineskip {13pt}` after it |
+| `\color[HTML]{14213d}` | `a colour is written with its code or its parts and no model, as \color{#14213d}` |
 | `\set margin {1in}` | a warning: `it is an option of \geometry` |
 | `\set color {red}` | a warning: `\color is a command, and a variable does not take its place` |
 | `\for\x{1,2,3}{…}` `\for\x{1..3}{…}` | a warning, and one turn: `{1 2 3}`, `{\range{1}{3}}` |

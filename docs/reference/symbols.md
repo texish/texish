@@ -182,4 +182,4 @@ name of a function, `f\colon A \to B`, and `\And` an & as a relation.
 | `\mathsection` | § | `\mathsterling` | £ | `\mathdollar` | $ | `\mathunderscore` | _ |
 
 `\varnothing` is round, and `\emptyset` a zero with a stroke; in a text that is copied both are ∅. `\hslash` is the same sign as `\hbar`, since
-the math fonts have only the one.
+the math fonts have only the one. A [math font](formulas.md#the-math-font) with one sign for the empty set may have that for both commands, as Garamond-Math does.

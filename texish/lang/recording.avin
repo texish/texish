@@ -15,12 +15,17 @@ data Part
   Setting
   // As `Setting`, for a number or a length, which without braces ends with its unit.
   Amount
+  // As `Amount`, for a second one that may be left out, and stands in braces straight after the first.
+  AmountAfter
   // As `Setting`, for a last one that may be left out where the line or the group ends, and is `usual` then.
   LastSetting(usual: string)
   // `[…]`, which may be left out.
   Bracket
-  // A length without braces, `9pt` or `-0.5\w`, which with `glue` may have a `plus` and a `minus` after it.
-  Quantity(glue: bool = false)
+  // The star of `\hspace*`, which may be left out.
+  Starred
+  // A length without braces, `9pt` or `-0.5\w`, which with `glue` may have a `plus` and a `minus` after it, but not after
+  // the braces of one that `endsAtBrace`.
+  Quantity(glue: bool = false, endsAtBrace: bool = false)
   // `name:value` pairs, of which the command knows those `known`. They may go on on the lines below. Those in `words`
   // take a word and no quantity.
   Options(known: Vector[string], words: Vector[string] = [])
@@ -202,11 +207,11 @@ impl Processor
       place: Option[Position],
   ) -> Result[Vector[Token], TexishError] = part match
     Setting -> settledSetting(readBareArgument(place)?, place)
-    Amount ->
-      val written = readQuantitySpan(place)?
-      settledExpression(written, place)? match
-        Some(tokens) -> Ok((BeginGroup(place) +: tokens) :+ EndGroup(place))
-        None -> settledSetting(written.resolved.tokens, place)
+    Amount -> settledAmount(readQuantitySpan(place)?, place)
+    AmountAfter ->
+      if amountInBracesNext then settledAmount(readQuantitySpan(place)?, place) else Ok([])
+    Starred ->
+      Ok(if readStarFlag(place) is [Text("1", at)] then [Token.Text("*", at)] else [])
     LastSetting(usual) ->
       val left = [BeginGroup(place), Token.Text(usual, place), EndGroup(place)]
       skipArgumentSpaces()
@@ -217,15 +222,20 @@ impl Processor
           Ok(left)
         EndGroup(_) | EndOfInput(_) -> Ok(left)
         _ -> settledSetting(readBareArgument(place)?, place)
-    Bracket -> readOptionalArg() match
+    Bracket -> readOptionalArg()? match
       Some(tokens) -> Ok(([Token.Text("[", place)] ++ settled(tokens)?) :+ Token.Text("]", place))
       None -> Ok([])
-    Quantity(glue) -> settledQuantity(glue, place)
+    Quantity(glue, endsAtBrace) ->
+      skipSpaces()
+      settledQuantity(glue and not (endsAtBrace and peekToken() is BeginGroup(_)), place)
     Options(known, words) ->
+      val bracketed = settledBrackets(name, known, words, place)?
       val tokens = settledOptions(known, words, place, areSizes = false)?
       checkBareOption(name, known, [], ContentFollows, place)?
-      Ok(tokens)
+      Ok(bracketed ++ tokens ++ settledBrackets(name, known, words, place)?)
     Sizes(known) ->
+      val bracketed = settledBrackets(name, known, [], place)?
+      if bracketed.nonEmpty then return Ok(bracketed)
       val tokens = settledOptions(known, [], place, areSizes = true)?
       if slipNext(known) is Some(other)
         return failure(unknownOption(name, other, known), place)
@@ -242,6 +252,34 @@ impl Processor
       val found = Native(read(place)?)
       Ok([BeginGroup(place), Token.Held(Variable(name, found), place), EndGroup(place)])
     Body(_, _, _, _) | BoxArgument(_) -> Ok([])
+
+  private settledAmount(
+      written: Span,
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError] = settledExpression(written, place)? match
+    Some(tokens) -> Ok((BeginGroup(place) +: tokens) :+ EndGroup(place))
+    None -> settledSetting(written.resolved.tokens, place)
+
+  // The options in brackets that come next, as the command `name` reads them again: each value in braces. Those in `words`
+  // are no quantities, and may stand without a value.
+  private settledBrackets(
+      name: string,
+      known: Vector[string],
+      words: Vector[string],
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    if readOptionalArg()? is not Some(written) then return Ok([])
+    var tokens: Vector[Token] = [Token.Text("[", place)]
+    for (part, i) in partsOf(BracketNames(name, known, alone = words), written, place)?.zipWithIndex
+      if i > 0 then tokens = tokens :+ Token.Text(",", place)
+      if part.name is Some(option)
+        tokens = tokens :+ Token.Text(if part.isAlone then option else s"$option=", part.place)
+      if not part.isAlone
+        val isWord = part.name.exists(words.contains(_))
+        tokens = tokens
+          ++ (if isWord then settledSetting(part.value, place)?
+            else settledAmount(Code(part.value).whole(), place)?)
+    Ok(tokens :+ Token.Text("]", place))
 
   private settledSetting(
       written: Vector[Token],

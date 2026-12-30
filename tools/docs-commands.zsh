@@ -175,7 +175,7 @@ setting it to anything else is an error.
 
 ## Settings that are macros
 
-These hold what is run at their place, and are defined: `\\def headline {{…}}`. To `\\set` one is an error.
+These hold what is run at their place, and are replaced: `\\renewcommand{{\\headline}}{{…}}`. To `\\set` one is an error.
 
 {lists(defined)}
 

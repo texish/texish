@@ -13,9 +13,8 @@ Every package that sets words loads it, so a document seldom has to.
 
 ```texish
 \use{document}
-\def docfont {ebgaramond}
+\setmainfont{EB Garamond}
 \def headingfont {cinzel}
-\font ebgaramond 11 regular
 
 \title{Tides}
 \author{Ann Lee}
@@ -30,22 +29,25 @@ The title and the heading are in Cinzel; the author and the page number are in E
 
 | Name | What it is | Default |
 |---|---|---|
-| `\docfont` | the typeface of all that the packages set besides the text | `lmroman` |
+| `\docfont` | the typeface of all that the packages set besides the text | the main family of the document, `\maintypeface` |
 | `\headingfont` | that of headings and titles | `\docfont` |
 
 Both are made with `\def` and hold the name of a typeface, as `\font` takes it.
 
-**The text itself is not changed by either.** Its typeface is what `\font` says. The packages `letter`, `resume`, `slides` and `usfm` choose the typeface of the text themselves when they are loaded, and take `\docfont` for it if it is set before their `\use`. So a document in another typeface has three lines, as above, or two where the headings are to be as the
-rest.
+**[`\setmainfont`](../fonts.md#the-families-of-a-document) changes the text and all that the packages set**, so a document in another typeface needs no `\docfont`. Only `slides` has a typeface of its own for `\docfont`, Alegreya Sans, and is given another there. `\docfont` is for a document whose text is
+in another typeface than the rest: the text itself is not changed by either setting. In the packages `letter`, `resume` and `usfm` it is, since they choose `\docfont` for the text, unless the document has chosen a typeface
+for it with `\setmainfont`, `\typeface` or `\font`.
+
+`\maintypeface` gives the short name of the main typeface, as `\setmainfont` says it, or `lmroman`. What `\typeface` and `\font` choose is not it.
 
 They may be set before the packages are loaded or after, and again anywhere. A setting holds from there to the end of its group. A running head and a page number are set when the page is
-full, in the typeface that holds then.
+full, in the typeface that holds then. What `\setmainfont` says in a group does not change them.
 
 The sizes are not here. Each piece has a style in its package, `\sectionstyle` or `\headlinestyle`, that holds its size and weight; [Styling](../../styling.md) tells of them.
 
 ## Messages
 
-**`font for typeface '…' not found`**. The name is not that of a typeface that comes with texish, that the project names, or that was loaded with `\loadfont`. `\docfont` and `\headingfont` are looked at when something is set in
+**`there is no typeface '…'`**. The name is not that of a typeface that comes with texish, that the project names, or that was loaded with `\loadfont`. `\docfont` and `\headingfont` are looked at when something is set in
 them, a heading or the end of a page, and the message points at the line with the `\def`.
 
 ```texish error
@@ -55,7 +57,7 @@ them, a heading or the end of a page, and the message points at the line with th
 ```
 
 ```text
-font for typeface 'cinzell' not found (did you mean 'cinzel'?); if it is a family of Google Fonts: texish add google:Cinzell (line 2, column 1):
+\font: there is no typeface 'cinzell' (did you mean 'cinzel'?); if it is a family of Google Fonts: texish add google:Cinzell (line 2, column 1):
 ```
 
 ## What it does not do

@@ -3,12 +3,16 @@ module texish.typeset
 import texish.engine.{HangingLabel, HorizontalMode, Param, glueIn}
 
 import texish.lang.{
-  AfterOptions, Body, GivenOptions, Outcome, Position, Quantity, Sizes, TexishError, Token, Value,
-  failure
+  AfterOptions, Body, GivenOptions, Options, Outcome, Position, Quantity, Setting, Sizes, Starred,
+  TexishError, Token, Value, failure
 }
 
 import texish.layout.{BlockSkip, Box, Glue, HeadingSkip, LeaderKind, Leaders}
-import texish.layout.{filGlue, fillGlue, hbox, hspace, infGlue, rule, vrule}
+
+import texish.layout.{
+  filGlue, fillGlue, hbox, hspace, infGlue, inhibitBreak, rule, vrule, zeroGlue
+}
+
 import texish.math.narrowSpaces
 
 // The thickness of a rule that gives none.
@@ -22,20 +26,31 @@ private registerSpacing(t: Typesetting)
   val engine = t.engine
   val p = t.processor
 
-  // `\vskip` ends a paragraph and `\hskip` begins one. `\addvspace` is space between blocks: what is
+  // `\vspace{glue}` ends a paragraph and `\hspace{glue}` begins one. `\addvspace` is space between blocks: what is
   // above it already counts towards it, so that where two blocks meet the larger space parts them. At the head of a
   // page, a column or a box there is none, nor at the foot of a box, nor in a line, where there are no blocks. With
-  // `more:` that is added to it. A `\vskip` stays wherever it is written. `\headingskip` is the space under a heading, as
-  // `\vskip` but for the block that comes next, which adds none of its own.
-  p.register("vskip", (_, place) ->
-    val skip = t.glue(raw"\vskip expects a dimension or glue", place)?
-    engine.vskip(skip))
+  // `more=` that is added to it. A `\vspace` stays wherever it is written, so that its star changes nothing. The space of
+  // `\hspace*` stays where a line begins or ends with it. `\headingskip` is the space under a heading, as
+  // `\vspace` but for the block that comes next, which adds none of its own.
+  for name in ["vspace", "vskip"]
+    p.register(name, (_, place) ->
+      _ = p.readStarFlag(place)
+      engine.vskip(listGlue(t, name, place)?))
   p.register("headingskip", (_, place) ->
     val skip = t.glue(raw"\headingskip expects a dimension or glue", place)?
     engine.vskip(skip from HeadingSkip))
-  p.registerInLine("hskip", [Quantity(glue = true)], (_, place) ->
-    val skip = t.glue(raw"\hskip expects a dimension or glue", place)?
-    engine.hskip(skip))
+  for name in ["hspace", "hskip"]
+    val read = Quantity(glue = true, endsAtBrace = endsAtBrace(name))
+    p.registerInLine(name, [Starred, read], (_, place) ->
+      val isStarred = p.readStarFlag(place) is [Token.Text("1", _)]
+      val skip = listGlue(t, name, place)?
+      if not isStarred then return engine.hskip(skip)
+      // a line breaks at no glue after this, and drops none that comes after a rule or before other glue
+      engine.leaveVertical()
+      engine.add(rule(0.0, 0.0, 0.0, engine.color))?
+      engine.penalty(inhibitBreak)?
+      engine.hskip(skip)?
+      engine.hskip(zeroGlue))
   // `\addheadingskip` is `\addvspace` for the space above a heading, which counts under another heading as well.
   p.register("addheadingskip", (_, place) ->
     val skip = t.glue(raw"\addheadingskip expects a dimension or glue", place)?
@@ -60,6 +75,18 @@ private registerSpacing(t: Typesetting)
   p.register("hrule", (_, place) -> horizontalRule(t, place))
   p.registerInLine("vrule", [Sizes(ruleSizes)], (_, place) -> verticalRule(t, place))
 
+  // `\rule[raise]{width}{height}`: a box of ink in a line, which stands on the baseline or is `raise` higher, or lower where
+  // that is negative. It begins a paragraph.
+  p.registerInLine("rule", [Options(["raise"]), Setting, Setting], (_, place) ->
+    val given = t.optionsOf("rule", ["raise"], place, inOrder = ["raise"])?
+    val raised = t.amountOption("rule", given, "raise", place)?.getOrElse(0.0)
+    val width = t.amountArgument("rule", place, "a dimension")?
+    val height = t.amountArgument("rule", place, "a dimension")?
+    if width < 0.0 then return failure(raw"\rule cannot have a negative width", place)
+    engine.leaveVertical()
+    t.handler.flushSpace()?
+    engine.add(vrule(width, engine.color, Some(height + raised), Some(-raised))))
+
   // `\leaders`, `\cleaders` and `\xleaders`: a box or a rule, and glue that is filled with copies of the box, or with the rule.
   for (name, kind) in [
     ("leaders", LeaderKind.Aligned),
@@ -80,7 +107,7 @@ private registerSpacing(t: Typesetting)
     engine.hskip(fillGlue with {leaders = Some(Leaders(piece, LeaderKind.Aligned))}))
 
   // `\discretionary{pre}{post}{no break}`: a place a line may end, with `pre`, the next beginning with `post`;
-  // unbroken it is the third. `\softhyphen`, for which the character U+00AD does as well, is one that ends the line with
+  // unbroken it is the third. `\-`, for which the character U+00AD does as well, is one that ends the line with
   // a hyphen, or in a monospaced font with nothing. The word it is in is divided nowhere else.
   val broken = Body(shown = false)
   p.registerInLine("discretionary", [broken, broken, Body()], (_, place) ->
@@ -89,7 +116,7 @@ private registerSpacing(t: Typesetting)
     val pre = t.lineBoxes(place)?
     val post = t.lineBoxes(place)?
     engine.discretionary(pre, post, t.lineBoxes(place)?))
-  t.bindInLine("softhyphen", () -> engine.softHyphen())
+  for name in ["-", "softhyphen"] do t.bindInLine(name, () -> engine.softHyphen())
 
   // `\hanglabel{gap}{label}` hangs a label in the margin at the start of a paragraph, gap before its text: at the left, or
   // at the right where the text is read from the right, wherever in the paragraph that is said.
@@ -99,12 +126,25 @@ private registerSpacing(t: Typesetting)
     t.handler.flushSpace()?
     engine.hang(HangingLabel(t.lineBoxes(place)?, gap)))
 
-  // `\italiccorrection`: room after the letter just set for as much of its ink as goes beyond its width.
-  t.bindInLine("italiccorrection", () ->
-    engine.mode match
-      line: HorizontalMode -> line.correctItalic()
-      _ -> ()
-    Ok(()))
+  // `\/`: room after the letter just set for as much of its ink as goes beyond its width.
+  for name in ["/", "italiccorrection"]
+    t.bindInLine(name, () ->
+      engine.mode match
+        line: HorizontalMode -> line.correctItalic()
+        _ -> ()
+      Ok(()))
+
+// Reads the glue of the command `name`, `\vspace{…}` or `\hspace{…}`.
+private listGlue(
+    t: Typesetting,
+    name: string,
+    place: Option[Position],
+) -> Result[Glue, TexishError] =
+  t.glue(s"\\$name expects a dimension or glue", place, endsAtBrace = endsAtBrace(name))
+
+// Whether the glue of the command `name` is all in its braces, `\hspace{6pt}`, so that a `plus` after them is text. That of
+// `\hskip` goes on there.
+private endsAtBrace(name: string) -> bool = name.endsWith("space")
 
 // The option `name` among those `given` to `command`, where it is glue or a length.
 private glueOption(
@@ -232,12 +272,12 @@ private leaderGlue(
   p.skipSpaces()
   while p.expandNextMacro()? do p.skipSpaces()
   p.peekToken() match
-    Token.ControlSeq("hskip", _) ->
+    Token.ControlSeq(name @ ("hspace" | "hskip"), _) ->
       p.nextToken()
-      Ok((t.glue(raw"\hskip expects a dimension or glue", place)?, InLine))
-    Token.ControlSeq("vskip", _) ->
+      Ok((listGlue(t, name, place)?, InLine))
+    Token.ControlSeq(name @ ("vspace" | "vskip"), _) ->
       p.nextToken()
-      Ok((t.glue(raw"\vskip expects a dimension or glue", place)?, DownPage))
+      Ok((listGlue(t, name, place)?, DownPage))
     Token.ControlSeq(name, _) if endlessGlueOf(name) is Some(named) ->
       p.nextToken()
       // the space after the name of a glue sets nothing here either

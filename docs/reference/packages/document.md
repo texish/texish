@@ -418,19 +418,19 @@ Each of these changes the size for the rest of its group, and the distance of li
 {\small A smaller line, set with \TeXish.\par}
 ```
 
-For a document in another typeface or size, choose it after `\use`, and name the typeface of the headings too:
+A document in another typeface says so once, before `\use` or after it. Another size is chosen after it:
 
 ```texish
 \use{document}
-\def docfont {ebgaramond}
-\font ebgaramond 11 regular
+\setmainfont{EB Garamond}
+\fontsize{11}
 \set baselineskip {14}
 
 \section{The walk}
 The text and the heading are in EB Garamond.
 ```
 
-`\docfont` and `\headingfont` are described under [`typefaces`](typefaces.md). The commands of the table keep their points when the text is of
+[`typefaces`](typefaces.md) tells how to give the headings a typeface of their own. The commands of the table keep their points when the text is of
 another size: at 11 points `\normalsize` is still 10.
 
 ## Figures and tables

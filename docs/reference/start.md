@@ -150,7 +150,7 @@ The ones met most often:
 | `\begin{itemize} is never ended` | an `\end{itemize}` is missing |
 | `a formula cannot have a blank line in it` | a `$` that begins a formula has none that ends it. A dollar sign in the text is `\$` |
 | `there is no typeface '…' here` | do what the message says: install `texish-fonts`, or add the typeface to a [project](projects.md#typefaces) |
-| `font for typeface 'lora' not found` | the name is misspelled, or the typeface is still to be added: a family of [Google Fonts](projects.md#google-fonts) with `texish add "google:Lora"` |
+| `there is no typeface 'lora'` | the name is misspelled, or the typeface is still to be added: a family of [Google Fonts](projects.md#google-fonts) with `texish add "google:Lora"` |
 | `the document has no pages` | nothing in it is set |
 
 ## Where to go next

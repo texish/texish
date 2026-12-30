@@ -1,10 +1,11 @@
 # math-shakedown
 
-Compares how texish sets 1268 formulas with how TeX does, glyph by glyph.
+Compares how texish sets 1286 formulas with how TeX does, glyph by glyph.
 
     python3 tools/math-shakedown/compare.py --engine PATH --home DIR
     python3 tools/math-shakedown/compare.py --only '^sqrt' --show
     python3 tools/math-shakedown/compare.py --formula '\sqrt{b^2-4ac}'
+    python3 tools/math-shakedown/compare.py --math-font FILE --mathscr ss01
     python3 tools/math-shakedown/compare.py --self-test
 
 `PATH` is a built texish (without it, the one on `PATH`) and `DIR` its `TEXISHHOME`. `--help` lists the rest. The
@@ -28,6 +29,10 @@ from the line above: so its place on the page, the distances of its lines and it
 - LuaTeX's come from its node lists (`dump.lua`), exact to 1/65536pt.
 - texish's come from what it hands to cairo (`tracer.py`), to a millionth of a point: a copy of the engine is linked to
   Homebrew's `libcairo-trace`. A PDF will not do, since cairo leaves out moves under 3/1000 em.
+
+`--math-font FILE` has both set the formulas in that font, with `--mathcal` and `--mathscr` for the features that have its two hands. Its words are in Latin Modern
+Roman still, and scripts are the parts of the size that its constants say. LuaLaTeX sets nothing for a character that the font lacks, where texish takes another font: such
+formulas are named and not compared.
 
 `--self-test` proves that a shift of 0.02pt and a changed glyph are seen, both in the comparison and in what texish
 sets.
@@ -98,6 +103,17 @@ TeX's rules are the measure, and LuaTeX stands for them. It departs from TeX82 i
 - **`\xrightarrow` in a script.** amsmath measures what is over the arrow in the size of a script always, so that in a script,
   as in a fraction in a line, the arrow is longer than what is set over it needs.
 - **`aligned` of one line** is 10pt wider at the right.
+- **An `align` with less than 10pt to share out** beside a numbered line. amsmath centres that line in what its number leaves, though the display moves towards the numbers by that: a
+  wider line may run over the margin, or one that has a number up to it. texish never moves one towards them. `room-align-cramped` has it in STIX Two Math.
 
 Unicode-math chooses other characters than texish for `\bullet` and `\perp`, which look the same, and for `:`. That one is
 the ratio sign, centred on the axis, and TeX has the colon of the text.
+
+In fonts that have more tables than Latin Modern Math, as Garamond-Math and STIX Two Math, it departs from the chapter on `MATH` in the OpenType specification too:
+
+- **Kerns at the corners.** The specification has two heights at which a script and its base may meet, and the lesser of the two sums is the kern. LuaTeX takes that at the edge of the script
+  alone, so that the 1 of `f_1` in STIX Two Math stands further right. And of a script of several signs, `x_{ij}`, it takes the kern of the first; of a fraction, or under a sign that is
+  built, that of neither. texish has the kern of each that is one glyph, and none for what is not, as the specification allows.
+- **Large operators whose foot is above the baseline**, as ⋃ in STIX Two Math: LuaTeX centres them as though they reached down to it.
+- **The empty set.** Unicode-math has U+2205 for `\emptyset` too, and texish the zero with a stroke, where the font has one.
+- **Fences and roots in a script.** LuaTeX takes the font's form for scripts where it is large enough. texish takes the first of the font's sizes, which in Latin Modern Math has the same measures.

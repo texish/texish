@@ -68,7 +68,7 @@ that draws.
 |---|---|
 | `\stroke{navy}` `\nostroke` | the color of lines and arrows, at first that of the text; none of them |
 | `\fill{lightblue}` `\nofill` | the color of areas, none at first; no areas |
-| `\linewidth{1.5pt}` | how thick lines are, 1pt at first |
+| `\linethickness{1.5pt}` | how thick lines are, 1pt at first |
 | `\linetype{dashed}` | `solid`, `dashed`, `dotted` or `dashdot` |
 | `\dash {4 2}` | 4 drawn and 2 left out; `offset:` where in that it begins |
 | `\linecap{round}` | the ends of lines: `butt`, `round`, `square` |

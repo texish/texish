@@ -1,10 +1,10 @@
 module texish.typeset
 
 import avin.math
-import texish.engine.{ColumnMode, HorizontalMode, PageMode, Param, pageStyle}
+import texish.engine.{ColumnMode, HorizontalMode, NumberParam, PageMode, Param, pageStyle}
 
 import texish.lang.{
-  AfterOptions, Outcome, Position, TexishError, Token, Value, failure, formatPoints
+  AfterOptions, HostedCount, Outcome, Position, TexishError, Token, Value, failure, formatPoints
 }
 
 import texish.layout.{
@@ -26,7 +26,7 @@ private registerPageMatter(t: Typesetting)
   // `\mark{…}` and `\submark{…}`: a text for the running heads of the page it lands on, in one of two streams.
   // `\mark[name]{…}` puts it in the stream that `\newmark{name}` has made, whose marks are in `\topnamemark`,
   // `\firstnamemark`, `\botnamemark` and `\headnamemark`.
-  p.registerNote("mark", (_, place) -> addMark(t, place, t.optionalWord().getOrElse("")))
+  p.registerNote("mark", (_, place) -> addMark(t, place, t.optionalWord()?.getOrElse("")))
   p.registerNote("submark", (_, place) -> addMark(t, place, "sub"))
   p.registerNote("newmark", (_, place) ->
     val name = t.textArgument(place)?.trim
@@ -54,13 +54,31 @@ private registerPageMatter(t: Typesetting)
   p.register("closeup", (_, place) -> closeUp(t, place))
   p.register("marginalnote", (_, place) ->
     t.handler.besideText(() -> setMarginalNote(t, place)))
-  p.register("columns", (_, place) -> setColumns(t, place))
+  p.register("columns", (_, place) ->
+    val given = t.optionsOf("columns", ["gap", "balance"], place, switches = ["balance"])?
+    val gap = t.amountOption("columns", given, "gap", place)?
+    val count = t.amountArgument("columns", place)?.toInt
+    setColumns(t, count, gap, given.isOn("balance", usual = true), t.contentArgument(place)?))
 
-  // `\columnbreak` ends a column of `\columns`, and the text goes on at the top of the next.
+  // `\begin{multicols}[gap=18pt]{2}` … `\end{multicols}`: columns that are made level where they end, and in `multicols*`
+  // such as are filled one after the other.
+  for (name, level) in [("multicols", true), ("multicols*", false)]
+    val opening = s"begin{$name}"
+    t.handler.registerEnvironment(name, (_, place) ->
+      val given = p.bracketsOf(opening, ["gap"], place)?
+      val gap = t.amountOption(opening, given, "gap", place)?
+      val count = t.amountArgument(opening, place)?.toInt
+      setColumns(t, count, gap, level, p.collectEnvBody(name, place)?)?
+      Ok(true))
+
+  // `\columnbreak` ends a column, and the text goes on at the top of the next.
   p.register("columnbreak", (_, place) ->
     // in what is read for its value it is one more break, wherever that is used
     if not t.inColumns and t.engine.mode is not ValueMode
-      failure(raw"\columnbreak ends a column of \columns, and there are none here", place)
+      failure(
+        raw"\columnbreak ends a column of \begin{multicols}, and there are none here",
+        place,
+      )
     else endColumn(t))
 
   // `\enlargethispage{lines}` or `{length}`: the page this is on is that much higher, or lower where it is
@@ -92,13 +110,22 @@ private registerPageMatter(t: Typesetting)
   ]
     p.register(name, (_, place) -> setFloat(t, name, place, usual))
 
-  // `\landscape{…}`: pages that lie on their side, for what is wider than it is high.
-  p.register("landscape", (_, place) -> t.handler.besideText(() -> setLandscape(t, place)))
+  // `\begin{landscape}` … `\end{landscape}`: pages that lie on their side, for what is wider than it is high. So does
+  // `\landscape{…}`.
+  p.register("landscape", (_, place) ->
+    t.handler.besideText(() -> setLandscape(t, t.contentArgument(place)?, place)))
+  t.handler.registerEnvironment("landscape", (_, place) ->
+    val body = p.collectEnvBody("landscape", place)?
+    t.handler.besideText(() -> setLandscape(t, body, place))?
+    Ok(true))
+
+  t.countAs("page", Param.pageNo)
+  t.countAs("footnote", Param.footnoteNo)
 
   // `\suppressfloats[t]`: no float that comes after this goes to the top of this page, nor without the `[t]` to its
   // foot. Those that may not be here wait for the next.
   p.registerNote("suppressfloats", (_, place) ->
-    p.readOptionalArg().map(sourceText).getOrElse("").trim match
+    t.optionalWord()?.getOrElse("") match
       // what is read for its value is on no page
       "" | "t" if t.engine.mode is ValueMode -> Ok(())
       "" -> t.engine.page.suppressFloats(true)
@@ -176,7 +203,7 @@ private addMark(t: Typesetting, place: Option[Position], stream: string) -> Outc
 // line of contents, there is no note, and none is counted.
 private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
   val (engine, params) = (t.engine, t.engine.params)
-  val given = t.processor.readOptionalArg()
+  val given = t.processor.readOptionalValue()?
   val body = t.contentArgument(place)?
   if t.processor.readingText or t.isRepeated then return Ok(())
   val number =
@@ -189,11 +216,12 @@ private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
         else
           last + 1
       params.setGlobal(Param.footnoteNo.name, Value.Num(real(next)))?
+      t.processor.counterStepped("footnote")?
       t.processor.numeral(next, place)?
 
   val scale = params.number(Param.footnoteScale)
   val noteSize = engine.noteFont.size * scale
-  val choice = engine.noteFont with {size = noteSize}
+  val asked = engine.noteFont with {size = noteSize}
   val leading = noteSize * params.number(Param.footnoteLeading)
 
   // `after` is what stands after a number.
@@ -212,7 +240,7 @@ private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
   val named = text.getOrElse("").trim
   val note = keepingLabel(t, () -> engine.vbox(body = () ->
     if named.nonEmpty then numberPlace(t, named, "footnotename", place)?
-    engine.selectFont(choice)?
+    engine.selectText(asked)?
     // for a macro that would set a note of its own
     t.handler.keep("infootnote", Value.Num(1.0))?
     engine.setColor(engine.documentColor)
@@ -271,9 +299,18 @@ private readPlaces(
     place: Option[Position],
     usual: Vector[Placement],
 ) -> Result[Vector[Placement], TexishError]
-  val letters = t.processor.readOptionalArg() match
+  val letters = t.processor.readOptionalValue()? match
     Some(given) -> t.processor.evalTokensExpr(given, place)?.toString
     None -> ""
+  placesIn(letters, command, place, usual)
+
+// The places that `letters` are, those of a float that `command` makes, or `usual` where there are none.
+private placesIn(
+    letters: string,
+    command: string,
+    place: Option[Position],
+    usual: Vector[Placement],
+) -> Result[Vector[Placement], TexishError]
   val asked = Buffer[Placement]()
   for c in letters.chars
     c match
@@ -287,15 +324,25 @@ private readPlaces(
       )
   Ok(if asked.isEmpty then usual else asked.toVector)
 
-// `\landscape{…}`: content on a page of its own, or as many as it needs, set as wide as the text of a page is high and
+impl Typesetting
+  // Has the counter `name` count what the parameter `number` holds.
+  private countAs(name: string, number: NumberParam) =
+    processor.hostCounter(
+      name,
+      HostedCount(
+        () -> engine.params.number(number).toInt,
+        n -> engine.params.setGlobal(number.name, Value.Num(real(n))),
+      ),
+    )
+
+// `\begin{landscape}` … `\end{landscape}`: content on a page of its own, or as many as it needs, set as wide as the text of a page is high and
 // turned a quarter to the left, so that one turns the book to the right to read it, on a left-hand page and a
 // right-hand one alike. The head and the foot of the page are where they are on every other.
 //
 // It is a float: the text before it and after it goes on filling the page, and the next page, or the one after the
 // floats that wait already, is this.
-private setLandscape(t: Typesetting, place: Option[Position]) -> Outcome
+private setLandscape(t: Typesetting, body: Vector[Token], place: Option[Position]) -> Outcome
   val (engine, params) = (t.engine, t.engine.params)
-  val body = t.contentArgument(place)?
   val columns = t.columnsAcross
   val (width, height) = (columns.getOrElse(params.number(Param.hsize)), params.number(Param.vsize))
   t.columnsAcross = None
@@ -345,17 +392,20 @@ private detachedBox(
       t.allowLooseLines())
     t.setTokens(body))
 
-// `\columns gap:length balance:off {n}{…}`: content in `n` columns side by side, `gap` apart, or an em. On a page they
-// are filled to its foot and go on on the next, and the last of them are made level, or with `balance:off` each is
+// Sets `body` in `number` columns side by side, `between` apart, or an em. On a page they
+// are filled to its foot and go on on the next, and the last of them are made `level`, or else each is
 // filled before the next is begun. In a box they are level.
 // In text read from the right the first column is at the right.
-private setColumns(t: Typesetting, place: Option[Position]) -> Outcome
+private setColumns(
+    t: Typesetting,
+    number: int,
+    between: Option[real],
+    level: bool,
+    body: Vector[Token],
+) -> Outcome
   val (engine, params) = (t.engine, t.engine.params)
-  val given = t.optionsOf("columns", ["gap", "balance"], place, switches = ["balance"])?
-  val gap = t.amountOption("columns", given, "gap", place)?.getOrElse(engine.font.size)
-  val level = given.isOn("balance", usual = true)
-  val count = math.max(1, t.amountArgument("columns", place)?.toInt)
-  val body = t.contentArgument(place)?
+  val gap = between.getOrElse(engine.font.size)
+  val count = math.max(1, number)
   engine.endParagraph()?
   engine.goPast()?
   val fromRight = params.isOn(Param.parDir)

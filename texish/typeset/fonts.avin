@@ -1,36 +1,26 @@
 module texish.typeset
 
-import texish.assets.AssetKind
-import texish.engine.FontChoice
-import texish.font.{MonoScale, Typefaces, featureNamed}
-import texish.lang.{AfterOptions, Amount, Body, LastSetting, Setting}
+import texish.engine.{FontChoice, Param, TextFont, glueIn}
+import texish.font
+import texish.lang.{Amount, AmountAfter, Body, LastSetting, Setting}
 
 import texish.lang.{
-  Code, Command, Outcome, Position, TexishError, Token, Value, failure, stripOuterBraces,
-  foldersFor, unreadableFile
+  Code, Command, Outcome, Position, TexishError, Token, Value, failure, stripOuterBraces
 }
 
-import texish.layout.{Box, GlyphExtents, shift}
+import texish.layout.{Box, Glue, GlyphExtents, shift}
 import texish.opentype.ScriptShape
 
 // How a command of the text goes on from the font it is in.
-private type FontChange = FontChoice -> FontChoice
+private type FontChange = TextFont -> TextFont
 
 // Choosing the font of the text. What is chosen holds to the end of the group.
 private registerFonts(t: Typesetting)
   registerFontChoices(t)
+  registerFontFamilies(t)
   registerDeclarations(t)
   registerSpans(t)
   registerGlyphMeasures(t)
-
-  // `\ttdefault{family}` and `\sfdefault{family}`: the families whose typewriter and sans-serif stand in for
-  // those of a family without one.
-  t.processor.registerNote("ttdefault", (_, place) ->
-    t.fonts.typewriterFamily = t.familyArgument("ttdefault", place)?
-    Ok(()))
-  t.processor.registerNote("sfdefault", (_, place) ->
-    t.fonts.sansFamily = t.familyArgument("sfdefault", place)?
-    Ok(()))
 
   // `\textsubscript{…}` and `\textsuperscript{…}`: a script in the text.
   for (name, raised) in [("textsubscript", false), ("textsuperscript", true)]
@@ -41,39 +31,38 @@ private registerFonts(t: Typesetting)
 private registerFontChoices(t: Typesetting)
   val p = t.processor
 
-  // `\typeface{name}`: another typeface, in the size, the weight and the shape of the text, and in its sans-serif or its
-  // typewriter where the text is in that.
-  p.registerChange("typeface", [Setting], (_, place) ->
-    p.evalArgumentExpr(place)? match
-      Value.Text(name, _) -> t.enterTypeface(name, place)
-      _ -> failure(raw"\typeface expects a typeface name", place))
-
   // `\font{typeface}{size}{style}`: the style is the tags of it, parted by spaces, or `regular`,
-  // which it is too where the line or the group ends before it.
+  // which it is too where the line or the group ends before it. The typeface takes the place of the main one, as that of
+  // `\typeface` does, and a style with the word `sans` or `mono` is in that family of the document.
   p.registerChange("font", [Setting, Amount, LastSetting("regular")], (_, place) ->
+    val isDocfont = t.namesDocfont()
     val typeface = p.evalArgumentExpr(place)?
     val size = p.evalNumberArgument(place)?
     val style = p.evalLastArgument(place)?.getOrElse(Value.Text(""))
     (typeface, t.amount(size), style) match
       (Value.Text(name, _), Some(points), Value.Text(tags, _)) ->
-        t.changeFont(
-          _.family(name).sized(points) with {style = styleOf(tags)},
-          place,
-        )
+        val typeface = t.typefaceNamed("font", name, place)?
+        t.putInMain(typeface, isDocfont, _.roman.sized(points) inStyle styleOf(tags), place)
       _ -> failure(raw"\font expects <typeface> <size> <style>", place))
 
-  // `\fontsize{size}`: another size, in the typeface and style of the text.
-  // LaTeX's has the distance of the lines as a second argument, which would be text here.
-  p.registerChange("fontsize", [Amount], (_, place) ->
-    val size = p.evalAmount(p.readQuantitySpan(place)?, place)?
-    if p.amountInBracesNext is Some(leading)
-      return failure(
-        s"\\fontsize takes the size alone; the distance of the lines is set after it, \\fontsize{…}\\set baselineskip {$leading}",
-        place,
-      )
-    t.amount(size) match
-      Some(points) -> t.changeFont(_.sized(points), place)
-      None -> failure(raw"\fontsize expects a number", place))
+  // `\fontsize{size}{leading}`: another size, in the typeface and style of the text, and how far apart the baselines are.
+  // Without the second that is 1.2 times the size. It is an amount in braces straight after the first: any other group
+  // there is text. An `em` in either is the size that is asked for now, and not that of the letters as the scale of their
+  // family has them.
+  p.registerChange("fontsize", [Amount, AmountAfter], (_, place) ->
+    amountNext() -> Result[Value, TexishError] =
+      p.readQuantitySpan(place).flatMap(written -> p.evalAmount(written, place))
+    val (size, leading) = t.handler.measuringText(() ->
+      amountNext().flatMap(size ->
+        if p.amountInBracesNext then amountNext().map(leading -> (size, Some(leading)))
+        else Ok((size, None))))?
+    if t.amount(size) is not Some(points)
+      return failure(raw"\fontsize expects a number", place)
+    t.changeFont(_.sized(points), place)?
+    if leading is Some(distance)
+      val glue = glueIn(p.quantityOf(distance)).orElse(t.amount(distance).map(Glue(_)))
+      if glue is Some(skip) then t.engine.params.set(Param.baselineSkip, skip)
+    Ok(()))
 
   // `\fontscale{factor}{style}`: the typeface of the text at a part of its size, in the style given, read as that of
   // `\font` is.
@@ -82,26 +71,8 @@ private registerFontChoices(t: Typesetting)
     val style = p.evalLastArgument(place)?.getOrElse(Value.Text(""))
     (p.quantityOf(factor), style) match
       (Value.Num(by), Value.Text(tags, _)) ->
-        t.changeFont(font -> font.scaled(by) with {style = styleOf(tags)}, place)
+        t.changeFont(_.scaled(by) inStyle styleOf(tags), place)
       _ -> failure(raw"\fontscale expects <factor> <style>", place))
-
-  // `\loadfont style:tags {name}{file}`: a font file as a face of the typeface `name`, looked for as every file
-  // is that a document names. The face is that of the weight and slope the file says it has, or of the style given;
-  // each file of a family is loaded so, under one name.
-  p.registerNote("loadfont", (_, place) ->
-    val from = p.searchDirs
-    val given = t.optionsOf("loadfont", ["style"], place, before = AfterOptions.ContentFollows)?
-    val style = given.get("style").map(tags -> styleOf(tags.toString))
-    val name = p.evalArgumentExpr(place)?
-    val file = p.evalArgumentExpr(place)?
-    (name, file) match
-      (Value.Text(typeface, _), Value.Text(named, _)) ->
-        val searched = foldersFor(file, from)
-        p
-          .findFile(AssetKind.Font, named, searched)
-          .mapErr(unreadableFile("loadfont", named, _, place))?
-        t.fonts.load(typeface, named, searched, style = style).mapErr(_.at(place))
-      _ -> failure(raw"\loadfont expects <name> <path>", place))
 
 // Commands that change the font for the rest of the group.
 private registerDeclarations(t: Typesetting)
@@ -109,7 +80,7 @@ private registerDeclarations(t: Typesetting)
     t.processor.registerChange(name, [], (_, place) -> t.changeFont(change, place))
   declare("itshape", _.italic)
   declare("slshape", _.slanted)
-  declare("emshape", _.emphasized)
+  for name in ["em", "emshape"] do declare(name, _.emphasized)
   declare("scshape", _.smallCaps)
   declare("allscshape", _.allSmallCaps)
   declare("upshape", _.upright)
@@ -118,20 +89,13 @@ private registerDeclarations(t: Typesetting)
   declare("rmfamily", _.roman)
   declare("sffamily", _.sans)
   declare("normalfont", _.plain)
-  t.processor.registerChange("ttfamily", [], (_, place) -> t.enterTypewriter(place))
-
-  // `\fontfeatures{…}`: OpenType features for the text, whatever font it goes on in, by their four letters, `ss01`, or
-  // for figures `oldstyle`, `lining`, `proportional` and `tabular`. One with a `-` before it is not used.
-  t.processor.registerChange("fontfeatures", [Setting], (_, place) ->
-    val at = t.argumentPlace(place)
-    val features = featuresIn(raw"\fontfeatures", t.textArgument(place)?, at)?
-    t.changeFont(_ featuringAll features, place))
+  declare("ttfamily", _.monospaced)
 
 // Commands that set their argument in another font.
 //
 // No line breaks at the spaces of one that is `shapebreaklimit` characters or fewer, which is none where that
-// is not set, and for `\mono` `monobreaklimit`, which is 20 where that is not set. In a formula `\mono`, `\sans` and
-// `\serif` set text, and the others change nothing.
+// is not set, and for `\texttt` `monobreaklimit`, which is 20 where that is not set. In a formula `\texttt`, `\textsf` and
+// `\textrm` set text, and the others change nothing.
 private registerSpans(t: Typesetting)
   val limit = SpanLimit("shapebreaklimit", 0.0)
   span(name: string, look: Command, command: Command) =
@@ -139,25 +103,26 @@ private registerSpans(t: Typesetting)
   shape(name: string, change: FontChange) =
     span(name, (_, place) -> t.changeFont(change, place), (p, place) ->
       t.fontSpan(p.readContentArgument(place)?, limit, () -> t.changeFont(change, place)))
-  shape("bold", _.bold)
-  shape("italic", _.italic)
-  shape("slanted", _.slanted)
+  for name in ["textbf", "bold"] do shape(name, _.bold)
+  for name in ["textit", "italic"] do shape(name, _.italic)
+  for name in ["textsl", "slanted"] do shape(name, _.slanted)
   shape("emph", _.emphasized)
-  shape("smallcaps", _.smallCaps)
+  for name in ["textsc", "smallcaps"] do shape(name, _.smallCaps)
   shape("allsmallcaps", _.allSmallCaps)
   role(name: string, change: FontChange) =
     span(name, (_, place) -> t.changeFont(change, place), (_, place) ->
       t.roleSpan(t.processor.readContentArgument(place)?, limit, () -> t.changeFont(change, place)))
-  role("sans", _.sans)
-  role("serif", _.roman)
-  span("mono", (_, place) -> t.enterTypewriter(place), (_, place) ->
-    val body = t.processor.readContentArgument(place)?
-    if t.setsText and strayLineEnd(body) is Some(at)
-      t.handler.warnHere(
-        raw"\mono: \\ ends the line here; a backslash is written \textbackslash, or the words in \verb|…|",
-        at,
-      )
-    t.roleSpan(body, SpanLimit("monobreaklimit", 20.0), () -> t.enterTypewriter(place)))
+  for name in ["textsf", "sans"] do role(name, _.sans)
+  for name in ["textrm", "serif"] do role(name, _.roman)
+  for name in ["texttt", "mono"]
+    span(name, (_, place) -> t.changeFont(_.monospaced, place), (_, place) ->
+      val body = t.processor.readContentArgument(place)?
+      if t.setsText and strayLineEnd(body) is Some(at)
+        t.handler.warnHere(
+          s"\\$name: \\\\ ends the line here; a backslash is written \\textbackslash, or the words in \\verb|…|",
+          at,
+        )
+      t.roleSpan(body, SpanLimit("monobreaklimit", 20.0), () -> t.changeFont(_.monospaced, place)))
 
 // Where the first `\\` is that is meant as a backslash, in what is set in the typewriter: in a single word, `a\\b` or
 // `\\alpha`, or alone. One beside a space, at the end, or with a length after it, `\\[3pt]`, ends a line, as may one in
@@ -179,7 +144,7 @@ private strayLineEnd(written: Vector[Token]) -> Option[Option[Position]]
 private registerGlyphMeasures(t: Typesetting)
   measured(name: string, measure: GlyphExtents -> real) =
     t.processor.registerFunction(name, 3, (p, place) ->
-      val typeface = t.textArgument(place)?
+      val typeface = t.familyArgument(name, place)?
       val size = t.length(name, place)?
       val code = t.wholeNumber(name, place)?
       val c = characterOf(code)
@@ -200,48 +165,23 @@ private val usualSubscript = ScriptShape(0.7, 0.15)
 private val usualSuperscript = ScriptShape(0.7, 0.362892)
 
 impl Typesetting
-  // Sets the text in `choice` from here on. A typewriter is that of `monofont`, where the document names one.
-  private chooseFont(choice: FontChoice, place: Option[Position] = None) -> Outcome =
-    engine.selectFont(fonts.withMonoFont(choice, word("monofont"))).mapErr(_.at(place))
-
   private changeFont(change: FontChange, place: Option[Position] = None) -> Outcome =
-    chooseFont(change(engine.fontChoice), place)
+    engine.selectText(change(engine.textFont)).mapErr(_.at(place))
 
-  // The typewriter face for the text as it is now: of the family `monofont` names, or else the one that goes
-  // with the text, and of a size `monoscale` says.
-  private typewriter() -> Result[FontChoice, TexishError] =
-    fonts.mono(engine.fontChoice, word("monofont"), MonoScale.read(word("monoscale")))
-
-  // Goes on in the typeface `name`, in the member of it that the text is in now. Where it has none, it is the roman, which
-  // is warned of, unless that is a typewriter and one is wanted.
-  private enterTypeface(name: string, place: Option[Position]) -> Outcome
-    val roles = [("mono", "typewriter"), ("sans", "sans-serif")]
-    val role = roles.find((tag, _) -> engine.fontChoice.style contains tag)
-    role match
-      Some((tag, _)) if fonts.hasMember(name, tag) ->
-        changeFont(choice -> choice.family(name).styled(tag), place)
-      _ ->
-        changeFont(_.family(name), place)?
-        if (role is Some((tag, called))
-            and setsText
-            and not (tag == "mono" and engine.font.monospace))
-          handler.warnHere(
-            s"\\typeface{$name}: there is no $called in this typeface, and its roman is set; \\rmfamily before it says that this is meant",
-            place,
-          )
-        Ok(())
-
-  private enterTypewriter(place: Option[Position] = None) -> Outcome =
-    engine.selectFont(typewriter().mapErr(_.at(place))?, matched = true).mapErr(_.at(place))
-
-  // Reads the name of a family there is.
+  // Reads the name of a family there is, and gives its short name.
   private familyArgument(
       command: string,
       place: Option[Position],
-  ) -> Result[string, TexishError]
-    val name = textArgument(place)?
-    if fonts.hasTypeface(name) then Ok(name)
-    else failure(s"\\$command: ${fonts.notLoaded(name)}", place)
+  ) -> Result[string, TexishError] = typefaceNamed(command, textArgument(place)?, place)
+
+  // The short name of the typeface that `name` means; an error where there is none, which names `command`.
+  private typefaceNamed(
+      command: string,
+      name: string,
+      place: Option[Position],
+  ) -> Result[string, TexishError] =
+    if fonts.hasTypeface(name) then Ok(fonts.shortName(name))
+    else failure(s"\\$command: ${fonts.whyNot(name)}", place)
 
   // Sets `body` in the font that `change` goes on to. The change is in a group of its own, so that the distance
   // between lines and the spaces of the text are as they were after it. A line break before the command is a
@@ -304,7 +244,7 @@ impl Typesetting
       Some(feature) ->
         val box = engine.hbox(body = () ->
           // each character has a letter of its own, and is not to be joined to the next before it has that
-          changeFont(_ featuringAll [feature, "-liga", "-clig"], place)?
+          changeFont(_.featuring({feature, "-liga", "-clig"}), place)?
           body())?
         // it is a script to the text around it, as one that is moved is
         Ok(shift(box, 0.0))
@@ -328,26 +268,6 @@ impl Typesetting
       Value.Material(_, content, _) if not content.forall(_.isPlain) -> None
       Value.Native(_) -> None
       other -> Some(other.toString))
-
-impl FontChoice
-  private featuringAll(features: Vector[string]) -> FontChoice =
-    features.foldLeft(self, (choice, feature) -> choice featuring feature)
-
-// The features that `text` names for `command`.
-private featuresIn(
-    command: string,
-    text: string,
-    place: Option[Position],
-) -> Result[Vector[string], TexishError]
-  val found = Buffer[string]()
-  for word in text.words
-    featureNamed(word) match
-      Some(feature) -> found += feature
-      None -> return failure(
-        s"$command: '$word' is no feature (oldstyle, lining, proportional, tabular, or four letters, as ss01)",
-        place,
-      )
-  Ok(found.toVector)
 
 // The tags of a style as it is written, `bold italic`. `regular` is no tag.
 private styleOf(tags: string) -> Set[string] =
