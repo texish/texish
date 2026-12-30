@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'convert-names.py')
@@ -394,8 +395,32 @@ class Packages(Case):
     def test_the_names_of_other_packages(self):
         for name, (names, _) in tool.PACKAGES.items():
             for old, new in names.items():
-                self.assertEqual(run(f'\\use{{{name}}}\\{old}')[0], f'\\usepackage{{{name}}}\\{new}')
-        self.assertEqual(run(r'\use{barcode}\qrcode correction:low {x}')[0], r'\usepackage{barcode}\qrcode[level=low]{x}')
+                source, wanted = f'\\use{{{name}}}\\{old}', f'\\usepackage{{{name}}}\\{new}'
+                is_there = lambda known: [(f'{name}.texish', f'\\def {known} {{x}}')]
+                self.assertEqual(run(source, others=is_there(old))[0], wanted, 'the package is converted with it')
+                self.assertEqual(run(source, others=is_there(new))[0], wanted, 'the package has the name')
+        barcode = [('barcode.texish', r'\def qrcode [correction:medium] t {\t}')]
+        self.assertEqual(run(r'\use{barcode}\qrcode correction:low {x}', others=barcode)[0], r'\usepackage{barcode}\qrcode[level=low]{x}')
+
+    def test_a_package_that_has_the_older_names_still(self):
+        for wanted, package in ((r'\term{x}\shown[kind=low]{x}', r'\def term k {\k}\def shown [kind:medium] t {\t}'),
+                                (r'\gls{x}\shown[type=low]{x}', r'\newcommand{\gls}[k]{\k}\newcommand{\shown}[type=medium, t]{\t}')):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(tool.PACKAGES, {'pages': ({'term': 'gls'}, {('shown', 'kind'): 'type'})}):
+                with open(os.path.join(folder, 'pages.texish'), 'w', encoding='utf-8') as out:
+                    out.write(package.replace(r'\def shown', '\n\\def shown').replace(r'\newcommand{\shown}', '\n\\newcommand{\\shown}'))
+                files = tool.Files(packages=[folder])
+                self.assertEqual(files.words('\\use{pages}\\term{x}\\shown kind:low {x}', '', lambda at: 0), '\\usepackage{pages}' + wanted)
+                # a document of the name of the package that it loads is not that package
+                document = os.path.join(folder, 'documents', 'pages.texish')
+                os.mkdir(os.path.dirname(document))
+                with open(document, 'w', encoding='utf-8') as out:
+                    out.write('\\use{pages}\\term{x}\\shown kind:low {x}')
+                files = tool.Files(packages=[folder])
+                files.learn([document])
+                self.assertEqual(files.file(document), '\\usepackage{pages}' + wanted)
+
+    def test_a_command_that_loads_nothing(self):
+        self.becomes('// after \\use, a style', '// after \\usepackage, a style')
 
     def test_a_package_that_the_parameters_hide(self):
         self.becomes(r'\use{units}\def f number {\number}', r'\usepackage{units}\newcommand{\f}[number]{\number}')
@@ -453,7 +478,8 @@ class Pages(Case):
         self.lists('```texish error\n\\bold\n```\n', 'an example of a mistake', '```texish error\n\\textbf\n```\n', name='a.md')
 
     def test_the_package_that_a_page_is_about(self):
-        self.becomes('`\\quantity{1}{m}`', '`\\qty{1}{m}`', name='packages/units.md')
+        self.becomes('`\\quantity{1}{m}`', '`\\qty{1}{m}`', name='packages/units.md',
+                     others=[('packages/units.texish', r'\newcommand{\qty}[n, unit]{\n}')])
 
 
 class Typefaces(Case):

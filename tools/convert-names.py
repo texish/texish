@@ -511,8 +511,9 @@ class Skip(Exception):
 class Converter:
     engine = None
 
-    def __init__(self, options=(), packages=(), known=None, reading=()):
+    def __init__(self, options=(), packages=(), known=None, reading=(), given=None):
         self.options = set(options)
+        self.given = given or {}  # the files that are converted together, by their names, the packages among them
         self.folders = [os.path.abspath(p) for p in packages]
         self.known = {} if known is None else known  # path: Learned
         self.reading = list(reading)
@@ -551,9 +552,33 @@ class Converter:
         if name.startswith('dropcap') and self.has('document'):
             return 'lettrine' + name[7:]
         for package, (names, _) in PACKAGES.items():
-            if name in names and self.has(package) and not is_setting:
+            if name in names and self.has(package) and not is_setting and not self.is_behind(package, name, names[name]):
                 return names[name]
         return name
+
+    def is_behind(self, package, name, new, option=None):
+        """Whether a package has the older name still, of a command or of an option of one, and is not converted now: then what uses it has
+        that too."""
+        own = self.given.get(package)
+        if own and self.definition_in(contents(own), name):
+            return False
+        path = self.package_path(package)
+        source = contents(path) if path else ''
+        if option is None:
+            return bool(self.definition_in(source, name)) and not self.definition_in(source, new)
+        written = self.definition_in(source, name)
+        return any(re.search(r'[\[,\s]%s\s*[:=]' % option, header) for header in written) and not any(
+            re.search(r'[\[,\s]%s\s*[:=]' % new, header) for header in written)
+
+    @staticmethod
+    def definition_in(source, name):
+        """The parameters of each definition of the macro `name`, on the line of it."""
+        return re.findall(r'\\(?:def[ ]+|(?:new|renew|provide)command[ ]*\{?\\)%s(?![^\W\d_])(.*)' % name, source)
+
+    def option_now(self, name, option):
+        """The name that an option of a command of a package has now."""
+        return next((new[name, option] for package, (_, new) in PACKAGES.items()
+                     if self.has(package) and (name, option) in new and not self.is_behind(package, name, new[name, option], option)), option)
 
     def frame(self):
         """The index of the scope with which the code of the innermost macro begins, 0 for that of a document."""
@@ -697,7 +722,7 @@ class Converter:
             source = contents(path)
         except (OSError, UnicodeDecodeError):
             return self.known.setdefault(path, Learned())
-        inner = Converter((), self.folders, self.known, self.reading + [path])
+        inner = Converter((), self.folders, self.known, self.reading + [path], self.given)
         inner.quiet = 1
         inner.convert(source, path, strict=False)
         # what was read without a file that is being read around it is not all there is, and holds only here
@@ -1033,7 +1058,8 @@ class Converter:
             switches = SWITCHES.get(name, [])
         params = macro.params if macro else []
         if macro:
-            names = list(dict.fromkeys(macro.options + list(names)))
+            older = [option for _, new in PACKAGES.values() for (named, option), now in new.items() if named == name and now in macro.options]
+            names = list(dict.fromkeys(macro.options + list(names) + older))
             switches = list(dict.fromkeys(macro.switches + list(switches)))
             if not any(p.kind in ('arg', 'raw', 'address') for p in params):
                 after = TEXT
@@ -1082,8 +1108,7 @@ class Converter:
         for option in found:
             param = next((p for p in macro.params if p.call == option.name), None) if macro else None
             value = None if option.value is None else show(self.run(option.value, param.value if param else not macro))
-            now = next((new[name, option.name] for package, (_, new) in PACKAGES.items()
-                        if self.has(package) and (name, option.name) in new), option.name)
+            now = self.option_now(name, option.name)
             word = value.strip() if value is not None else ''
             if option.name in switches and word in ('on', 'true') and (word == 'on' or option.is_old):
                 value = None
@@ -1251,8 +1276,7 @@ class Converter:
                 default = p.default
                 if p.name in switches:
                     default = 'true' if default.strip() == 'on' else 'false'
-                option = next((new[p.owner, p.call] for package, (_, new) in PACKAGES.items()
-                               if self.has(package) and (p.owner, p.call) in new), p.call)
+                option = self.option_now(p.owner, p.call)
                 p = Param(p.name, 'opt', p.value, show(self.run(read(default, strict=False), p.value)), option)
             out += ('' if not n else ',' + gap if '\n' in gap else ', ') + p.listed()
         return '[' + out + ']' if out else ''
@@ -1647,6 +1671,8 @@ class Converter:
         names, end = self.in_one_group(items, i)
         if names is None:
             return [command('usepackage', items[i].at)], i + 1
+        if not re.search(r'\w', names):
+            return [command('usepackage', items[i].at)] + items[i + 1:end], end
         for name in names.split(','):
             path = self.package_path(name.strip())
             learned = self.analysed(path)
@@ -2437,6 +2463,7 @@ class Files:
 
     def learn(self, paths):
         """Reads the files first, for those that others read."""
+        self.converter.given = {os.path.basename(path)[:-7]: path for path in paths if path.endswith('.texish')}
         for path in paths:
             if path.endswith(('.avin', '.md')):
                 continue

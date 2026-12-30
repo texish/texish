@@ -148,7 +148,7 @@ for name in packages:
         print(f"{name} has a repository of its own, which is not beside this one: git clone https://github.com/texish/{name}", file=sys.stderr); sys.exit(2)
     told = open(page, encoding="utf-8").read()
     code = "\n".join(re.findall(r"^```.*?^```|`[^`\n]+`", told, re.S | re.M))
-    own = re.findall(r"^\\(?:def |newenvironment\{)([a-z]+)\b", open(file, encoding="utf-8").read(), re.M)
+    own = re.findall(r"^\\(?:def |(?:new|renew|provide)command\{\\|newenvironment\{)([a-z]+)\b", open(file, encoding="utf-8").read(), re.M)
     ofpackages.append((name, [c for c in sorted(set(own)) if re.search(r"\\(?:begin\{)?" + c + r"(?![A-Za-z@])", code)]))
 
 def lists(rows):
