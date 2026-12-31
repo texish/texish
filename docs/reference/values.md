@@ -32,7 +32,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 |---|---|
 | `\if {condition} … \else … \fi` | one of two; `\else` may be left out |
 | `\ifx\a\b … \fi` | whether two names mean the same |
-| `\for\x{items}{…}` | the body for each item. `\forloop` says where the loop is: `forloop.index`, `.first`, `.last`, `.length`, and `.rindex` from the end |
+| `\for\x{items}{…}` | the body for each item. `\forloop` says where the loop is: `forloop.index`, `.first`, `.last`, `.length`, and `.rindex` from the end. After the loop `\x` is what it was before, and nothing where it was not set |
 | `\while {condition} {…}` | for as long as it holds |
 
 A conditional has its `\fi`, and at most one `\else`: one that is never ended is an error at its `\if`, and so is an `\else` or a `\fi`
