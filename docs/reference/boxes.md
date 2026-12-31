@@ -34,11 +34,14 @@ A \parbox{90pt}{\noindent box of two or three short lines} in the text, and \mak
 
 A box has the size it is given, whatever is in it. What is wider than its box stands out of it at the right, or below where it is
 higher than a `\vbox` or a `\vtop`, over what comes after, and there is a warning. `\hss` at the side where that is wanted, or `\vss`
-in a `\vbox`, keeps it quiet. The size of a `\vbox` or a `\vtop` is its height and depth together.
+in a `\vbox`, keeps it quiet. An `\hbox` with nothing in it that stretches, or whose spaces are looser than `hbadness` allows, is warned of too: `\hfil` at the end fills it.
+
+The size of a `\vbox` is its height, and the depth of its last line is below that. That of a `\vtop` is counted so too, from its top to its last line.
 
 `\makebox` has that glue at the side that is open, so its content stands out at the right with `l`, at the left with `r`, and at both sides
 without a letter, and nothing is said: `\makebox[0pt][l]{…}` lays something over what follows. With `s` there is a warning where the
-content is too wide, and where its spaces are looser than `hbadness` allows. The height of a `\parbox` or a minipage works in the same way.
+content is too wide, and where its spaces are looser than `hbadness` allows. The height of a `\parbox` or a minipage works in the same way, and is that of the whole,
+its depth too, so that two of one height are as high as each other.
 
 ## Moving a box
 
