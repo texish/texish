@@ -12,7 +12,7 @@ The names are those of LaTeX's package microtype, where texish has the same idea
 that every font has them, also one that a document brings. This page uses the names of the design for [LaTeX's names](latex-names.md) and of that for [typefaces](document-typefaces.md).
 It is built after these, in one release with the optical sizes of Latin Modern, since both change where lines break.
 
-What is said here to be tested was tested on a prototype, a change of 470 lines to texish 0.0.4. The engine has all of it, turned off: having it on is still to come ([the work](#7-the-work)).
+What is said here to be tested was tested on a prototype, a change of 470 lines to texish 0.0.4. The engine has all of it, and it is on.
 
 ## 1. In the engine
 
@@ -160,10 +160,12 @@ and a hanging indent among them. On a page it is no more than the margin of the 
 | lists | yes | the edge of an item is an edge. The line with the bullet or the number does not hang on that side |
 | ragged text | yes | its straight side is an edge. At the other the widest lines end where the letters do |
 | centered text | yes, at both ends | a line is centered by its letters, and not by its letters and a comma |
-| narrow columns, `multicols` | yes | the most lines with hyphens. Marks hang into a gap from both sides, `.”` from the left and `“` from the right, 1.1 em together in most fonts. So the gap is 1.5 em by itself, and in one of less than that nothing hangs: two thirds of the gap count as the room of each side. The outer sides are treated alike, so that all columns look the same |
-| beside figures | yes | the gap is 12pt |
+| narrow columns, `multicols` | yes | the most lines with hyphens. Marks hang into a gap from both sides, `.”` from the left and `“` from the right, 1.1 em together in most fonts. So nothing hangs in a gap of less than 1.5 em: two thirds of the gap count as the room of each side. The outer sides are treated alike, so that all columns look the same. The gap is `columnsep`, 10pt as in LaTeX, and at that nothing hangs in type of 10pt; `[gap=15pt]` or `\set columnsep {15pt}` has marks hang |
+| beside figures | yes | the gap is 12pt. In a figure beside the text the room is two thirds of that, as in columns, so its caption does not hang there |
+| notes beside the text, `\marginpar` | where the gap is 1.5 em or more | marks of the text hang into it from the other side, and it is 11pt |
 | beside an initial | no, on the side of the initial | the gap is 3pt, and a `“` would touch the initial |
-| boxes with a frame or a ground, `\fbox{\parbox…}` | where the padding is an em or more | it is 3pt by itself, so there nothing hangs. A box without a frame or a ground hangs |
+| boxes with a frame or a ground, `\fbox{\parbox…}` | where the padding is an em or more | it is 3pt by itself, so there nothing hangs. |
+| `\parbox` and `minipage` | where the box is as wide as the text and first in its line | what comes after a box in a line is not known when it is set, and `Note: ` or another box beside it would have a quotation mark stand on it. In a frame or a cell the row above and the row below hold |
 | the cells of a table that have paragraphs, `p{…}` and `X` | where `\tabcolsep` is an em or more | it is 6pt by itself, so there nothing hangs |
 | other cells, `\hbox`, `\mbox`, `\makebox`, drawings | no | no line is broken. The width of a box is what the document reckons with |
 | a line that has something in it that stretches without limit: `\hfill`, leaders, the lines of the contents | no, at neither end | it is a row, set by hand. What only fills the end of a short line, as after `\\`, does not count. The page numbers of the contents stand in a column, and the 1 of 11 would leave it |
@@ -229,7 +231,10 @@ not named, has what the rule gives. A letter with an accent goes with the letter
 - **Figures at the margin and initials.** What a figure takes from a line is as before, and marks hang into its gap of 12pt. The gap of 3pt at an initial is too small, so nothing hangs there.
 - **Boxes around text and tables.** In type of 10 points `.”` goes out by 7.5pt and `“` by 4.7pt, and a frame has a padding of 3pt and a cell one of 6pt. The prototype hung them there all the same: the quotation mark lay
   on the rule of the frame, and `dear,”` stood against that of the cell. Hence the em of room in section 3.
-- **Columns.** The gap of `multicols` goes from 1 em to 1.5 em. At 1 em the prototype set `it is,” have` across the gap as if it were one line; at 1.5 em two columns are two.
+- **Columns.** At a gap of 1 em the prototype set `it is,” have` across it as if it were one line; at 1.5 em two columns are two. The gap of `multicols` is `columnsep`, 10pt, LaTeX's, so nothing hangs there
+  until the document has a wider one: `[gap=15pt]` for one, `\set columnsep {15pt}` for all.
+- **Boxes in a line.** `Note: \parbox{…}{“…}` had the quotation mark on the colon, and in two minipages of 0.48 of the measure `“Then,”` ran into the `“no one` beside it. Hence the row of boxes in section 3.
+- **Headings.** `\leftpar` sets one line too as a paragraph, so that a title of one line begins as one of two does, with its quotation mark in the margin.
 - **Lists.** The prototype hung the `“` of `“An item,”` as well, and it stood against the bullet. So the first line of an item does not hang there.
 - **PDF.** Letters keep their order, and a negative kern is no space. The text of the 107 pages is the same to the letter with and without, but for hyphens. A tagged PDF, when there is one, sees no difference. There is
   no HTML output.
@@ -317,4 +322,4 @@ with it. microtype's name for it is `expansion`, in the same `\microtypesetup`.
 
 **Decided here**, and to be changed by a word: amounts from the outlines and no tables; names and units of microtype; centered lines are centered by their letters; nothing hangs in rows with `\hfill` and in the contents, in
 boxes, in monospaced text, after an indent or a label, and in Chinese and Japanese; all light marks at an edge hang together; `!`, `?`, dashes and the ellipsis stay in; nothing hangs where there is less than an em of room, so not in `\fbox`, in cells and at an initial as they are
-by themselves; the gap of `multicols` is 1.5 em; no letter is moved in; `opbd` is not read; `\usepackage{microtype}` is an error with advice.
+by themselves; nor in columns with a gap of less than 1.5 em, as `columnsep` is; no letter is moved in; `opbd` is not read; `\usepackage{microtype}` is an error with advice.

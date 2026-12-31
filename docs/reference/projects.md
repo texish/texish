@@ -83,7 +83,7 @@ defaults {
 
 | Field | Value | The same in a document |
 |---|---|---|
-| `protrusion` | `true` or `false`: whether [marks hang in the margin](paragraphs.md#marks-in-the-margin) | `\microtypesetup{protrusion=false}` |
+| `protrusion` | `true` or `false`: whether [marks hang in the margin](paragraphs.md#marks-in-the-margin). Without it they do | `\microtypesetup{protrusion=false}` |
 | `hyphenation` | `true` or `false`: whether words are parted at the end of a line. With `false` a line may still end after a hyphen that is written | `\hyphenpenalty=10000` |
 | `paper` | a [paper](pages.md#paper-and-margins) by its name or its size, `"a5"`, `"6x9"`, `"148x210mm"` | `\geometry{paper=a5}` |
 | `margin` | a length for all four margins, with its unit | `\geometry{margin=18mm}` |

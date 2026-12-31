@@ -76,7 +76,7 @@ the commands do on a line before the first, so look there before you say these a
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
 | `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
-| `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | `\microtypesetup{protrusion=true}`, and nothing to load; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
+| `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | nothing: marks at the ends of lines hang in the margin by themselves, and `\microtypesetup{protrusion=false}` turns it off; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
 | `\begin{figure}[H]` | `\begin{figure}[h]`, which is here if the page has room. `[htbp]` and `[!t]` are as in LaTeX, and without places it is `tbp` |
 | `\renewcommand{\topfraction}{0.9}` | `\set topfraction {0.9}`, and so for `textfraction`, `floatpagefraction` and the like |
