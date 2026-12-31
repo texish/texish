@@ -40,11 +40,50 @@ data Extent(
 
     // What the page is to be higher by.
     enlarged: real = 0.0,
+
+    // The figures at the margins, whether anything is set in the run, whether a page may end somewhere below that, and
+    // whether it may at glue that comes next.
+    figures: Vector[MarginFigure] = [],
+    isBegun: bool = false,
+    mayEndAbove: bool = false,
+    mayEndAtGlue: bool = false,
 )
+
+// A figure at the margin of a run, which ends `foot` below the top of it and has the depth `depth`. The glue above it can
+// shrink by `shrink`. One that `mayMove` has a place above it where a page may end, to go to the next page.
+private data MarginFigure(foot: real, depth: real, shrink: real, mayMove: bool)
+
+impl MarginFigure
+  // How high a page is that the figure ends at the foot of. It ends there as text does, with its last baseline.
+  reach(style: PageStyle) -> real = foot - style.hanging(depth)
+
+  // Whether it is to be on its page whole: it may go to the next, or there is room for it here. One that is too high for any
+  // page, or for what a heading leaves of one, stands where it is, and the text goes on beside it.
+  counts(style: PageStyle) -> bool = mayMove or reach(style) <= style.height + hair
 
 impl Extent
   // The extent of the run with `item` after it, and the footnotes in that.
-  add(item: Box) -> Extent = item.content match
+  add(item: Box) -> Extent
+    val isEnd = item.content match
+      Penalty(value) -> value < inhibitBreak
+      Seam -> true
+      Flex(glue) -> mayEndAtGlue and not glue.noBreak
+      _ -> false
+    val isPassed = item.isBookkeeping or item.isNote or item.content is Float
+    withSizeOf(item) with {
+      figures = figures ++ figureIn(item).toList,
+      isBegun = isBegun or item.isMaterial,
+      mayEndAbove = mayEndAbove or isBegun and isEnd,
+      mayEndAtGlue = if isPassed then mayEndAtGlue else not item.isSpace,
+    }
+
+  // `item`, which comes next, where it is a figure at the margin.
+  private figureIn(item: Box) -> Option[MarginFigure] = item.content match
+    Cutout(_, _, _, _, _, Some(part), _, drop, _) ->
+      Some(MarginFigure(height + drop + part.box.height, part.box.descent, shrink, mayEndAbove))
+    _ -> None
+
+  private withSizeOf(item: Box) -> Extent = item.content match
     Insert -> addNotes(item)
     // what lies on its side is on a page of its own, which this is not
     Float if liesSideways(item) -> self
@@ -88,14 +127,45 @@ impl Extent
 
   // The height that a page needs for the run, with what is set between the parts, less what the page is made higher by. It is
   // counted to the last baseline of the text, as in TeX, and what is deeper than `maxDepth` counts too: the rest hangs below
-  // the text block, or is taken from the space above the footnotes or the floats that are at the foot.
-  size(style: PageStyle) -> real
+  // the text block, or is taken from the space above the footnotes or the floats that are at the foot. A figure at the margin
+  // that ends below the text counts as deep as it goes.
+  size(style: PageStyle) -> real = math.max(textSize(style), figureSize(style))
+
+  // The same of the text alone.
+  private textSize(style: PageStyle) -> real
     val hanging = style.hanging(depth)
     fullSize(style) - hanging + pressed(hanging, style)
 
-  // The same with the whole of the depth, which is above whatever is set next.
-  fullSize(style: PageStyle) -> real
-    height + notesSize(style) + floatsSize(style) - enlarged
+  // The height of the text with the whole of its depth, which is above whatever is set next.
+  fullSize(style: PageStyle) -> real = height + aroundText(style)
+
+  // The height that a page needs for the lowest of the figures at the margins, with what is above and below the text; 0 where
+  // there are none that count.
+  figureSize(style: PageStyle) -> real =
+    figures.filter(_ counts style).map(_.reach(style)).maxOption.fold(0.0, _ + aroundText(style))
+
+  // What the footnotes and the floats take, less what the page is made higher by.
+  private aroundText(style: PageStyle) -> real =
+    notesSize(style) + floatsSize(style) - enlarged
+
+  // The space to put below the text of a page, so that its glue is set for the lowest of the figures at the margins, where
+  // that ends below the last baseline. Of the glue that shrinks only that above the figure moves it up.
+  spaceToFigure(style: PageStyle) -> Option[real]
+    val size = figureSize(style)
+    if size <= textSize(style) then return None
+    val over = size - style.height
+    val above = figures.filter(_ counts style).maxBy(_.reach(style)).shrink
+    val end =
+      if over > 0.0 and above > 0.0 then style.height + math.min(over / above, 1.0) * shrink
+      else size
+    Some(end - fullSize(style))
+
+  // How far the figures at the margins that no page has room for go below the foot of one.
+  figureExcess(style: PageStyle) -> real =
+    figures
+      .filterNot(_ counts style)
+      .map(_.reach(style) + aroundText(style) - style.height)
+      .foldLeft(0.0, (a, b) -> math.max(a, b))
 
   // How much of `hanging`, the depth of text above what is at the foot, there is no room for: it is more than hangs below
   // the text block there, and more than the space above that shrinks.
@@ -125,6 +195,7 @@ impl Extent
   // How bad a page of the style's height is with `size` on it, from 0 to 10000: how hard its glue is
   // worked, that above the footnotes with it. None is a page that is too full however far the glue shrinks.
   private badness(size: real, style: PageStyle) -> Option[real]
+    if isFigureTooLow(style) then return None
     val short = style.height - size
     val above = if notes.nonEmpty then style.footnoteSep else zeroGlue
     val stretch = self.stretch
@@ -140,7 +211,14 @@ impl Extent
   // Whether the run is too much for a page, however far the glue in it and above the footnotes shrinks. Glue that shrinks
   // without limit is not counted on, for no page would ever be full.
   isTooFull(style: PageStyle) -> bool =
-    size(style) > style.height + (if collapses then 0.0 else shrinkWithNotes(style)) + hair
+    textSize(style) > style.height + (if collapses then 0.0 else shrinkWithNotes(style)) + hair
+      or isFigureTooLow(style)
+
+  // Whether a figure at the margin that is to be whole on its page ends below the foot of it, however far the glue above it
+  // shrinks.
+  private isFigureTooLow(style: PageStyle) -> bool
+    val room = style.height - aroundText(style) + hair
+    figures.exists(figure -> figure counts style and figure.reach(style) - figure.shrink > room)
 
   // How far the glue shrinks, that above the footnotes with it.
   private shrinkWithNotes(style: PageStyle) -> real =

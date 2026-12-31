@@ -1,0 +1,262 @@
+module tests.typeset
+
+// Where figures at a margin stand: whole on a page, whatever comes after them, and clear of one another.
+import tests.engine.{assertNear, leading}
+
+// Pages 300 wide and 240 high, with lines 12 apart and the first baseline 10 down.
+private val pageHeight = 240.0
+
+private val setting =
+  raw"\set vsize {240}\set hsize {300}\set parindent {0}\set topskip {10}\raggedbottom{}"
+
+// A word where it is drawn: the page from 0, how far right in the text it begins, and how far below the top of the page its
+// baseline is.
+private data FiguresWord(page: int, x: real, y: real)
+
+private wordsDrawn(source: string) -> Vector[(string, FiguresWord)]
+  val top = typeset(setting + "A").sound.drawn(0).texts(0).2 - 10.0
+  typeset(setting + source).drawn.zipWithIndex.flatMap((page, n) ->
+    page.texts.map((word, x, y) -> (word, FiguresWord(n, x - textLeft, y - top))))
+
+private drawnAt(words: Vector[(string, FiguresWord)], word: string) -> FiguresWord =
+  words.find(_.0 == word).getOrElse(fail(s"$word is not drawn")).1
+
+// A figure 80 wide whose first baseline is that of the word T and its name, and whose last is `height` and a line below it,
+// that of F and its name.
+private marginFigure(name: string, height: real, side: string = "r", width: int = 80) -> string =
+  s"\\wrapbox{$side}{$width}{T$name\\par\\vspace{${height}pt}F$name}"
+
+private numberedLines(count: int) -> string = (1..count).map(i -> s"l$i\n\n").mkString("")
+
+private filler(count: int, prefix: string) -> string =
+  (1..count).map(i -> s"$prefix$i").mkString(" ")
+
+@test("a figure with no room on its page goes to the next, whatever comes after it")
+footOfPage()
+  for after in [
+    "",
+    "one",
+    "one\n\ntwo\n\n",
+    "\\newpage",
+    "one\\newpage two",
+    "one\n\n\\clearwrap two",
+    filler(60, "w"),
+    raw"\hbox{one}",
+  ]
+    val drawn = wordsDrawn(numberedLines(14) + marginFigure("A", 70.0) + after)
+    assertEq(drawnAt(drawn, "l14").page, 0, after)
+    assertEq(drawnAt(drawn, "TA").page, 1, after)
+    assert(drawnAt(drawn, "FA").y < 100.0, after)
+    for word in ["one", "w1"] do
+      if drawn.exists(_.0 == word) then assertEq(drawnAt(drawn, word).page, 1, after)
+
+@test("a figure may end at the last baseline of a page, and no lower")
+exactRoom()
+  val foot = drawnAt(wordsDrawn(numberedLines(6) + marginFigure("A", 40.0)), "FA").y
+  val most = 40.0 + pageHeight - foot
+  for after in ["", "one"]
+    assertNear(
+      drawnAt(wordsDrawn(numberedLines(6) + marginFigure("A", most) + after), "FA").y,
+      pageHeight,
+    )
+    assertEq(
+      drawnAt(wordsDrawn(numberedLines(6) + marginFigure("A", most + 0.1) + after), "FA").page,
+      1,
+    )
+
+@test("the glue of a page is set for a figure that ends below its text")
+glueAboveFigure()
+  val flush = raw"\flushbottom{}\set parskip {0pt plus 10pt}"
+  val stretched =
+    drawnAt(
+      wordsDrawn(flush + numberedLines(6) + marginFigure("A", 70.0) + raw"one\newpage two"),
+      "FA",
+    )
+  assertEq(stretched.page, 0)
+  assert(stretched.y <= pageHeight + 0.001, s"${stretched.y}")
+  // what is above the figure shrinks to make room for it, and no more than it can
+  val foot =
+    drawnAt(wordsDrawn(numberedLines(6) + raw"\vspace{20pt}" + marginFigure("A", 40.0)), "FA").y
+  shrunk(more: real) -> FiguresWord =
+    drawnAt(
+      wordsDrawn(numberedLines(6)
+        + raw"\vspace{20pt minus 10pt}"
+        + marginFigure("A", 40.0 + pageHeight - foot + more)
+        + raw"\set parskip {0pt minus 5pt}one"
+        + "\n\ntwo"),
+      "FA",
+    )
+  assertEq(shrunk(8.0).page, 0)
+  assertNear(shrunk(8.0).y, pageHeight)
+  assertEq(shrunk(12.0).page, 1)
+
+@test("what no page may end below goes to the next page with the figure under it")
+withHeading()
+  val drawn =
+    wordsDrawn(numberedLines(13)
+      + raw"HEAD\par\nobreak\vspace{6pt}"
+      + marginFigure("A", 70.0)
+      + "one")
+  assertEq(["l13", "HEAD", "TA", "one"].map(word -> drawnAt(drawn, word).page), [0, 1, 1, 1])
+
+@test("a figure higher than a page begins a page, is told of, and has the text go on beside it")
+tooHighForPage()
+  val source = numberedLines(3) + marginFigure("A", 400.0) + filler(400, "w")
+  val drawn = wordsDrawn(source)
+  assertEq(drawnAt(drawn, "l3").page, 0)
+  assertEq(drawnAt(drawn, "TA").page, 1)
+  assertEq(drawnAt(drawn, "w1").page, 1)
+  val beside = drawn.filter((_, at) -> at.page == 1)
+  assert(beside.filter(_.0.startsWith("w")).map(_.1.y).max > pageHeight - 13.0)
+  assert(beside.filter(_.0.startsWith("w")).map(_.1.y).max < pageHeight + 0.001)
+  assert(drawnAt(drawn, "w400").page > 1)
+  val warned = typeset(setting + source).warnings.filter(_ contains "a figure at the margin")
+  assertEq(warned.length, 1)
+  assert(warned(0) contains "too high for the room that its page has", warned(0))
+
+@test(
+  "a figure that a heading leaves too little of a page for stands below it, and the text goes on"
+)
+tooHighUnderHeading()
+  val drawn =
+    wordsDrawn(numberedLines(3)
+      + raw"HEAD\par\nobreak\vspace{40pt}"
+      + marginFigure("A", 190.0)
+      + filler(200, "w"))
+  assertEq(["l3", "HEAD", "TA", "w1"].map(word -> drawnAt(drawn, word).page), [0, 1, 1, 1])
+  assert(drawn.map(_.1).filter(at -> at.x < 200.0).map(_.y).max < pageHeight + 0.001)
+
+@test("the footnotes of a page stand below its figures")
+aboveFootnotes()
+  for count in [5, 9, 11]
+    val drawn =
+      wordsDrawn(numberedLines(count) + marginFigure("A", 70.0) + raw"one\footnote{NOTE} two")
+    val (foot, note) = (drawnAt(drawn, "FA"), drawnAt(drawn, "NOTE"))
+    assertEq(foot.page, drawnAt(drawn, "one").page)
+    assert(note.page > foot.page or note.y > foot.y + 5.0, s"$count: ${foot.y} ${note.y}")
+
+@test("a second figure at a margin stands below the first, and the text flows around both")
+oneBelowAnother()
+  for (side, other) in [("r", 220.0), ("l", 0.0)]
+    for between in ["", "one\n\n", filler(20, "b") + "\n\n"]
+      val drawn =
+        wordsDrawn(marginFigure("A", 40.0, side)
+          + between
+          + marginFigure("B", 40.0, side)
+          + filler(90, "w"))
+      val (first, second) = (drawnAt(drawn, "FA"), drawnAt(drawn, "TB"))
+      assertEq((first.page, second.page), (0, 0))
+      assertNear(second.x, other)
+      // 12 from the foot of the first to the top of the second, and the letters between
+      assert(20.0 <= second.y - first.y <= 24.0, s"$side $between: ${second.y - first.y}")
+      val last = drawnAt(drawn, "FB").y
+      for (word, at) in drawn if word.startsWith("w") or word.startsWith("b")
+        if at.y <= last and side == "l" then assert(at.x >= 92.0, word)
+        if at.y <= last and side == "r"
+          assert(at.x + 6.0 * word.charCount.toReal <= 208.001, word)
+      assertNear(drawnAt(drawn, "w90").y rem 12.0, 10.0)
+
+@test("three figures at a margin stand one below another")
+threeInOrder()
+  val drawn = wordsDrawn(["A", "B", "C"].map(marginFigure(_, 20.0)).mkString("") + filler(90, "w"))
+  val ends = ["TA", "FA", "TB", "FB", "TC", "FC"].map(word -> drawnAt(drawn, word))
+  assertEq(ends.map(_.page).distinct, [0])
+  for i in 1..<ends.length do assert(ends(i).y > ends(i - 1).y + 12.0)
+
+@test("the second of two figures goes to the next page where it has no room below the first")
+secondOnNextPage()
+  // both begin a page together where they have room there
+  val both =
+    wordsDrawn(numberedLines(8)
+      + marginFigure("A", 60.0)
+      + "one\n\n"
+      + marginFigure("B", 60.0)
+      + "two")
+  assertEq(["l8", "TA", "TB", "one", "two"].map(word -> drawnAt(both, word).page), [0, 1, 1, 1, 1])
+  assert(20.0 <= drawnAt(both, "TB").y - drawnAt(both, "FA").y <= 27.0)
+  // and otherwise only the second goes, and begins at the top of its page
+  for between in ["", "one\n\n"]
+    val apart = wordsDrawn(marginFigure("A", 120.0) + between + marginFigure("B", 120.0) + "two")
+    assertEq(
+      ["TA", "FA", "TB", "FB", "two"].map(word -> drawnAt(apart, word).page),
+      [0, 0, 1, 1, 1],
+    )
+    assertNear(drawnAt(apart, "TB").y, drawnAt(apart, "TA").y)
+
+@test("a figure stands beside one at the other margin if there is room for text between, and else below it")
+otherMargin()
+  gap(width: int, between: string) -> real
+    val drawn =
+      wordsDrawn(marginFigure("A", 40.0, "l", 120)
+        + between
+        + marginFigure("B", 40.0, "r", width)
+        + filler(60, "w"))
+    drawnAt(drawn, "TB").y - drawnAt(drawn, "FA").y
+  assertNear(gap(100, ""), -52.0)
+  assert(gap(100, "one\n\n") < 0.0)
+  // 300 less 120 and 12 on both sides is 156
+  assert(gap(155, "") < 0.0)
+  for width in [156, 180] do assert(gap(width, "") >= 20.0)
+  // one that comes later never begins above one before it
+  val drawn =
+    wordsDrawn(marginFigure("A", 20.0)
+      + marginFigure("B", 20.0)
+      + marginFigure("C", 20.0, "l")
+      + filler(60, "w"))
+  assertNear(drawnAt(drawn, "TC").y, drawnAt(drawn, "TB").y)
+
+@test("a figure after \\clearwrap is where it was, below the one before it")
+afterClearwrap()
+  val drawn =
+    wordsDrawn(marginFigure("A", 40.0) + raw"one\clearwrap" + marginFigure("B", 40.0) + "two")
+  assert(drawnAt(drawn, "TB").y > drawnAt(drawn, "FA").y + 12.0)
+  assert(drawnAt(drawn, "two").y > drawnAt(drawn, "FA").y + 12.0)
+
+@test("a figure at the margin of an initial begins below it, and one at the other stands beside it")
+besideInitial()
+  val initial = raw"\cutout[from=line, for=initial]{30}{36}{l}one" + "\n\n"
+  val drawn = wordsDrawn(initial + marginFigure("A", 40.0, "l") + "two")
+  // the baseline of the letter is 36 below that of the line
+  assert(drawnAt(drawn, "TA").y - 8.0 > drawnAt(drawn, "one").y + 36.0)
+  assertNear(drawnAt(drawn, "two").x, 92.0)
+  val other = wordsDrawn(initial + marginFigure("A", 40.0) + "two")
+  assertNear(drawnAt(other, "two").y, drawnAt(other, "one").y + 12.0)
+  assertNear(drawnAt(other, "two").x, 30.0)
+
+@test("columns reach down to the foot of the figures in them, and what follows stands below")
+wrappedInColumns()
+  for (before, after) in [(4, 1), (0, 1), (12, 2)]
+    val drawn = wordsDrawn(raw"\begin{multicols}{2}"
+      + numberedLines(before)
+      + marginFigure("A", 60.0)
+      + filler(after, "w")
+      + raw"\end{multicols}AFTER")
+    val foot = drawnAt(drawn, "FA")
+    assertEq(foot.page, 0)
+    assert(drawnAt(drawn, "AFTER").y >= foot.y + 12.0, s"$before")
+  // where they have no room for it they go on over the page
+  val low =
+    wordsDrawn(numberedLines(13)
+      + raw"\begin{multicols}{2}"
+      + marginFigure("A", 100.0)
+      + raw"w\end{multicols}")
+  assertEq(drawnAt(low, "FA").page, 1)
+  val tall = wordsDrawn(raw"\begin{multicols}{2}"
+    + numberedLines(12)
+    + marginFigure("A", 120.0)
+    + filler(40, "w")
+    + raw"\end{multicols}AFTER")
+  assertEq((drawnAt(tall, "TA").page, drawnAt(tall, "FA").page), (0, 0))
+  assert(drawnAt(tall, "TA").x > 150.0)
+  assert(drawnAt(tall, "FA").y <= pageHeight)
+
+@test("figures in a box and in text read from the right keep the same rules")
+inBoxAndFromRight()
+  val pair = marginFigure("A", 20.0) + "one\n\n" + marginFigure("B", 20.0) + "two\n\n"
+  for source in [raw"\vbox{" + pair + "}AFTER", raw"\keeptogether{" + pair + "}AFTER"]
+    val drawn = wordsDrawn(source)
+    assert(drawnAt(drawn, "TB").y > drawnAt(drawn, "FA").y + 12.0, source)
+    assert(drawnAt(drawn, "AFTER").y > drawnAt(drawn, "FB").y + 8.0, source)
+  val drawn = wordsDrawn(raw"\rtl " + numberedLines(14) + marginFigure("A", 70.0, "l") + "one")
+  assertEq(drawnAt(drawn, "FA").page, 1)
+  assertEq(drawnAt(drawn, "TA").x, 68.0)
