@@ -78,7 +78,7 @@ setting it to anything else is an error.
 
 **H** [`hangafter`](paragraphs.md) · [`hangindent`](paragraphs.md) · [`hangulpenalty`](fonts.md) · [`hbadness`](paragraphs.md) · [`headsep`](pages.md) · [`hoffset`](pages.md) · [`hsize`](pages.md) · [`hyphenpenalty`](paragraphs.md)
 
-**I** [`imageScaling`](drawing.md) · [`innerbleed`](pages.md) · [`interdisplaylinepenalty`](formulas.md) · [`interlinepenalty`](pages.md) · [`intextsep`](pages.md)
+**I** [`imageScaling`](drawing.md) · [`innerbleed`](pages.md) · [`interdisplaylinepenalty`](formulas.md) · [`interfootnotelinepenalty`](pages.md) · [`interlinepenalty`](pages.md) · [`intextsep`](pages.md)
 
 **L** [`leftfill`](paragraphs.md) · [`leftskip`](paragraphs.md) · [`linepenalty`](paragraphs.md) · [`lineskip`](paragraphs.md) · [`lineskiplimit`](paragraphs.md) · [`linestartspace`](paragraphs.md) · [`linkcolor`](references.md)
 

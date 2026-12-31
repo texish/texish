@@ -19,8 +19,9 @@ import texish.layout.{
 // that does not fit breaks nothing until something follows it, so a penalty can still be put above it.
 //
 // A footnote or float is counted against the page from when it is added. A footnote stays with the
-// line it is attached to, or with the box it is in, however deep. A float that does not fit waits for the next page, while the text goes on
-// filling this one; floats of one kind keep their order, on a page and from page to page, and none crosses
+// line it is attached to, or with the box it is in, however deep. One that does not fit there is divided as [Extent] says, and
+// the next page begins with the rest of it above its own footnotes, as many pages as it takes. A float that does not fit waits
+// for the next page, while the text goes on filling this one; floats of one kind keep their order, on a page and from page to page, and none crosses
 // [PageBuilder.eject].
 //
 // How many floats a page with text takes, and how much of it they may be, is as its style says. A float for which that
@@ -59,6 +60,9 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   private var shipped = 0
   private var yieldedAt = -1
 
+  // The footnotes that came to this page from the one shipped last, for want of room there.
+  private var goingOn = Vector[Note]()
+
   // The marks of the page shipped last, for each stream there has been a mark of.
   private var streams: Map[string, PageMarks] = Map.empty()
 
@@ -90,7 +94,10 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // not broken until something is added.
   insert(at: int, box: Box)
     list.insert(at, box)
-    extent = Extent().addAll(list)
+    extent = extentOn(list, style())
+
+  // Take back the last `count` items of what is on the page.
+  removeLast(count: int) = replaceList(list.dropRight(count).toVector)
 
   // Add the items of a vertical list that has the glue between its lines. Only the first line is given
   // glue above it, and a figure at the margin that comes before it.
@@ -143,7 +150,10 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   private makeRoomUntil(fits: () -> bool)
     settle()
     if fits() then return
-    pageEnd(list.toVector).filter(at -> list.take(at).exists(_.isMaterial)).foreach(breakAt)
+    pageEnd(list.toVector)
+      .filter(at -> list.take(at).exists(item -> item.isMaterial or item.isNote))
+      .foreach(breakAt)
+    while not fits() and isNotesAlone(list) do shipPage()
     while not fits() and list.exists(isFloat) and withoutFloats(fits) do yieldFloats()
 
   // What `asked` answers of the page without its floats.
@@ -176,12 +186,12 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     val room =
       if first.isUnleaded then roomLeft([group], hanging)
       else roomBelowNextBaseline(first.ascent, [group], hanging) + first.ascent
-    not hasContent or room >= group.height - hanging - hair
+    not hasContent and not isNotesAlone(list) or room >= group.height - hanging - hair
 
   private fitsEmptyPage(group: Box) -> bool
     val s = style()
     val pad = math.max(s.topSkip.natural - group.firstLine.ascent, 0.0)
-    pad + Extent().add(group).size(s) <= s.height + hair
+    pad + Extent().addOn(group, () -> s).size(s) <= s.height + hair
 
   // Add the vertical list `items` as rows of `count` columns with `gap` between them.
   //
@@ -232,7 +242,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
           add(closedRow(columnRow(columns, count, gap, style(), fromRight)))
           for item in own do add(item)
           rest = left
-          if rest.nonEmpty then eject()
+          if rest.nonEmpty then endPage()
         // Nothing fits below what is on the page. A heading there goes with the columns.
         None ->
           nextPage()
@@ -267,7 +277,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     else
       val after = list.drop(at).toVector
       replaceList(list.take(at).toVector)
-      eject()
+      endPage()
       for item in withoutHeadSpace(after) do append(item)
 
   // Have no float go to the top of this page after this, or with `everywhere` to its foot either, as the page a
@@ -281,10 +291,16 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // Set the next line with no glue between it and what is above it.
   suppressLeading() = unleaded = true
 
-  // End the page, if there is anything on it, and set the floats that wait on pages of their own.
+  // End the page, if there is anything on it, and set the floats that wait on pages of their own, and so what is left of the
+  // footnotes.
   eject()
+    endPage()
+    while isNotesAlone(list) do shipPage()
+
+  // End the page as [eject] does, but have a footnote that is not at its end go on below what comes next.
+  private endPage()
     settle()
-    if list.nonEmpty and not hasFloatsAlone then shipPage()
+    if list.nonEmpty and not hasFloatsAlone and not isNotesAlone(list) then shipPage()
     flushFloats()
 
   // End the page as [eject] does, so that what is added next begins another. A heading or the like at the
@@ -293,7 +309,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     settle()
     pageEnd(list.toVector) match
       Some(at) if list.drop(at).exists(_.isMaterial) -> breakAt(at)
-      _ -> eject()
+      _ -> endPage()
 
   // End the page, though it is empty. The floats that wait go on to the next. Space that no longer fits on a full page has
   // ended it already.
@@ -304,7 +320,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
 
   // End the page unless a box `height` tall fits on it. A page with nothing on it is not ended.
   need(height: real)
-    if hasContent and room < height then newPage()
+    if (hasContent or isNotesAlone(list)) and room < height then newPage()
 
   // End the document: what is left makes the last page, which is short rather than stretched. Nothing is
   // shipped where nothing is left.
@@ -313,6 +329,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     if list.nonEmpty and not hasFloatsAlone
       shipPage(short = true)
     flushFloats()
+    while isNotesAlone(list) do shipPage()
 
   // How tall a box of a line or more may be and still go on this page. On an empty page it is the whole
   // height. Asking ships no page: where a break is due, it is the room on the page as it will be then.
@@ -336,11 +353,12 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       None -> s.height - size
 
   // How high the footnotes in `box` are at the foot of this page, below those that are there, or where it is to be `afresh` of
-  // one with nothing on it. The rule above them is counted where they are the first.
+  // one with nothing on it. The rule above them is counted where they are the first. Of one that is too long for any page
+  // it is the least there may be on this.
   roomOfNotes(box: Box, afresh: bool = false) -> real
     val s = style()
     val before = if afresh then Extent() else extent
-    before.addNotes(box).size(s) - before.size(s)
+    before.withRoomFor(box, s).size(s) - before.size(s)
 
   // How far below its first baseline a box added next may reach and still end on this page, when its
   // first line has the ascent `ascent` and the footnotes of `alongside` go on the page with it. A page that
@@ -364,7 +382,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // that is set next reaches down to there with its last baseline, and `hanging` below that.
   private roomLeft(alongside: Vector[Box], hanging: real) -> real
     val s = style()
-    val noted = alongside.foldLeft(extent, (sum, item) -> sum addNotes item)
+    val noted = alongside.foldLeft(extent, (sum, item) -> sum.withRoomFor(item, s))
     s.height - noted.fullSize(s) - noted.pressed(hanging, s)
 
   // The height of what is on the page above the landmark `name`, or None where it is not on the list.
@@ -377,7 +395,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       at -> Some(list.take(at).map(_.height).sum)
 
   private contribute(box: Box, leaded: bool) = box.content match
-    Penalty(value) if value <= forceBreak -> eject()
+    Penalty(value) if value <= forceBreak -> endPage()
     Seam(_, _, _, cost) if cost <= forceBreak ->
       settle()
       push(box)
@@ -386,8 +404,9 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       addHere(inner, wanted.tail, kind, leaded)
     Float -> addFloat(box)
     _ ->
-      if box.isMaterial and not hasContent and list.exists(isFloat) and not fitsUnderFloats(box) then
-        shipPage()
+      if box.isMaterial and not hasContent
+        if list.exists(isFloat) and not fitsAsFirst(box) then shipPage()
+        while isNotesAlone(list) and not fitsAsFirst(box) do shipPage()
       val s = style()
       val glue = if leaded and not unleaded then leadingAbove.before(box, list) else None
       glue.foreach(g -> push(flex(g)))
@@ -455,11 +474,12 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // Whether there are floats on the page and no text.
   private hasFloatsAlone -> bool = not hasContent and list.exists(isFloat)
 
-  // Whether `first`, the first line or box of the text, fits on this page under the floats that are on it.
-  private fitsUnderFloats(first: Box) -> bool
+  // Whether `first`, the first line or box of the text, fits on this page under the floats that are on it, and with a piece at
+  // least of the footnote that goes on here.
+  private fitsAsFirst(first: Box) -> bool
     val s = style()
-    val pad = math.max(s.topSkip.natural - first.firstLine.ascent, 0.0)
-    pad + extent.add(first).size(s) <= s.height + hair
+    val pad = vspace(math.max(s.topSkip.natural - first.firstLine.ascent, 0.0))
+    extent.add(pad).add(first).divided(s).exists(_.size(s) <= s.height + hair)
 
   // Put the space above `first`, the first line of the page and the last item of the list, that brings
   // its baseline to `skip` below the top.
@@ -528,9 +548,14 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       val before = streams.getOrElse(stream, PageMarks())
       streams = streams.updated(stream, marksOf(page, opening, stream, before))
     val s = style()
-    val block = composeBody(page, s, report, short or s.raggedBottom)
-    val body = PageBody(block, streams, landmarksIn(page), page.exists(liesSideways))
+    val noted = pageExtent(page, s)
+    val endsEarly = short or s.raggedBottom or isNotesAlone(page)
+    val block = composeBody(page, noted, s, report, endsEarly)
+    val later = landmarksIn(noted.held.map(_.box))
+    val names = landmarksIn(page).filterNot(later.contains)
+    val body = PageBody(block, streams, names, page.exists(liesSideways))
     replaceList([])
+    holdOver(noted)
     topped = false
     topClosed = false
     closed = false
@@ -545,14 +570,24 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     waiting.insertAll(0, floats.map(unplaced))
     while shipFloats(all = true) do ()
 
+  // Put the footnotes that a page of the extent `before` had no room for on this. One that is in another of them comes with
+  // that. It is reported where one begins on another page than its mark is on.
+  private holdOver(before: Extent)
+    val here = goingOn
+    goingOn = before.held
+    for note in before.held do if not extent.called.contains(note)
+      push(note.item)
+      if before.called.contains(note) and not here.contains(note) then
+        report("a footnote has no room on the page its mark is on, and begins on the next")
+
   private push(box: Box)
     list += box
-    extent = extent add box
+    extent = extent.addOn(box, style)
 
   private replaceList(items: Vector[Box])
     list.clear()
     list ++= items
-    extent = Extent().addAll(items)
+    extent = extentOn(items, style())
 
 // Whether a page made too full by `box` is not to be broken until something follows it. So it is with
 // space, and with an empty line of a listing: a break beside that drops it and pads the next line,
