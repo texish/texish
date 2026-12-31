@@ -150,6 +150,7 @@ The ones met most often:
 | `Unknown environment 'itemize'` | the same, for a `\begin{…}` |
 | `overfull \hbox (12.3pt too wide)` | something stands out of the line by that much: a long word, a wide box, or an address. Reword it, or give the line [more freedom](paragraphs.md#breaking-lines) |
 | `overfull line: a picture 600.00pt wide does not fit the 345.00pt measure in paragraph` | a picture, a box or a rule is wider than the text, in a line or as a paragraph of its own. Make it narrower |
+| `overfull display: the formula is 483.78pt wide, …` | a displayed formula, or a line of an `align`, a `gather` or a `multline`, is wider than the text. Break it into lines |
 | `overfull tabular (14.00pt too wide): …` | the columns of a table take more than its `width` |
 | `\begin{itemize} is never ended` | an `\end{itemize}` is missing |
 | `a formula cannot have a blank line in it` | a `$` that begins a formula has none that ends it. A dollar sign in the text is `\$` |
