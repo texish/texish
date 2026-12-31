@@ -99,6 +99,10 @@ The same as settings, which a macro may read:
 | `interfootnotelinepenalty` | the same between two lines of a footnote, which is divided there | 100 |
 | `predisplaypenalty` `postdisplaypenalty` | against ending it just before a displayed formula, and just after | 10000, 0 |
 
+A page ends where this costs least: how badly it is filled, and the penalty of the place. With `\flushbottom` a page is filled badly where its
+spaces would have to stretch far. With `\raggedbottom` it is how much is left empty at its foot, 100 for 60pt and an eighth of that for
+half as much. So a `\penalty{-50}` ends a page that is nearly full, and does nothing near the top of one.
+
 ## Head and foot
 
 `\headline` and `\footline` are macros of yours, set at the top and the bottom of every page. `\thepage` is its number.
