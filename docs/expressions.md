@@ -441,7 +441,7 @@ says what to write.
   says what it expects: `\vspace gap` gives `\vspace expects a dimension or glue`.
 - A macro called as a function has a scope of its own already. Its mandatory parameters take the arguments in order,
   its options go only by name. In a clash of names a macro comes before a function of numbers.
-- `textwidth`, `linewidth` and `columnwidth` are the length `hsize`, and `textheight` is `vsize`, unless the document gives the name a meaning of its own.
+- `textwidth` and `columnwidth` are the length `hsize`, `linewidth` is `hsize` less `leftskip` and `rightskip`, and `textheight` is `vsize`, unless the document gives the name a meaning of its own.
 - A word that names a parameter keeps its value where a command takes the text of the body along, `\hbox{\the{gap + 1}}`,
   `\typeout{…}` and a `\newcommand` inside of the macro: the word's place in the source carries the call. A `\x` there is
   replaced by its argument, as ever, so a plain parameter given `1 + 2` in `\hbox{\the{\x * 2}}` is put in as words,

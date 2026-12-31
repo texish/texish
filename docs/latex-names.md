@@ -89,7 +89,7 @@ Two environments are new, `multicols` and `landscape`, which were commands. Of t
 A box of ink, `\vrule width:60pt height:1pt depth:0pt`, is `\rule{60pt}{1pt}`, or `\rule[-2pt]{60pt}{1pt}` for one that is lowered. `\vrule` stays for the line that is as high as
 what is around it: without a `depth:` it goes down as far as the line does, so such a one is no `\rule`.
 
-What the new names do that the old ones did not: `\input` finds the file without its `.texish`; what is after the braces of `\vspace{…}` and `\hspace{…}` is text, while `\vskip {6pt} plus 2pt` reads on;
+What the new names do that the old ones did not: `\input` finds the file without its `.texish`; what is after the braces of a length or a glue is text, `\vspace{6pt} plus 2pt`;
 `\nolinkurl` reads its address as `\href` does, so that `//` and `%` are themselves; `\MakeUppercase` leaves a formula as it is.
 
 ### Commands whose arguments change
@@ -141,7 +141,7 @@ textoutline textpath total usebitmap warp wavyline zigzag`, and `scantokens` and
 | `\set raggedbottom {1}`, `{0}` | `\raggedbottom`, `\flushbottom`. Today `\raggedbottom` prints a 0 |
 
 The other settings are the parameters of TeX under TeX's names, those of LaTeX under LaTeX's (`tabcolsep`, `fboxsep`, `textfloatsep`, `bottomfraction`), and texish's own.
-`hsize` and `vsize` stay: LaTeX has several names for what is one length here, and `\textwidth`, `\linewidth`, `\columnwidth` and `\textheight` are read as before and may be set with `\setlength`.
+`hsize` and `vsize` stay: LaTeX has several names for what is one length here, and `\textwidth`, `\columnwidth` and `\textheight` are read as before and may be set with `\setlength`. `\linewidth` is set so too, and read it is the width of the lines where it stands, less in a list or a quotation.
 
 ### The package `document`
 
