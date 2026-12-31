@@ -132,7 +132,7 @@ texish chooses the breaks of a paragraph all at once, for the most even spaces. 
 | `hbadness` | how loose a line may be before there is a warning | 1000 |
 
 ```texish
-\hsize=180pt \parindent=0pt \set emergencystretch {2em}
+\hsize=210pt \parindent=0pt \set emergencystretch {2em}
 The measurements that the electroencephalograph had made were transmitted all through the night, uninterruptedly.
 ```
 
