@@ -96,6 +96,7 @@ The same as settings, which a macro may read:
 | `clubpenalty` `widowpenalty` | against the first line of a paragraph alone at the foot, and its last alone at the head | 10000 |
 | `brokenpenalty` | against a page that ends in a hyphen or a dash | 100 |
 | `interlinepenalty` | against ending a page between any two lines | 0 |
+| `interfootnotelinepenalty` | the same between two lines of a footnote, which is divided there | 100 |
 | `predisplaypenalty` `postdisplaypenalty` | against ending it just before a displayed formula, and just after | 10000, 0 |
 
 ## Head and foot
@@ -153,6 +154,12 @@ before the first word. The further lines of a note begin at the margin, and its 
 `footnotesep` is not the length that LaTeX calls so, which is the height of a strut in each note. LaTeX's name for this space is `\skip\footins`.
 
 The notes stand at the foot of the text block, also on a page that has little text.
+
+A note that does not fit is divided. What there is room for stands on the page of its number, and the rest at the foot of the next page, above the
+notes of that, and so on over as many pages as it takes. No single line of a paragraph is parted from the others, as in the text. Where the page would
+be only a little short without the line that has the number, the line goes to the next page with its whole note instead: `interfootnotelinepenalty`
+says how much is to be left empty for that, and with 10000 no note is divided. `\clearpage` and the end of the document set the rest of a note
+on pages of its own.
 
 The number of the last note is the counter `footnote`, and `\setcounter{footnote}{0}` begins again.
 

@@ -1,0 +1,131 @@
+module texish.pages
+
+import avin.math
+import texish.layout.{Box, VBox, insert, lineStrut, vbox, zeroGlue}
+
+// What a page costs for each footnote whose mark is on it and that begins only on the next: more than any page costs that
+// is merely short, so it is ended so only where it can end nowhere else.
+private val floatingPenalty = 20000.0
+
+// A footnote cut in two: the piece that stands on this page, what goes over to the next, and what a break costs there.
+private data CutNote(part: Note, rest: Note, cost: real)
+
+// Footnotes that are longer than their page has room for.
+//
+// As in TeX, a page is filled in the order in which things come to it. A footnote that finds too little room under the text
+// up to its mark has as much of it set as there is room for, and the rest is the first of the notes of the next page. The
+// text may go on where the cut left room. Whether the page ends below such a line, or above it and takes the note over whole,
+// is weighed as every other end of a page is, with the penalty in the note where it is cut.
+impl Extent
+  // The extent of the run with `item` after it on a page of `style`, where a footnote that `item` brings is divided if it
+  // does not fit whole. Where it cannot be, the run is too full.
+  addOn(item: Box, style: () -> PageStyle) -> Extent
+    val whole = self add item
+    if whole.called.length == called.length or held.nonEmpty then return whole
+    val s = style()
+    if not whole.isTooFull(s) then whole
+    else whole.divided(s, called.length).getOrElse(whole)
+
+  // This run with its footnotes given what room its text leaves them on a page, or None where nothing of the note that is
+  // to be divided fits, or one before that numbered `from` would be.
+  private divided(style: PageStyle, from: int = 0) -> Option[Extent]
+    var sum = withoutNotes
+    for (note, k) in called.zipWithIndex
+      val whole = sum withNote note
+      if whole.holds(style) then sum = whole
+      elif k < from then return None
+      else return note.cutFor(sum, style).map(cut -> sum.dividedAt(cut, called.drop(k + 1)))
+    Some(sum)
+
+  // What a page that has this run on it sets at its foot. The footnotes give way to the text, where it takes more than was left
+  // when they came: the last that fits is divided, or if nothing of it fits goes over whole. A page with nothing else on it
+  // has a piece of the first in any case, for it will not have more room on another.
+  private settled(style: PageStyle, isAlone: bool) -> Extent
+    if called.isEmpty or not isTooFull(style) then return self
+    var sum = withoutNotes
+    for (note, k) in called.zipWithIndex
+      val whole = sum withNote note
+      if whole.holds(style) then sum = whole
+      else
+        val later = called.drop(k + 1)
+        if note.cutFor(sum, style) is Some(cut) then return sum.dividedAt(cut, later)
+        elif not isAlone or k > 0 then return sum.holdingOver(note +: later)
+        elif note.cuts.nextOption() is Some(cut) then return sum.dividedAt(cut, later)
+        else return whole.holdingOver(later)
+    sum
+
+  private withoutNotes -> Extent =
+    self with {notes = [], notesHeight = 0.0, held = [], divisionCost = 0.0}
+
+  private dividedAt(cut: CutNote, later: Vector[Note]) -> Extent =
+    withNote(cut.part).holdingOver(later) with {
+      held = cut.rest +: later,
+      divisionCost = cut.cost + floatingPenalty * real(later.length),
+    }
+
+  private holdingOver(later: Vector[Note]) -> Extent =
+    self with {held = later, divisionCost = floatingPenalty * real(later.length)}
+
+  // Whether a page holds the run as it is, its glue at its natural size.
+  private holds(style: PageStyle) -> bool = size(style) <= style.height + hair
+
+  // The run with the footnotes of `item` that are to have room beside it. All of one is, but for a note that is too long for
+  // any page: it is divided in any case, and so only its first piece counts.
+  private withRoomFor(item: Box, style: PageStyle) -> Extent
+    val all = withNotesOf(called, item)
+    val counted = all.drop(called.length).map(note ->
+      if Extent().withNote(note).holds(style) then note
+      else note.cuts.nextOption().fold(note, _.part))
+    counted.foldLeft(self, (extent, note) -> extent withNote note) with {called = all}
+
+// The extent of `items` on a page of `style`, with the footnotes divided as [Extent.addOn] does.
+private extentOn(items: Iterable[Box], style: PageStyle) -> Extent =
+  items.foldLeft(Extent(), (extent, item) -> extent.addOn(item, () -> style))
+
+// The same of a finished page, where the notes have the room that all of its text leaves them, or its floats where there is no
+// text, which are not set off from any then.
+private pageExtent(items: Vector[Box], style: PageStyle) -> Extent
+  val s = if items.exists(_.isMaterial) then style
+    else style with {textFloatSep = zeroGlue, floatSep = floatPageSep}
+  extentOn(items, s).settled(s, not items.exists(standsOnPage))
+
+// Whether `box` is text or a float, and so something besides the footnotes that a page is for.
+private standsOnPage(box: Box) -> bool = box.isMaterial or isFloat(box)
+
+// Whether `items` are the footnotes that go over from the page before and nothing else yet.
+private isNotesAlone(items: Seq[Box]) -> bool =
+  items.exists(_.isNote) and not items.exists(standsOnPage)
+
+impl Note
+  // This as an item of a list.
+  item -> Box = insert(box, leading, number)
+
+  // Each way to cut this, from the shortest first piece. It is cut where a page may end in a finished list.
+  private cuts -> Iterator[CutNote] = box.content match
+    VBox(boxes) ->
+      (1..<boxes.length).iterator().filter(i -> isListBreak(boxes, i)).flatMap(i ->
+        val (above, below) = cutAt(boxes, i)
+        if not above.exists(_.isMaterial) or not below.exists(_.isMaterial) then None
+        else
+          Some(CutNote(
+              self with {box = vbox(above)},
+              self with {box = vbox(begunByStrut(below, leading))},
+              penaltyOf(boxes(i)),
+          )))
+    _ -> Iterator.empty()
+
+  // The cut that leaves the most of this on a page that has `above` on it already, if any piece fits.
+  private cutFor(above: Extent, style: PageStyle) -> Option[CutNote]
+    var last: Option[CutNote] = None
+    for cut in cuts
+      if not above.withNote(cut.part).holds(style) then return last
+      last = Some(cut)
+    last
+
+// `boxes`, which go on with a note after a cut, with the first line at least as high as a strut for lines `leading` apart,
+// as that of a whole note is, so that it is as far below what is above it.
+private begunByStrut(boxes: Vector[Box], leading: real) -> Vector[Box]
+  val at = boxes.indexWhere(_.isMaterial)
+  val first = boxes(at)
+  val high = math.max(first.ascent, lineStrut(leading).ascent)
+  boxes.updated(at, first.packagedTo(high, first.descent))

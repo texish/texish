@@ -18,8 +18,15 @@ data Extent(
 
     // How far it reaches below the baseline it ends at, 0 where it ends in space.
     depth: real = 0.0,
+
+    // The footnotes that stand at the foot, the last perhaps only the first piece of one, and how high they are together. All
+    // those that the run brings are `called`, whole. What goes over to the next page is `held`, and a page that is ended so
+    // costs `divisionCost`.
     notesHeight: real = 0.0,
     notes: Vector[Note] = [],
+    called: Vector[Note] = [],
+    held: Vector[Note] = [],
+    divisionCost: real = 0.0,
     topFloats: int = 0,
     topHeight: real = 0.0,
     footFloats: int = 0,
@@ -64,16 +71,18 @@ impl Extent
     _ if item.isSpace or isPaddedBelow(item) -> 0.0
     _ -> math.max(item.descent, 0.0)
 
-  // The extent of the run with only the footnotes that `item` brings after it.
+  // The extent of the run with only the footnotes that `item` brings after it. They come after what is `held`, and so go
+  // over with that.
   addNotes(item: Box) -> Extent
-    val all = withNotesOf(notes, item)
-    if all.length == notes.length then return self
-    var tall = notesHeight
-    for i in notes.length..<all.length
-      val note = all(i)
-      if i > 0 then tall += noteGap(all(i - 1).box, note.box, note.leading)
-      tall += note.box.height
-    self with {notesHeight = tall, notes = all}
+    val all = withNotesOf(called, item)
+    val more = all.drop(called.length)
+    if held.nonEmpty then self with {called = all, held = held ++ more}
+    else more.foldLeft(self, (extent, note) -> extent withNote note) with {called = all}
+
+  // The extent with `note` at the foot below those that are there.
+  private withNote(note: Note) -> Extent
+    val gap = notes.lastOption.fold(0.0, last -> noteGap(last.box, note.box, note.leading))
+    self with {notesHeight = notesHeight + gap + note.box.height, notes = notes :+ note}
 
   addAll(items: Iterable[Box]) -> Extent = items.foldLeft(self, (extent, item) -> extent add item)
 
@@ -146,11 +155,11 @@ private worked(change: real, available: real) -> real
     if badness < 10000.0 then badness else 10000.0
 
 // Whether the item at `i` follows something other than space. Marks and landmarks are looked through,
-// so a label below a heading does not make the space after it a place to break. Nor does a float there, which is set at
-// an edge of the page: after one a page may end if it may end before it.
+// so a label below a heading does not make the space after it a place to break. So are footnotes, which are at the foot. Nor
+// does a float there, which is set at an edge of the page: after one a page may end if it may end before it.
 followsMaterial(items: Seq[Box], i: int) -> bool
   var j = i - 1
-  while j >= 0 and items(j).isBookkeeping do j -= 1
+  while j >= 0 and (items(j).isBookkeeping or items(j).isNote) do j -= 1
   j >= 0 and (if isFloat(items(j)) then mayEndBefore(items, j) else not items(j).isSpace)
 
 // Whether a page may end at item `i`: at a seam, at a penalty that does not forbid it, or at glue that follows
@@ -171,22 +180,35 @@ isListBreak(items: Seq[Box], i: int) -> bool = items(i).content match
 //
 // The cost of a break is the badness of the page it makes and the penalty there, or the cost of the seam. The least cost is
 // taken, and among equals the latest, so where the glue is rigid and there are no penalties, a page
-// holds as much as fits. Where every page is too full it is the latest break of all.
+// holds as much as fits. A footnote that has been given all the room there was gives way where the text below its mark can
+// else end nowhere on the page: that is then ended as soon as it can be. Where every page is too full it is the first break
+// of all, for each after that has more on a page that has too much.
 pageBreak(items: Vector[Box], style: PageStyle) -> Option[int]
-  val extents = items.scanLeft(Extent(), (extent, item) -> extent add item)
+  val extents = extentsOn(items, style)
+  // the notes that go over from the page before are to have text above them, if any may be on this page
+  val first = items.indexWhere(standsOnPage)
+  val start = if items.take(math.max(first, 0)).exists(_.isNote) then first + 1 else 1
+  val breaks = (start..<items.length).filter(i -> isPageBreak(items, i))
   var best: Option[int] = None
   var least: Option[real] = None
 
-  for i in (1..<items.length).reverse do
-    if isPageBreak(items, i)
-      if best.isEmpty then best = Some(i)
-      extents(i).badness(sizeTo(items, extents, i, style), style).foreach(badness ->
-        val cost = badness + penaltyOf(items(i))
-        if least.forall(l -> cost < l)
-          least = Some(cost)
-          best = Some(i)
-      )
+  for i in breaks.reverse do
+    extents(i).badness(sizeTo(items, extents, i, style), style).foreach(badness ->
+      val cost = badness + penaltyOf(items(i)) + extents(i).divisionCost
+      if least.forall(l -> cost < l)
+        least = Some(cost)
+        best = Some(i)
+    )
   best
+    .orElse(breaks.find(i ->
+      extents(i).called.nonEmpty
+        and extents(i).divided(style).exists(extent ->
+          endedAt(extent, items, i).size(style) + cutPadding(items, i) <= style.height + hair)))
+    .orElse(breaks.headOption)
+
+// The extent of what is above each of `items` on a page of `style`, and of all of them.
+private extentsOn(items: Vector[Box], style: PageStyle) -> Vector[Extent] =
+  items.scanLeft(Extent(), (extent, item) -> extent.addOn(item, () -> style))
 
 // The size on a page of `items` up to item `i`, where it ends. `extents` has the extent of the items before each.
 private sizeTo(items: Vector[Box], extents: Vector[Extent], i: int, style: PageStyle) -> real =
@@ -200,7 +222,7 @@ private endedAt(extent: Extent, items: Seq[Box], at: int) -> Extent
 
 // Whether a page that ends somewhere in `items` can hold what is above that.
 hasFittingBreak(items: Vector[Box], style: PageStyle) -> bool
-  val extents = items.scanLeft(Extent(), (extent, item) -> extent add item)
+  val extents = extentsOn(items, style)
   (1..<items.length).exists(i ->
     isPageBreak(items, i)
       and extents(i).badness(sizeTo(items, extents, i, style), style).isDefined)
