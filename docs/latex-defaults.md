@@ -240,6 +240,11 @@ is 20.90 from it, and in the midst of a paragraph LaTeX has 13.67 in place of 15
 | lowest level | subsubsection | the same in `article`, `tocdepth` 3 | *alike* | |
 | figures and tables: indent, number | 0, its width and 8 | 1.5em, a box of 2.3em | **change** | D 735, 736 |
 
+The box of the number is 1.5em for a section too, and the box of the page is the margin at the right of a section's title. A title of many lines goes on where titles begin, also one without a number. Two things are texish's: a number too wide
+for its box moves its title to 0.3em after it, where LaTeX prints the one over the other (`10.10` leaves 0.2pt), and a page number too wide for its box keeps to the margin. Titles of many lines stay ragged, as headings are.
+
+`secnumdepth` and `tocdepth` are counters as in LaTeX, 3 in `document`.
+
 ## Lists
 
 LaTeX has the space between two items in two parts, `itemsep` and `parsep`; the second is also between the paragraphs of an item. texish has only the first, and the paragraphs of an item are set as those of the text. So there is a new
@@ -348,6 +353,14 @@ LaTeX's `\footnotesep` is another thing than texish's `footnotesep`: the height 
 TeX takes the short spaces where the last line of the text above ends more than 2em before the formula begins; at `align` it never does. Measured: text →
 formula 12 and formula → text 18, where it is 22 and 22 otherwise. It is the one thing on this page that a reader sees most often in a mathematical text.
 
+What else was measured, and is done as in LaTeX:
+
+- A formula with no line of text above it, but a heading, a list or another formula, has the short spaces. The space of the block or the heading above parts the two, and from one formula to the next it is 18.
+- A `split` in an `equation` has the usual spaces, an `aligned` may have the short ones. A `multline` begins 3 further down.
+- A formula with its number at the left, `\leqno`, has the usual spaces. Where the number has no room beside the formula, there is no space on the side where its line is.
+
+A blank line before a formula makes no difference in texish: the line above counts as it does without. LaTeX sets an empty line there, 24 from the text to the formula in place of 12, which its guides warn of.
+
 ## The index and the list of works
 
 | Default | texish now | LaTeX | Done | Place |
@@ -359,6 +372,7 @@ formula 12 and formula → text 18, where it is 22 and 22 otherwise. It is the o
 | subentries | 10 for each level | 20, 30 | **change** | D 1494 |
 | a line that runs over | 20 further in | 40 from the edge of the column | **change** | D 1495 |
 | between groups | 8 plus 3 | 10 plus 5 minus 3 | **change** | D 1496 |
+| below `thebibliography` | 0 | 10 | **change** | |
 | letters over the groups | there | none | *stays* ([5](#exceptions)) | D 1528 |
 
 ## The package `book`
