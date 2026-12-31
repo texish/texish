@@ -921,7 +921,7 @@ Text.
 A number that is too wide for its room moves its title to 0.3em after it. For all lines, `\contentspagewidth` is the room for the page, 1.55em, and `\contentspagemargin` the width at the
 right that a title of several lines keeps clear, 2.55em.
 
-Each of these layouts is a `\contentsline[leader=on]{style}{indent}{numberwidth}{num}{title}{page}`: the number and the title, dots, and the page. With `leader=off` there are no dots. A
+Each of these layouts is a `\contentsline{style}{indent}{numberwidth}{num}{title}{page}`: the number and the title, dots, and the page. With `[leader=off]` before the arguments there are no dots. A
 long title goes on below itself. A layout of your own may use it too:
 
 ```texish
