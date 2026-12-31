@@ -1,8 +1,8 @@
 module texish.engine
 
 import texish.lang.{Outcome, Scopes, TexishError, Value}
-import texish.layout.{Fil, Fill, Finite, Font, Glue, Order, ScriptSpacing, filGlue, interwordGlue}
-import texish.layout.{openRoom, xinterwordGlue, zeroGlue}
+import texish.layout.{Fil, Fill, Finite, Font, Glue, Order, ScriptSpacing, extraSpaceIn, filGlue}
+import texish.layout.{interwordGlue, openRoom, zeroGlue}
 
 // A parameter that is a number or a length, a length being in points.
 data NumberParam(name: string)
@@ -22,10 +22,12 @@ object Param
   val lineSkip = GlueParam("lineskip")
   val lineSkipLimit = NumberParam("lineskiplimit")
 
-  // The space between words, and after a sentence. `frenchSpacing`, when not zero, sets the first after
-  // a sentence too.
+  // The space between words, and after a sentence or a colon, where the document says what that is. Where `xspaceSkip` is zero,
+  // that space is the one between words and `extraSpace` more, by the space factor of what is before it. `frenchSpacing`,
+  // when not zero, sets the space between words everywhere.
   val spaceSkip = GlueParam("spaceskip")
   val xspaceSkip = GlueParam("xspaceskip")
+  val extraSpace = NumberParam("extra space")
   val frenchSpacing = NumberParam("frenchspacing")
 
   // When not zero, no line breaks at the space before a dash.
@@ -110,10 +112,11 @@ object Param
   // When zero, a word that begins with a capital is not hyphenated.
   val ucHyph = NumberParam("uchyph")
 
-  // What a page break costs after the first line of a paragraph, before its last, between any two, and
-  // beside a figure the text flows around.
+  // What a page break costs after the first line of a paragraph, before its last, after one that ends in a hyphen, between
+  // any two, and beside a figure the text flows around.
   val clubPenalty = NumberParam("clubpenalty")
   val widowPenalty = NumberParam("widowpenalty")
+  val brokenPenalty = NumberParam("brokenpenalty")
   val interlinePenalty = NumberParam("interlinepenalty")
   val wrapPenalty = NumberParam("wrappenalty")
 
@@ -179,11 +182,11 @@ object Param
     hangIndent, hangAfter, runOverIndent, parDir, pageDir, tolerance, preTolerance, hyphenPenalty,
     exHyphenPenalty, linePenalty, adjDemerits, doubleHyphenDemerits, finalHyphenDemerits, hbadness,
     relPenalty, binOpPenalty, mathSurround, emergencyStretch, raggedFallback, raggedStretch, ucHyph,
-    clubPenalty, widowPenalty, interlinePenalty, wrapPenalty, wrapSep, paperWidth, paperHeight,
-    hoffset, voffset, headSep, footSkip, twoSide, footnoteScale, footnoteLeading, footnotePerPage,
-    imageScaling, textFraction, bottomFraction, preDisplayPenalty, postDisplayPenalty,
-    interDisplayLinePenalty, bleed, innerBleed, cropMarks, turnPages, scriptScale,
-    scriptScriptScale, edgeRoom,
+    clubPenalty, widowPenalty, brokenPenalty, interlinePenalty, wrapPenalty, wrapSep, paperWidth,
+    paperHeight, hoffset, voffset, headSep, footSkip, twoSide, footnoteScale, footnoteLeading,
+    footnotePerPage, imageScaling, textFraction, bottomFraction, preDisplayPenalty,
+    postDisplayPenalty, interDisplayLinePenalty, bleed, innerBleed, cropMarks, turnPages,
+    scriptScale, scriptScriptScale, edgeRoom,
   ]
   val glues = [
     baselineSkip, lineSkip, spaceSkip, xspaceSkip, parSkip, parFillSkip, leftSkip, rightSkip,
@@ -192,7 +195,9 @@ object Param
   ]
 
   // Those numbers that commands alone set.
-  val unnamed = [protrusion, protrusionFactor, raggedBottom, pageNo, footnoteNo]
+  val unnamed = [
+    protrusion, protrusionFactor, raggedBottom, pageNo, footnoteNo, extraSpace,
+  ]
 
 // The parameters that a change of the font, of the direction or of the spaces sets.
 private val lookParameters = [
@@ -201,7 +206,7 @@ private val lookParameters = [
   Param.spaceSkip,
   Param.xspaceSkip,
 ].map(_.name)
-  ++ [Param.lineSkipLimit, Param.frenchSpacing, Param.parDir].map(_.name)
+  ++ [Param.lineSkipLimit, Param.frenchSpacing, Param.extraSpace, Param.parDir].map(_.name)
 
 // The parameters that say how the lines and paragraphs of a text are set, and not what a page is.
 private val textParameters = [
@@ -219,6 +224,7 @@ private val textParameters = [
   ++ [
     Param.lineSkipLimit,
     Param.frenchSpacing,
+    Param.extraSpace,
     Param.emDashTie,
     Param.cjkLatinSpace,
     Param.hangulPenalty,
@@ -249,7 +255,8 @@ private val textParameters = [
     Param.scriptScriptScale,
   ].map(_.name)
 
-private val inch = 72.0
+// The paper of a document that says nothing of it.
+private val letter = (612.0, 792.0)
 
 impl Parameters
   // The margins of the lines of a paragraph where reading begins and where it ends, with what fills the lines up at the
@@ -279,6 +286,14 @@ private val scriptScaleNames: Set[string] = {Param.scriptScale.name, Param.scrip
 // A parameter of the engine always has a value of its kind: setting it to any other is refused. It is
 // kept as the document wrote it, so a glue set as a length still shows as one.
 class Parameters(val scopes: Scopes = Scopes())
+  // The type of the document, which the usual text block goes by.
+  var body: BodyType = BodyType()
+
+  // Where the text was last put for want of a word from the document, across the page and down it. It is there still where
+  // the parameters say the same.
+  private var usualAcross: Option[Extent] = None
+  private var usualDown: Option[Extent] = None
+
   // The variable's value, `Undefined` where it has none.
   get(name: string) -> Value = scopes.get(name)
 
@@ -328,6 +343,50 @@ class Parameters(val scopes: Scopes = Scopes())
   // Closes the innermost group.
   exit() = scopes.exit()
 
+  // The paper, its width and height.
+  paper -> (real, real) = (number(Param.paperWidth), number(Param.paperHeight))
+
+  // Where the text stands on the page.
+  block -> TextBlock = TextBlock(
+    Extent(number(Param.hoffset), number(Param.hsize)),
+    Extent(number(Param.voffset), number(Param.vsize)),
+  )
+
+  // Whether the document has left it to the paper where the text stands across the page, and down it.
+  isUsualAcross -> bool = usualAcross == Some(block.across)
+  isUsualDown -> bool = usualDown == Some(block.down)
+
+  // Where the text stands on `paper` by itself.
+  usualBlock(
+      paper: (real, real),
+      headSep: real = number(Param.headSep),
+      footSkip: real = number(Param.footSkip),
+      twoSided: bool = isOn(Param.twoSide),
+  ) -> TextBlock = textBlock(paper, body, headSep, footSkip, twoSided)
+
+  // Puts the text at `block` on `paper`, in every open group. `leftAcross` and `leftDown` are whether that is where it
+  // stands by itself, so that it goes by the paper that may be chosen later.
+  placeText(paper: (real, real), block: TextBlock, leftAcross: bool, leftDown: bool)
+    val (across, down) = (usualAcross, usualDown)
+    scopes.whenUndone(() ->
+      usualAcross = across
+      usualDown = down)
+    for (param, value) in [
+      (Param.paperWidth, paper.0),
+      (Param.paperHeight, paper.1),
+      (Param.hoffset, block.across.offset),
+      (Param.hsize, block.across.size),
+      (Param.voffset, block.down.offset),
+      (Param.vsize, block.down.size),
+    ]
+      scopes.setGlobal(param.name, Value.Num(value))
+    usualAcross = Option.when(leftAcross, block.across)
+    usualDown = Option.when(leftDown, block.down)
+
+  // Has the document be on `paper`, with the text where it stands by itself.
+  choosePaper(paper: (real, real)) =
+    placeText(paper, usualBlock(paper), leftAcross = true, leftDown = true)
+
   // Gives the parameters the values a document starts with, in the font it starts in.
   private setDefaults(font: Font)
     val size = font.size
@@ -340,8 +399,6 @@ class Parameters(val scopes: Scopes = Scopes())
     set(Param.emDashTie, 1.0)
     set(Param.cjkLatinSpace, ScriptSpacing().latin)
     set(Param.hangulPenalty, real(ScriptSpacing().hangulPenalty))
-    set(Param.hsize, 6.5 * inch)
-    set(Param.vsize, 9.0 * inch)
     set(Param.parIndent, 20.0)
     set(Param.parSkip, Glue(0.0, 1.0))
     set(Param.parFillSkip, filGlue)
@@ -380,18 +437,17 @@ class Parameters(val scopes: Scopes = Scopes())
     set(Param.ucHyph, 1.0)
     set(Param.clubPenalty, 10000.0)
     set(Param.widowPenalty, 10000.0)
+    set(Param.brokenPenalty, 100.0)
     set(Param.interlinePenalty, 0.0)
     set(Param.wrapPenalty, 10000.0)
     set(Param.wrapSep, 12.0)
-    set(Param.paperWidth, 8.5 * inch)
-    set(Param.paperHeight, 11.0 * inch)
-    set(Param.hoffset, inch)
-    set(Param.voffset, inch)
-    set(Param.headSep, inch / 4.0)
-    set(Param.footSkip, inch / 3.0)
+    set(Param.headSep, 25.0)
+    set(Param.footSkip, 30.0)
     set(Param.topSkip, Glue(10.0))
     set(Param.raggedBottom, 0.0)
     set(Param.twoSide, 0.0)
+    body = BodyType(size, usualLeading(size).natural)
+    choosePaper(letter)
     set(Param.pageNo, 1.0)
     set(Param.bleed, 0.0)
     set(Param.innerBleed, 0.0)
@@ -413,12 +469,12 @@ class Parameters(val scopes: Scopes = Scopes())
     set(Param.imageScaling, 1.0)
     for name in markNames do scopes.set(name, Value.Text(""))
 
-  // Takes the spaces between words and after a sentence from `font`. In a monospaced one they neither
-  // stretch nor shrink, and are the same.
+  // Takes the space between words from `font`, and what is added to it after a sentence. In a monospaced one it neither
+  // stretches nor shrinks, and is the same everywhere.
   private setWordSpaces(font: Font)
-    val fixed = Glue(font.space)
-    set(Param.spaceSkip, if font.monospace then fixed else interwordGlue(font.space))
-    set(Param.xspaceSkip, if font.monospace then fixed else xinterwordGlue(font.space))
+    set(Param.spaceSkip, if font.monospace then Glue(font.space) else interwordGlue(font.space))
+    set(Param.extraSpace, if font.monospace then 0.0 else extraSpaceIn(font.space))
+    set(Param.xspaceSkip, zeroGlue)
 
 // The marks of the page last shipped, in each of the two streams a document may mark: the last of the
 // page before, the first and the last of the page, and the one in force at its top.

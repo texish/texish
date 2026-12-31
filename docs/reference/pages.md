@@ -70,6 +70,7 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 | Setting | What it is | Default |
 |---|---|---|
 | `clubpenalty` `widowpenalty` | against the first line of a paragraph alone at the foot, and its last alone at the head | 10000 |
+| `brokenpenalty` | against a page that ends in a hyphen or a dash | 100 |
 | `interlinepenalty` | against ending a page between any two lines | 0 |
 | `predisplaypenalty` `postdisplaypenalty` | against ending it just before a displayed formula, and just after | 10000, 0 |
 

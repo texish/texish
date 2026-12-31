@@ -74,6 +74,10 @@ The text of the same 60 paragraphs is 5 pages long now and 7 with LaTeX's block.
 | A5, 10pt | 276 × 346 | 72.3 | 128.3 | 58.3, 86.3 |
 | B5, 10pt | 345 × 466 | 77.3 | 125.3 | 63.3, 92.3 |
 
+LaTeX rounds the measure and the margins down to whole points; texish does not, so the text stands in the middle. A text block always has one line at least, on paper too low for these margins as well.
+
+The document says where the text stands across the page and down it apart from one another: `\geometry{left=1in}` leaves the height to the paper. `headsep`, `footskip` and `twoside` in a `\geometry` have the block asked for again too, where it is still the paper's.
+
 It has to be asked for again wherever the paper is chosen: `-p a4`, `paper` in the manifest, `\geometry{a4paper}`. Today a change of the paper keeps the margins (`geometry.avin` 113 to 135), which is right once a document has set one, and not before.
 
 ## Lines and paragraphs
@@ -98,7 +102,7 @@ It has to be asked for again wherever the paper is chosen: `-p a4`, `paper` in t
 | `hbadness`, `uchyph` | 1000, 1 | 1000, 1 | *alike* | P 361 |
 | least letters of a word before a hyphen and after it | 2, 3 in English, by the patterns | 2, 3 | *alike* | `hyphenation/reader.avin` 225 |
 | `clubpenalty`, `widowpenalty` | 10000 | 150 | *stays* | P 381 |
-| `brokenpenalty`, a page that ends in a hyphen | there is none | 100 | Q 7 | |
+| `brokenpenalty`, a page that ends in a hyphen or a dash | there is none | 100 | **change** ([Q 7](#questions)) | |
 | `displaywidowpenalty` | there is none | 50 | no, `widowpenalty` is 10000 | |
 | `interlinepenalty` | 0 | 0 | *alike* | P 383 |
 | protrusion | off in this commit | off | on, as [decided](#decided) | P 377 |
@@ -111,7 +115,10 @@ It has to be asked for again wherever the paper is chosen: `-p a4`, `paper` in t
 The indent in `\centering` is a fault as well: the first line of a paragraph is 7.5pt off the center.
 
 The four lines about the spaces are one change: TeX's rule, by which a space goes by the space factor of what is before it. The factor is there already, `spaceFactor`; only whether it is above 1500 is asked today. From a factor f
-the stretch is f / 1000 times that between words and the shrink 1000 / f times, and from 2000 on a third of the space is added. Languages that have no wider space after a sentence go on without it.
+the stretch is f / 1000 times that between words and the shrink 1000 / f times, and from 2000 on a third of the space is added. Languages that have no wider space after a sentence go on without it, in all four lines.
+
+`xspaceskip` is 0 from the start, as in TeX: where a document sets it, it is the space from a factor of 2000 on, as it stands. After a capital, whose factor is 999, the space is that between words, which TeX lets stretch a thousandth less. After `Mr.` and the other
+abbreviations texish knows it stays that between words, where LaTeX has that after a sentence unless one writes `Mr.~`. A monospaced font has one space everywhere, which is rigid.
 
 ## Sizes
 
