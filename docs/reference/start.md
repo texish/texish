@@ -54,7 +54,8 @@ texish bell.texish
 ```
 
 The program answers `wrote bell.pdf`. The page has the title in the middle, two numbered sections, a formula on a line of its
-own, a list with bullets, and the page number at the foot.
+own, a list with bullets, and the page number at the foot. It looks as LaTeX's class `article` would make it: the same margins, type sizes and spaces, all of which
+[can be changed](pages.md#paper-and-margins).
 
 What is in it:
 
@@ -62,6 +63,7 @@ What is in it:
   brackets before that, as in `\hbox[to=60pt]{…}`.
 - **`\usepackage{document}`** loads the package `document`, which has the title, the sections, the lists and the page number. The
   document begins at its first line: there is no other opening, and nothing to write at the end.
+- **`\date`** is the day in the title. Without it the day of the run stands there, and `\date{}` leaves it out.
 - **A blank line** ends a paragraph. Any other line end is a space.
 - **`$…$`** is a formula in the line, and `$$…$$` one on a line of its own.
 - **`~`** is a space at which no line ends.
@@ -147,7 +149,7 @@ The ones met most often:
 | `Unknown command: \section` | the package that has the command is not loaded; here `\usepackage{document}` is missing. Or the name is misspelled |
 | `Unknown environment 'itemize'` | the same, for a `\begin{…}` |
 | `overfull \hbox (12.3pt too wide)` | something stands out of the line by that much: a long word, a wide box, or an address. Reword it, or give the line [more freedom](paragraphs.md#breaking-lines) |
-| `overfull line: a picture 600.00pt wide does not fit the 468.00pt measure in paragraph` | a picture, a box or a rule is wider than the text, in a line or as a paragraph of its own. Make it narrower |
+| `overfull line: a picture 600.00pt wide does not fit the 345.00pt measure in paragraph` | a picture, a box or a rule is wider than the text, in a line or as a paragraph of its own. Make it narrower |
 | `\begin{itemize} is never ended` | an `\end{itemize}` is missing |
 | `a formula cannot have a blank line in it` | a `$` that begins a formula has none that ends it. A dollar sign in the text is `\$` |
 | `there is no typeface '…' here` | do what the message says: install `texish-fonts`, or add the typeface to a [project](projects.md#typefaces) |

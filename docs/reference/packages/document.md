@@ -8,7 +8,7 @@ listings, a table of contents, references and an index.
 ```
 
 The text is in Latin Modern Roman at 10 points, with 12 points from line to line, a first-line indent and a page number at the
-foot of each page. All of it can be changed.
+foot of each page. The sizes and the spaces are those of LaTeX's class `article` at 10 points, but for [a few](../../latex-defaults.md#exceptions). All of it can be changed.
 
 For chapters and parts, use [`book`](https://github.com/texish/book/blob/v1.1.0/README.md), which builds on this package. For a talk, use [`slides`](https://github.com/texish/slides/blob/v1.1.0/README.md); for a letter,
 [`letter`](https://github.com/texish/letter/blob/v1.1.0/README.md).
@@ -88,7 +88,8 @@ The first four record their text and print nothing. `\maketitle` prints them, ce
 A long title is broken into centered lines; `\\` ends a line where you want it. The title and the author are also written into the
 properties of the PDF.
 
-The date is what you write, or `\today` for the day on which the document is set. Without `\date` none is printed.
+The date is what you write. Without `\date` it is `\today`, the day on which the document is set, and `\date{}` prints none. A document that is to be the same
+on any day says its date, or is set with [`--date`](../start.md#the-command). A subtitle or an author that is not given takes no line and no space.
 
 In a [project](../projects.md) the manifest gives the four, and what the document says itself goes before it.
 
@@ -98,7 +99,7 @@ In a [project](../projects.md) the manifest gives the four, and what the documen
 \title{Tides \\ and Their Tables}
 \subtitle{An introduction}
 \author{Ann Lee}
-\date{\today}
+\date{May 4, 2027}
 \maketitle
 
 This is \textit{\thetitle}, by \theauthor.
@@ -108,11 +109,11 @@ To arrange the four in another way, define `\titleblocklayout`, which is given a
 
 ```texish
 \renewcommand{\titleblocklayout}[title, subtitle, author, date]{
-  \leftpar{\inplace\titlestyle\title}
+  {\inplace\titlestyle\leftpar{\title}}
   \vspace{6pt}
   \hrule
   \vspace{6pt}
-  \leftpar{\inplace\authorstyle\author, \date}
+  {\inplace\authorstyle\leftpar{\author, \date}}
 }
 \title{Tides}
 \author{Ann Lee}
@@ -128,7 +129,7 @@ To arrange the four in another way, define `\titleblocklayout`, which is given a
 \end{abstract}
 ```
 
-Sets its text in 9-point type, set in from both margins, under the centered word "Abstract". `\abstractname` is that word.
+Sets its text in 9-point type, set in from both margins, under the centered word "Abstract". Its paragraphs are indented, the first too. `\abstractname` is that word.
 
 ```texish
 \renewcommand{\abstractname}{Summary}
@@ -165,11 +166,13 @@ To the harbor master.
 
 ```text
 \paragraph{title}
+\paragraph[short title]{title}
+\paragraph*{title}
 \subparagraph{title}
 ```
 
-These are headings in the line: the title is bold, and the text goes on after it. They have no number and are not in the
-contents. `\subparagraph` begins with an indent.
+These are headings in the line: the title is bold, and the text goes on after it. `\subparagraph` begins with an indent. They have no number and are not in the
+contents, unless the [counters](#how-deep-the-numbers-go) `secnumdepth` and `tocdepth` say so.
 
 ```texish
 \paragraph{Shells.} Most were broken.
@@ -191,8 +194,29 @@ Nine mornings.
 See \autoref{tables}.
 ```
 
+### How deep the numbers go
+
+Two counters say which levels have a number and which are in the contents. `secnumdepth` is the lowest level with a number, and `tocdepth` the lowest in the contents.
+A section is level 1, a subsection 2, a subsubsection 3, a `\paragraph` 4 and a `\subparagraph` 5. Both counters are 3.
+
+```texish
+\setcounter{secnumdepth}{1}
+\setcounter{tocdepth}{2}
+\tableofcontents
+\section{Water}
+\subsection{Tides}
+The sea comes and goes.
+\subsubsection{Spring tides}
+They come twice a month.
+```
+
+Here only sections have a number, and the contents have the section and the subsection. To print no numbers at all and keep the sections in the contents, write
+`\setcounter{secnumdepth}{0}`. Both stand before the first heading and before `\tableofcontents`.
+
+### The form of a number
+
 The number of everything is a macro, and what it is defined as is printed there, in references and in the lists: `\thesection`,
-`\thesubsection`, `\thesubsubsection`, `\thefigure`, `\thetable`, `\thelisting` and `\theequation`. A level has the one above it in its
+`\thesubsection`, `\thesubsubsection`, `\theparagraph`, `\thesubparagraph`, `\thefigure`, `\thetable`, `\thelisting` and `\theequation`. A level has the one above it in its
 own number. Figures, tables, listings and equations are counted through the whole document, or with `\counterwithin{figure}{section}` in each
 section, and then they have the section's number before their own.
 
@@ -207,8 +231,6 @@ section, and then they have the section's number before their own.
 \end{figure}
 \autoref{walked} has \autoref{sand}.
 ```
-
-To print no numbers in the whole document and keep the sections in the contents, write `\renewcommand{\sectionsnumbered}{0}`.
 
 ## References to numbered things
 
@@ -246,8 +268,8 @@ The words are macros, to be redefined for another language: `\sectionname`, `\su
 \listoflistings
 ```
 
-`\tableofcontents` prints the heading "Contents" and a line for each numbered section, with its page. The others do the same for
-the captions of figures, tables and listings. One run of `texish` is enough, wherever they stand.
+`\tableofcontents` prints the heading "Contents" and a line for each section, subsection and subsubsection, with its page. The lines of the sections are bold, and the
+others have dots before the page. The other three commands do the same for the captions of figures, tables and listings. One run of `texish` is enough, wherever they stand.
 
 ```texish
 \tableofcontents
@@ -257,8 +279,8 @@ Text.
 Text.
 ```
 
-A line of your own is added with `\addcontentsline{toc}{level}{text}`, as for a heading with a star. The level is `section`, `subsection` or
-`subsubsection`. For the lists of figures and tables write `\addcontentsline{lof}{figure}{text}` and `\addcontentsline{lot}{table}{text}`.
+A line of your own is added with `\addcontentsline{toc}{level}{text}`, as for a heading with a star. The level is `section`, `subsection`,
+`subsubsection`, `paragraph` or `subparagraph`. For the lists of figures and tables write `\addcontentsline{lof}{figure}{text}` and `\addcontentsline{lot}{table}{text}`.
 
 ```texish
 \tableofcontents
@@ -304,7 +326,8 @@ Text.
 \end{description}
 ```
 
-Lists stand in one another. The marks change with the depth, up to the fourth level:
+Lists stand in one another. The marks change with the depth, up to the fourth level. The level is counted among lists of the same kind: the first `enumerate` in an `itemize` begins
+with 1.
 
 | Level | `itemize` | macro | `enumerate` | macro | counter |
 |---|---|---|---|---|---|
@@ -319,17 +342,21 @@ Redefine a macro to change a level. `\itemlabelstyle` is how all of them look:
 \renewcommand{\labelenumi}{\Roman{enumi}.}
 \addto\itemlabelstyle{\color{navy}}
 \set itemsep {0pt}
+\set parsep {0pt}
 \begin{enumerate}
 \item First
 \item Second
 \end{enumerate}
 ```
 
+The space between two items is `itemsep` and `parsep` together, and `parsep` alone is between the paragraphs of an item. So a list is close where both are 0, as here in
+the whole document. A paragraph in an item has no indent; `listparindent` gives it one.
+
 A single list takes options in brackets, with commas between them. They do not hold for the lists in it:
 
 | Option | What it does |
 |---|---|
-| `noitemsep` | no space between the items |
+| `noitemsep` | no space between the items, nor between the paragraphs of one |
 | `nosep` | nor any around the list |
 | `label` | the mark of the items, of `itemize` and `enumerate`. In an `enumerate` the number is `\arabic*`, `\alph*`, `\Alph*`, `\roman*` or `\Roman*`; a label with a comma or a bracket stands in braces |
 | `start` | the number of the first item of an `enumerate` |
@@ -352,7 +379,8 @@ blank line a new paragraph begins, with one.
 \end{quote}
 ```
 
-`quote` sets a passage in from both margins, a little smaller than the text. `quotation` is the same, set in twice as far.
+All three set a passage in from both margins, in the size of the text. `quote` is for a short one: its paragraphs have no indent, and a little space between them. `quotation` is
+for a longer one: its paragraphs are indented, the first too, with no space between them.
 `verse` is for poems: `\\` ends a line, a blank line ends a stanza, `\quad` at the beginning of a line sets it in, and the rest of a line
 that is too long goes on further in.
 
@@ -370,16 +398,16 @@ What immortal hand or eye, \\
 \end{verse}
 ```
 
-To leave a quotation in the size of the text and set it in italics:
+To have quotations a little smaller and in italics:
 
 ```texish
-\renewcommand{\quotestyle}{\itshape}
+\renewcommand{\quotestyle}{\small\itshape}
 \begin{quote}
 The tide waits for nobody.
 \end{quote}
 ```
 
-`quotation` and `verse` follow the settings of `quote` until theirs are set.
+`quotation` and `verse` follow the [settings](#lists-quotations-verse-and-alignment) of `quote` until theirs are set.
 
 ## Alignment
 
@@ -405,20 +433,22 @@ Another line.
 {\raggedright This paragraph is ragged at the right.\par}
 ```
 
+None of them indents a paragraph, and all keep the margins of the list or the quotation that they stand in.
+
 A declaration such as `\raggedright` holds for a paragraph only if the paragraph ends inside the group. That is why there is a `\par`
 before the brace.
 
 ## Type sizes and spaces
 
-Each of these changes the size for the rest of its group, and the distance of lines to 1.2 times the size.
+Each of these changes the size and the distance of lines for the rest of its group.
 
-| Command | Points | Command | Points |
-|---|---|---|---|
-| `\tiny` | 5 | `\large` | 12 |
-| `\scriptsize` | 7 | `\Large` | 14 |
-| `\footnotesize` | 8 | `\LARGE` | 17 |
-| `\small` | 9 | `\huge` | 20 |
-| `\normalsize` | 10 | `\Huge` | 25 |
+| Command | Size | Lines | Command | Size | Lines |
+|---|---|---|---|---|---|
+| `\tiny` | 5 | 6 | `\large` | 12 | 14 |
+| `\scriptsize` | 7 | 8 | `\Large` | 14.4 | 18 |
+| `\footnotesize` | 8 | 9.5 | `\LARGE` | 17.28 | 22 |
+| `\small` | 9 | 11 | `\huge` | 20.74 | 25 |
+| `\normalsize` | 10 | 12 | `\Huge` | 24.88 | 30 |
 
 `\smallskip`, `\medskip` and `\bigskip` add 3, 6 and 12 points of space between paragraphs. `\TeX`, `\LaTeX` and `\TeXish` print the logos.
 
@@ -440,7 +470,7 @@ The text and the heading are in EB Garamond.
 ```
 
 [`typefaces`](typefaces.md) tells how to give the headings a typeface of their own. The commands of the table keep their points when the text is of
-another size: at 11 points `\normalsize` is still 10.
+another size: at 11 points `\normalsize` is still 10. So do the headings, which are set with these commands.
 
 ## Figures and tables
 
@@ -451,9 +481,18 @@ another size: at 11 points `\normalsize` is still 10.
 \end{figure}
 ```
 
-A `figure` is taken out of the text and set at the top of a page, or at its foot. `\caption` numbers it. `table` is the same with numbers
-of its own. The **places** say where it may go, in the order you want them: `h` here, `t` the top of a page, `b` the foot. Without
-them it is `tb`.
+A `figure` is taken out of the text and set at the top of a page, at its foot, or on a page of figures. `\caption` numbers it. `table` is the same with numbers
+of its own. The **places** say where it may go, in the order you want them:
+
+| Place | Where |
+|---|---|
+| `h` | here, in the text, if the page has room for it |
+| `t` | the top of a page |
+| `b` | the foot of a page |
+| `p` | a page without text, once the figures and tables that wait fill half of one |
+| `!` | no place of its own: this one goes past the [limits](../pages.md#figures-that-float) on how many a page has and how much of it they take |
+
+Without them it is `tbp`, and `[!]` alone is `!tbp`.
 
 What is inside begins at the left margin; `\centering` centers it. A caption of one line is centered always. The **short text** is
 for the list of figures.
@@ -645,7 +684,7 @@ heading, a list, a quotation, a displayed formula, a table, another initial. `\c
 \marginpar{text}
 ```
 
-Sets a small note in the margin beside the line it is written in. The text is set as if the note were not there. The note is at the right, and in a
+Sets a note in the margin beside the line it is written in, in the size of the text and ragged at the right. The text is set as if the note were not there. The note is at the right, and in a
 document printed on both sides at the outer margin. Notes that would overlap are moved apart. One that is wider
 than the room beside the text is [warned of](#messages).
 
@@ -674,10 +713,10 @@ Where `inner` leaves space at the side that `pos` names, the edge of the box is 
 
 ```texish
 \noindent
-\begin{minipage}[t]{2.5in}
+\begin{minipage}[t]{0.45\textwidth}
 The first column of two.
 \end{minipage}\hfil
-\begin{minipage}[t]{2.5in}
+\begin{minipage}[t]{0.45\textwidth}
 The second.
 \end{minipage}
 ```
@@ -795,7 +834,7 @@ Text.
 |---|---|---|
 | `baselineskip` | the distance of lines | 12 |
 | `parindent` | the indent of the first line | 15 |
-| `parskip` | the space between paragraphs | 0 |
+| `parskip` | the space between paragraphs, which only stretches, and only where pages are filled to the foot | 0pt plus 1pt |
 | `\raggedbottom`, `\flushbottom` | pages may end above the foot, or are stretched to it | `\raggedbottom` |
 | `emergencystretch` | what is lent to the lines of a paragraph that cannot be broken well | 3em |
 | `\footline`, `\headline` | the foot and the head of a page | the page number; none |
@@ -808,47 +847,57 @@ Text.
 
 | Name | What it is | Default |
 |---|---|---|
-| `\titlestyle`, `\subtitlestyle` | the title and the subtitle | headings, 17 and 13 points |
-| `\authorstyle`, `\datestyle` | the author and the date | text, 12 points |
-| `titleblockabove`, `titleblockbelow` | the space around the whole | 12pt plus 4pt minus 4pt |
-| `titlesep` | between the title and the subtitle | 3pt plus 1pt minus 1pt |
-| `subtitlesep` | between these and the author | 6pt plus 2pt minus 2pt |
-| `authorsep` | between the author and the date | 3pt plus 1pt minus 1pt |
+| `\titlestyle`, `\subtitlestyle` | the title and the subtitle | headings, `\LARGE` and 13 points |
+| `\authorstyle`, `\datestyle` | the author and the date | text, `\large` |
+| `\titleblockabove`, `\titleblockbelow` | the space around the whole | 2em; 2.5em plus .3em minus .5em |
+| `\titlesep` | between the title and the subtitle | .2em |
+| `\subtitlesep` | between these and the author | 1.5em |
+| `\authorsep` | between the author and the date | .947em |
 | `\titleblocklayout{title}{subtitle}{author}{date}` | the arrangement | centered lines |
+| `\settitleblock` | runs that layout with the four, and those that are not given are empty: for a title page of your own | |
 | `\abstractname` | the word over the abstract | Abstract |
-| `\abstractheadingstyle` | how that is set | headings, 10 points, bold |
-| `\abstractstyle` | the text | text, 9 points, lines 11 points apart |
-| `abstractindent` | how far it is set in at each side | 28 |
-| `abstractabove`, `abstractbelow` | the space around it | 18pt plus 6pt minus 6pt; 0pt |
-| `abstractheadingsep` | between the word and the text | 3pt plus 1pt minus 1pt |
+| `\abstractheadingstyle` | how that is set | headings, `\small`, bold |
+| `\abstractstyle` | the text | text, `\small` |
+| `abstractindent` | how far it is set in at each side | 2.5em of the text |
+| `\abstractparindent` | the indent of its paragraphs | 1.541em |
+| `abstractabove`, `abstractbelow` | the space around it | 8pt plus 4pt minus 4pt; 6pt plus 3pt minus 3pt |
+| `abstractheadingsep` | between the word and the text | 4.67pt plus 2pt minus 2pt |
 | `\abstractopen{name}`, `\abstractclose` | what is set over the text and under it | the word; nothing |
+
+The spaces of the title block are macros, so that an `em` in them is that of the text where `\maketitle` stands. `\renewcommand{\titlesep}{6pt}` changes one, and so does
+`\set titlesep {6pt}`.
 
 ### Headings
 
 | Name | What it is | `section` | `subsection` | `subsubsection` |
 |---|---|---|---|---|
-| `\…style` | the heading, bold, in points | 14 | 12 | 11 |
+| `\…style` | the heading, bold | `\Large` | `\large` | `\normalsize` |
 | `\…numberstyle` | its number, over that | nothing | nothing | nothing |
-| `…above` | the space above | 14pt plus 3pt minus 1pt | 12pt plus 3pt minus 1pt | 10pt plus 2pt minus 1pt |
-| `…below` | the space below | 8pt plus 2pt | 6pt plus 1pt | 5pt plus 1pt |
-| `…numbersep` | between the number and the title | 10pt | 10pt | 10pt |
+| `\…above` | the space above | 3.5ex plus 1ex minus .2ex | 3.25ex plus 1ex minus .2ex | 3.25ex plus 1ex minus .2ex |
+| `\…below` | the space below | 2.3ex plus .2ex | 1.5ex plus .2ex | 1.5ex plus .2ex |
+| `\…numbersep` | between the number and the title | 1.125em | 1.125em | 1.15em |
 | `\…layout{num}{title}` | the arrangement | flush left | flush left | flush left |
 
 | Name | What it is | `paragraph` | `subparagraph` |
 |---|---|---|---|
-| `\…style` | the title | headings, 10 points, bold | the same |
-| `…above` | the space above | 6pt plus 2pt minus 2pt | 3pt plus 1pt minus 1pt |
-| `…titlesep` | between the title and the text | 6pt | 6pt |
-| `\…layout{num}{title}` | the arrangement; the number is empty | flush left | with an indent |
+| `\…style` | the title | headings, `\normalsize`, bold | the same |
+| `\…numberstyle` | its number, over that | nothing | nothing |
+| `\…above` | the space above | 3.25ex plus 1ex minus .2ex | the same |
+| `\…numbersep` | between the number and the title | 1.15em | the same |
+| `\…titlesep` | between the title and the text | 1em | the same |
+| `\…layout{num}{title}` | the arrangement; the number is empty where there is none | flush left | with an indent |
 
-`\sectionsnumbered` is 1, or 0 where sections have no numbers.
+- The spaces above and below go by the text around the heading, `ex` and `em` too, and `…numbersep` by the type of the heading.
+- They are macros, and `\set sectionabove {20pt plus 4pt}` replaces one as well as `\renewcommand` does.
+- A heading straight below another has the space below that one, and none of its own.
+- `secnumdepth` and `tocdepth` are [counters](#how-deep-the-numbers-go), both 3.
 
 In a layout, `\headinghang{…}` sets the number and what stands between it and the title, and the further lines of a long title begin
-where the title does, not under the number:
+where the title does, not under the number. The style stands in a group around the whole, so that its line distance counts above the first line too:
 
 ```texish
 \renewcommand{\sectionlayout}[num, title]{
-  \leftpar{\inplace\sectionstyle\if {given(num)}\headinghang{\num\hspace{\sectionnumbersep}}\fi\title}
+  {\inplace\sectionstyle\leftpar{\if {given(num)}\headinghang{\num\hspace{\sectionnumbersep}}\fi\title}}
 }
 \section{The walk along the shore from the harbor to the old light and back again before the tide}
 Text.
@@ -858,21 +907,26 @@ Text.
 
 | Name | What it is | `contentssection` | `contentssubsection` | `contentssubsubsection` | `figurelist` |
 |---|---|---|---|---|---|
-| `\…style` | the number and the title | nothing | nothing | nothing | nothing |
-| `…above` | the space above the line | 0pt | 0pt | 0pt | 0pt |
-| `…indent` | how far in it begins | 0 | 18 | 36 | 0 |
-| `…numbersep` | between the number and the title | 8 | 8 | 8 | 8 |
+| `\…style` | the number and the title | bold | nothing | nothing | nothing |
+| `\…pagestyle` | the page | bold | nothing | nothing | nothing |
+| `…above` | the space above the line | 1em plus 1pt | 0pt | 0pt | 0pt |
+| `\…indent` | how far in it begins | 0pt | 1.5em | 3.8em | 1.5em |
+| `\…numberwidth` | the room for the number, after which the title begins | 1.5em | 2.3em | 3.2em | 2.3em |
+| `…dots` | `on` or `off`: dots before the page | `off` | `on` | `on` | `on` |
 | `\…layout{num}{title}{page}` | the arrangement | | | | |
 
-`tablelist…` and `listinglist…` follow `figurelist…` until they are set. For all lines, `contentspagesep` is the space between the dots and the
-page (6), and `contentspagemargin` the width at the right that a title of several lines keeps clear (36).
+`contentsparagraph…` and `contentssubparagraph…` have the same names, with an indent of 7em and 10em and room for the number of 4.1em and 5em. `tablelist…` and
+`listinglist…` follow `figurelist…` until they are set.
 
-Each of these layouts is a `\contentsline{style}{indent}{numbersep}{num}{title}{page}`: the number and the title, dots, and the page. A long title goes on
-below itself. A layout of your own may use it too:
+A number that is too wide for its room moves its title to 0.3em after it. For all lines, `\contentspagewidth` is the room for the page, 1.55em, and `\contentspagemargin` the width at the
+right that a title of several lines keeps clear, 2.55em.
+
+Each of these layouts is a `\contentsline[leader=on]{style}{indent}{numberwidth}{num}{title}{page}`: the number and the title, dots, and the page. With `leader=off` there are no dots. A
+long title goes on below itself. A layout of your own may use it too:
 
 ```texish
 \renewcommand{\contentssectionlayout}[num, title, page]{
-  \contentsline{\bfseries}{0pt}{12pt}{\num}{\title}{\page}
+  \contentsline[leader=off]{\itshape}{0pt}{20pt}{\num}{\title}{\page}
 }
 \tableofcontents
 \section{The walk}
@@ -883,26 +937,33 @@ Text.
 
 | Name | What it is | Default |
 |---|---|---|
-| `listindent` | how far each level is set in | 22 |
-| `listabove`, `listbelow` | the space around a list | 8pt plus 2pt minus 4pt |
-| `itemsep` | between two items | 4pt plus 2pt minus 1pt |
-| `sublistabove`, `sublistbelow` | the same for a list in a list | 4pt plus 2pt minus 1pt |
-| `subitemsep` | between two items of it | 2pt plus 1pt minus 1pt |
-| `labelsep` | between the mark and the text | 5 |
+| `labelsep` | between the mark and the text | .5em |
+| `listparindent` | the indent of the paragraphs of an item after its first | 0 |
 | `\itemlabelstyle` | bullets and numbers | nothing |
-| `\descriptionlabelstyle` | the term of `\item[term]` | text, 10 points, bold |
-| `quoteabove`, `quotebelow` | the space around a quotation | 8pt plus 2pt minus 4pt |
-| `quoteindent`, `quotationindent` | how far it is set in at each side | 20, 40 |
-| `\quotestyle` | the text | 0.9 of the size and the line distance around it |
+| `\descriptionlabelstyle` | the term of `\item[term]` | text, in the size around it, bold |
+| `\quoteabove`, `\quotebelow` | the space around a quotation | that of a list of its level |
+| `\quoteindent` | how far it is set in at each side | the margin of its level |
+| `\quoteparsep` | between its paragraphs | 4pt plus 2pt minus 1pt |
+| `quoteparindent` | their indent | 0 |
+| `\quotestyle` | the text | nothing: as the text around it |
 | `\quoteopen`, `\quoteclose` | what is set over it and under it | nothing |
-| `verseindent` | how far verse is set in at each side | 20 |
-| `verserunoverindent` | how much further in a long line goes on | 15 |
-| `versestanzasep` | between stanzas | 6pt plus 2pt minus 1pt |
-| `centerabove`, `centerbelow` | the space around `center` | 8pt plus 2pt minus 4pt |
+| `quotationparsep`, `\quotationparindent` | between the paragraphs of a `quotation`, and their indent | 0pt plus 1pt; 1.5em |
+| `\verserunoverindent` | how much further in a long line of verse goes on | 1.5em |
+| `\versestanzasep` | between stanzas | that of `\quoteparsep` |
+| `\centerabove`, `\centerbelow` | the space around `center` | that of a list of its level |
 | `newparagraphskip` | what a list, a quotation or `center` has more, above and below, after a blank line | 2pt plus 1pt minus 1pt |
 
-`quotation…` and `verse…` have the names of `quote…` and follow it; `flushleftabove`, `flushrightabove` and their `…below` follow `centerabove`
+The other names of `quotation…` and `verse…` are those of `quote…`, and follow it until they are set; `flushleftabove`, `flushrightabove` and their `…below` follow `centerabove`
 and `centerbelow`.
+
+A list or a quotation in another is one level further in, and has the margin and the spaces of its level:
+
+| What it is | Level 1 | Level 2 | Level 3 | Level 4 and on |
+|---|---|---|---|---|
+| how far it is set in | `leftmargini` 2.5em | `leftmarginii` 2.2em | `leftmarginiii` 1.87em | `leftmarginiv` 1.7em |
+| the space around a list | `listabove`, `listbelow` 8pt plus 2pt minus 4pt | `sublistabove`, `sublistbelow` 4pt plus 2pt minus 1pt | `subsublistabove`, `subsublistbelow` 2pt plus 1pt minus 1pt | as level 3 |
+| between the paragraphs of an item | `parsep` 4pt plus 2pt minus 1pt | `subparsep` 2pt plus 1pt minus 1pt | `subsubparsep` 0pt | as level 3 |
+| what is added to that between two items | `itemsep` 4pt plus 2pt minus 1pt | `subitemsep` 2pt plus 1pt minus 1pt | `subitemsep` | `subitemsep` |
 
 ### Captions, tables and listings
 
@@ -921,6 +982,7 @@ and `centerbelow`.
 | `continuedbelow`, `tobecontinuedabove` | the space between them and the table | `tablecaptionbelow`; 3 |
 | `\continuedlayout{name}{num}`, `\tobecontinuedlayout` | their arrangement | centered; flush right |
 | `listingabove`, `listingbelow` | the space around a listing | 8pt plus 2pt minus 2pt |
+| `codeabove`, `codebelow`, `verbatimabove`, `verbatimbelow` | the space around `code` and `verbatim` where they stand alone | 8pt plus 2pt minus 4pt |
 | `listingcaptionabove`, `listingcaptionbelow` | the space around its caption | 6 |
 | `\codenumberstyle`, `\verbatimnumberstyle` | line numbers | 0.8 of the size, gray |
 
@@ -934,30 +996,32 @@ and `centerbelow`.
 \end{figure}
 ```
 
-### Initials, margin notes and the index
+### Initials, margin notes, the index and the list of works
 
 | Name | What it is | Default |
 |---|---|---|
 | `lettrinelines`, `lettrinesep`, `lettrinewordsep` | the options of `\lettrine` where none are given | 2, 3, 0 |
 | `\lettrinestyle` | the letter | nothing |
 | `\lettrinetextstyle` | the rest of the word | small capitals |
-| `marginparwidth` | the width of a note | 54 |
-| `marginparsep` | between the text and the note | 10 |
+| `marginparwidth` | the width of a note | 65 |
+| `marginparsep` | between the text and the note | 11 |
 | `marginparabove` | the least space between two notes | 5 |
-| `\marginparstyle` | the note | text, 8 points, ragged right |
+| `\marginparstyle` | the note | text, `\normalsize`, ragged right |
 | `indexcolumns` | the number of columns | 2 |
-| `indexentryindent` | how far in a subentry is, for each level | 10 |
-| `indexentryhang` | how much further in an entry's other lines are | 20 |
+| `indexcolumngap` | the space between them | 35 |
+| `indexsubentryindent`, `indexsubsubentryindent` | how far in a subentry is, and one of that | 20, 30 |
+| `indexentryhang` | how far from the edge of the column an entry's other lines are | 40 |
 | `\indexentrystyle` | the entries | nothing |
 | `\indexentrylayout{level}{term}{pages}` | the arrangement of one | term, comma, pages |
 | `\indexgroupstyle` | the letter over a group | bold |
 | `\indexgrouplayout{letter}` | its arrangement | flush left |
-| `indexgroupabove` | the space above it | 8pt plus 3pt |
+| `indexgroupabove` | the space above it | 10pt plus 5pt minus 3pt |
 | `indexranges` | `marked` or `all` | `marked` |
 | `indexcontinued` | `on`: an entry whose subentries go on in the next column is repeated there | `on` |
 | `\indexcontinuedlayout{level}{term}` | the arrangement of the repeated entry | term (continued) |
 | `\indexlevelsep` | between an entry and its subentry after "see" | a comma and a space |
 | `\headnotestyle`, `\headnotelayout{text}`, `headnotebelow` | the note under the heading, and the space below it | nothing; flush left; 8pt plus 3pt |
+| `bibitemsep`, `bibitemsbelow` | the space between two entries of `thebibliography`, and that below the last | 8pt plus 4pt minus 2pt; 10pt plus 3pt minus 5pt |
 
 ### The words
 
@@ -1018,9 +1082,9 @@ set it, so that the footnote is there once.
 
 ```texish
 \renewcommand{\titleblocklayout}[title, subtitle, author, date]{
-  \leftpar{\inplace\titlestyle\title}
-  \ifwritten{\subtitle}{\vspace{\titlesep}\leftpar{\inplace\subtitlestyle\subtitle}}{}
-  \ifwritten{\author}{\vspace{\authorsep}\leftpar{\inplace\authorstyle\author}}{}
+  {\inplace\titlestyle\leftpar{\title}}
+  \ifwritten{\subtitle}{\vspace{\titlesep}{\inplace\subtitlestyle\leftpar{\subtitle}}}{}
+  \ifwritten{\author}{\vspace{\subtitlesep}{\inplace\authorstyle\leftpar{\author}}}{}
 }
 \title{The Harbor}
 \subtitle{A walk\footnote{Nine mornings.}}
@@ -1089,7 +1153,7 @@ Text \lettrine{T}{he} moon
 \lettrine must be used between paragraphs (line 1, column 6):
 ```
 
-**`\marginpar: the note is 54pt wide`**. The margin of the page has less room than that.
+**`\marginpar: the note is 65pt wide`**. The margin of the page has less room than that.
 
 ```texish error
 \geometry{a5paper, margin=0.4in}
@@ -1097,7 +1161,7 @@ A float.\marginpar{Now in the harbor museum.}
 ```
 
 ```text
-Warning: \marginpar: the note is 54pt wide, and there is room for 18.8pt beside the text; a wider margin of the page, or a smaller marginparwidth, makes it fit (line 2, column 9):
+Warning: \marginpar: the note is 65pt wide, and there is room for 17.8pt beside the text; a wider margin of the page, or a smaller marginparwidth, makes it fit (line 2, column 9):
 ```
 
 **`the margin is l or r`**. The first argument of a `wrapfigure` is its side, and the second its width.
@@ -1132,7 +1196,7 @@ be hyphenated.
 
 - It has no `\chapter` and no `\part`. They are in [`book`](https://github.com/texish/book/blob/v1.1.0/README.md).
 - `\maketitle` makes no page of its own. Write `\clearpage` after it for one.
-- `\maketitle` prints no date of its own. Write `\date{\today}` for that of the day.
 - It has one column. [`\begin{multicols}{2}`](../pages.md#columns) sets text in several.
-- `\subparagraph` is the lowest heading, and there is no setting that leaves the lower levels out of the contents.
+- `\subparagraph` is the lowest heading.
+- The sizes of titles, headings and notes are those of a text of 10 points, and do not grow with `\fontsize{11}`.
 - Theorems and proofs are in [`math`](https://github.com/texish/math/blob/v1.1.0/README.md), and framed boxes in [`box`](https://github.com/texish/box/blob/v1.1.0/README.md).

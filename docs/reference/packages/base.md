@@ -29,19 +29,19 @@ Nobody speaks until the last beat has gone.
 \rightline{\small Ann Lee, keeper}
 ```
 
-This gives a page with a large centered title, two centered lines, a sentence set in from both margins in smaller type, and a line at the right.
+This gives a page with a large centered title, two centered lines, a sentence set in from both margins, and a line in smaller type at the right.
 There is no number at the foot.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `\tiny` `\scriptsize` `\footnotesize` `\small` `\normalsize` | type of 5, 7, 8, 9 and 10 points, to the end of the group |
-| `\large` `\Large` `\LARGE` `\huge` `\Huge` | type of 12, 14, 17, 20 and 25 points |
+| `\tiny` `\scriptsize` `\footnotesize` `\small` `\normalsize` | type of 5, 7, 8, 9 and 10 points, with lines 6, 8, 9.5, 11 and 12 points apart, to the end of the group |
+| `\large` `\Large` `\LARGE` `\huge` `\Huge` | type of 12, 14.4, 17.28, 20.74 and 24.88 points, with lines 14, 18, 22, 25 and 30 points apart |
 | `\smallskip` `\medskip` `\bigskip` | 3, 6 and 12 points of space down the page |
 | `\centerline{…}` `\leftline{…}` `\rightline{…}` | one line of its own |
 | `\centerpar{…}` `\leftpar{…}` | one line where the text fits, and a paragraph of centered or ragged lines where it does not |
-| `\centering` `\raggedright` `\raggedleft` | the rest of the group is centered or ragged, with no space added |
+| `\centering` `\raggedright` `\raggedleft` | the rest of the group is centered or ragged, with no space added and no indents |
 | `\raggedlines` | for a macro with margins of its own that stretch: lines are filled as those of ragged text are, and a word is parted only where a line needs it |
 | `\sloppy` `\fussy` | the lines of the rest of the group may be as loose as they need to be, or are lent nothing |
 | `\rlap{…}` `\llap{…}` | content to the right or to the left of this point, taking no room |
@@ -52,7 +52,7 @@ What `\centering` and the others change is a paragraph, so the paragraph has to 
 | Environment | What it sets |
 |---|---|
 | `center` `flushleft` `flushright` | paragraphs that are centered, or flush at one side, with space above and below |
-| `quote` `quotation` | text set in from both margins, a little smaller; `quotation` twice as far |
+| `quote` `quotation` | text set in from both margins. The paragraphs of `quote` have no indent and a little space between them, those of `quotation` an indent and no space |
 | `verse` | a poem: `\\` ends a line and a blank line a stanza |
 | `subequations` | equations that share a number and have a letter each, 1a and 1b |
 
@@ -76,20 +76,32 @@ The text is set in Latin Modern Roman at 10 points, 12 points from line to line.
 
 | Name | What it is | Default |
 |---|---|---|
-| `centerabove`, `centerbelow` | the space around `center` | 8pt plus 2pt minus 4pt |
+| `\centerabove`, `\centerbelow` | the space around `center` | 8pt plus 2pt minus 4pt |
 | `flushleftabove`, `flushrightabove` and their `…below` | the space around the other two | those of `center` |
-| `quoteabove`, `quotebelow` | the space around a quotation | 8pt plus 2pt minus 4pt |
-| `quoteindent`, `quotationindent` | how far it is set in at each side | 20, 40 |
-| `\quotestyle` | how it is set | 0.9 of the size and the line distance around it |
+| `\quoteabove`, `\quotebelow` | the space around a quotation | 8pt plus 2pt minus 4pt |
+| `\quoteindent` | how far it is set in at each side | 2.5em |
+| `\quoteparsep`, `quoteparindent` | the space between its paragraphs, and their indent | 4pt plus 2pt minus 1pt; 0 |
+| `quotationparsep`, `\quotationparindent` | the same in `quotation` | 0pt plus 1pt; 1.5em |
+| `\quotestyle` | how it is set | nothing: as the text around it |
 | `\quoteopen`, `\quoteclose` | what is set over it and under it | nothing |
-| `verseindent` | how far verse is set in at each side | 20 |
-| `verserunoverindent` | how much further in a long line goes on | 15 |
-| `versestanzasep` | between two stanzas | 6pt plus 2pt minus 1pt |
+| `\verserunoverindent` | how much further in a long line goes on | 1.5em |
+| `\versestanzasep` | between two stanzas | that of `\quoteparsep` |
+| `codeabove`, `codebelow`, `verbatimabove`, `verbatimbelow` | the space around a [listing](../code.md) | 8pt plus 2pt minus 4pt |
 | `emergencystretch` | what is lent to the lines of a paragraph that cannot be broken well | 3em |
 | `\codenumberstyle`, `\verbatimnumberstyle` | the numbers of the lines of a [listing](../code.md) | 0.8 of the size, gray |
 | `\rubystyle` | [readings over characters](../../ruby.md) | half the size |
 
 `quotation…` and `verse…` have the other names of `quote…`, and follow it until they are set.
+
+A quotation in another one, or in a list, has other margins and spaces, by [its level](document.md#lists-quotations-verse-and-alignment). The settings of the levels are in this package:
+`leftmargini` to `leftmarginiv`, `sublistabove`, `sublistbelow`, `subparsep`, `subsublistabove`, `subsublistbelow` and `subsubparsep`.
+
+| For an environment of your own | What it does |
+|---|---|
+| `\beginlevel` | after `\beginblock`: what follows, to the end of the group, is one level further in |
+| `\levelmargin` | the margin of this level |
+| `\bylevel{first}{second}{others}` | the one of the three that is for this level |
+| `listdepth`, `quotemargin` | how many levels there are around the text, and how far they have moved its left margin |
 
 ## Messages
 

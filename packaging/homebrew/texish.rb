@@ -45,6 +45,8 @@ class Texish < Formula
       \usepackage{base}
       \usepackage{barcode}
       A formula, $x^2 + \sqrt{y}$, and a bar code:
+
+      \medskip
       \isbn{978-1-4028-9462-6}
     EOS
     assert_empty shell_output("#{bin}/texish page.texish 2>&1 >/dev/null")

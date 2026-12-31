@@ -23,6 +23,7 @@ of them can change these settings.
 
 \diagram{\node{a}{Signal} \node{b}{Switch} \arrow{a b}}
 
+\vspace{12pt}
 \chord{G}{3 2 0 0 0 3}
 ```
 

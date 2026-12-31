@@ -234,6 +234,10 @@ These typefaces come with texish:
 | JetBrains Mono | `jetbrains` | for code |
 | Alegreya Sans | `alegreyasans` | in which slides are set |
 
+**Latin Modern is drawn anew for each size**, as in LaTeX: the letters of a footnote are wider and sturdier than those of a title. texish takes the font for the size of the type by
+itself. The upright and the bold are drawn for 5, 6, 7, 8, 9, 10 and 12 points, and the upright for 17 too, the italic for 7, 8, 9, 10 and 12; Latin Modern Sans for 8, 9, 10,
+12 and 17, and its bold for 10 alone; Latin Modern Mono for 8, 9, 10 and 12. A size between two has the font of one of them: type of 14.4 points is in the font for 12, and of 17 in that for 17.
+
 Latin Modern Math (`lmmath`), New Computer Modern Math (`newcmmath`), Bravura, Noto Sans Symbols 2 (`chess`) and Noto Emoji (`emoji`) have only signs, and are used
 by the engine and the packages. [Formulas](formulas.md#the-math-font) are set in the first, or beside New Computer Modern in the second, which also has the signs
 that a math font lacks. With `texish-fonts`

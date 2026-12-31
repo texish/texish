@@ -25,7 +25,7 @@ A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a s
 
 | Setting | What it is | Default |
 |---|---|---|
-| `parindent` | the indent of its first line | 20pt |
+| `parindent` | the indent of its first line | 20pt; 15pt with the package `document` |
 | `parskip` | the space above it; may stretch | 0pt plus 1pt |
 | `leftskip` `rightskip` | margins inside those of the page, where a line begins and where it ends; may stretch | 0pt |
 | `leftfill` `rightfill` | what fills the lines up at the left and the right of the page, `0pt plus 1fil` for text that is not even there. The packages' `\centering`, `\raggedright` and the like set these | 0pt |
@@ -49,7 +49,12 @@ In this one all lines but the first are 20 points in, which is what a list of wo
 be long enough to be seen.
 ```
 
-What a paragraph is set with is what holds where it **ends**, so a group that changes these has a `\par` before its closing brace.
+**`parindent` and `parskip` are taken where a paragraph begins**, at its first word. A change after that is for the next one.
+
+**The others are what holds where the paragraph ends**, so a group that changes these has a `\par` before its closing brace.
+
+The first paragraph of a document has an indent as every other has. The first below a heading has none, and `\noindent` begins any without one. The package `document` sets
+`parindent` to 15pt.
 
 `\hanglabel{6pt}{12.}` hangs a label in the margin, that far before the first word of the paragraph.
 
@@ -68,8 +73,8 @@ What a paragraph is set with is what holds where it **ends**, so a group that ch
 | Setting | What it is | Default |
 |---|---|---|
 | `spaceskip` | the space between two words; may stretch | that of the font |
-| `xspaceskip` | the space after a sentence | that of the font |
-| `frenchspacing` | 1 where that after a sentence is as any other | 0 |
+| `xspaceskip` | the space after a sentence and after a colon; 0 is for that of the font, which is a third wider than between words | 0pt |
+| `frenchspacing` | 1 where the space after every mark is as any other | 0 |
 | `emdashtie` | 1 where no line ends at the space before a dash | 1 |
 
 ## Breaking lines
@@ -147,8 +152,9 @@ Without it that is the margin of the page.
 |---|---|
 | `\vspace{12pt plus 4pt}` | space down the page; it ends the paragraph, also in the midst of one, where LaTeX's puts the space under the line. A calculation may stand there, `\vspace{2 * gap}` |
 | `\vfil` `\vfill` `\vss` | space that fills what is left; `\vfill` goes before `\vfil`, and `\vss` may also shrink |
-| `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more=4pt` adds to it |
-| `\addheadingskip` `\headingskip` | the same above a heading, and the space below one, for the packages |
+| `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more=4pt` adds to it. With `parskip=4pt` it opens a block with paragraphs of its own, which stand so far apart to the end of the group |
+| `\headingskip` | the space below a heading, for the packages: an `\addvspace` straight after it, as of the next heading, adds nothing |
+| `\addheadingskip` | an `\addvspace` that counts there too |
 | `\hrule` | a line across the page, 0.4pt thick; `\hrule[width=60pt, height=2pt]` is one of another size, and it takes `depth` too |
 
 Space that is written at the top of a page stays, as after `\newpage`; where a page ends by itself at a space, that space falls away. So
@@ -162,7 +168,7 @@ Space that is written at the top of a page stays, as after `\newpage`; where a p
 |---|---|
 | `\hspace{12pt plus 1fil}` | space, which may stretch. It falls away where a line begins; that of `\hspace*{12pt}` does not. What comes after the braces is text: `a\hspace{6pt} b` has the space of the source as well |
 | `\hfil` `\hfill` `\hss` | space that fills the line; `\hfill` goes before `\hfil`, and `\hss` may also shrink |
-| `\kern{-1pt}` | a fixed distance, at which no line ends |
+| `\kern{-1pt}` | a fixed distance. A line ends at it only where a space comes straight after it, and then the distance is gone; after `~` no line ends there |
 | `\dotfill` `\hrulefill` | fill the line with dots, which stand under those of the lines above, or with a rule |
 | `\leaders\hbox[to=10pt]{\hss.\hss}\hfill` | fill it with copies of a box, or with a rule; `\cleaders` puts them in the middle of the space, and `\xleaders` spreads them |
 | `\rule{60pt}{1pt}` | a box of ink, 60pt wide and 1pt high; `\rule[-2pt]{60pt}{1pt}` stands 2pt lower |

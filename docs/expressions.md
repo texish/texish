@@ -214,7 +214,7 @@ or a point `(x - 8, y)`, which may have spaces and already works today, or an ex
 | 16 | datamatrix, a loop | `\while {\< {\size{\dmxCw}} {\dmxDCap}} {\dmxpadone}` | `\while {size(dmxCw) < dmxDCap} {\dmxpadone}` |
 | 17 | barcode, bits | `\calc{xor(shl(bcZ, 1), and(shr(\y, \i), 1))}` | `bitxor(shl(bcZ, 1), bitand(shr(y, i), 1))` |
 | 18 | book, a dimension | `\vspace{\calc{vsize * dedicationdrop}}` | `\vspace{vsize * dedicationdrop}` |
-| 19 | document, a label | `\if {\label}\hspace{\calc{0 - listindent}}…` | `\if {given(label)}\hspace{-listindent}…` |
+| 19 | document, a label | `\if {\label}\hspace{\calc{0 - labelsep}}…` | `\if {given(label)}\hspace{-labelsep}…` |
 | 20 | base, a box too wide | `\if {\> {\wd centerparbox} {\calc{hsize}}}` | `\if {wd("centerparbox") > hsize}` |
 | 21 | calendar, inside a style macro | `\normalfont\headingfont\fontsize{\caltitlesize}\bfseries` | unchanged; the size could be `{caltitlesize * 1.2}` |
 

@@ -51,7 +51,7 @@ All are optional.
 |---|---|
 | `main` | the file that `texish` sets, a path from the folder of the manifest |
 | `output` | the file that it is written to, a path that ends in `.pdf` or `.png` |
-| `title`, `subtitle`, `author` | stand in the title block of [`document`](packages/document.md#the-title) and `book` until the document gives them itself; the PDF has the title and the author among its properties |
+| `title`, `subtitle`, `author` | stand in the title block of [`document`](packages/document.md#the-title) and `book` until the document gives them itself; the PDF has the title and the author among its properties. They print nothing by themselves: the document writes `\maketitle` |
 | `date` | the day of the document, `YYYY-MM-DD`. [`\today`](fonts.md#languages) gives it, `document.date` is it as a [date](language.md#dates), the title block prints it, and the PDF names it as the day it was made, so that the same source gives the same file on any day |
 | `language` | the language the text begins in, as with [`\selectlanguage`](fonts.md#languages) |
 | `keywords` | a list of texts for the properties of the PDF |
@@ -361,6 +361,20 @@ In `faces`, `file` is the font. `style` is for what the file does not say, as sm
 style of the file, in [the words of `\fontscale`](fonts.md#sizes). `ligatures` may be said of one face. Where all
 faces have a `style`, only the fonts that are used are opened.
 
+**`sizes` is for a style that is drawn more than once**, with sturdier letters for small type and finer ones for large. It says for which sizes a file
+is, in points, from the first up to the last and without it. Either may be left out:
+
+```hocon
+  faces = [
+    { file = "fonts/Signs-Small.otf", style = "regular", sizes = "-9" }
+    { file = "fonts/Signs-Regular.otf", style = "regular", sizes = "9-15" }
+    { file = "fonts/Signs-Large.otf", style = "regular", sizes = "15-" }
+  ]
+```
+
+Type of 9 points is then in `Signs-Regular.otf`. A size that no file is for has the file of the sizes nearest to it. Where two files are of one style and `sizes` is not
+given, each is asked for the sizes that it says itself, in its feature `size`. Two files of one style are an error where they share a size, or where those of one are not known.
+
 - **There is one typeface of each name.** That of the project or of a package takes the place of an installed one, on every
   machine alike. A folder comes before a typeface that only another package brings; a folder and a package of `packages` with
   the same name are an error.
@@ -597,7 +611,8 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `typeface 'signs' has its sans-serif from another: there is no typeface 'Harbor Sans'` | correct `sans` in the section `typeface`, or name that typeface in `packages` |
 | `typeface.faces: there is no 'fonts/signs.otf'; there is fonts/Signs.otf` | write the name as the file has it |
 | `'blod' is no style; did you mean bold?` | correct the style |
-| `typeface 'signs': fonts/A.otf and fonts/B.otf are both regular: …` | give one its `style`, or take it out of the folder |
+| `typeface 'signs': fonts/A.otf and fonts/B.otf are both regular: …` | give one its `style`, or each its `sizes`, or take one out of the folder |
+| `typeface 'signs': fonts/A.otf and fonts/B.otf are both regular at 9 points: …` | give the two `sizes` that have none in common |
 | `--offline asks for no releases of github.com/texish/music` | name a version that is on this machine, or leave `--offline` out |
 | `github.com cannot be reached` | connect, and do it again |
 | `texish.hocon names no package 'sings'; there is signs` | correct the name |

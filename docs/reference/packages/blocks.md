@@ -60,6 +60,26 @@ In fog it rings twelve.
 Then the gate opens.
 ```
 
+A block that has paragraphs of its own, as a list or a quotation, opens with `\blockopen{space above}{space between}` in place of the first `\blockspace`. Its paragraphs stand so far
+apart, to the end of the group, and the first has only the space above the block:
+
+```texish
+\usepackage{base}
+\newenvironment{advice}{
+  \beginblock\blockopen{8pt plus 2pt}{4pt}
+  \set parindent {0pt}
+  \set leftskip = {leftskip + 20pt}
+  \ignorespaces
+}{\par\blockspace{8pt plus 2pt}\endparenv}
+
+\begin{advice}
+Ring four beats.
+
+Wait for the answer.
+\end{advice}
+Then open the gate.
+```
+
 ## The setting
 
 | Name | What it is | Default |

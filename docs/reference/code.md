@@ -74,8 +74,8 @@ themselves.
 | `codelang` | | the language where a `code` names none | |
 | `codesize` | `verbatimsize` | the size | that of the text |
 | `codeleading` | `verbatimleading` | from line to line | 1.2 times the size |
-| `codeabove` | `verbatimabove` | the space above | 0pt |
-| `codebelow` | `verbatimbelow` | the space below | 0pt |
+| `codeabove` | `verbatimabove` | the space above, which may stretch | 0pt; 8pt plus 2pt minus 4pt in `base` and `document` |
+| `codebelow` | `verbatimbelow` | the space below | the same |
 | `codebackground` | `verbatimbackground` | the color behind it | none |
 | `codeframe` | `verbatimframe` | the color of a frame | none |
 | `codeframewidth` | `verbatimframewidth` | how thick that is | 0.4pt |
@@ -103,7 +103,7 @@ int beats = 4;
 \end{code}
 ```
 
-**The typeface** is that of `\setmonofont`, and JetBrains Mono where nothing is said. A document may choose it for each of the two alone, with
+**The typeface** is the monospaced one of the document, that of `\setmonofont`, and Latin Modern Mono where nothing is said. A document may choose it for each of the two alone, with
 [the options of a font](fonts.md#files-and-features):
 
 ```texish

@@ -9,11 +9,11 @@ on it, or that you have looked up in [the list of all commands](reference/comman
 
 ```texish
 \usepackage{document}                          // the package with title, sections, lists, figures
-\geometry{a4paper, margin=1in}                 // letter and one inch where it is not said
+\geometry{a4paper, margin=1in}                 // where it is not said: letter paper, with the margins of LaTeX's article
 
 \title{The Harbor Bell}
 \author{Ann Lee}
-\date{\today}
+\date{May 4, 2027}                             // without it the day of the run is printed, and \date{} prints none
 \maketitle
 
 \section{Beats}\label{beats}
@@ -42,6 +42,9 @@ t = \frac{n}{2} + 1. \label{t}
 
 There is no `\documentclass`, no preamble and no `\begin{document}`: settings stand at the top, and the text follows. Without `\usepackage{document}`
 there are no sections and no lists.
+
+**The look is that of LaTeX's class `article` at 10pt**: a text 345pt wide, Latin Modern, the sizes from `\tiny` to `\Huge`, the spaces around headings, lists, formulas and figures. So do not set these to
+get the usual page. What is wider than 345pt, a picture or a table, needs a narrower drawing or `\geometry{margin=1in}`, which makes the lines 468pt long on letter paper. The options `11pt` and `12pt` do not exist.
 
 Where the folder has a `texish.hocon`, [the manifest of a project](reference/projects.md), its section `defaults` may say the paper, the margin, the fonts,
 hyphenation and marks in the margin for all its documents: `defaults { paper = "a5", margin = "18mm", mainfont = "EB Garamond", hyphenation = false }`. It acts as
@@ -75,7 +78,10 @@ the commands do on a line before the first, so look there before you say these a
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
 | `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | `\microtypesetup{protrusion=true}`, and nothing to load; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
-| `\begin{figure}[htbp]` `[H]` `[!t]` | `\begin{figure}[ht]` `[h]`; the places are `h`, `t` and `b`, and nothing else |
+| `\begin{figure}[H]` | `\begin{figure}[h]`, which is here if the page has room. `[htbp]` and `[!t]` are as in LaTeX, and without places it is `tbp` |
+| `\renewcommand{\topfraction}{0.9}` | `\set topfraction {0.9}`, and so for `textfraction`, `floatpagefraction` and the like |
+| `\setlength{\leftmargini}{12pt}`, `\usepackage{enumitem}` | `\set leftmargini {12pt}`; `\begin{itemize}[noitemsep]` and `[nosep]`, `[label=(\alph*)]`, `[start=3]` are there. Close lists everywhere: `\set itemsep {0pt}` and `\set parsep {0pt}` |
+| `\titlespacing`, `\titleformat` | `\set sectionabove {12pt}`, `\renewcommand{\sectionstyle}{\normalfont\large\bfseries}` |
 | `\pagestyle{empty}`, `fancyhdr` | `\renewcommand{\footline}{}`, `\renewcommand{\headline}{…}` |
 | `\pagebreak` `\linebreak` | `\newpage`, `\\` |
 | `\definecolor{ink}{HTML}{14213d}` `red!50` | `\set ink {#14213d}` and `\textcolor{\ink}{…}`, `\mixcolor{red}{white}{0.5}` |
@@ -243,7 +249,8 @@ These stop the run:
 | `\hbox[too=100pt]{x}` | `unknown option 'too' (it takes to, …); did you mean to?` |
 | `\framebox[60pt]{x}` | `\framebox takes no option in brackets; a box of a width is \framebox{\hbox[to=60pt]{…}}` |
 | `7 mod 2` | `write '%', not 'mod'` |
-| `\begin{table}[htbp]` | `'p' is no place for a float`; `[h]`, `[t]`, `[b]` or nothing |
+| `\begin{table}[H]` | `'H' is no place for a float`; the places are `h`, `t`, `b`, `p` and `!` |
+| `\renewcommand{\topfraction}{0.9}` | `topfraction is a setting, and no macro is read there; write \set topfraction {…}` |
 | `it costs $5` | `a formula cannot have a blank line in it`; a dollar sign is `\$` |
 | `\textcolor{reddish}{x}` | `color code not recognized: reddish` |
 

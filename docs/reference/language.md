@@ -237,8 +237,10 @@ Quarry,Hill,2010,45,6.00
 \set readings {\datarows{temperature kiloohms}{-20 96.36  -10 55.05  0 32.55}}
 
 \datatable{stations}                          // a table of all of it, a command of `document`
+
 \datatable[columns=name sold, headings=Station {Sold a day}, places=sold 2]{stations}
-\datatable[long]{readdata("stations.csv")} // over as many pages as it needs
+
+\datatable[long]{readdata("stations.csv")}    // over as many pages as it needs
 
 \the{stations[1].name}                        // a field of a row
 \the{total(stations.sold)}                    // a column is a sequence: total, maximum, size, a loop
@@ -254,6 +256,8 @@ In a `\plot` the options of a series name the columns, and a loop draws one seri
 \usepackage{plot}
 \set stations = {readdata("stations.csv")}
 \plot{\bars[x=name, y=sold]{\stations}}
+
+\vspace{12pt}
 \plot{
   \for\l{Coast Hill}{\points[\l, x=opened, y=sold]{\filter\s{\stations}{s.line = l}}}
 }
@@ -289,6 +293,7 @@ What a file holds is never read as source, so `&`, `%`, `$` and `\` in it are pr
 ```texish
 \set tides {\readdata{tides.json}}
 \for\t{\tides}{\t.port: \the{t.high - t.low}\if {given(t.note)} (\t.note)\fi. }
+
 The gauge at \the{tides[1].port} is \the{tides[1].gauge}.
 ```
 

@@ -28,8 +28,23 @@ A small page.
 | `headsep` `footskip` | from the line at the head to the text, and from the text to the line at the foot |
 | `bleed` `innerbleed` `marks` `turnpages` | see [for a printer](#for-a-printer) |
 
-A comma parts the options, and they stand in braces, since the command takes nothing else. Without any of this the paper is letter with margins of one inch. A
+A comma parts the options, and they stand in braces, since the command takes nothing else. A
 [project](projects.md#defaults) can say another paper and margin in its manifest, for all its documents.
+
+**Without any of this** the paper is letter, and the text stands on it as in LaTeX's class `article`: 345pt wide, for lines that are easy to read, and 550pt high, which is 46 lines of 12pt. The left and
+the right margin are 133.5pt, the upper one 124.5pt. On another paper the text finds its place by the same rule:
+
+- It is as wide as the paper less an inch at each side, and at most 345pt. It stands in the middle, or with `twoside` nearer to the spine: two fifths of what is left are inside, three fifths outside.
+- It has as many whole lines as go into the height of the paper less 3.5 inches, and one more. The head, the text and the foot stand together in the middle.
+
+| Paper | Text | Left margin | Upper margin |
+|---|---|---|---|
+| `letterpaper` | 345 × 550 | 133.5 | 124.5 |
+| `a4paper` | 345 × 598 | 125.1 | 125.4 |
+| `a5paper` | 275.5 × 346 | 72 | 128.1 |
+
+A margin that you say is as you say it, and the others stay where they are: `\geometry{left=1in}` moves the left edge alone, so that the lines are longer. `\geometry{margin=1in}` says all four, and the text
+is 468 by 648 on letter paper.
 
 After the first word the paper, a bleed and marks can no longer change, which is an error, and the margins can. They hold from
 there to the end of the document, also where `\geometry` stands in a group. The place for it is the start of a page:
@@ -46,10 +61,18 @@ In the middle of a page it is for that whole page, which has one place on the pa
 top margins with its lines as long as they were, the paragraph that `\geometry` stands in and those after it have the new width, and
 the page ends at the new bottom margin.
 
-The same as settings, which a macro may read: `paperwidth` 612pt, `paperheight` 792pt, `hoffset` and `voffset` (the left and the
-upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text, in a length also `\textwidth` and `\textheight`), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
-`topskip` (from the top of the text to its first line, 10pt), `maxdepth` (how far the letters of the last line, or of the last
-footnote, may reach below the text, 5pt; what is deeper takes room of the page).
+The same as settings, which a macro may read:
+
+| Setting | What it is | Default |
+|---|---|---|
+| `paperwidth` `paperheight` | the paper | 612pt, 792pt |
+| `hoffset` `voffset` | the left and the upper margin | 133.5pt, 124.5pt |
+| `hsize` `vsize` | the width and the height of the text; in a length also `\textwidth` and `\textheight` | 345pt, 550pt |
+| `headsep` | from the line at the head to the text | 25pt |
+| `footskip` | from the end of the text to the line at the foot | 30pt |
+| `twoside` | 1: printed on both sides | 0 |
+| `topskip` | from the top of the text to its first line | 10pt |
+| `maxdepth` | how far the letters of the last line, or of the last footnote, may reach below the text; what is deeper takes room of the page | 5pt |
 
 ## Ending a page
 
@@ -113,16 +136,23 @@ Still four.
 | Command | What it does |
 |---|---|
 | `\footnote{…}` | a number here, and the note at the foot of the page. `\footnote[*]{…}` with a mark of your own, which is not counted |
-| `\marginalnote{offset}{width}{…}` | a note beside the text, `offset` from its left edge. Of its options `rise` moves it up, and `above` is the least space between two |
+| `\marginalnote{offset}{width}{…}` | a note beside the text, `offset` from its left edge. Its first line is level with the line that it is written in, whatever the size of either, and its first paragraph has no indent. Of its options `rise` moves it up, and `above` is the least space between two |
 | `\notefont` | in a heading: its footnotes are in the font of the text as it is here |
 | `\closeup{…}` | what belongs to the word before it, as a mark does: no space before it, and a stop that follows is set first. `\closeup[stops=.,]{…}` says which characters those are |
 
 | Setting | What it is | Default |
 |---|---|---|
-| `footnotesep` | the space above the line over the notes; may stretch | 10pt |
+| `footnotesep` | the space between the text and the rule over the notes; may stretch | 6pt plus 4pt minus 2pt |
 | `footnotescale` | their size, as a part of that of the text | 0.8 |
-| `footnoteleading` | the distance of their lines, as a multiple of that size | 1 |
+| `footnoteleading` | the distance of their lines, as a multiple of that size | 1.1875 |
 | `footnoteperpage` | 1: each page begins at 1 | 0 |
+
+In a text of 10 points on 12 a note is in 8 points on 9.5. A thin rule stands over the notes, 0.4 of the width of the text. The number is raised, in the text and at the note, where it ends just
+before the first word. The further lines of a note begin at the margin, and its second paragraph has an indent.
+
+`footnotesep` is not the length that LaTeX calls so, which is the height of a strut in each note. LaTeX's name for this space is `\skip\footins`.
+
+The notes stand at the foot of the text block, also on a page that has little text.
 
 The number of the last note is the counter `footnote`, and `\setcounter{footnote}{0}` begins again.
 
@@ -150,20 +180,26 @@ at its head when a list goes on in it, as an index does.
 | `\topinsert{…}` | content for the top of a page, this one if there is room |
 | `\midinsert{…}` | here if there is room, and else at the top of the next page |
 | `\botinsert{…}` | for the foot of a page |
-| `\topinsert[hbt]{…}` | the places in the order they are wanted: `h` here, `t` top, `b` foot |
+| `\topinsert[hbt]{…}` | the places in the order they are wanted: `h` here, `t` top, `b` foot, `p` a page without text; `!` with them goes past the limits below, and `[!]` alone is `[!tbp]` |
 | `\beginfloat[ht, kind=figure]` … `\endfloat` | the same, for an environment; those of one kind keep their order |
 | `\suppressfloats` | none at the head or the foot of this page after this; `\suppressfloats[t]` none at its head |
 
 | Setting | What it is | Default |
 |---|---|---|
-| `floatsep` | the space between two of them; may stretch | 8.5pt |
-| `textfloatsep` | between them and the text | 14pt |
+| `floatsep` | the space between two of them; may stretch | 12pt plus 2pt minus 2pt |
+| `textfloatsep` | between them and the text | 20pt plus 2pt minus 4pt |
 | `intextsep` | around one in the text | 12pt plus 2pt minus 2pt |
 | `textfraction` | the least part of a page that is left to the text | 0.2 |
 | `topfraction` | the largest part of a page that floats take at its head | 0.7 |
 | `bottomfraction` | the largest part that they take at its foot | 0.3 |
 | `floatpagefraction` | the least part of a page that floats fill where they have a page of their own | 0.5 |
 | `topnumber`, `bottomnumber`, `totalnumber` | how many a page has at its head, at its foot and in all; these are counters too | 2, 1, 3 |
+
+- **What finds no place waits** for the next page, and those after it of its kind wait with it. `\clearpage` sets all that wait.
+- **A page without text** has as many of those that allow `p` as go on it, once they fill `floatpagefraction` of it, and they stand in the middle of the page.
+- **One that is too high** for the part of a page that its places have goes there all the same if a fifth of the page is left for text. Else it has a page of its own, though it does not allow `p`.
+  LaTeX keeps it, and all after it, to the end of the document.
+- Change a limit with `\set topnumber {3}`. A `\renewcommand{\topfraction}{…}`, as in LaTeX, is an error that names the `\set`.
 
 A figure with a number and a caption is an environment of [`document`](packages/document.md), as is a table.
 

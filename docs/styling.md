@@ -18,18 +18,19 @@ The name of the element comes first and the part last, always spelled out, so a 
 |---|---|---|
 | `\sectionstyle` | `\newcommand` | how the letters look: `\normalfont`, `\fontsize`, `\bfseries`, `\color`. It takes nothing and sets nothing |
 | `\sectionnumberstyle` | `\newcommand` | the same for one piece, set over the element's own style |
-| `sectionabove`, `sectionbelow` | `\set` | the space around the element, which may stretch: `{14pt plus 3pt}` |
-| `sectionnumbersep` | `\set` | the space after a piece, before the next: here after the number |
-| `quoteindent` | `\set` | how far it is set in from the margins around it |
-| `indexentryhang` | `\set` | how much further in its run-over lines are |
+| `listabove`, `\sectionabove` | `\set` or `\newcommand` | the space around the element, which may stretch: `{14pt plus 3pt}` |
+| `\sectionnumbersep` | `\newcommand` | the space after a piece, before the next: here after the number |
+| `\quoteindent` | `\newcommand` | how far it is set in from the margins around it |
+| `indexentryhang` | `\set` | how far in its run-over lines are |
 | `\sectionlayout{num}{title}` | `\newcommand` | the arrangement of its pieces |
 | `\quoteopen`, `\quoteclose` | `\newcommand` | the layout of an environment: what is set over its text and under it |
 | `\chaptername` | `\newcommand` | a word the package prints itself, for another language |
 | `boxfill`, `boxrulecolor` | `\set` | the colour of an area, and of a line or a drawing |
 | `boxrule`, `boxpad`, `boxradius` | `\set` | the thickness of a rule, the room inside a frame, the radius of its corners |
 
-What is a measure or a colour is a variable, made with `\set`. What sets something, or changes how things are set, is a
-macro. The package makes it with `\newcommand`, and a document that replaces it says `\renewcommand`. There is no `…font`, `…size` or `…format`: typeface, size and ink are one thing to whoever
+What is a measure or a colour is a variable, made with `\set`. A length in `em` or `ex` that is to go by the type where it is used is a macro, as `\sectionabove`, `3.5ex plus 1ex minus .2ex`: a variable would
+keep the length that it was where it was set. A document changes either with `\set sectionabove {20pt}`. What sets something, or changes how things are set, is a
+macro too. The package makes it with `\newcommand`, and a document that replaces it says `\renewcommand`. There is no `…font`, `…size` or `…format`: typeface, size and ink are one thing to whoever
 chooses them, and are in the style.
 
 An element that is a variant of another follows it until it is set itself: `\renewcommand{\quotationstyle}{\inplace\quotestyle}`,
@@ -42,13 +43,14 @@ sets hold here too: a macro run without it ends with what it has set, but for fo
 
 ```texish
 \usepackage{document}
-\renewcommand{\sectionstyle}{\normalfont\headingfont\fontsize{14}{17}\bfseries}
+\renewcommand{\sectionstyle}{\normalfont\headingfont\LARGE\itshape}
 \renewcommand{\footlinestyle}{\normalfont\fontsize{9}\itshape}
 \section{Four beats}
 ```
 
 `\normalfont` is the start of a style: the main family of the document, upright and in the usual weight, whatever the text around has. So what a package sets follows `\setmainfont` by itself.
 `\headingfont` after it goes on in the typeface of the headings, which is the main family until the document says something else.
+The size is best one of the commands from `\tiny` to `\Huge`, which bring the distance of the lines with them; `\fontsize{14}{17}` says both itself.
 
 Three things may be wanted, and each has its own way:
 
@@ -66,7 +68,7 @@ What the document says holds over what a package says, and its `\setmainfont` ma
 ```texish
 \usepackage{document}
 \renewcommand{\sectionlayout}[num, title]{
-  \leftline{\sectionstyle\if {given(num)}{\sectionnumberstyle\num}\hspace{\sectionnumbersep}\fi\title}
+  {\inplace\sectionstyle\leftpar{\if {given(num)}\headinghang{{\inplace\sectionnumberstyle\num}\hspace{\sectionnumbersep}}\fi\title}}
 }
 ```
 
@@ -74,13 +76,14 @@ What the document says holds over what a package says, and its `\setmainfont` ma
 so one design serves them all. The number is as it is to be printed, without a word or a stop. It is empty where the
 heading has none (`\section*`, a preface), and `\if {given(num)}…\else…\fi` asks. It is empty and not left out, since a macro
 that may be given one piece or two would have to be written twice. The run-in `\paragraph` has the same two, though it has
-no numbers.
+no number unless `secnumdepth` is 4.
 
 `given` looks at the value of the piece. For a piece that may hold a footnote, a subtitle or the source
 of an epigraph, `\ifwritten` asks the same of what is written there, and the footnote is set once.
 
-**The pieces come without their style**, and the layout names it, in the box or group it puts them in. A style that the
-package set around the layout would also change the leading above the heading, and so its place on the page.
+**The pieces come without their style**, and the layout names it, in the box or group it puts them in. What stands in a group with the style, as above, has the
+distance of lines of that style above its first line too, so that a title of one line and one of two stand alike. In a box, `\leftline{\inplace\sectionstyle\title}`, the first line keeps the
+distance of the text.
 
 **The package keeps its promises whatever the layout does.** It sets the layout in a group and in `\keeptogether`, and does
 the marks, contents entry and bookmark after it. So a layout may use many lines, rules, and space at its end. No page ends
@@ -103,9 +106,9 @@ A design for several levels is one macro that each calls:
 **An environment's layout is in two halves**, `…open` and `…close`, because its text cannot be handed over as a piece: it
 may be pages long, and hold a listing that has to be read as it is written. Both are run inside the space above and below,
 where the margins and the style hold already. `…open` is given the pieces known by then, such as a theorem's name, number
-and note. The style of an environment is run before anything of it is set, so it may change the other settings too.
-It is run before the indents are worked out too, and those are plain lengths, so `\centering` in a style is lost. A quotation
-is centred in its `…open`: `\set leftskip {30 plus 1fil}`, and the same for `rightskip`.
+and note. The style of an environment is run before anything of it is set, so it may change the other settings too, and
+`\renewcommand{\quotestyle}{\centering}` centers quotations. It is run before the margins are worked out, so a `leftskip` or `rightskip` that it sets is counted from the margin of the text, and one
+that is set in `…open` takes the place of the element's own.
 
 Run-in headings begin the paragraph that the text goes on in, so `\section` cannot be made to run in by its layout alone;
 `\paragraph` is the heading that does.
@@ -144,7 +147,7 @@ Two things groups do not give. An element cannot ask what comes before or after 
 what it is in. And what is set later, a running head or a folio, has the style that holds when its page ships. Neither has
 been wanted enough to build something for.
 
-A quotation in a quotation is not styled again, or each would be smaller than the one it is in.
+A quotation in a quotation is not styled again, or with a style that makes it smaller each would be smaller than the one it is in.
 
 ## Kinds
 
