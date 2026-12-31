@@ -56,7 +56,7 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 |---|---|
 | `\newpage` | ends the page |
 | `\clearpage` | ends it, and sets the figures that still wait |
-| `\raggedbottom` `\flushbottom` | from here on pages end where their text does, or each is stretched to its full height, one ended by `\newpage` too, unless a `\vfill` stands before that. A document starts with the second, and the package `document` chooses the first |
+| `\raggedbottom` `\flushbottom[twoside]` | from here on pages end where their text does, or each is stretched to its full height, but for one that `\newpage`, `\clearpage` or the end of the document ends early. A document starts with the second; the package `document` chooses the first. With `[twoside]` the second is for a document printed on both sides, `\geometry{twoside}`, and one on one side has the first: so does `book` |
 | `\nextpage` | puts what comes next on another page, with a heading that stands just before it |
 | `\needspace{60pt}` | ends the page if less than that is left on it |
 | `\makeroom{60pt}` | the same, taking a heading along and going ahead of figures that wait |

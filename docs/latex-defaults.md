@@ -408,6 +408,7 @@ Read from the class `book` at 10pt. What is not here is as in `document`.
 | Default | texish now | LaTeX | Done | Place |
 |---|---|---|---|---|
 | both sides, chapters and parts on a recto | yes | yes | *alike* | K 89, 119 |
+| foot of the page | ragged | flush in a book of two sides, ragged in one of one side | **change** | |
 | margins | 72 | inside 107.3, outside 162 | **change**, by [the rule of the page](#the-page) | P 388 |
 | `headsep`, `footskip` | 18, 24 | .25in and .35in: 18.07, 25.3; 19.9 and 27.5 at 11pt, 19.9 and 30 at 12pt | **change** | |
 | chapter: above | 36 | 50 | **change** | K 606 |
