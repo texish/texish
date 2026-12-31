@@ -142,7 +142,6 @@ In 1998, and {\addfontfeatures{Numbers=Lining} in 1998}.
 its tables can be copied. They count where marks hang in the margin:
 
 ```texish
-\microtypesetup{protrusion=true}
 \setmainfont{New Computer Modern}[Protrusion={A={50,50}, r={,30}, {,}={,500}, —={200,200}}]
 ```
 

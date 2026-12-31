@@ -57,6 +57,20 @@ be long enough to be seen.
 The first paragraph of a document has an indent as every other has. The first below a heading has none, and `\noindent` begins any without one. The package `document` sets
 `parindent` to 15pt.
 
+In figures, tables and notes in the margin, and in a `minipage` or a `\parbox`, a paragraph has no indent unless `parindent` is set in there.
+
+What the lengths of the lines are, in a document of the package `document` with 345pt of text:
+
+| Where | `\textwidth` `\columnwidth` `\hsize` | `\linewidth` |
+|---|---|---|
+| on the page, in a figure | 345pt | 345pt |
+| in a list, and in a list in that | 345pt | 320pt, 298pt |
+| in `quote` | 345pt | 295pt |
+| in a `minipage` or a `\parbox` of 200pt | 200pt | 200pt |
+| in `multicols` of two columns | 167.5pt | 167.5pt |
+
+`\set textwidth {3in}` and `\setlength{\textwidth}{3in}` set the text that wide and leave the left margin as it is. `\geometry{textwidth=3in}` shares the rest of the paper out between the margins.
+
 `\hanglabel{6pt}{12.}` hangs a label in the margin, that far before the first word of the paragraph.
 
 ## The distance between lines
