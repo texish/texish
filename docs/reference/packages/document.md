@@ -359,7 +359,7 @@ A single list takes options in brackets, with commas between them. They do not h
 | `noitemsep` | no space between the items, nor between the paragraphs of one |
 | `nosep` | nor any around the list |
 | `label` | the mark of the items, of `itemize` and `enumerate`. In an `enumerate` the number is `\arabic*`, `\alph*`, `\Alph*`, `\roman*` or `\Roman*`; a label with a comma or a bracket stands in braces |
-| `start` | the number of the first item of an `enumerate` |
+| `start` | the number of the first item of an `enumerate`, or an expression that gives it, `start={last + 1}` |
 
 ```texish
 \begin{enumerate}[label=(\alph*), start=3, noitemsep]
