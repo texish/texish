@@ -18,8 +18,9 @@ data Target
 
 // How the glue of a list was set to bring it to a size. The glue whose order is `order` was given `ratio` times its
 // stretch, taken together, or where `ratio` is negative, -`ratio` times its shrink was taken from it. `misfit` is how
-// much too long the list still is, or how much too short when negative.
-data Setting(ratio: real, order: Order, misfit: real = 0.0)
+// much too long the list still is for the box, out of which it then stands, or how much too short when negative. `warned` is
+// how much of the width of the box itself has been warned of, as more than a line has room for.
+data Setting(ratio: real, order: Order, misfit: real = 0.0, warned: real = 0.0)
 
 impl Setting
   // How far the glue had to go, on TeX's scale: 0 where it is at rest or endless, 100 where it gave all it has,
@@ -30,13 +31,16 @@ impl Setting
     else if order != Finite then 0.0
     else badnessAt(math.abs(ratio))
 
-// The items of a list whose glue has been set, and how, where it is not at its natural size.
-private data SetList(items: Vector[Box], setting: Option[Setting] = None)
+// The items of a list whose glue has been set, and how, where it is not at its natural size. `size` is that of the box
+// they are to be put in, where it was asked for.
+private data SetList(items: Vector[Box], setting: Option[Setting] = None, size: Option[real] = None)
 
 impl SetList
-  private packedBy(pack: (Vector[Box]) -> Box) -> Box
+  // The box that `pack` makes of the items, with what `sized` gives it for its size where one was asked for: a list that is
+  // too long stands out of it at its end, and one that is too short leaves room there.
+  private packedBy(pack: (Vector[Box]) -> Box, sized: (Metrics, real) -> Metrics) -> Box
     val box = pack(items)
-    if setting.isEmpty then box else box with {setting = setting}
+    box with {metrics = size.fold(box.metrics, sized(box.metrics, _)), setting = setting}
 
 // The direction a list runs in, with the words its warnings use.
 private data Direction(
@@ -58,29 +62,35 @@ private val across = Direction("\\hbox", "wide", "narrow", box -> box.width, spa
 
 private val down = Direction("\\vbox", "tall", "short", box -> box.height, spaceDown, _ -> "")
 
+private val hanging = down with {name = "\\vtop"}
+
 // `items` side by side, their glue set to bring them to `target`.
 //
 // All of the change goes to the glue of the highest order that can take it, in proportion to its
 // stretch or shrink, and turn by turn where it is finite; other glue keeps its natural size. Stretch has no limit but where
 // it is capped, and a list with none but such is left short. Finite shrink is a hard
 // one: past it the box is overfull, and is reported with what did not fit. So is an underfull box
-// whose glue cannot stretch, each with its text; one with no glue at all is filled out with space at its end. `context` is
+// whose glue cannot stretch, each with its text; one with no glue at all is filled out with space at its end. Either way
+// the box is as wide as was asked, and what does not fit stands out of it at the right. `context` is
 // added to the end of each warning, to place the box in what built it.
 hpack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
-  setList(
-    items,
-    target,
-    across,
-    message -> report(message + context),
-  ) packedBy (boxes -> hbox(boxes))
+  setList(items, target, across, message -> report(message + context))
+    .packedBy(boxes -> hbox(boxes), (own, size) -> own with {width = size})
 
-// `items` one below another, on the baseline of the last, their glue set as [hpack] sets it.
-vpack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
-  setList(items, target, down, message -> report(message + context)) packedBy vbox
+// `items` one below another, on the baseline of the last, their glue set as [hpack] sets it. The size is the height and the
+// depth together, and what does not fit stands out at the foot. The depth is that of the last item all the same, but where
+// room is left at the foot there is none.
+vpack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box
+  val set = setList(items, target, down, message -> report(message + context))
+  val isShort = set.setting.exists(_.misfit < 0.0)
+  set.packedBy(vbox, (own, size) ->
+    val deep = if isShort then 0.0 else own.descent
+    own with {ascent = size - deep, descent = deep})
 
-// `items` one below another, on the baseline of the first, their glue set as [hpack] sets it.
+// `items` one below another, on the baseline of the first, their glue set as [vpack] sets it.
 vtopPack(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Box =
-  setList(items, target, down, message -> report(message + context)) packedBy vtop
+  setList(items, target, hanging, message -> report(message + context))
+    .packedBy(vtop, (own, size) -> own with {descent = size - own.ascent})
 
 // `items` with their glue set as [vpack] sets it, for a list that is to be part of another.
 vset(items: Vector[Box], target: Target, report: Reporter, context: string = "") -> Vector[Box] =
@@ -96,8 +106,9 @@ private setList(
   val natural = items.map(measure).sum
   target match
     Natural -> SetList(setEach(items, direction, g -> g.natural))
-    To(size) -> setGlue(items, size - natural, direction, report)
-    Spread(amount) -> setGlue(items, amount, direction, report)
+    To(size) -> setGlue(items, size - natural, direction, report) with {size = Some(size)}
+    Spread(amount) ->
+      setGlue(items, amount, direction, report) with {size = Some(natural + amount)}
 
 // The glue an item of a list is, if it is glue.
 private glueOf(item: Box) -> Option[Glue] = item.content match

@@ -48,7 +48,8 @@ the page ends at the new bottom margin.
 
 The same as settings, which a macro may read: `paperwidth` 612pt, `paperheight` 792pt, `hoffset` and `voffset` (the left and the
 upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text, in a length also `\textwidth` and `\textheight`), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
-`topskip` (from the top of the text to its first line, 10pt).
+`topskip` (from the top of the text to its first line, 10pt), `maxdepth` (how far the letters of the last line, or of the last
+footnote, may reach below the text, 5pt; what is deeper takes room of the page).
 
 ## Ending a page
 
