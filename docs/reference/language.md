@@ -102,7 +102,16 @@ bare 145.
 ```
 
 A length that stretches is no expression: `\set skip {12pt plus 2pt}` keeps one, and `\vspace{{n * 6pt} plus 2pt}` takes
-one. In a calculation, and where only a length fits, as in `\kern{parskip}`, it is its natural size.
+one. Wherever one is read, each of its three parts may be a calculation in braces of its own,
+`\hspace{{2 * gap} plus {gap / 2} minus {gap / 4}}`. `plus` comes before `minus`, and each stands there once. In a calculation, and where
+only a length fits, as in `\kern{parskip}`, it is its natural size.
+
+Without braces only the first length is read: `\kern 3 * 6pt` is a kern of 3pt and the text `* 6pt`, `\kern{3 * 6pt}` one of
+18pt. A number straight before a macro or a variable that holds a length is a factor of it, as in LaTeX: `\hspace{0.5\gap}`,
+`\kern 2\gap`.
+
+Numbers are binary fractions, so a quotient that looks like a half may be just below it: `\the{round(7.5in / 1mm)}` is 190,
+though 7.5in are 190.5mm.
 
 The parameters of the page and the paragraph (`hsize`, `parindent`, `leftskip`, …) and the settings `fboxsep`, `fboxrule`,
 `cancelrule`, `tabskip` and `outlinedepth` have their usual values before a document sets them, so `\kern{2 * fboxsep}` always

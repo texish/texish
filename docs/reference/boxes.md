@@ -99,6 +99,10 @@ A name is a letter, and after it letters, digits and `_` between them, `sign_2`.
 `\lower 5pt \box sign.` is the text's, and so is the `_` in `\box sign_`. In a formula a `_` after the name of a box begins a
 subscript. That holds for every command that takes a name, a hook's too.
 
+Boxes share their names with variables, macros and the commands and settings of texish. A box can be built under the name of
+another box, which it replaces, but not under one that means anything else: `\setbox hsize \hbox{…}` is an error, and so is
+`\setbox b \hbox{…}`, for `\b` is an accent.
+
 ```texish
 \setbox sign \hbox{Four beats}
 The sign is \the{wd("sign")} wide: \copy sign. Twice: \box sign.

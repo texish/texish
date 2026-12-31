@@ -34,7 +34,7 @@ A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a s
 | `hangafter` | after how many lines that begins; for a negative number, for how many it holds | 1 |
 | `runoverindent` | how much further in a line begins that the text ran on to, for poetry | 0pt |
 | `linestartspace` | 1 where space after `\\` sets the new line in, as in centered and ragged text and in `verse` | 0 |
-| `hsize` | the width of the lines, also `\hsize` in a length. `\textwidth`, `\linewidth` and `\columnwidth` are the same length wherever one is read, as in `0.5\textwidth` | that of the page's text |
+| `hsize` | the width of the lines, also `\hsize` in a length. `\textwidth` and `\columnwidth` are the same length wherever one is read, as in `0.5\textwidth`. `\linewidth` is what `leftskip` and `rightskip` leave of it, so that in a list or a quotation `\includegraphics[width=\linewidth]{…}` is as wide as the lines there | that of the page's text |
 
 ```texish
 \set parindent {0pt}
