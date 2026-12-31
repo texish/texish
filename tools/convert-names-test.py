@@ -163,7 +163,7 @@ class Special(Case):
         self.lists(r'\usename{\cat{\x}{ic}}', 'as italic', r'\UseName{\cat{\x}{ic}}')
         self.lists(r'\usename{\x}', 'puts a name together', r'\UseName{\x}')
         self.becomes(r'\usename{\cat{\x}{style}}', r'\UseName{\cat{\x}{style}}')
-        self.lists(r'\use{document}\usename{\cat{\x}{style}}', 'as dropcapstyle', r'\usepackage{document}\UseName{\cat{\x}{style}}')
+        self.becomes(r'\use{document}\usename{\cat{\x}{style}}', r'\usepackage{document}\UseName{\cat{\x}{style}}')
 
     def test_a_let_of_a_command_with_other_arguments(self):
         self.lists(r'\let\skip\vskip', 'takes its arguments in another way')
@@ -411,7 +411,7 @@ class Switches(Case):
 class Packages(Case):
     def test_the_names_of_document(self):
         self.becomes(r'\use{document}\dropcap lines:3 {A}{b}\set dropcapsep {4}\the{dropcapsep}\def seealsoname {cf.}\set captionabove {3}',
-                     r'\usepackage{document}\lettrine[lines=3]{A}{b}\set lettrinesep {4}\the{lettrinesep}\renewcommand{\alsoname}{cf.}'
+                     r'\usepackage{document}\dropcap[lines=3]{A}{b}\set dropcapsep {4}\the{dropcapsep}\renewcommand{\alsoname}{cf.}'
                      r'\set abovecaptionskip {3}')
         self.stays(r'\newcommand{\dropcap}{x}\dropcap')
         self.becomes(r'\use{document}\for\dropcappart{1 2}{\the{dropcappart + 1}}',

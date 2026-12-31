@@ -213,7 +213,7 @@ A figure with a number and a caption is an environment of [`document`](packages/
 | `\clearwrap` | goes down past the figure |
 | `\clearinitial` | goes down past the rest of an initial that is higher than its paragraph, and past no figure |
 | `\cutout{width}{height}{left}` | a bare gap at a margin. With `[from=line]` it goes down to `height` below the first line that comes next, and with `[from=line, below=20pt]` it begins so far down. Whatever comes next stands beside it: text, a formula, a list, a box |
-| `\cutout[from=line, for=initial]{width}{height}{left}` | the place of a large letter of your own, set in the first line that comes next, as `\lettrine` of [`document`](packages/document.md) makes it. Only lines of text stand beside it; what is anything else begins under it, and a `\vbox` is as high as the letter |
+| `\cutout[from=line, for=initial]{width}{height}{left}` | the place of a large letter of your own, set in the first line that comes next, as `\dropcap` of [`document`](packages/document.md) makes it. Only lines of text stand beside it; what is anything else begins under it, and a `\vbox` is as high as the letter |
 | `\cutshape{circle}{width}{height}{left}` | a gap of another outline |
 
 `wrapsep` is the distance from the text, 12pt, and `wrappenalty`, 10000, how bad it is to end a page beside a figure.

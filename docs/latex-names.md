@@ -53,7 +53,7 @@ Two environments are new, `multicols` and `landscape`, which were commands. Of t
 | Package | Public names | Renamed | Arguments change | LaTeX's or plain TeX's already | texish's own |
 |---|---|---|---|---|---|
 | `base` | 72 | 0 | 0 | 34 | 38 |
-| `document` | 303 | 39, of which 22 are `\dropcap` and its settings | 5 | 53 | 206 |
+| `document` | 303 | 17 | 5 | 53 | 228 |
 | `drawing`, `blocks`, `currentlabel` | 20 | 0 | 1, `\levelwords` | 0 | 19 |
 | `typefaces` | 2, `\docfont`, `\headingfont` | with the typefaces | | | |
 
@@ -152,7 +152,7 @@ The other settings are the parameters of TeX under TeX's names, those of LaTeX u
 | `\listoffiguresname` `\listoftablesname` | `\listfigurename` `\listtablename` |
 | `\seealsoname` `\acronymsname` | `\alsoname` `\acronymname` |
 | `captionabove` `captionbelow` `itemlabelsep` | `abovecaptionskip` `belowcaptionskip` `labelsep` |
-| `\dropcap lines:3 {O}{nce}` | `\lettrine[lines=3]{O}{nce}`; its settings follow, `lettrinelines`, `\lettrinestyle` |
+| `\dropcap lines:3 {O}{nce}` | `\dropcap[lines=3]{O}{nce}` |
 | `\begin{wrapfigure} side:right width:120pt shape:circle` | `\begin{wrapfigure}[shape=circle]{r}{120pt}`; `wraptable` too |
 | `\begin{thebibliography}` | `\begin{thebibliography}{99}`, whose argument is the widest label |
 | `\addcontentsline{contents}{1}{4}{…}` | `\addcontentsline{toc}{section}{…}`, with `lof` and `lot`; `[number=4]` gives it a number |
@@ -175,7 +175,7 @@ There is no `\fontfamily`. `\selectfont` is still to come: it does nothing, and 
 | `\upcase` | `\MakeUppercase` | the name is arbitrary. LaTeX's keeps `\textbf` in its argument, and ours sets a plain text; piece 3 makes it keep the fonts where it is set in the text |
 | `\breakaddress`, `\image`, `\pdfinfo`, `\message` | renamed | each has a command in LaTeX with the same purpose, and `\pdfinfo` is something else there |
 | `\columns`, `\landscape` | environments | LaTeX has them so, and a body of many pages is better in one |
-| `\dropcap` | `\lettrine` | the same arguments in the same order |
+| `\dropcap` | kept | LaTeX itself has no command for it: `\lettrine` is that of a package |
 | `pageno`, `footnoteno` | counters | the engine sends a writer of `\setcounter{page}` to `pageno` today |
 | `code`, `\codefile` | kept | LaTeX has no one name: listings and minted differ, and texish's follows neither |
 | `\error`, `\warning` | kept | `\PackageError` takes the name of a package and a help text; ours shows the place |
@@ -518,5 +518,5 @@ character everywhere else, and the reference gives it one paragraph. What people
 It looks as LaTeX's `[2]` does, is written as the options in a call are, and one sign means one thing. `\newcommand{\bell} [color:navy] name beats= {…}` would have changed nothing for who knows it, and is shorter for `beats=`, which our packages have 810 times.
 But `[color:navy]` with a colon would be called with `color=red`, and `=` would mean "computed" there and not in the call.
 
-**Decided on this page**, and to be changed by a word: `\hbox[to=3cm]` in place of TeX's `\hbox to 3cm`; `true` and `false` for switches; `\newcommand` refuses a name that is taken, and in a macro only that macro's own; `\fontsize` with one size or two, at once; `\lettrine`, `\MakeUppercase`,
+**Decided on this page**, and to be changed by a word: `\hbox[to=3cm]` in place of TeX's `\hbox to 3cm`; `true` and `false` for switches; `\newcommand` refuses a name that is taken, and in a macro only that macro's own; `\fontsize` with one size or two, at once; `\MakeUppercase`,
 `\UseName`; the environments `multicols` and `landscape`; the counters `page` and `footnote`; the pattern `sectionabove` stays; `code` stays; packages take no options; the old forms stay until all is converted, and in no release.

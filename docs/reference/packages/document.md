@@ -655,25 +655,25 @@ Equation \ref{first} is one of \ref{both}.
 ## Initials
 
 ```text
-\lettrine[lines=2, gap=3, wordsep=0]{letter}{rest of the word}
+\dropcap[lines=2, gap=3, wordsep=0]{letter}{rest of the word}
 ```
 
 Begins a paragraph with a large letter, and sets the rest of its word in small capitals.
 
-- **`lines`** is how many lines the letter spans. `\lettrine[3]{L}{orem}` gives them without the name.
+- **`lines`** is how many lines the letter spans. `\dropcap[3]{L}{orem}` gives them without the name.
 - **`gap`** is the space in points between the letter and the lines beside it.
 - **`wordsep`** moves the rest of the word away from the letter, or nearer where it is less than 0.
 
 ```texish
-\renewcommand{\lettrinestyle}{\normalfont\fontspec{Cinzel}\fontsize{10}\color{maroon}}
-\lettrine[3]{T}{he} tide was out when we came down to the harbor, and the boats lay on their sides in the mud. Nobody was about. We
+\renewcommand{\dropcapstyle}{\normalfont\fontspec{Cinzel}\fontsize{10}\color{maroon}}
+\dropcap[3]{T}{he} tide was out when we came down to the harbor, and the boats lay on their sides in the mud. Nobody was about. We
 walked past the last of them to the sand, which was firm, and turned east toward the point, as we did on every one of the nine
 mornings that this paper is about.
 ```
 
-The letter is made as large as its lines, so the size in `\lettrinestyle` does not matter. In place of a letter there may be a framed one, a
-drawing, or an image, as in `\lettrine[4]{\includegraphics{p.png}}{age of type}`. It is scaled as a whole to the height of its lines.
-`\lettrine` begins the paragraph itself and has to stand between paragraphs. For a word of one letter, leave the last argument empty: `\lettrine{A}{}`.
+The letter is made as large as its lines, so the size in `\dropcapstyle` does not matter. In place of a letter there may be a framed one, a
+drawing, or an image, as in `\dropcap[4]{\includegraphics{p.png}}{age of type}`. It is scaled as a whole to the height of its lines.
+`\dropcap` begins the paragraph itself and has to stand between paragraphs. For a word of one letter, leave the last argument empty: `\dropcap{A}{}`.
 
 Where the paragraph has fewer lines than the letter, the next one goes on beside it. All that is no plain paragraph begins under the letter: a
 heading, a list, a quotation, a displayed formula, a table, another initial. `\clearinitial` has a paragraph begin there too.
@@ -1000,9 +1000,9 @@ A list or a quotation in another is one level further in, and has the margin and
 
 | Name | What it is | Default |
 |---|---|---|
-| `lettrinelines`, `lettrinesep`, `lettrinewordsep` | the options of `\lettrine` where none are given | 2, 3, 0 |
-| `\lettrinestyle` | the letter | nothing |
-| `\lettrinetextstyle` | the rest of the word | small capitals |
+| `dropcaplines`, `dropcapsep`, `dropcapwordsep` | the options of `\dropcap` where none are given | 2, 3, 0 |
+| `\dropcapstyle` | the letter | nothing |
+| `\dropcaptextstyle` | the rest of the word | small capitals |
 | `marginparwidth` | the width of a note | 65 |
 | `marginparsep` | between the text and the note | 11 |
 | `marginparabove` | the least space between two notes | 5 |
@@ -1143,14 +1143,14 @@ See \autoref{wlak}.
 Warning: \autoref: there is no label 'wlak' (line 1, column 5):
 ```
 
-**`\lettrine must be used between paragraphs`**. It stands in the middle of a paragraph. Leave a blank line before it.
+**`\dropcap must be used between paragraphs`**. It stands in the middle of a paragraph. Leave a blank line before it.
 
 ```texish error
-Text \lettrine{T}{he} moon
+Text \dropcap{T}{he} moon
 ```
 
 ```text
-\lettrine must be used between paragraphs (line 1, column 6):
+\dropcap must be used between paragraphs (line 1, column 6):
 ```
 
 **`\marginpar: the note is 65pt wide`**. The margin of the page has less room than that.

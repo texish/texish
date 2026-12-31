@@ -47,7 +47,7 @@ FUNCTIONS = {'upcase': 'MakeUppercase', 'downcase': 'MakeLowercase'}
 TAKEN = {name for name in list(NAMES.values()) + list(OWN.values()) if name.isalpha()} | {
     'rule', 'raggedbottom', 'flushbottom', 'linethickness', 'addlistentry'}
 
-# Of the package `document`: its commands and settings, and those that begin with `dropcap`, which is `lettrine`.
+# Of the package `document`: its commands and settings.
 DOCUMENT = {
     'itemizelabeli': 'labelitemi', 'itemizelabelii': 'labelitemii', 'itemizelabeliii': 'labelitemiii', 'itemizelabeliv': 'labelitemiv',
     'enumeratelabeli': 'labelenumi', 'enumeratelabelii': 'labelenumii', 'enumeratelabeliii': 'labelenumiii',
@@ -55,7 +55,7 @@ DOCUMENT = {
     'listoftablesname': 'listtablename', 'seealsoname': 'alsoname', 'acronymsname': 'acronymname', 'captionabove': 'abovecaptionskip',
     'captionbelow': 'belowcaptionskip', 'itemlabelsep': 'labelsep',
 }
-DOCUMENT_WORDS = re.compile(r'(?<![\w\\])(?:(captionabove|captionbelow|itemlabelsep)|dropcap([^\W\d_]*))(?![\w])')
+DOCUMENT_WORDS = re.compile(r'(?<![\w\\])(?:captionabove|captionbelow|itemlabelsep)(?![\w])')
 
 # Of the packages in repositories of their own: commands that have another name, and options of a command.
 PACKAGES = {
@@ -561,8 +561,6 @@ class Converter:
         # another package may use what `document` has, and leave it to the one who writes to load that
         if name in DOCUMENT and (self.has('document') or self.package):
             return DOCUMENT[name]
-        if name.startswith('dropcap') and self.has('document'):
-            return 'lettrine' + name[7:]
         for package, (names, _) in PACKAGES.items():
             if name in names and self.has(package) and not is_setting and not self.is_behind(package, name, names[name]):
                 return names[name]
@@ -2023,7 +2021,7 @@ class Converter:
                 raise Skip(f'\\usename{{{written}}}: \\{OWN[written]} takes its arguments in another way')
             return [command('UseName', node.at), group([text(NAMES.get(written, self.newer(written)))])], k + 1
         pieces = [re.escape(x) for x in re.findall(r'(?<![\w\\])%s' % LETTERS, re.sub(r'\\%s' % LETTERS, ' ', written))]
-        changed = [n for n in list(NAMES) + list(OWN) + (list(DOCUMENT) + ['dropcapstyle', 'dropcaptextstyle'] if self.has('document') else [])
+        changed = [n for n in list(NAMES) + list(OWN) + (list(DOCUMENT) if self.has('document') else [])
                    if n != 'thelanguage']
         meant = [n for n in changed if re.search('.*'.join(pieces), n)]
         if (meant or not pieces) and '\\if' not in written:
