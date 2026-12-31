@@ -9,7 +9,7 @@ import texish.layout.{
 }
 
 import texish.layout.{Reporter, Steps, TextLine, TextSetter, below, filGlue, flex, forceBreak, hbox}
-import texish.layout.{isDroppedAtBreak, penalty}
+import texish.layout.{Marginal, isDroppedAtBreak, marginal, penalty}
 
 // A paragraph. When it ends it is broken into lines, which go on the vertical list it was begun in with
 // what migrates out of them, and with penalties against breaking a page where one would be bad. The footnotes of a
@@ -106,7 +106,9 @@ class ParagraphMode(
   // Whether `item` is something set here that is none of the labels.
   private isBesideLabels(item: Box) -> bool = item.isMaterial and not labels.exists(_.0 == item)
 
-  override lineEnd(tied: bool) -> Outcome = if hasContent then super.lineEnd(tied) else Ok(())
+  // The end of a line of the source right after the end of a line is no space either.
+  override lineEnd(tied: bool) -> Outcome =
+    if hasContent and not lineHasEnded then super.lineEnd(tied) else Ok(())
 
   // A paragraph makes no box: only a mode ended out of order asks for one.
   override box() -> Result[Option[Box], TexishError] =
@@ -116,15 +118,17 @@ class ParagraphMode(
   // for the paragraph after the blank line that follows. After any other the next is indented, and has no
   // hanging indent.
   override finish(engine: Engine) -> Outcome
-    if items.isEmpty then return Ok(())
+    if items.isEmpty
+      // only one without an indent is
+      engine.indentNext = false
+      return Ok(())
     engine.mode match
       galley: VerticalMode ->
         if items.exists(showsRoom) then engine.noteText(galley, engine.paragraphReporter(origin))
         setLines(engine, galley)?
       _ -> return Err(TexishError("a paragraph ended in what is not a vertical list"))
     engine.indentNext = true
-    params.set(Param.hangIndent, 0.0)
-    params.set(Param.hangAfter, 1.0)
+    params.clearHanging()
     Ok(())
 
   private setLines(engine: Engine, galley: VerticalMode) -> Outcome
@@ -152,13 +156,14 @@ class ParagraphMode(
       // a page may break there whatever lines are on either side, for the one that goes down could not stay
       if below is Some(first) and n == first then galley.goPast()?
       val placed = line with {boxes = ordered(n), asRead = Some(line.boxes)}
-      galley.addLine(breaker.set(placed, n, n == last, report, follows))?
+      val set = breaker.set(placed, n, n == last, report, follows)
+      galley.addLine(set)?
       // these come before the penalty, which has to stand right before the glue it is about
       val (spaces, migrating) = others.partition(_.content is Below)
-      for box in migrating do galley.add(box)?
+      for box in migrating do galley.add(raisedToLine(box, set))?
       if n < last
         val beside = if below.exists(_ <= n) then 0 else place.below(n).wrapCost(params)
-        val cost = math.max(lineBreakCost(n == 0, n == last - 1), beside)
+        val cost = math.max(lineBreakCost(n == 0, n == last - 1, line.isBroken), beside)
         if cost != 0 then galley.add(penalty(cost))?
       for box in spaces
         if box.content is Below(glue) then galley.add(flex(glue))?
@@ -337,12 +342,13 @@ class ParagraphMode(
         else (math.min(given, left), math.min(given, right))
       _ -> (given, given)
 
-  // What a page break costs between two lines.
-  private lineBreakCost(afterFirst: bool, beforeLast: bool) -> int
+  // What a page break costs between two lines, where the first `isBroken` inside a word.
+  private lineBreakCost(afterFirst: bool, beforeLast: bool, isBroken: bool) -> int
     cost(param: NumberParam) -> int = params.number(param).toInt
     val club = if afterFirst then cost(Param.clubPenalty) else 0
     val widow = if beforeLast then cost(Param.widowPenalty) else 0
-    cost(Param.interlinePenalty) + club + widow
+    val broken = if isBroken then cost(Param.brokenPenalty) else 0
+    cost(Param.interlinePenalty) + club + widow + broken
 
 // What of a line goes to the vertical list after it, and what stays in it. A footnote stays where another box of the
 // line holds one, so that they are in the order they were set, and where the line is seen in steps, as the place of the
@@ -350,6 +356,11 @@ class ParagraphMode(
 private partsOf(line: TextLine) -> (Vector[Box], Vector[Box])
   val staying = line.boxes.exists(box -> box.holdsSteps or not box.migrates and box.holdsNotes)
   line.boxes.partition(box -> box.migrates and not (staying and box.isNote))
+
+// `box`, which goes just below `line`: a note beside the text is raised to the baseline of the line.
+private raisedToLine(box: Box, line: Box) -> Box = box.content match
+  Marginal(note, offset, rise, above) -> marginal(note, offset, rise + line.descent, above)
+  _ -> box
 
 // A paragraph broken into `lines` by `breaker`, for `place`, where the line `below` and those after it go below the
 // figures, and what is said of the text that is too long to stay, if it is one.

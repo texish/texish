@@ -1,14 +1,23 @@
 module texish.pages
 
-import texish.layout.{Box, carriedOver, closeCut, cutPadding, inhibitBreak, openCut, seamEnds}
+import avin.math
+
+import texish.layout.{Box, carriedOver, closeCut, cutPadding, inhibitBreak, isPaddedBelow}
+import texish.layout.{isPaddedCut, openCut, seamEnds}
 import texish.layout.{columnAscent, withoutHeadLeading}
-import texish.layout.{Cutout, Enlargement, Finite, Flex, Float, Insert, Penalty, Seam, VSpace}
+
+import texish.layout.{
+  Cutout, Enlargement, Finite, Flex, Float, Insert, Penalty, Seam, VSpace, zeroGlue
+}
 
 // The room a run of items takes on a page, and how far it can stretch and shrink. The footnotes and
 // floats among them are counted, though they stand elsewhere on the page than where they are attached, and so are
 // the footnotes inside a box.
 data Extent(
     height: real = 0.0,
+
+    // How far it reaches below the baseline it ends at, 0 where it ends in space.
+    depth: real = 0.0,
     notesHeight: real = 0.0,
     notes: Vector[Note] = [],
     topFloats: int = 0,
@@ -40,12 +49,20 @@ impl Extent
     Flex(glue) ->
       self with {
         height = height + item.height,
+        depth = 0.0,
         stretch = if glue.stretchOrder == Finite then stretch + glue.stretch else stretch,
         shrink = if glue.shrinkOrder == Finite then shrink + glue.shrink else shrink,
         fills = fills or glue.stretchOrder != Finite,
         collapses = collapses or glue.shrinkOrder != Finite,
       }
-    _ -> addNotes(item) with {height = height + item.height}
+    _ -> addNotes(item) with {height = height + item.height, depth = depthWith(item)}
+
+  // The depth of the run with `item` after it, which is that of the last thing it sets.
+  private depthWith(item: Box) -> real = item.content match
+    Seam(_, _, unbroken, _) -> unbroken.foldLeft(self, (extent, box) -> extent add box).depth
+    _ if item.isControl or item.isMarginFigure -> depth
+    _ if item.isSpace or isPaddedBelow(item) -> 0.0
+    _ -> math.max(item.descent, 0.0)
 
   // The extent of the run with only the footnotes that `item` brings after it.
   addNotes(item: Box) -> Extent
@@ -60,24 +77,65 @@ impl Extent
 
   addAll(items: Iterable[Box]) -> Extent = items.foldLeft(self, (extent, item) -> extent add item)
 
-  // The height the run takes on a page, with what is set between the parts, less what the page is made higher by.
+  // The height that a page needs for the run, with what is set between the parts, less what the page is made higher by. It is
+  // counted to the last baseline of the text, as in TeX, and what is deeper than `maxDepth` counts too: the rest hangs below
+  // the text block, or is taken from the space above the footnotes or the floats that are at the foot.
   size(style: PageStyle) -> real
-    val feet = if notes.nonEmpty then notesHeight + style.separatorHeight else 0.0
-    height + feet + floatsSize(style) - enlarged
+    val hanging = style.hanging(depth)
+    fullSize(style) - hanging + pressed(hanging, style)
+
+  // The same with the whole of the depth, which is above whatever is set next.
+  fullSize(style: PageStyle) -> real
+    height + notesSize(style) + floatsSize(style) - enlarged
+
+  // How much of `hanging`, the depth of text above what is at the foot, there is no room for: it is more than hangs below
+  // the text block there, and more than the space above that shrinks.
+  pressed(hanging: real, style: PageStyle) -> real
+    if notes.isEmpty and footFloats == 0 then return 0.0
+    val above = (if notes.nonEmpty then [style.footnoteSep] else [])
+      ++ (if footFloats > 0 then [style.textFloatSep] else [])
+    if above.exists(_.shrinkOrder != Finite) then 0.0
+    else math.max(0.0, hanging - hangingAtFoot(style) - above.map(_.shrink).sum)
+
+  // How much of a page that ends with the run hangs below the text block: of the last footnote or of the text, and nothing of
+  // a float.
+  hangingAtFoot(style: PageStyle) -> real =
+    if footFloats > 0 then 0.0
+    else notes.lastOption match
+      Some(note) -> style.hanging(note.box.descent)
+      None -> style.hanging(depth)
+
+  // The height the footnotes take on a page, with the rule above them.
+  notesSize(style: PageStyle) -> real =
+    if notes.nonEmpty then notesHeight + style.separatorHeight else 0.0
 
   // The height the floats take on a page, with the space that sets them off.
   floatsSize(style: PageStyle) -> real =
     style.floatsHeight(topFloats, topHeight) + style.floatsHeight(footFloats, footHeight)
 
   // How bad a page of the style's height is with `size` on it, from 0 to 10000: how hard its glue is
-  // worked. None is a page that is too full however far the glue shrinks.
+  // worked, that above the footnotes with it. None is a page that is too full however far the glue shrinks.
   private badness(size: real, style: PageStyle) -> Option[real]
     val short = style.height - size
-    if short >= 0.0 then
+    val above = if notes.nonEmpty then style.footnoteSep else zeroGlue
+    val stretch = self.stretch + (if above.stretchOrder == Finite then above.stretch else 0.0)
+    val shrink = shrinkWithNotes(style)
+    if short >= -hair then
       if fills or short <= 0.000001 then Some(0.0) else Some(worked(short, stretch))
     else if collapses then Some(0.0)
     else if shrink > 0.000001 and -short <= shrink + 0.000001 then Some(worked(-short, shrink))
     else None
+
+  // Whether the run is too much for a page, however far the glue in it and above the footnotes shrinks. Glue that shrinks
+  // without limit is not counted on, for no page would ever be full.
+  isTooFull(style: PageStyle) -> bool =
+    size(style) > style.height + (if collapses then 0.0 else shrinkWithNotes(style)) + hair
+
+  // How far the glue shrinks, that above the footnotes with it.
+  private shrinkWithNotes(style: PageStyle) -> real =
+    if notes.nonEmpty and style.footnoteSep.shrinkOrder == Finite
+      then shrink + style.footnoteSep.shrink
+      else shrink
 
 // The badness of glue that has `available` to give and gives `change`.
 private worked(change: real, available: real) -> real
@@ -132,7 +190,13 @@ pageBreak(items: Vector[Box], style: PageStyle) -> Option[int]
 
 // The size on a page of `items` up to item `i`, where it ends. `extents` has the extent of the items before each.
 private sizeTo(items: Vector[Box], extents: Vector[Extent], i: int, style: PageStyle) -> real =
-  extents(i).addAll(seamEnds(items, i).0).size(style) + cutPadding(items, i)
+  endedAt(extents(i), items, i).size(style) + cutPadding(items, i)
+
+// `extent`, of what is in `items` before item `at`, with the end of the seam there, if it is one. The padding of a listing
+// that is cut there is below its last line, so that has no depth.
+private endedAt(extent: Extent, items: Seq[Box], at: int) -> Extent
+  val ended = extent.addAll(seamEnds(items, at).0)
+  if isPaddedCut(items, at) then ended with {depth = 0.0} else ended
 
 // Whether a page that ends somewhere in `items` can hold what is above that.
 hasFittingBreak(items: Vector[Box], style: PageStyle) -> bool

@@ -1,19 +1,23 @@
 module texish.typeset
 
 import avin.math
-import texish.engine.{ColumnMode, HorizontalMode, NumberParam, PageMode, Param, pageStyle}
+
+import texish.engine.{
+  ColumnMode, HorizontalMode, NumberParam, PageMode, Param, VerticalMode, pageStyle
+}
 
 import texish.lang.{
   HostedCount, Outcome, Position, TexishError, Token, Value, failure, formatPoints
 }
 
 import texish.layout.{
-  Box, Content, Glue, Here, Matrix, PageFoot, PageTop, Placement, Sideways, flex, float
+  BlockSkip, Box, Content, FloatPage, Glue, HBox, Here, Matrix, PageFoot, PageTop, Placement,
+  Sideways, To, Unlimited, VBox, columnAscent, flex, float, lineAbove,
 }
 
 import texish.layout.{
-  enlargement, filGlue, floatMark, hbox, insert, marginal, mark, openRoom, sheet, shift, transform,
-  zeroGlue
+  enlargement, filGlue, floatMark, hbox, hpack, hspace, insert, marginal, mark, openRoom, sheet,
+  transform, vbox
 }
 
 import texish.pages.{PageBuilder, levelColumns}
@@ -113,6 +117,10 @@ private registerPageMatter(t: Typesetting)
   t.countAs("page", Param.pageNo)
   t.countAs("footnote", Param.footnoteNo)
 
+  // How many floats a page takes at its top, at its foot and on the whole of it are counters, as in LaTeX, and parameters.
+  for number in [Param.topNumber, Param.bottomNumber, Param.totalNumber]
+    t.countAs(number.name, number)
+
   // `\suppressfloats[t]`: no float that comes after this goes to the top of this page, nor without the `[t]` to its
   // foot. Those that may not be here wait for the next.
   p.registerNote("suppressfloats", (_, place) ->
@@ -182,7 +190,9 @@ private addMark(t: Typesetting, place: Option[Position], stream: string) -> Outc
 //
 // With `footnoteperpage` the first numbered note of each page is 1. Which page a note is on is known from the pass before.
 //
-// The note begins with its marker and a space, or with its text where the marker is empty.
+// The note begins with its marker, raised as in the text, or with its text where the marker is empty. The marker ends where
+// the text of the first line begins, [noteMarkWidth] from the margin, and the other lines begin at the margin; one that is
+// wider begins there, with a space after it. The paragraphs after the first are indented.
 //
 // A `\label` in the note has its number, or the marker it was given, and `\autoref` puts what `\footnotename` gives
 // before that. In a note whose marker has no text it names what one beside the note would.
@@ -214,18 +224,18 @@ private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
   val asked = engine.noteFont with {size = noteSize}
   val leading = noteSize * params.number(Param.footnoteLeading)
 
-  // `after` is what stands after a number. What a marker of its own says of its look ends with it.
-  setMarker(after: string) -> Outcome
+  // What a marker of its own says of its look ends with it.
+  setMarker() -> Outcome
     engine.enterGroup()
     defer engine.exitGroup()
     given match
       Some(tokens) -> t.setTokens(tokens)
-      None -> engine.add(engine.textBox(number + after))
+      None -> engine.add(engine.textBox(number))
 
   val text = given match
     Some(tokens) -> t.plainText(tokens, place)?
     None -> Some(number)
-  val marker = t.script(true, text, () -> setMarker(""), place)?
+  val marker = t.script(true, text, setMarker, place)?
   engine.leaveVertical()
   engine.addBeside(marker)?
 
@@ -245,22 +255,53 @@ private setFootnote(t: Typesetting, place: Option[Position]) -> Outcome
     params.set(Param.lineSkipLimit, -1000000.0)
     params.clearMargins()
     params.set(Param.parFillSkip, filGlue)
-    params.set(Param.parIndent, 0.0)
-    params.set(Param.hangIndent, 0.0)
+    params.set(Param.parIndent, noteSize * noteIndent)
+    params.clearHanging()
     t.allowLooseLines()
     engine.noIndent()
-    setMarker(".")?
-    if marker.width > 0.0 then engine.glue(params.glue(Param.spaceSkip))?
+    if marker.width > 0.0
+      val mark = t.script(true, text, setMarker, place)?
+      noteMark(mark, noteSize * noteMarkWidth, params.isOn(Param.parDir)) match
+        Some(set) -> engine.add(set)?
+        None ->
+          engine.add(mark)?
+          engine.glue(params.glue(Param.spaceSkip))?
     // whatever the note begins with, its first baseline is as far down as the others are apart
     engine.add(engine.strut)?
     t.setTokens(body)))?
   engine.leaveVertical()
   if given.isEmpty and params.isOn(Param.footnotePerPage) then engine.add(t.navigation.markNote())?
-  engine.add(insert(note, leading, t.navigation.nextNote()))
+  engine.add(insert(endedByStrut(note, engine.strutOf(leading)), leading, t.navigation.nextNote()))
+
+// `note` with its last line at least as deep as `strut`, so that the room it takes of a page does not go by its letters.
+private endedByStrut(note: Box, strut: Box) -> Box = note.content match
+  VBox(boxes) -> boxes.lastOption match
+    Some(last) if last.content is HBox(_) ->
+      vbox(boxes.init :+ last.packagedTo(last.ascent, math.max(last.descent, strut.descent)))
+    _ -> note
+  _ -> note
+
+// How far from the margin the text of a footnote begins, and the indent of its paragraphs after the first, for type of the
+// size 1. They are the 1.8em and the 1em of LaTeX in Latin Modern, whose em is 8.5 points where its type is of 8.
+private val noteMarkWidth = 1.9125
+private val noteIndent = 1.0625
+
+// What TeX puts after a script, `\scriptspace`, which keeps the marker from the first letter of the note.
+private val scriptSpace = 0.5
+
+// The marker `mark` of a footnote in a box `width` wide, at the end of it that the text comes after, or None where it is
+// wider than that.
+private noteMark(mark: Box, width: real, fromRight: bool) -> Option[Box]
+  val fill = flex(filGlue)
+  val gap = hspace(scriptSpace)
+  if mark.width + scriptSpace > width then None
+  else
+    Some(hpack(if fromRight then [gap, mark, fill] else [fill, mark, gap], To(width), _ -> ()))
 
 // `\marginalnote[rise=length, above=length]{offset}{width}{…}`: a note beside the text, `offset` right of its left
-// edge. Its top is just below the line it is written in, or `rise` higher, and lower where another note is in its way,
-// with `above` between the two.
+// edge. The baseline of its first line is that of the line it is written in, or `rise` higher, and lower where another
+// note is in its way, with `above` between the two. One written between paragraphs is level with the line above it, and
+// where there is none its own top is at the top.
 private setMarginalNote(t: Typesetting, place: Option[Position]) -> Outcome
   val given = t.optionsOf("marginalnote", ["rise", "above"], place)?
   val rise = t.amountOption("marginalnote", given, "rise", place)?
@@ -270,10 +311,18 @@ private setMarginalNote(t: Typesetting, place: Option[Position]) -> Outcome
   val body = t.contentArgument(place)?
   if t.isRepeated then return Ok(())
   val note = detachedBox(t, body, Some(width))?
-  t.engine.add(marginal(note, offset, rise.getOrElse(0.0), above.getOrElse(0.0)))
+  val first = note.content match
+    VBox(boxes) -> columnAscent(boxes)
+    _ -> note.ascent
+  val level = t.engine.mode match
+    v: VerticalMode ->
+      lineAbove(v.items).fold(0.0, line -> first + (if v.endsInSpace then 0.0 else line.descent))
+    _ -> first
+  t.engine.add(marginal(note, offset, level + rise.getOrElse(0.0), above.getOrElse(0.0)))
 
 // `\topinsert[places]{…}` and its like. The places are letters in the order they are wanted, `h` for here, `t`
-// for the top of a page and `b` for its foot, and `usual` where there are none.
+// for the top of a page and `b` for its foot, and `usual` where there are none. `p` lets it go to a page of floats, when there
+// are enough for one, and `!` lifts the limits on floats.
 private setFloat(
     t: Typesetting,
     name: string,
@@ -305,17 +354,21 @@ private placesIn(
     usual: Vector[Placement],
 ) -> Result[Vector[Placement], TexishError]
   val asked = Buffer[Placement]()
+  var isUnlimited = false
   for c in letters.chars
     c match
       'h' -> asked += Here
       't' -> asked += PageTop
       'b' -> asked += PageFoot
+      'p' -> asked += FloatPage
+      '!' -> isUnlimited = true
       _ if c.isWhitespace -> ()
       _ -> return failure(
-        s"$command: '$c' is no place for a float (h is here, t the top of a page and b its foot)",
+        s"$command: '$c' is no place for a float (h is here, t the top of a page, b its foot, p a page of floats, and ! lifts the limits)",
         place,
       )
-  Ok(if asked.isEmpty then usual else asked.toVector)
+  val places = if asked.isEmpty then usual else asked.toVector
+  Ok(if isUnlimited then places :+ Unlimited else places)
 
 impl Typesetting
   // Has the counter `name` count what the parameter `number` holds.
@@ -346,10 +399,10 @@ private setLandscape(t: Typesetting, body: Vector[Token], place: Option[Position
     params.set(Param.edgeRoom, openRoom)
     params.clearMargins()
     params.set(Param.parFillSkip, filGlue)
-    params.set(Param.hangIndent, 0.0)
+    params.clearHanging()
     t.setTokens(body)
   val whole = engine.build(ColumnMode(params, engine.reporter(engine.position)), setAll)?
-  val style = pageStyle(params, engine.documentColor) with {height = width}
+  val style = pageStyle(params, engine.documentColor, height, width)
   val pages = Buffer[Box]()
   val builder = PageBuilder(() -> style, page -> pages += page.box, engine.reporter(place))
   // the glue between the lines is where a page may end
@@ -364,13 +417,13 @@ private setLandscape(t: Typesetting, body: Vector[Token], place: Option[Position
     _ -> None).distinct
   for page in pages
     val lying = transform(sheet(height, width, [(page, 0.0, 0.0)]), quarterLeft)
-    engine.add(float(hbox(kinds.map(floatMark) :+ lying), [Sideways]))?
+    engine.add(float(hbox(kinds.map(kind -> floatMark(kind)) :+ lying), [Sideways]))?
   Ok(())
 
 private val quarterLeft = Matrix(0.0, 1.0, -1.0, 0.0)
 
 // The vertical box of `body`, set `width` wide where one is given, which leaves the indent of the text it is
-// taken from as it was.
+// taken from as it was. One of a width begins without an indent, as a paragraph box does.
 private detachedBox(
     t: Typesetting,
     body: Vector[Token],
@@ -380,12 +433,13 @@ private detachedBox(
   defer t.engine.indentNext = indent
   t.engine.vbox(body = () ->
     width.foreach(w ->
+      t.engine.indentNext = false
       t.engine.params.set(Param.hsize, w)
       t.engine.params.set(Param.edgeRoom, openRoom)
       t.allowLooseLines())
     t.setTokens(body))
 
-// Sets `body` in `number` columns side by side, `between` apart, or an em. On a page they
+// Sets `body` in `number` columns side by side, `between` apart, or `columnsep`, with `multicolsep` above and below. On a page they
 // are filled to its foot and go on on the next, and the last of them are made `level`, or else each is
 // filled before the next is begun. In a box they are level.
 // In text read from the right the first column is at the right.
@@ -397,10 +451,13 @@ private setColumns(
     body: Vector[Token],
 ) -> Outcome
   val (engine, params) = (t.engine, t.engine.params)
-  val gap = between.getOrElse(engine.font.size)
+  val gap = between.getOrElse(params.number(Param.columnSep))
   val count = math.max(1, number)
+  // what comes first in them is a new paragraph, though they come straight after a list
+  t.handler.closeBlockWatch()
   engine.endParagraph()?
   engine.goPast()?
+  val around = params.glue(Param.multicolSep) from BlockSkip
   val fromRight = params.isOn(Param.parDir)
   val width = (params.number(Param.hsize) - real(count - 1) * gap) / real(count)
   val outer = t.columnsAcross
@@ -413,9 +470,13 @@ private setColumns(
     t.allowLooseLines()
     t.setTokens(body)
   val whole = engine.build(ColumnMode(params, engine.reporter(engine.position)), setAll)?
+  val items = boxesIn(whole)
+  // columns of nothing have no space around them
+  val isEmpty = not items.exists(_.isMaterial)
+  if not isEmpty then engine.addBetween(around)?
   engine.mode match
-    _: PageMode -> engine.page.addColumns(boxesIn(whole), count, gap, level, fromRight)
+    _: PageMode -> engine.page.addColumns(items, count, gap, level, fromRight)?
     _ ->
       val style = pageStyle(params, engine.documentColor)
-      for item in levelColumns(boxesIn(whole), count, gap, style, fromRight) do engine.add(item)?
-      Ok(())
+      for item in levelColumns(items, count, gap, style, fromRight) do engine.add(item)?
+  if isEmpty then Ok(()) else engine.addBetween(around)

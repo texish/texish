@@ -48,7 +48,8 @@ the page ends at the new bottom margin.
 
 The same as settings, which a macro may read: `paperwidth` 612pt, `paperheight` 792pt, `hoffset` and `voffset` (the left and the
 upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the text, in a length also `\textwidth` and `\textheight`), `headsep` 18pt, `footskip` 24pt, `twoside` 0,
-`topskip` (from the top of the text to its first line, 10pt).
+`topskip` (from the top of the text to its first line, 10pt), `maxdepth` (how far the letters of the last line, or of the last
+footnote, may reach below the text, 5pt; what is deeper takes room of the page).
 
 ## Ending a page
 
@@ -70,6 +71,7 @@ upper margin, 72pt), `hsize` 468pt, `vsize` 648pt (the width and height of the t
 | Setting | What it is | Default |
 |---|---|---|
 | `clubpenalty` `widowpenalty` | against the first line of a paragraph alone at the foot, and its last alone at the head | 10000 |
+| `brokenpenalty` | against a page that ends in a hyphen or a dash | 100 |
 | `interlinepenalty` | against ending a page between any two lines | 0 |
 | `predisplaypenalty` `postdisplaypenalty` | against ending it just before a displayed formula, and just after | 10000, 0 |
 
@@ -136,7 +138,7 @@ hour, the wind, and the name of the boat.
 \end{multicols}
 ```
 
-`\begin{multicols}{n}` sets its content in `n` columns, an em apart where `gap=` is not given, and ends them at one height; in
+`\begin{multicols}{n}` sets its content in `n` columns, `columnsep` apart, 10pt, where `gap=` is not given, with `multicolsep` above and below, 12pt plus 4pt minus 3pt, and ends them at one height; in
 `multicols*` each is filled before the next begins. Where a page has room for only one line of each they begin on the next, and a
 column has no row of a `longtable` alone, be it the first, the last or one between them, where it can end elsewhere. `\columnbreak` ends a column. `\carryover[level=1]{…}` says what a column repeats
 at its head when a list goes on in it, as an index does.
@@ -158,7 +160,10 @@ at its head when a list goes on in it, as an index does.
 | `textfloatsep` | between them and the text | 14pt |
 | `intextsep` | around one in the text | 12pt plus 2pt minus 2pt |
 | `textfraction` | the least part of a page that is left to the text | 0.2 |
-| `bottomfraction` | the largest part of a page that one takes at the foot, where none may go to its head | 0.3 |
+| `topfraction` | the largest part of a page that floats take at its head | 0.7 |
+| `bottomfraction` | the largest part that they take at its foot | 0.3 |
+| `floatpagefraction` | the least part of a page that floats fill where they have a page of their own | 0.5 |
+| `topnumber`, `bottomnumber`, `totalnumber` | how many a page has at its head, at its foot and in all; these are counters too | 2, 1, 3 |
 
 A figure with a number and a caption is an environment of [`document`](packages/document.md), as is a table.
 

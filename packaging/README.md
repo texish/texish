@@ -27,6 +27,10 @@ A new typeface is a repository, a row in `fonts.tsv`, and a description in `type
 full name, `title`, and one design alone: a sans-serif that goes with it is a typeface too, which `sans` names. One that
 is not to stand in for the letters of other typefaces is named there under `separate` too.
 
+Latin Modern has 32 files for its sizes other than 10 points, which need the repository `lmroman` at version 1.1.0: 3.0 MB installed, and about 1.0 MB of the archive, which had 21.9 MB in version 0.0.4. The files of Latin Modern Roman are
+of version 2.007, but for the small capitals: `https://www.gust.org.pl/projects/e-foundry/latin-modern/download/Latin_Modern-otf-2_007-31_03_2026.zip`, SHA-256
+`2d8e05083e211ac838a9e306fb5e4856ed37ec15130e185a971e2683a7c5d1a1`. The small capitals, the sans-serif and the monospaced are of 2.004, as at CTAN.
+
 Garamond-Math is version 2022-01-03, from its release at CTAN, `https://mirrors.ctan.org/fonts/garamond-math.zip`; its repository `YuanshengZhao/Garamond-Math` has no
 releases, and an older font. SHA-256 of `Garamond-Math.otf`: `c6161377e97084152b948f62abe874cbe27405938956346b54a4c6488a5009f1`.
 

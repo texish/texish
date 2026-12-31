@@ -3,7 +3,7 @@ module texish.typeset
 import avin.math
 import texish.document.{Arrangement, FourUpBookletArrangement, NupArrangement, SimpleArrangement}
 import texish.document.TwoUpBookletArrangement
-import texish.engine.{NumberParam, Param}
+import texish.engine.{Extent, NumberParam, Param, TextBlock}
 
 import texish.lang.{
   BeginGroup, GivenOptions, Outcome, Position, TexishError, Value, failure, formatPoints
@@ -37,6 +37,9 @@ private val paperWords: Vector[string] = paperNames.map(_ + "paper")
 // `\geometry{…}`: the paper, `a4paper` or `paper=a4`, or `paperwidth` and `paperheight`, and across it and down it the
 // margins and the size of the text. Those that are given decide the others (see [Axis.solve]). It holds for the
 // whole document, whatever group it is in.
+//
+// Across the page and down it, the text stands where it does by itself on that paper (see [textBlock]) until the
+// document says something of the margins or the text there, and then keeps what it was given on another paper.
 //
 // The options may go on over several lines, and a length among them says its unit.
 //
@@ -109,46 +112,49 @@ private setGeometry(t: Typesetting, place: Option[Position]) -> Outcome
     place,
   )?
 
+  val sided = given.contains("inner") or given.contains("outer")
+  val twoSided =
+    if given.contains("twoside") then given.isOn("twoside")
+    else sided or params.isOn(Param.twoSide)
+  val headSep = length("headsep").getOrElse(params.number(Param.headSep))
+  val footSkip = length("footskip").getOrElse(params.number(Param.footSkip))
+  val (usualAcross, usualDown) = (params.isUsualAcross, params.isUsualDown)
+  val (now, usual) = (params.block, params.usualBlock((width, height), headSep, footSkip, twoSided))
+
   val centred = given.isOn("centering")
-  val across = horizontal.solve(
-    AxisGiven(
-      near = length("left", "inner", "hmargin", "margin"),
-      far = length("right", "outer", "hmargin", "margin"),
-      text = length("textwidth", "width"),
-      centred = centred or given.isOn("hcentering"),
-    ),
-    width,
-    oldWidth,
-    Extent(params.number(Param.hoffset), params.number(Param.hsize)),
+  val givenAcross = AxisGiven(
+    near = length("left", "inner", "hmargin", "margin"),
+    far = length("right", "outer", "hmargin", "margin"),
+    text = length("textwidth", "width"),
+    centred = centred or given.isOn("hcentering"),
   )
-  val down = vertical.solve(
-    AxisGiven(
-      near = length("top", "vmargin", "margin"),
-      far = length("bottom", "vmargin", "margin"),
-      text = length("textheight", "height"),
-      centred = centred or given.isOn("vcentering"),
-    ),
-    height,
-    oldHeight,
-    Extent(params.number(Param.voffset), params.number(Param.vsize)),
+  val givenDown = AxisGiven(
+    near = length("top", "vmargin", "margin"),
+    far = length("bottom", "vmargin", "margin"),
+    text = length("textheight", "height"),
+    centred = centred or given.isOn("vcentering"),
   )
+  val across =
+    if usualAcross then horizontal.solve(givenAcross, width, width, usual.across)
+    else horizontal.solve(givenAcross, width, oldWidth, now.across)
+  val down =
+    if usualDown then vertical.solve(givenDown, height, height, usual.down)
+    else vertical.solve(givenDown, height, oldHeight, now.down)
   val x = across.mapErr(message -> TexishError(s"\\geometry: $message", place))?
   val y = down.mapErr(message -> TexishError(s"\\geometry: $message", place))?
 
   set(param: NumberParam, value: real) -> Outcome =
     params.setGlobal(param.name, Value.Num(value))
-  set(Param.paperWidth, width)?
-  set(Param.paperHeight, height)?
-  set(Param.hoffset, x.offset)?
-  set(Param.hsize, x.size)?
-  set(Param.voffset, y.offset)?
-  set(Param.vsize, y.size)?
-  val sided = given.contains("inner") or given.contains("outer")
-  if given.contains("twoside") then set(Param.twoSide, if given.isOn("twoside") then 1.0 else 0.0)?
-  elif sided then set(Param.twoSide, 1.0)?
+  params.placeText(
+    (width, height),
+    TextBlock(x, y),
+    leftAcross = usualAcross and givenAcross.isEmpty,
+    leftDown = usualDown and givenDown.isEmpty,
+  )
+  if given.contains("twoside") or sided then set(Param.twoSide, if twoSided then 1.0 else 0.0)?
   if binding is Some(right) then set(Param.pageDir, if right then 1.0 else 0.0)?
-  if length("headsep") is Some(gap) then set(Param.headSep, gap)?
-  if length("footskip") is Some(gap) then set(Param.footSkip, gap)?
+  if given.contains("headsep") then set(Param.headSep, headSep)?
+  if given.contains("footskip") then set(Param.footSkip, footSkip)?
   if given.contains("turnpages")
     set(Param.turnPages, if given.isOn("turnpages") then 1.0 else 0.0)?
   if (params.isOn(Param.turnPages)
@@ -234,9 +240,6 @@ private boundAtRight(
     Some("right") -> Ok(Some(true))
     _ -> failure(s"\\$command: binding must be left or right", place)
 
-// Where the text begins along one side of the paper, and how far it goes.
-private data Extent(offset: real, size: real)
-
 // What is given of the margins and the text along one side of the paper.
 private data AxisGiven(
     near: Option[real],
@@ -244,6 +247,9 @@ private data AxisGiven(
     text: Option[real],
     centred: bool,
 )
+
+impl AxisGiven
+  isEmpty -> bool = self is AxisGiven(None, None, None, false)
 
 // One side of the paper, with the names its errors use for it, its margins, its text and itself.
 private data Axis(name: string, near: string, far: string, text: string, paper: string)
@@ -265,7 +271,7 @@ impl Axis
   // What stays is as it was in `now` on the paper of `oldSize`. Three that do not make up the paper, a margin
   // below zero, and no room for text are errors.
   private solve(given: AxisGiven, size: real, oldSize: real, now: Extent) -> Result[Extent, string]
-    if given is AxisGiven(None, None, None, false) and size == oldSize then return Ok(now)
+    if given.isEmpty and size == oldSize and now.size > 0.0 then return Ok(now)
     val far = oldSize - now.offset - now.size
     val span = (given.near, given.far, given.text) match
       (Some(l), Some(h), Some(w)) ->

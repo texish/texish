@@ -12,7 +12,7 @@ typefaces, `alegreya` and the others of github.com/texish, side by side. packagi
 where, and which repository has each. `--packages` is the directory of the repositories of the packages, `chess` and the others that
 packages/texish.hocon names. Each is taken as it is at the tag of the version named there, whatever its folder has now.
 
-Nothing is made where a typeface has no license text beside it, a file is missing, a font says of itself that it is
+Nothing is made where a typeface has no license text beside it, a file is missing, one that typefaces/ describes too, a font says of itself that it is
 under the GPL, a package has no such tag or another version in its manifest, the engine is of another version than the package, or it is not for the macOS that the formula names. All that is wrong is named at once.
 
 The same files give the same archives, byte for byte.
@@ -21,10 +21,12 @@ The same files give the same archives, byte for byte.
 import argparse
 import filecmp
 import fnmatch
+import glob
 import hashlib
 import io
 import lzma
 import os
+import pathlib
 import re
 import struct
 import subprocess
@@ -45,6 +47,15 @@ def listing():
         rows = [line.rstrip("\n").split("\t") for line in lines if line.strip() and not line.startswith("#")]
     return [(folder, archive, license, text, patterns.split(), repository.split())
             for folder, archive, license, text, patterns, repository in rows]
+
+
+def described():
+    """The font files that the descriptions in typefaces/ name, by their paths in `fonts`: those in the folders of fonts.tsv, since
+    a typeface may have faces that no release brings."""
+    folders = {row[0] for row in listing()}
+    texts = [pathlib.Path(file).read_text(encoding="utf-8") for file in sorted(glob.glob(os.path.join(ROOT, "typefaces", "*.hocon")))]
+    paths = [path for text in texts for path in re.findall(r'"fonts/([^"]+\.[ot]tf)"', text)]
+    return [path for path in paths if path.split("/")[0] in folders]
 
 
 def names_in(file):
@@ -215,6 +226,8 @@ def main():
         places = [os.path.join(HERE if name == "-" else os.path.join(given.fonts, name), "fonts", folder)
                   for name in repositories]
         archives[archive].update(typeface(folder, license, text, patterns, places, wrong))
+    wrong += [f"{path}: typefaces/ names it, and it is not among the fonts" for path in described()
+              if not any(path in files for files in archives.values())]
     own = {name: os.path.join(ROOT, name) for name in shared() if not os.path.islink(os.path.join(ROOT, name))}
     unpacked = tempfile.TemporaryDirectory()
     apart = released()
