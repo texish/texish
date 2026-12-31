@@ -154,8 +154,7 @@ In a [project](reference/projects.md#typefaces) a typeface can be a package too,
 
 The same is said with the first character of a script that no font here has, where texish knows a typeface for the script.
 Which typefaces there are, and for which scripts, is known from the descriptions in `typefaces/`, which are
-built into the engine, and not from the fonts. A typeface is whole in one place or the other, so none has only some of its faces;
-the small capitals of `alegreyasans` alone are only in its package, and an installation has those that the font makes.
+built into the engine, and not from the fonts. A typeface is whole in one place or the other, so none has only some of its faces.
 
 The files of these typefaces are looked for beside the document, then in the installation of texish, then in `texish-fonts`. Both are found from
 where the program is, through any links to it.
