@@ -1557,3 +1557,10 @@ ewtheorem*` has the same | new |
 | 2026-12-31 | A PDF bound at the right says `/Direction /R2L`; the sheets of a booklet do not | their pages are in no order of reading | no |
 | 2026-12-31 | A package of typefaces has `typefaces { … }` for several of one family. `lmroman` has the sans, the mono and the math, `alegreya` the sans, `newcm` the math; Garamond-Math stays apart | one family is fetched by one name; the last has makers of its own | the packages `lmmath`, `alegreyasans` and `newcmmath` |
 | 2026-12-31 | `.pl` is Perl, unless the text has a clause or a fact of Prolog; `.m` is Matlab, unless it has Objective-C's directives; `.conf` is HOCON | the text says which | `\codefile` with these endings |
+| 2026-12-31 | `\centerline`, `\leftline` and `\rightline` are as wide as the lines around them, in a quotation, a list and `\rtl`; the option `inmargins` of `\hbox` gives that to any box. Captions keep `\centerline` | the width of the page ran out of a quotation | such lines in lists and quotations |
+| 2026-12-31 | `\vbox[to=…]` and `\vtop[to=…]` are the height alone, with the last line's depth below. The heights of `\parbox` and minipage stay the whole | TeX for the first, LaTeX for the second | boxes with `to` |
+| 2026-12-31 | `\framebox[width][place]{…}`, the width being the frame's. A `tabular[width=…]` that is too full keeps its width, stands out and is warned of | LaTeX | new; a warning |
+| 2026-12-31 | A loose `\hbox` is warned of by `hbadness`, and a display that is too wide says so once, `align`, `gather` and `multline` too | TeX; "overfull \hbox" named a box that nobody wrote | warnings |
+| 2026-12-31 | `\centerpar` is always a paragraph, so that its marks hang in the margin where it has one line too | a title of one line stood a fraction of a point beside one of two | by less than a point |
+| 2026-12-31 | `\boldsymbol` warns of signs that stay light, by name | no bold math font comes with texish | a warning |
+| 2026-12-31 | `\letafter{…}\new\old` makes `\new` what `\old` means after the code in braces has run | a theorem's style was run twice | new |
