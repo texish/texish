@@ -11,8 +11,8 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
   the first of the next line, so leave a space, `High water. // note`. The slashes of an address, `https://…`, are text, and so is a `//`
   in braces that close on the same line. There is no comment that ends within a line.
 - After a command that is a word, a space is there to end its name. After one that sets something, as `\TeX` does, it is also
-  a space in the text; after one that only changes something, as `\bfseries`, or is itself a space or fills one, as `\quad` and
-  `\hfill`, it is not.
+  a space in the text; after one that sets nothing you see, as `\bfseries`, `\noindent`, `\strut`, `\quad`, `\smallskip` or a macro of your own
+  that does no more, it is not. One that only keeps something in mind, as `\label`, leaves the space there would be without it.
 
 | Written | What it is |
 |---|---|
