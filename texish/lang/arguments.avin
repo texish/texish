@@ -16,10 +16,12 @@ impl Processor
     Ok(readBareSpan(place)?.tokens)
 
   // As `readArgument`, where the argument is to be evaluated, or read more than once: the part of the code that it is.
-  readSpan(place: Option[Position]) -> Result[Span, TexishError] = bracedOr(place, readToken)
+  readSpan(place: Option[Position]) -> Result[Span, TexishError] =
+    bracedOr(place, readToken)
 
   // As `readSpan`, without the braces.
-  readBareSpan(place: Option[Position]) -> Result[Span, TexishError] = bareOr(place, readToken)
+  readBareSpan(place: Option[Position]) -> Result[Span, TexishError] =
+    bareOr(place, readToken)
 
   // As `readBareSpan`, for an argument that may be an expression: one parameter alone in the braces stays a parameter.
   readWrittenSpan(place: Option[Position]) -> Result[Span, TexishError] =
@@ -27,25 +29,32 @@ impl Processor
 
   private writtenOr(
       place: Option[Position],
-      unbraced: () -> Span,
+      unbraced: () -> Result[Span, TexishError],
   ) -> Result[Span, TexishError]
     skipArgumentSpaces()
     if peekToken() is BeginGroup(_) then Ok(readWholeGroup()?.insideAsWritten)
     else bareOr(place, unbraced)
 
   // Reads one argument that is content, a macro's parameter or the text of `\textbf`: a braced group, a
-  // command, or one word. The white space after it stays. The word ends before the punctuation after it
-  // and before a closing bracket it did not open, so `\texttt triangles, then` sets no comma in mono.
-  readContentArgument(place: Option[Position]) -> Result[Vector[Token], TexishError] =
-    Ok(bracedOr(place, readWord)?.tokens)
+  // command, a formula, or one word. The white space after it stays. The word ends before the punctuation after it
+  // and before a closing bracket it did not open, so `\texttt triangles, then` sets no comma in mono. A mark of
+  // punctuation straight after the command is warned of: the argument has been left out.
+  readContentArgument(place: Option[Position]) -> Result[Vector[Token], TexishError]
+    warnOfMarkAsText(place)
+    Ok(bracedOr(place, () -> readWord(place))?.tokens)
 
   // As `readContentArgument`, without the braces.
-  readBareContentArgument(place: Option[Position]) -> Result[Vector[Token], TexishError] =
-    Ok(bareOr(place, readWord)?.tokens)
+  readBareContentArgument(place: Option[Position]) -> Result[Vector[Token], TexishError]
+    warnOfMarkAsText(place)
+    readAccented(place)
+
+  // As `readBareContentArgument`, for an accent, which goes on any character, a mark of punctuation too.
+  readAccented(place: Option[Position]) -> Result[Vector[Token], TexishError] =
+    Ok(bareOr(place, () -> readWord(place))?.tokens)
 
   private bracedOr(
       place: Option[Position],
-      unbraced: () -> Span,
+      unbraced: () -> Result[Span, TexishError],
   ) -> Result[Span, TexishError]
     skipArgumentSpaces()
     peekToken() match
@@ -54,7 +63,7 @@ impl Processor
 
   private bareOr(
       place: Option[Position],
-      unbraced: () -> Span,
+      unbraced: () -> Result[Span, TexishError],
   ) -> Result[Span, TexishError]
     skipArgumentSpaces()
     peekToken() match
@@ -65,7 +74,9 @@ impl Processor
         "Unexpected end of line while reading argument (one on the next line is written in braces)",
         place,
       )
-      _ -> checkBracket(place).map(_ -> unbraced())
+      _ ->
+        checkBracket(place)?
+        unbraced()
 
   // Fails where a bracket is written where the command at `place` has an argument: it takes no options there.
   private checkBracket(place: Option[Position]) -> Outcome
@@ -87,19 +98,35 @@ impl Processor
       EndGroup(_) | EndOfInput(_) -> Ok(None)
       _ -> evalArgumentExpr(place).map(value -> Some(value))
 
-  private readToken() -> Span
+  private readToken() -> Result[Span, TexishError]
     val span = takeSpan()
     skipSpaces()
-    span
+    Ok(span)
 
-  private readWord() -> Span = peekToken() match
+  // Reads the content that has no braces. A `$` begins a formula, which is read whole with its signs, but for one that
+  // ends the formula the command is in.
+  private readWord(place: Option[Position]) -> Result[Span, TexishError] = peekToken() match
     Text(s, at) if wordEnd(s) < s.byteLength ->
       nextToken()
       val end = wordEnd(s)
       val rest = s.sliceFrom(end)
       pushBack([Text(rest, rest.placeIn(s, at))])
-      Code([Token.Text(s.sliceUntil(end), at)]).whole()
-    _ -> takeSpan()
+      Ok(Code([Token.Text(s.sliceUntil(end), at)]).whole())
+    Active('$', at) if actives.contains('$') ->
+      checkFormulaGoesOn(place)?
+      val sign = nextToken()
+      val isDisplay = peekToken() is Active('$', _)
+      val signs = if isDisplay then [sign, nextToken()] else [sign]
+      Ok(Code(signs ++ collectMathBody(isDisplay, at)? ++ signs).whole())
+    _ -> Ok(takeSpan())
+
+  // Fails where the `$` comes next that ends the formula in which the command at `place` has an argument.
+  checkFormulaGoesOn(place: Option[Position]) -> Outcome
+    if not handler.inFormula then return Ok(())
+    skipArgumentSpaces()
+    if peekToken() is Active('$', _)
+      return failure("Unexpected '$' while reading argument (the formula ends before it)", place)
+    Ok(())
 
   // Takes the next token, which there is.
   private takeSpan() -> Span
@@ -158,8 +185,8 @@ impl Processor
     val rules = OptionRules(command, optionNames(params), switches)
     if not params.exists(_.isArgument) then checkOutside(rules, TextFollows, place)?
 
-    // Whether the last thing read was an argument in braces.
-    var isAfterBraces = false
+    // Whether the last argument was one in braces, or there has been none.
+    var isAfterBraces = true
     for (param, i) in params.zipWithIndex
       if param.isArgument
         given = optionsBefore(command, params, i, given, place)?
@@ -167,10 +194,10 @@ impl Processor
       if param.isOptional and (i == 0 or not params(i - 1).isOptional)
         given = readOptions(command, params, i, given, place)?
       if param.kind is Mandatory and isAfterBraces then warnOfMark(command, params, param)
-      isAfterBraces = param.kind is Mandatory and beginsGroup
+      if param.isArgument then isAfterBraces = param.kind is Mandatory and beginsGroup
       val written = param.kind match
-        Mandatory if param.takesValue -> writtenOr(place, readWord)?
-        Mandatory -> bareOr(place, readWord)?
+        Mandatory if param.takesValue -> writtenOr(place, () -> readWord(place))?
+        Mandatory -> bareOr(place, () -> readWord(place))?
         Optional(default) ->
           given.findLast((name, _) -> name == param.calledBy).fold(default.whole(), _.1)
         Star -> Code(readStarFlag(place, isAfterArgument = i > 0)).whole()
@@ -186,16 +213,35 @@ impl Processor
         else written.forParameter)
     Ok(arguments.result())
 
-  // Warns where a mark of punctuation comes next, straight after an argument in braces, `\oven{425}, and`, and is read as
-  // the argument for `param`: it belongs to the text, and the argument has been left out.
+  // Warns where a mark of punctuation comes next, straight after the name of the macro or an argument in braces,
+  // `\oven{425}, and`, and is read as the argument for `param`: it belongs to the text, and the argument has been left out.
   private warnOfMark(command: string, params: Vector[MacroParam], param: MacroParam)
-    if peekToken() is Text(s, at) and ",;:!?.".contains(s.head.toString)
-      if s.head != '.' or not s.tail.headOption.exists(_.isDigit)
-        val count = params.count(_.kind is Mandatory | Raw(_))
-        handler.warnHere(
-          s"\\$command takes $count arguments, and '${s.head}' is read as '${param.name}'; one that is to be empty is written {}",
-          at,
-        )
+    if markNext() is Some((mark, at)) and not top.isInArgument
+      val count = countOf(params.count(_.kind is Mandatory | Raw(_)), "argument")
+      handler.warnHere(
+        s"\\$command takes $count, and '$mark' is read as '${param.name}'; one that is to be empty is written {}",
+        at,
+      )
+
+  // The same for the text that the built-in command at `place` takes, `\textcolor{red}, hot`.
+  private warnOfMarkAsText(place: Option[Position])
+    if (markNext() is Some((mark, at))
+        and not top.isInArgument
+        and place.flatMap(_.command) is Some(command))
+      handler.warnHere(
+        s"$command takes a text, and '$mark' is read as it; a text that is one mark is written {$mark}",
+        at,
+      )
+
+  // The mark of punctuation that comes next, with no space before it, and where it stands. The point of `.5` is none, and
+  // in a formula there is none.
+  private markNext() -> Option[(char, Option[Position])] = peekToken() match
+    Text(s, at) if ",;:!?.".contains(s.head.toString) and not handler.readsFormula ->
+      // whoever looked for options before may have taken a space
+      val isSpaced = at.exists(p -> p.offset > 0 and p.source.chars(p.offset - 1).isWhitespace)
+      val isNumber = s.head == '.' and s.tail.headOption.exists(_.isDigit)
+      Option.when(not isSpaced and not isNumber, (s.head, at))
+    _ -> None
 
   // Whether an argument in braces comes next, after spaces or a line end or none.
   private beginsGroup -> bool

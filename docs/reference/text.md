@@ -41,7 +41,8 @@ Six characters mean something wherever they stand, and are written with a backsl
 | `~` | `\~{}` or `\textasciitilde` | a space at which no line ends |
 | `//` | `/{}/` | begins a comment |
 
-The others are themselves in the text, and mean something in one place only: `&` and `#` in a table, `_` and `^` in a formula.
+The others are themselves in the text, and mean something in one place only: `&` in a table and in the formulas that have columns, as `align`
+and a matrix, `#` in a table, `_` and `^` in a formula.
 `\&`, `\#`, `\_` and `\%` print them anywhere. `%` is only ever a percent sign.
 
 `\\` is no backslash: it ends the line. `\~` before a letter is [an accent](#accents) on it.
@@ -138,6 +139,8 @@ For emphasis see [`\emph`](fonts.md#shapes).
 | `\breakanywhere{…}` | a long number or a checksum, which may go on on the next line after any character, without a hyphen |
 
 In `\texttt`, as anywhere, a backslash is `\textbackslash` and a tilde `\textasciitilde`: `\texttt{C:\textbackslash{}bin}` prints C:\bin. With
-`\\` the line would end there, of which a warning tells inside a word. `\verb` cannot stand in the argument or the options of another command; `\texttt` can.
+`\\` the line would end there, of which a warning tells inside a word. `\verb` may stand in the argument of another command
+and in an option that is a text, `\caption[\verb|\c|]{…}`, with a brace or a bracket between its signs too. It ends on the line that it begins on,
+and its signs are written out after it: a macro whose body ends with `\verb` cannot take them from what comes after the macro.
 
 Whole blocks of code are on [their own page](code.md). `\url` and `\href` are with [the links](references.md#links).
