@@ -126,7 +126,7 @@ numbers in another way defines `\renewcommand{\thepage}{\roman{page}}`; [`docume
 [`book`](https://github.com/texish/book/blob/v1.1.0/README.md) have a page number and a running head ready made.
 
 **Marks** tell a head what is on its page. `\mark{…}` leaves a text, and the head reads `\firstmark`, the first on the page,
-`\botmark`, the last, `\topmark`, the last of the page before, or `\headmark`, the one that holds at the top. `\submark{…}` is a second
+`\botmark`, the last, `\topmark`, the last of the page before, or `\headmark`, the one that holds at the top: that of the first line or of a heading there, and else the last of the page before. A mark between two paragraphs is of the second. `\submark{…}` is a second
 stream, read as `\firstsubmark` and so on, and `\newmark{verse}` makes another: `\mark[verse]{…}`, `\firstversemark`.
 
 ```texish
