@@ -20,14 +20,15 @@
 
 Each typeface has a repository of its own at [github.com/texish](https://github.com/texish), under the name that a document
 calls it by, `alegreya` and so on: the package that `texish add alegreya` fetches, with the folders that texish knows in its
-`fonts/` and the license. The scripts here take the directory that holds them all side by side. The four typefaces for Chinese,
+`fonts/` and the license. One that goes with another and is of the same makers is in the repository of that, as Alegreya Sans in `alegreya`, New Computer Modern
+Math in `newcm`, and the sans-serif, the monospaced and the math font of Latin Modern in `lmroman`; the two archives may then share a repository. The scripts here take the directory that holds them all side by side. The four typefaces for Chinese,
 Japanese and Korean are one folder in the archive, `NotoSerifCJK`, of which each repository has a part.
 
-A new typeface is a repository, a row in `fonts.tsv`, and a description in `typefaces/`, which `list.hocon` there names. The description has its
-full name, `title`, and one design alone: a sans-serif that goes with it is a typeface too, which `sans` names. One that
+A new typeface is a repository, or a part of one, a row in `fonts.tsv` for each of its folders, and a description in `typefaces/`, which `list.hocon` there names. The description has
+the name of the package that has it, `package.name`, its full name, `title`, and one design alone: a sans-serif that goes with it is a typeface too, which `sans` names. One that
 is not to stand in for the letters of other typefaces is named there under `separate` too.
 
-Latin Modern has 32 files for its sizes other than 10 points, which need the repository `lmroman` at version 1.1.0: 3.0 MB installed, and about 1.0 MB of the archive, which had 21.9 MB in version 0.0.4. The files of Latin Modern Roman are
+Latin Modern has 32 files for its sizes other than 10 points, which need the repository `lmroman`: 3.0 MB installed, and about 1.0 MB of the archive, which had 21.9 MB in version 0.0.4. The files of Latin Modern Roman are
 of version 2.007, but for the small capitals: `https://www.gust.org.pl/projects/e-foundry/latin-modern/download/Latin_Modern-otf-2_007-31_03_2026.zip`, SHA-256
 `2d8e05083e211ac838a9e306fb5e4856ed37ec15130e185a971e2683a7c5d1a1`. The small capitals, the sans-serif and the monospaced are of 2.004, as at CTAN.
 

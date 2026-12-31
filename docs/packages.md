@@ -135,7 +135,7 @@ sets the links, and fails without `--write` where one is another, so the pages a
 ## Typefaces
 
 An installation of texish has few typefaces: Latin Modern with its math, New Computer Modern, JetBrains Mono, Noto Serif and
-Noto Sans, the signs and emoji of Noto, and Bravura. These are what a document starts in, what formulas and code are set in,
+Noto Sans, Alegreya Sans, the signs and emoji of Noto, and Bravura. These are what a document starts in, what formulas and code are set in,
 what stands in for another, and what the packages name. **A package names no other typeface outright**, so that it works in
 every installation; one that has a choice, as `music` has with `musicfont`, starts with one of these.
 
@@ -150,7 +150,9 @@ A project can name a family of Google Fonts, `lora { google = "Lora" }`. It is f
 its license and the style of each font, so that all else is as for any package. What Google's answers look like, which is described nowhere, is known in
 `texish/project/google.avin` alone. The files are held by `texish.sum`, with their addresses.
 
-In a [project](reference/projects.md#typefaces) a typeface can be a package too, and the message names `texish add gentium` first.
+In a [project](reference/projects.md#typefaces) a typeface can be a package too, and the message names `texish add gentium` first. A package may have several,
+in its section `typefaces`: `lmroman` has the roman, the sans-serif, the monospaced and the math font of Latin Modern, `alegreya` has Alegreya Sans, and `newcm` New
+Computer Modern Math. The description of each in `typefaces/` says in `package.name` which package has it. Typefaces of other makers are packages of their own, as `garamondmath` beside `ebgaramond`.
 
 The same is said with the first character of a script that no font here has, where texish knows a typeface for the script.
 Which typefaces there are, and for which scripts, is known from the descriptions in `typefaces/`, which are

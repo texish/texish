@@ -249,7 +249,7 @@ them needs a `\usepackage`. There are four ways to have one more:
 | in [Google Fonts](#google-fonts) | `texish add "google:Lora"` |
 | in a folder of the machine, which other documents use too | [`texish add "../my fonts/Harbor"`](#add) |
 | to be kept with the document | put its folder in `fonts/` of the project |
-| a [package](#packages), with a section `typeface` | `texish add` and its name |
+| a [package](#packages-with-a-typeface) | `texish add` and the name of the package |
 
 **The name in `\setmainfont` is the short one**, that of the folder or on the left in `packages`, **or the full one**: that of the family in Google
 Fonts, the `title` of a package, or for a folder the family name in its font files. Capitals, spaces and hyphens do not count.
@@ -328,7 +328,7 @@ packages {
 
 ### Packages with a typeface
 
-**A package with a section `typeface` is a typeface**, under the name of the package. The document names it in `packages`, or
+**A package with a section `typeface` is a typeface**, under the name of the package. The document names the package in `packages`, or
 another package brings it. In the package:
 
 ```hocon
@@ -375,9 +375,33 @@ is, in points, from the first up to the last and without it. Either may be left 
 Type of 9 points is then in `Signs-Regular.otf`. A size that no file is for has the file of the sizes nearest to it. Where two files are of one style and `sizes` is not
 given, each is asked for the sizes that it says itself, in its feature `size`. Two files of one style are an error where they share a size, or where those of one are not known.
 
+**A package has several typefaces**, such as a serif, its sans-serif and its math font, **in a section `typefaces`** in place of `typeface`. Each stands
+there under its short name, with the fields above. Its `faces` have to be listed, since they say which font is whose:
+
+```hocon
+package { name = "signs", version = "1.0.0" }
+typefaces {
+  signs {
+    title = "Harbor Signs"
+    sans = "signssans"
+    license = "OFL.txt"
+    faces = [{ file = "fonts/Signs-Regular.otf" }]
+  }
+  signssans {
+    title = "Harbor Signs Sans"
+    kind = "sans"
+    license = "OFL.txt"
+    faces = [{ file = "fonts/SignsSans-Regular.otf" }]
+  }
+}
+```
+
+`texish add signs` brings them all, and `\setmainfont{Harbor Signs Sans}` chooses the second by itself. None of them need have the name of the package, and no two may
+have one name, short or full. texish knows this section since 0.0.7, so such a package says `texish = "0.0.7"` in `package`.
+
 - **There is one typeface of each name.** That of the project or of a package takes the place of an installed one, on every
-  machine alike. A folder comes before a typeface that only another package brings; a folder and a package of `packages` with
-  the same name are an error.
+  machine alike. A folder, and a package that `packages` names, come before a package that only another one brings. A folder and a package of
+  `packages` with a typeface of the same name are an error, and so are two packages, unless `packages` names one of them alone.
 - **A typeface of a package stands in** for characters that others lack, as the installed ones do. One in a folder does not.
 - Nothing is fetched for a character or a name that is missing, and the fonts of the machine are never looked for. A
   warning or an error names `texish add` where texish knows a typeface for it.
@@ -602,12 +626,18 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `lmroman is a typeface that is installed: \setmainfont{lmroman} needs no entry in texish.hocon` | only choose it |
 | `gentium is a typeface that has no release of its own: brew install edadma/tap/texish-fonts` | install the typefaces |
 | `hindi is another name of the typeface devanagari: texish add devanagari, or brew install …` | add it by its own name, or install the typefaces |
+| `alegreyasans is a typeface of the package alegreya: texish add alegreya, or brew install …` | do one of the two |
 | `there is no typeface 'gentium' here: texish add gentium, or brew install …` | do one of the two |
 | `there is no typeface 'harbor' here: the folder fonts/harbor has no .ttf or .otf file in it` | put the fonts in that folder itself, not below it |
-| `\usepackage: 'signs' is a typeface, which \setmainfont{signs} chooses: it needs no \usepackage` | leave the `\usepackage` out |
+| `\usepackage: 'signs' is a typeface, which \setmainfont{signs} chooses: it needs no \usepackage`, or `'harbor' has the typeface signs, …` | leave the `\usepackage` out |
 | `the typeface 'signs' is a package here, and the folder fonts/signs too: …` | rename the folder, or take the package out |
+| `the typeface 'signssans' is in the packages signs and signssans: take one of the two out` | take the one out of `packages` that you do not need: the second may be an older package of a typeface that the first has now |
+| `the typeface 'signssans' is in the packages signs and maps, which other packages use: …` | name in `packages` the one whose typeface is meant |
 | `the typeface signs has no license file: its typeface.license names OFL.txt, which is not there` | put the text of the license there, or ask its author |
 | `the typeface signs has no font: …` | put the fonts in `fonts/`, or name them in `faces` |
+| `the typeface signssans has no faces: write its fonts in typefaces.signssans.faces` | do that: only one that is alone in its package has all fonts in `fonts/` |
+| `typeface is for a package with one typeface, and typefaces for one with several, …` | move what `typeface` has into `typefaces`, under its name |
+| `typefaces.plans and typefaces.maps are both called 'Maps'` | give one another name or `title` |
 | `typeface 'signs' has its sans-serif from another: there is no typeface 'Harbor Sans'` | correct `sans` in the section `typeface`, or name that typeface in `packages` |
 | `typeface.faces: there is no 'fonts/signs.otf'; there is fonts/Signs.otf` | write the name as the file has it |
 | `'blod' is no style; did you mean bold?` | correct the style |
