@@ -10,6 +10,7 @@ private registerCounters(processor: Processor)
   processor.registerAction("setcounter", counters.assign)
   processor.registerAction("addtocounter", counters.add)
   processor.registerAction("stepcounter", counters.step)
+  processor.registerAction("refstepcounter", counters.stepForLabel)
   processor.registerAction("counterwithin", counters.within)
   processor.registerAction("counterwithout", counters.without)
   processor.registerFunction("counterparent", 1, counters.parent)
@@ -22,6 +23,13 @@ data HostedCount(read: () -> int, write: int -> Outcome)
 // A count stays at the largest or smallest number rather than pass it.
 private class Counters
   private val counts = mutable.Map[string, int]()
+
+  // Where each counter was made by the document or a package.
+  private val makers = mutable.Map[string, Option[Position]]()
+
+  // For each counter whose number is printed as it is made here, the body of the macro that does it, `\thesection` for
+  // the counter `section`.
+  private val printers = mutable.Map[string, Code]()
 
   // Each counter that another resets, with that other.
   private val parents = mutable.Map[string, string]()
@@ -87,21 +95,91 @@ private class Counters
     counts.clear()
     for (counter, n) in all do counts(counter) = n
 
-  // `\newcounter{name}`: the counter, at zero. With `[parent]` after it, it is within that one, as `\counterwithin` has it.
+  // `\newcounter{name}`: the counter, at zero, and the macro `\thename` that prints it. With `[parent]` after it, it is within
+  // that one: stepping that resets it. A name that a `\newcounter` has made a counter is refused, but where the same one is met
+  // again, as in a loop or where a package is read twice.
   declare(processor: Processor, place: Option[Position]) -> Outcome
     val counter = name(processor, place)?
-    if hosted.contains(counter)
+    val isMade = counts.contains(counter)
+      and makers.get(counter).exists(at -> not isSameText(at, place))
+    if hosted.contains(counter) or isMade
+      val owner = if isMade then "" else ", of texish"
       return failure(
-        s"\\newcounter: there is a counter $counter already, of texish; \\setcounter{$counter}{…} gives it a value",
+        s"\\newcounter: there is a counter $counter already$owner; \\setcounter{$counter}{…} gives it a value",
         place,
       )
+    // the counter of the equations, which texish has with a `\theequation` that prints it
+    val isPrinted = counts.contains(counter) and not makers.contains(counter)
     processor.noteMaker(counter, place)
     val given = processor.bracketsOf("newcounter", ["within"], place, inOrder = ["within"])?
     val parent = given.get("within").map(_.toString.trim)
     if parent is Some(its) then check(its, processor, place)?
     make(counter)
+    makers(counter) = place
     if parent is Some(its) then parents(counter) = its
-    Ok(())
+    if isPrinted then Ok(()) else makePrinter(counter, processor, place)
+
+  // Defines `\thename` for the new counter `name`. One that the document has defined before is left. So is a command or a
+  // sign of the name, `\theta` for a counter `ta`, with a warning.
+  private makePrinter(name: string, processor: Processor, place: Option[Position]) -> Outcome
+    val macro = printerOf(name)
+    val held = processor.handler.variables.look(macro)
+    if held is Undefined and processor.hasBuiltIn(macro)
+      processor.handler.warning(
+        s"\\newcounter{$name}: \\$macro is a command of texish already, and does not print the counter; \\arabic{$name} does",
+        place,
+      )
+    if held is not Undefined and not isPrinter(name, held) or processor.isOfTexish(macro)
+      return Ok(())
+    print(name, numberTokens(name, place), processor, place)
+
+  // Has `\thename` do `body`.
+  private print(
+      name: string,
+      body: Vector[Token],
+      processor: Processor,
+      place: Option[Position],
+  ) -> Outcome
+    val code = Code(body)
+    printers(name) = code
+    processor.noteMaker(printerOf(name), place)
+    processor.handler.setGlobal(printerOf(name), Macro([], code, place))
+
+  // Whether `held`, the meaning of `\thename`, is still the one that was made with the counter `name`.
+  private isPrinter(name: string, held: Value) -> bool = held match
+    Macro([], body, _) -> printers.get(name).exists(_ === body)
+    _ -> false
+
+  // Whether the macro `macro` prints a counter as it was made to, so that a document may still define it.
+  makes(macro: string, held: Value) -> bool =
+    macro.startsWith("the") and isPrinter(macro.stripPrefix("the"), held)
+
+  // Has `\thechild` print what is `within` another counter with the number of that before it, where the document has not
+  // defined it, and else the counter alone.
+  private reprint(
+      child: string,
+      within: Option[string],
+      processor: Processor,
+      place: Option[Position],
+  ) -> Outcome
+    val variables = processor.handler.variables
+    if not isPrinter(child, variables.look(printerOf(child))) then return Ok(())
+    val own = numberTokens(child, place)
+    print(
+      child,
+      within match
+        None -> own
+        Some(_) if variables.look("counternumber") is Macro(_, _, _) ->
+          callOf("counternumber", [Token.Text(child, place)], place)
+        Some(parent) ->
+          val before = printerOf(parent)
+          val first =
+            if variables.look(before) is Macro(_, _, _) then [ControlSeq(before, place)]
+            else numberTokens(parent, place)
+          first ++ [Token.Text(".", place)] ++ own,
+      processor,
+      place,
+    )
 
   // Makes the counter `name`, at zero.
   make(name: string) = counts(name) = 0
@@ -127,18 +205,43 @@ private class Counters
   // Takes back to zero the counters within the counter `name`, which has gone on, and those within them.
   stepped(name: string) -> Outcome = resetWithin(name, {name})
 
-  // `\counterwithin{child}{parent}`: stepping the parent resets the child.
-  within(processor: Processor, place: Option[Position]) -> Outcome
-    val child = known(processor, place)?
-    parents(child) = known(processor, place)?
+  // `\refstepcounter{name}`: steps the counter, and has a `\label` after it in the group record what `\thename` prints,
+  // with the word that `\namename` is, where there is one: `\figurename` for the counter `figure`.
+  stepForLabel(processor: Processor, place: Option[Position]) -> Outcome
+    val counter = known(processor, place)?
+    put(counter, count(counter) +| 1)?
+    stepped(counter)?
+    val variables = processor.handler.variables
+    val (macro, word) = (printerOf(counter), s"${counter}name")
+    val number =
+      if variables.look(macro) is Undefined then numberTokens(counter, place)
+      else [ControlSeq(macro, place)]
+    val kind: Vector[Token] =
+      if variables.look(word) is Undefined then [] else [ControlSeq(word, place)]
+    for (variable, tokens) in [
+      ("currentlabel", number),
+      ("currentlabeltype", kind),
+      ("labelawaits", []),
+    ]
+      val value = processor.keepingContent(() -> processor.evalTokensExpr(tokens, place))?
+      processor.handler.keep(variable, value)?
     Ok(())
 
-  // `\counterwithout{child}{parent}`: stepping the parent no longer resets the child.
+  // `\counterwithin{child}{parent}`: stepping the parent resets the child, and the number of the child is printed after that
+  // of the parent.
+  within(processor: Processor, place: Option[Position]) -> Outcome
+    val child = known(processor, place)?
+    val parent = known(processor, place)?
+    parents(child) = parent
+    reprint(child, Some(parent), processor, place)
+
+  // `\counterwithout{child}{parent}`: stepping the parent no longer resets the child, whose number is printed alone.
   without(processor: Processor, place: Option[Position]) -> Outcome
     val child = known(processor, place)?
     val parent = known(processor, place)?
-    if parents.get(child) == Some(parent) then parents.remove(child)
-    Ok(())
+    if parents.get(child) != Some(parent) then return Ok(())
+    parents.remove(child)
+    reprint(child, None, processor, place)
 
   // `\counterparent{name}`: the counter that this one is within, empty where there is none.
   parent(processor: Processor, place: Option[Position]) -> Outcome =
@@ -191,3 +294,24 @@ private class Counters
         put(child, 0)?
         resetWithin(child, reset.incl(child))?
     Ok(())
+
+// The macro that prints the counter `name`.
+private printerOf(name: string) -> string = s"the$name"
+
+// `\command{argument}`.
+private callOf(
+    command: string,
+    argument: Vector[Token],
+    place: Option[Position],
+) -> Vector[Token] =
+  [ControlSeq(command, place), BeginGroup(place)] ++ argument ++ [EndGroup(place)]
+
+// What prints the counter `name` alone, in the figures of the language.
+private numberTokens(name: string, place: Option[Position]) -> Vector[Token] =
+  callOf("numeral", callOf("value", [Token.Text(name, place)], place), place)
+
+// Whether two places are one place of the same text, which may have been read more than once.
+private isSameText(first: Option[Position], second: Option[Position]) -> bool =
+  (first, second) match
+    (Some(a), Some(b)) -> a.offset == b.offset and a.source.text == b.source.text
+    _ -> false

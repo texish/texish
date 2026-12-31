@@ -1041,6 +1041,7 @@ A list or a quotation in another is one level further in, and has the margin and
 | `\listingname` | Listing | `\seename`, `\alsoname` | see, see also |
 | `\codelinename` | Line | `\glossaryname`, `\acronymname` | Glossary, Abbreviations |
 | `\paragraphname` | Paragraph | `\subparagraphname` | Subparagraph |
+| `\pagename` | page, before a number by `\autopageref` | | |
 
 ## For writers of packages
 
