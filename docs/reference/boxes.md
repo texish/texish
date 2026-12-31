@@ -28,7 +28,13 @@ there. An `\hbox` also has the options `within`, a width beyond which there is a
 A \parbox{90pt}{\noindent box of two or three short lines} in the text, and \makebox[80pt][r]{right} after it.
 ```
 
-Something wider than its box stands out of it, and there is a warning. `\hss` at the side where that is wanted keeps it quiet.
+A box has the size it is given, whatever is in it. What is wider than its box stands out of it at the right, or below where it is
+higher than a `\vbox` or a `\vtop`, over what comes after, and there is a warning. `\hss` at the side where that is wanted, or `\vss`
+in a `\vbox`, keeps it quiet. The size of a `\vbox` or a `\vtop` is its height and depth together.
+
+`\makebox` has that glue at the side that is open, so its content stands out at the right with `l`, at the left with `r`, and at both sides
+without a letter, and nothing is said: `\makebox[0pt][l]{…}` lays something over what follows. With `s` there is a warning where the
+content is too wide, and where its spaces are looser than `hbadness` allows. The height of a `\parbox` or a minipage works in the same way.
 
 ## Moving a box
 
