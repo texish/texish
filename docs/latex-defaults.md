@@ -34,7 +34,9 @@ Over a page it makes this difference: the text is 1.29pt (0.46mm) wider, and the
 | and LaTeX's space after a sentence ([below](#lines-and-paragraphs)) | 282 |
 | the same, with the text block converted to 343.7 by 547.9pt | 255 |
 
-The first has 306 lines on 7 pages, as LaTeX has. With marks in the margin and LaTeX's space after a sentence 282 lines are the same too, so that costs no likeness. A document that needs a true length says inches or millimetres, which are the same in both.
+The first has 306 lines on 7 pages, as LaTeX has. With the spaces after all marks as LaTeX has them, all 306 are the same.
+
+With marks in the margin and LaTeX's space after a sentence 282 lines are the same too, so that costs no likeness. A document that needs a true length says inches or millimetres, which are the same in both.
 
 ## The page
 
