@@ -129,6 +129,8 @@ These give a value, and set nothing of their content. In the text they print it;
 `\global\set`, its macros and its counters. Then everything is as it was before, the labels, notes, marks and random numbers in it too, and
 nothing in it is warned of. In an expression it is `rehearse("…", value)`.
 
+`\letafter{…}\new\old` rehearses its content too, and gives `\new` the meaning that the macro `\old` has after it: what a style would make of `\old`, without the style having done anything.
+
 ```texish
 \set n {0}
 \set r = {rehearse("\set n {5}", n)}
