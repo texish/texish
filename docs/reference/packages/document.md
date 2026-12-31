@@ -1205,4 +1205,4 @@ be hyphenated.
 - It has one column. [`\begin{multicols}{2}`](../pages.md#columns) sets text in several.
 - `\subparagraph` is the lowest heading.
 - The sizes of titles, headings and notes are those of a text of 10 points, and do not grow with `\fontsize{11}`.
-- Theorems and proofs are in [`math`](https://github.com/texish/math/blob/v1.1.0/README.md), and framed boxes in [`box`](https://github.com/texish/box/blob/v1.1.0/README.md).
+- Theorems and proofs are in [`math`](https://github.com/texish/math/blob/v1.1.1/README.md), and framed boxes in [`box`](https://github.com/texish/box/blob/v1.1.0/README.md).

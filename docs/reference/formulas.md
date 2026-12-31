@@ -1,7 +1,7 @@
 # Formulas
 
 Formulas are part of the engine and need no package. The commands are the ones that LaTeX and its package amsmath have made
-usual. Theorems, proofs and truth tables are in [the package `math`](https://github.com/texish/math/blob/v1.1.0/README.md); quantities with units in
+usual. Theorems, proofs and truth tables are in [the package `math`](https://github.com/texish/math/blob/v1.1.1/README.md); quantities with units in
 [`units`](https://github.com/texish/units/blob/v1.1.0/README.md); the signs are listed on [a page of their own](symbols.md).
 
 | Written | What it is |
@@ -180,7 +180,7 @@ By \eqref{f} it is never less than 0.
 | `\allowdisplaybreaks` | pages may end between rows, from here on. `\allowdisplaybreaks[1]` allows it less readily, from 0, never, to 4, which it is without a number |
 | `\eqno (7)` `\leqno (7)` | in a `$$…$$`: a number at the right, or at the left. In an `equation` it stands for the number, which is not counted. A `\label` takes it, without the parentheses |
 | `\besidelast{…}{otherwise}` | sets the first at the end of the display or the line before it, if there is room, as the sign at the end of a proof; under the number of a display that has one there |
-| `\displaysign{…}` | in a display: this where its number is, or under that of an `equation`, as `\qedhere` of [`math`](https://github.com/texish/math/blob/v1.1.0/README.md) does |
+| `\displaysign{…}` | in a display: this where its number is, or under that of an `equation`, as `\qedhere` of [`math`](https://github.com/texish/math/blob/v1.1.1/README.md) does |
 
 | Setting | What it is | Default |
 |---|---|---|
