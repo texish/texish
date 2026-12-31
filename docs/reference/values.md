@@ -178,7 +178,7 @@ A field that no item has is an error that names those there are:
 | Command | What it gives |
 |---|---|
 | `\cat{a}{b}` | two joined; as a function any number, `cat("a", b, "c")` |
-| `\MakeUppercase{…}` `\MakeLowercase{…}` | in capitals, in small letters. The fonts, colors and boxes in it stay, and formulas are as they were |
+| `\MakeUppercase{…}` `\MakeLowercase{…}` | in capitals, in small letters. The fonts, colors and boxes in it stay, and formulas are as they were. The letters are those of the [language](fonts.md#languages): in Turkish i gives İ |
 | `\trim{…}` | without spaces at its ends |
 | `\split{a,b}{,}` | the parts between a sign |
 | `\replace{text}{from}{to}` | every place where a text occurs |

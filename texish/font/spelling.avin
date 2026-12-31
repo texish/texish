@@ -1,11 +1,31 @@
 module texish.font
 
-import avin.unicode.combiningClass
+import avin.unicode.{Lithuanian, Turkic, combiningClass}
 import texish.layout.Font
 import texish.opentype.{GlyphBuffer, Substitution}
+import texish.text.caseLanguage
 
-// A character that a font is asked for, and the first and the last of the typed characters it is made of.
-private data Spelt(c: char, from: Span)
+// A character that a font is asked for, and the first and the last of the typed characters it is made of. It `isOfDot` where
+// it is set for the dot of an i, as [Passage] has it.
+private data Spelt(c: char, from: Span, isOfDot: bool = false)
+
+private val dotAbove = '\u{307}'
+
+// The dots of an i and a j that are otherwise than the font has them. An i loses its dot in small capitals, as it does in
+// a capital: `added` has the places of those that keep it, and `form` what sets such a letter. `typed` says what becomes of a dot that is typed
+// after the letter.
+private data Dots(
+    added: Set[int] = Set.empty(),
+    form: string = "",
+    typed: TypedDot = TypedDot.Stays,
+)
+
+// A dot typed after an i or a j is set as any other mark; or it goes, as from a capital; or it is that of the letter
+// itself, and the marks after it go over it.
+private data TypedDot
+  Stays
+  Goes
+  IsOfLetter
 
 impl DocumentFonts
   // The characters to set `typed` with, which may be typed in more than one way: `é` as one character, or as an `e` and
@@ -17,30 +37,98 @@ impl DocumentFonts
   // their own.
   //
   // Where small capitals are made by `small`, a character that is not one of them, of a letter that is, counts as lacking.
-  // Nothing at `start` is one with what is before it.
+  // Nothing at `start` is one with what is before it. `dots` says which letters have a dot otherwise than they are typed.
   private spelled(
       typed: Vector[char],
       font: Font,
       setting: Setting,
       small: Option[Substitution],
+      dots: Dots,
       start: int,
       language: Option[string],
   ) -> Option[Vector[Spelt]]
     has(c: char) -> bool =
       font.hasGlyph(c) and (c <= '~' or small.forall(isMadeSmall(_, font, setting.allSmallCaps, c)))
-    if typed.forall(c -> c < firstMark and has(c)) or Passage(typed).isPutInOrder then return None
+    if dots == Dots() and typed.forall(c -> c < firstMark and has(c))
+        or Passage(typed).isPutInOrder
+      return None
     val begins =
       typed.indices.filter(i -> i == 0 or i == start or not isPartOfLetter(typed(i))).toVector
     var changed = false
     val letters = begins.zip(begins.drop(1) :+ typed.length).flatMap((from, until) ->
       val letter = typed.slice(from, until)
       val spelling =
-        if letter.length == 1 and has(letter.head) then None
+        if dots.added contains from then
+          val rest = (from + 1..<until).map(i -> Spelt(typed(i), Span(i, i)))
+          Some(dots.form.chars.map(c -> Spelt(c, Span(from, from), isOfDot = c != 'i')) ++ rest)
+        else if dots.typed != TypedDot.Stays and hasTypedDot(letter) then
+          val bare = withoutDot(inParts(letter, from))
+          if dots.typed == TypedDot.IsOfLetter then
+            val (above, below) = bare.partition(part -> combiningClass(part.c) == aboveClass)
+            Some(puttogether(below, has) ++ above.map(_ with {isOfDot = true}))
+          else
+            Some(puttogether(bare, has)).filter(_.forall(part -> has(part.c))).orElse(Some(bare))
+        else if letter.length == 1 and has(letter.head) then None
         else respelled(letter, from, font, has, setting, language)
       if spelling.isDefined then changed = true
       spelling.getOrElse((from..<until).map(i -> Spelt(typed(i), Span(i, i))).toVector)
     )
     if changed then Some(letters) else None
+
+  // Which letters of `passage`, that are `cased` where capitals are made small, have a dot in small capitals or lose one.
+  // In Turkish and Azeri i has its dot in capitals too, which tells it from ı: a font with rules for them draws it, in others
+  // it is the small capital of İ, and where there is none the mark over the letter. The İ of any language that is made of
+  // an i has it likewise. In Lithuanian the dot that is typed between an i and its accent is none of the capital; and in
+  // ordinary letters it is that of the i where the font has no places for marks, by which it would stand over another.
+  private dotsIn(
+      passage: Passage,
+      cased: Vector[char],
+      font: Font,
+      setting: Setting,
+      small: Option[Substitution],
+      language: Option[string],
+  ) -> Dots
+    val style = setting.choice.style
+    val isSmall = (style.contains("smallcaps") or style.contains("allsmallcaps"))
+      and (not setting.syntheticSmallCaps or small.exists(_ has "smcp"))
+    val typed = passage.chars
+    val rules = caseLanguage(language)
+    val hasTyped = rules == Lithuanian and typed.contains(dotAbove)
+    if not isSmall
+      val isPlaced = setting.tables.positioning.exists(_.placesMarks)
+      return if hasTyped and not isPlaced then Dots(typed = TypedDot.IsOfLetter) else Dots()
+    val dotted = cased.indices.filter(i ->
+      cased(i) == 'i'
+        and (typed(i) == 'İ' or rules == Turkic and not typed.lift(i + 1).exists(isMark))
+    ).toSet
+    val form =
+      if dotted.isEmpty or rules == Turkic and hasOwnI(passage, font, setting) then ""
+      else if font.hasGlyph('İ') and small.exists(rules -> changes(rules, font, 'İ', "c2sc")) then
+        "İ"
+      else if font hasGlyph dotAbove then s"i$dotAbove"
+      else
+        val label = labelOf(setting)
+        warnOnce(
+          s"No dot for the small capitals of font $label: i is set as ı",
+          s"dotted i $label",
+        )
+        ""
+    Dots(
+      if form.isEmpty then Set.empty() else dotted,
+      form,
+      if hasTyped then TypedDot.Goes else TypedDot.Stays,
+    )
+
+  // Whether `font` has another i for the small capitals of the language of `passage` than for those of others.
+  private hasOwnI(passage: Passage, font: Font, setting: Setting) -> bool
+    form(rules: Option[Substitution]) -> Vector[int]
+      val run = GlyphBuffer.of([font glyphIndex 'i'])
+      if rules is Some(found)
+        if setting.syntheticSmallCaps then found.apply(run, "locl", "smcp")
+        else found.apply(run, "locl")
+      run.glyphs
+    form(passage substitutionOf setting.tables)
+      != form(Passage(passage.chars) substitutionOf setting.tables)
 
   // Another spelling of `letter`, the characters from the place `at` on; `None` where there is none, or none is better.
   private respelled(
@@ -75,6 +163,19 @@ private isPartOfLetter(c: char) -> bool = isMark(c) or '\u{1160}' <= c <= '\u{11
 
 // Whether `c` is a whole syllable of Hangul.
 private isSyllable(c: char) -> bool = '\u{ac00}' <= c <= '\u{d7a3}'
+
+// Whether `letter` is an i or a j with a dot above typed after it.
+private hasTypedDot(letter: Vector[char]) -> bool =
+  letter.contains(dotAbove) and ['i', 'j'].contains(letter.head.toString.normalize(Nfd).head)
+
+// `parts` without the dots above; the place of each goes to the part before it.
+private withoutDot(parts: Vector[Spelt]) -> Vector[Spelt]
+  val kept = Buffer[Spelt]()
+  for part in parts
+    if part.c == dotAbove and kept.nonEmpty then
+      kept(kept.length - 1) = Spelt(kept.last.c, spanOf([kept.last.from, part.from]))
+    else kept += part
+  kept.toVector
 
 // The characters of `letter`, whose first is at the place `at` of a text, taken apart as far as they go, with the marks in
 // the order Unicode gives them.
@@ -124,10 +225,12 @@ private spanOf(spans: Vector[Span]) -> Span = Span(spans.map(_.first).min, spans
 // Whether `font`, by whose substitutions `small` makes small capitals, makes one of `c`; true also where it makes none of
 // the plain letter either. Capitals are made small only `throughout`.
 private isMadeSmall(small: Substitution, font: Font, throughout: bool, c: char) -> bool
-  changes(c: char, feature: string) -> bool
-    val run = GlyphBuffer.of([font glyphIndex c])
-    small.apply(run, feature)
-    run.glyphs != [font glyphIndex c]
   val feature = if c.isLower then "smcp" else if throughout and c.isUpper then "c2sc" else ""
-  feature.isEmpty or changes(c, feature)
-    or not changes(c.toString.normalize(Nfd).head, feature)
+  feature.isEmpty or changes(small, font, c, feature)
+    or not changes(small, font, c.toString.normalize(Nfd).head, feature)
+
+// Whether `feature` of `rules` makes another glyph of that of `c` in `font`.
+private changes(rules: Substitution, font: Font, c: char, feature: string) -> bool
+  val run = GlyphBuffer.of([font glyphIndex c])
+  rules.apply(run, feature)
+  run.glyphs != [font glyphIndex c]
