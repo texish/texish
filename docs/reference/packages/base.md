@@ -39,7 +39,7 @@ There is no number at the foot.
 | `\tiny` `\scriptsize` `\footnotesize` `\small` `\normalsize` | type of 5, 7, 8, 9 and 10 points, with lines 6, 8, 9.5, 11 and 12 points apart, to the end of the group |
 | `\large` `\Large` `\LARGE` `\huge` `\Huge` | type of 12, 14.4, 17.28, 20.74 and 24.88 points, with lines 14, 18, 22, 25 and 30 points apart |
 | `\smallskip` `\medskip` `\bigskip` | 3, 6 and 12 points of space down the page |
-| `\centerline{…}` `\leftline{…}` `\rightline{…}` | one line of its own |
+| `\centerline{…}` `\leftline{…}` `\rightline{…}` | one line of its own, as wide as the lines around it, in a quotation or a list too |
 | `\centerpar{…}` `\leftpar{…}` | one line where the text fits, and a paragraph of centered or ragged lines where it does not |
 | `\centering` `\raggedright` `\raggedleft` | the rest of the group is centered or ragged, with no space added and no indents |
 | `\raggedlines` | for a macro with margins of its own that stretch: lines are filled as those of ragged text are, and a word is parted only where a line needs it |

@@ -417,7 +417,7 @@ The tide waits for nobody.
 | `\begin{flushleft} … \end{flushleft}` | sets lines flush at the left and ragged at the right |
 | `\begin{flushright} … \end{flushright}` | the same the other way round |
 | `\centering`, `\raggedright`, `\raggedleft` | the same for the rest of the group, with no space added: for a figure, a box or a cell |
-| `\centerline{text}`, `\leftline{text}`, `\rightline{text}` | one line of its own |
+| `\centerline{text}`, `\leftline{text}`, `\rightline{text}` | one line of its own, as wide as the lines around it, in a quotation or a list too |
 | `\centerpar{text}`, `\leftpar{text}` | one line where the text fits, and a paragraph of centered or ragged lines where it does not |
 | `\rlap{text}`, `\llap{text}` | the text to the right or to the left of this point, taking no room |
 | `\sloppy`, `\fussy` | for the rest of the group: lines may be as loose as they need to be, or nothing is allowed for |
