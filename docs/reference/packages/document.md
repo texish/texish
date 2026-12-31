@@ -516,6 +516,8 @@ Floats & 1 \\
 
 The caption may stand above or below. The `\label` stands after the `\caption`, since the caption makes the number.
 
+`\caption*{text}` is a caption without a number. It is in no list, and a `\label` has nothing to name there.
+
 To change the look of all captions, use `\captionstyle` and `\captionnumberstyle`, or `\captionlayout`:
 
 ```texish
