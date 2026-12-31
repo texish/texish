@@ -1,0 +1,229 @@
+module texish.lang
+
+// Glue as it is written, `{n * 6pt} plus 2pt minus 1fil`: a length, and what it stretches and shrinks by, each of which may be a
+// calculation in braces.
+
+// Such a glue: its length, and each part that `plus` or `minus` begins, in the order they are written in.
+private data GlueParts(natural: Vector[Token], flexible: Vector[FlexPart])
+
+private data FlexPart(keyword: string, amount: Vector[Token], place: Option[Position])
+
+impl Processor
+  // The glue that the argument `span` is, `None` where neither `plus` nor `minus` stands in it outside of braces. What it is
+  // read for wants a length, so that a part that is no amount is an error.
+  private glueIn(span: Span, place: Option[Position]) -> Result[Option[Value], TexishError]
+    if span.isEmpty then return Ok(None)
+    val isSingle = span.until == span.from + 1
+    if isSingle and span.first is Text(_, _) then return Ok(None)
+    if not isSingle and not (span.from..<span.until).exists(i -> beginsAnyFlex(span.code.tokens(i)))
+      return Ok(None)
+    gluePartsIn(bodyOfMacro(span.tokens)) match
+      Some(parts) -> glueOf(parts, place).map(Some)
+      None -> Ok(None)
+
+  // The glue that `tokens` are where they may be a text as well, `None` where a part of them is no amount.
+  private glueInText(
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Option[Value], TexishError]
+    if not tokens.exists(beginsAnyFlex) then return Ok(None)
+    gluePartsIn(tokens) match
+      Some(parts) if isAmount(parts.natural)
+          and parts.flexible.forall(part -> isAmount(part.amount, isFlexible = true)) ->
+        glueOf(parts, place).map(Some)
+      _ -> Ok(None)
+
+  // `tokens`, or what stands in the macros that they are, one after another.
+  private bodyOfMacro(tokens: Vector[Token]) -> Vector[Token]
+    var body = tokens
+    for _ in 0..<inlineLimit
+      if body is not [token] or meaningOf(token) is not Macro([], code, _) then return body
+      body = trimBlanks(code.tokens)
+    body
+
+  // Whether `tokens` are written as an amount: a number or a length, a factor of one, or a calculation or a name of one in
+  // braces. One that `isFlexible` may be infinite.
+  private isAmount(tokens: Vector[Token], isFlexible: bool = false) -> bool = tokens match
+    [Text(s, _)] ->
+      parseQuantity(s, handler.fontUnit) is Num(_) | Dimen(_)
+        or isFlexible and parseFlex(s, handler.fontUnit).isDefined
+    [length] -> isLength(length)
+    _ if isFlexible and infiniteAmount(tokens) is Some((times, _)) ->
+      isAmount(times) or namesNumber(times)
+    [_, _] if factorOf(tokens).isDefined -> true
+    [Text(number, _), length] if isNumber(number) and isLength(length) -> true
+    _ if isWrappingGroup(tokens) -> trimBlanks(tokens.slice(1, tokens.length - 1)) match
+      [Text(name, _)] if isName(name) -> isLength(ControlSeq(name, None))
+      inside -> isAmount(inside) or inside.nonEmpty and isCalculation(Code(inside).whole())
+    _ -> false
+
+  // Whether `tokens` are the name of a number in braces, `{n}`.
+  private namesNumber(tokens: Vector[Token]) -> bool =
+    isWrappingGroup(tokens) and (trimBlanks(tokens.slice(1, tokens.length - 1)) match
+      [Text(name, _)] -> valueNamed(name) is Num(_)
+      [name] -> meaningOf(name) is Num(_)
+      _ -> false)
+
+  private glueOf(parts: GlueParts, place: Option[Position]) -> Result[Value, TexishError]
+    val at = parts.natural.flatMap(_.position).headOption orElse place
+    val natural = evalAmount(parts.natural, place)?
+    if natural.asPoints is not Some(points)
+      return failure(
+        s"expected a dimension before '${parts.flexible.head.keyword}', got '${asTyped(parts.natural)}'",
+        at,
+      )
+    // a glue that is only given one part more keeps what it has
+    var glue = natural match
+      Glue(_, _, _, _, _) -> natural
+      _ -> Glue(points, 0.0, 0.0, 0, 0)
+    for (part, i) in parts.flexible.zipWithIndex
+      val amount = flexOf(part.keyword, part.amount, part.place orElse place)?
+      val before = parts.flexible.take(i).map(_.keyword)
+      glue = withFlex(glue, before, part.keyword, amount, part.place orElse place)?
+    Ok(glue)
+
+  // `glue` with the part of it that `keyword` begins, which comes after those of the keywords `before`.
+  private withFlex(
+      glue: Value,
+      before: Vector[string],
+      keyword: string,
+      amount: (real, int),
+      place: Option[Position],
+  ) -> Result[Value, TexishError]
+    if glue is not Glue(natural, stretch, shrink, stretchOrder, shrinkOrder) then return Ok(glue)
+    if before.contains(keyword)
+      return failure(
+        s"'$keyword' is written twice in this glue; each of the two stands there once, 10pt plus 5pt minus 2pt",
+        place,
+      )
+    val whole =
+      if keyword == "plus" then Glue(natural, amount.0, shrink, amount.1, shrinkOrder)
+      else Glue(natural, stretch, amount.0, stretchOrder, amount.1)
+    if keyword == "plus" and before.contains("minus")
+      return failure(s"in a glue 'plus' comes before 'minus': $whole", place)
+    Ok(whole)
+
+  // What the amount `tokens` after `keyword` is: its size, and its order of infinity.
+  private flexOf(
+      keyword: string,
+      tokens: Vector[Token],
+      place: Option[Position],
+  ) -> Result[(real, int), TexishError]
+    val at = tokens.flatMap(_.position).headOption orElse place
+    val expected = s"expected a dimension or fil/fill amount after '$keyword'"
+    tokens match
+      [] -> return failure(expected, at)
+      [Text(s, _)] if parseFlex(s, handler.fontUnit) is Some(flex) -> return Ok(flex)
+      _ if infiniteAmount(tokens) is Some((times, suffix)) ->
+        if evalAmount(times, place)? is Num(n)
+          return Ok((n, if suffix is Text("fil", _) then 1 else 2))
+        return failure(s"$expected, got '${asTyped(tokens)}'", at)
+      _ -> ()
+    evalAmount(tokens, place)? match
+      Text(s, _) if parseFlex(s.trim, handler.fontUnit) is Some(flex) -> Ok(flex)
+      value -> value.asPoints match
+        Some(points) -> Ok((points, 0))
+        None -> failure(s"$expected, got '${asTyped(tokens)}'", at)
+
+  // What stands for the glue `span` in a command that is recorded: with the value of each calculation in place of it, and
+  // the sizes in it that the font gives as they are written. `None` where it is no glue, or has no calculation in it.
+  private settledGlue(
+      span: Span,
+      place: Option[Position],
+  ) -> Result[Option[Vector[Token]], TexishError]
+    if gluePartsIn(bodyOfMacro(span.tokens)) is not Some(parts) then return Ok(None)
+    var tokens = settledFlex(parts.natural, place)?
+    for part in parts.flexible
+      tokens = tokens
+        ++ [Space(" ", place), Token.Text(part.keyword, part.place), Space(" ", place)]
+        ++ settledFlex(part.amount, place)?
+    Ok(Some(tokens))
+
+  // The same for one part of a glue.
+  private settledFlex(
+      amount: Vector[Token],
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    val (tokens, rest) = infiniteAmount(amount) match
+      Some((times, suffix)) -> (times, [suffix])
+      None -> (amount, [])
+    if settledExpression(Code(tokens).whole(), place)? is Some(computed)
+      return Ok(((BeginGroup(place) +: computed) :+ EndGroup(place)) ++ rest)
+    if factorOf(tokens) is Some(length)
+      return Ok([Token.Held(Variable("length", length), place)])
+    Ok(settled(tokens)? ++ rest)
+
+  // The length that a number directly before one makes of it, `0.5\gap`, where that is one that a macro holds, or an argument
+  // that stands for a parameter. `None` where `tokens` are anything else.
+  private factorOf(tokens: Vector[Token]) -> Option[Value] = tokens match
+    [Text(number, _), length] if isNumber(number) ->
+      val points = lengthHeld(length).flatMap(_.asPoints)?
+      Some(Dimen(number.toReal * points))
+    _ -> None
+
+  // The length or glue that a macro without parameters holds, or that a word is which a parameter stands for: nothing else
+  // stands straight after a number.
+  private lengthHeld(token: Token) -> Option[Value]
+    val value = token match
+      Text(s, _) -> parseDimension(s, handler.fontUnit)?
+      _ -> meaningOf(token) match
+        Macro([], body, _) if body.tokens.nonEmpty ->
+          if not body.tokens.exists(_.isNamed) then evalText(trimBlanks(body.tokens))
+          else
+            if checkNesting(body.tokens).isErr then return None
+            nesting += 1
+            defer nesting -= 1
+            // it is run where its length is taken, and this only asks for that
+            rehearse(() -> evalTokensExpr([token], token.position)).ok?
+        _ -> return None
+    quantityOf(value) match
+      length @ (Dimen(_) | Glue(_, _, _, _, _)) -> Some(length)
+      _ -> None
+
+// The parts of `tokens` where a word `plus` or `minus` stands outside of braces, after something else.
+private gluePartsIn(tokens: Vector[Token]) -> Option[GlueParts]
+  var core = trimBlanks(tokens)
+  while isWrappingGroup(core) do core = trimBlanks(core.slice(1, core.length - 1))
+  if not core.exists(beginsAnyFlex) then return None
+  var natural: Vector[Token] = []
+  val flexible = Buffer[FlexPart]()
+  // what has been read since the last keyword, which is `keyword`, at `at`
+  val read = Buffer[Token]()
+  var keyword = ""
+  var at: Option[Position] = None
+  endPart()
+    if keyword.isEmpty then natural = trimBlanks(read.toVector)
+    else flexible += FlexPart(keyword, trimBlanks(read.toVector), at)
+    read.clear()
+  var depth = 0
+  for token in core
+    depth += token.nesting
+    token match
+      Text(word, place) if depth == 0 and beginsAnyFlex(token) ->
+        endPart()
+        keyword = if word.startsWith("plus") then "plus" else "minus"
+        at = place
+        val joined = word stripPrefix keyword
+        if joined.nonEmpty then read += Token.Text(joined, joined.placeIn(word, place))
+      _ -> read += token
+  endPart()
+  Option.when(natural.nonEmpty and flexible.nonEmpty, GlueParts(natural, flexible.toVector))
+
+// The number and the unit of an infinite amount whose unit stands by itself, `{n}fil`.
+private infiniteAmount(tokens: Vector[Token]) -> Option[(Vector[Token], Token)] =
+  if tokens.lastOption is not Some(suffix @ Text("fil" | "fill", _)) then None
+  else
+    val times = trimBlanks(tokens.init)
+    Option.when(times.nonEmpty, (times, suffix))
+
+private beginsAnyFlex(token: Token) -> bool =
+  token is Text(word, _) and (beginsFlex(word, "plus") or beginsFlex(word, "minus"))
+
+// `tokens` as a document has them, with their braces.
+private asTyped(tokens: Vector[Token]) -> string =
+  tokens
+    .map(match
+      BeginGroup(_) -> "{"
+      EndGroup(_) -> "}"
+      token -> sourceText([token]))
+    .mkString("")

@@ -18,30 +18,69 @@ impl Processor
   // answers the glue they make of it, or the length where there is neither. They may be on the lines below, up to a
   // blank one, and the space after the last amount is taken, as that after a length is.
   readGlueContinuation(natural: real, place: Option[Position]) -> Result[Value, TexishError]
-    val plus = readFlex("plus", place)?
-    val minus = readFlex("minus", place)?
-    if plus.isEmpty and minus.isEmpty then return Ok(Dimen(natural))
+    var glue = Glue(natural, 0.0, 0.0, 0, 0)
+    var before: Vector[string] = []
+    for keyword in ["plus", "minus"]
+      if readFlex(keyword, place)? is Some((amount, _))
+        glue = withFlex(glue, before, keyword, amount, place)?
+        before = before :+ keyword
+    if before.isEmpty then return Ok(Dimen(natural))
+    // one that is written twice, or in the wrong order, is no text
+    if ["plus", "minus"].find(flexNext) is Some(again)
+        and readFlex(again, place)? is Some((amount, at))
+      _ = withFlex(glue, before, again, amount, at)?
     endLength()
-    val (stretch, stretchOrder) = plus.getOrElse((0.0, 0))
-    val (shrink, shrinkOrder) = minus.getOrElse((0.0, 0))
-    Ok(Glue(natural, stretch, shrink, stretchOrder, shrinkOrder))
+    Ok(glue)
 
+  // Whether `keyword` comes next on this line, with an amount after it.
+  private flexNext(keyword: string) -> bool
+    var isNext = false
+    _ = readingAhead[unit](() ->
+      val taken = Buffer[Token]()
+      while peekToken() is Space(_, _) do taken += nextToken()
+      if peekToken() is Text(word, _) and beginsFlex(word, keyword)
+        isNext = word != keyword
+        if not isNext
+          taken += nextToken()
+          while peekToken() is Space(_, _) do taken += nextToken()
+          partAfter(flexAndRest)
+          isNext = peekToken() is Text(s, _) and parseFlex(s, handler.fontUnit).isDefined
+      pushBack(taken.toVector)
+      None)
+    isNext
+
+  // The size and the order of what `keyword` begins, and where that is, if it comes next.
   private readFlex(
       keyword: string,
       place: Option[Position],
-  ) -> Result[Option[(real, int)], TexishError]
-    if takeFlex(keyword) is not Some(amount) then return Ok(None)
-    amount match
-      Text(s, at) -> parseFlex(s, handler.fontUnit) match
-        Some(flex) -> Ok(Some(flex))
-        None -> failure(s"expected a dimension or fil/fill amount after '$keyword', got '$s'", at)
+  ) -> Result[Option[((real, int), Option[Position])], TexishError]
+    if takeFlexTokens(keyword, place)? is not Some((amount, at)) then return Ok(None)
+    Ok(Some((flexOf(keyword, amount, at orElse place)?, at)))
+
+  // As [takeFlex], with all of an amount that is in braces, and that of a length after a number.
+  private takeFlexTokens(
+      keyword: string,
+      place: Option[Position],
+  ) -> Result[Option[(Vector[Token], Option[Position])], TexishError]
+    if takeFlex(keyword) is not Some(first) then return Ok(None)
+    val at = first.position
+    first match
+      BeginGroup(_) ->
+        val group = readSpan(place)?.tokens
+        if peekToken() is Text("fil" | "fill", _) then Ok(Some((group :+ nextToken(), at)))
+        else Ok(Some((group, at)))
+      Text(s, _) if isNumber(s) and not top.spent and mayFollowFactor(peekToken()) ->
+        val points = scaleBy(s.toReal, nextToken())?
+        Ok(Some(([Held(Variable("", points), at)], at)))
+      Text(_, _) -> Ok(Some(([first], at)))
+      _ if first.isNamed and lengthNamed(first).isDefined -> Ok(Some(([first], at)))
       _ -> failure(s"expected a dimension or fil/fill amount after '$keyword'", place)
 
   // Takes the part of a glue that `keyword`, `plus` or `minus`, begins, and answers what is written for its amount,
   // parted from what follows that. `None` where the word does not come next, and then nothing is taken.
   //
   // On the line of the glue the word belongs to it, whatever comes after it. On a line below, where it may begin a
-  // sentence, it does only if an amount comes after it.
+  // sentence, it does only if an amount comes after it. An amount in braces is only looked at, and stays to be read.
   private takeFlex(keyword: string) -> Option[Token] = readingAhead(() ->
     val passed = takeBlanks()
     val written = peekToken()
@@ -54,7 +93,8 @@ impl Processor
     val between = takeBlanks()
     partAfter(flexAndRest)
     val isAmount = peekToken() is Text(s, _) and parseFlex(s, handler.fontUnit).isDefined
-    if isAmount or not passed.exists(_ is Newline(_)) then return Some(nextToken())
+    if isAmount or not passed.exists(_ is Newline(_))
+      return Some(if peekToken() is BeginGroup(_) then peekToken() else nextToken())
     // what was joined to the word comes back with it
     if joined.nonEmpty then nextToken()
     pushBack((passed :+ written) ++ between)
@@ -78,29 +118,66 @@ impl Processor
     readWrittenSpan(place)
 
   // Whether a number or a length comes next, alone in braces and with no space before them: one that is written out, `{13}`,
-  // or a variable that is a length, with a factor before it or not, `{1.2\gap}`. A number in a variable may be the text of a
-  // group, and so may what a parameter stands for. Nothing is taken. What comes after the text being read, as that of a
-  // macro, is not looked at.
+  // a length by its name, `{gap}` or `{\gap}`, with a factor before it or not, a glue, or a calculation, `{6pt * 2}`. A number
+  // in a variable may be the text of a group, and so may what a parameter stands for, and what only looks like a
+  // calculation, `{1914-1918}`. Nothing is taken. What comes after the text being read, as that of a macro, is not looked at.
   amountInBracesNext -> bool
     if top.spent or peekToken() is not BeginGroup(_) then return false
     val taken = Buffer[Token]()
     taken += nextToken()
-    val isGiven = not top.spent and hasMoreTokens() and top.isInArgument
-    // the longest is a glue, `{13pt plus 1pt minus 1pt}`
-    while (taken.length < 11
+    var isGiven = true
+    var depth = 1
+    while (depth > 0
+        and taken.length < longestAmount
         and not top.spent
-        and peekToken() is Text(_, _) | Space(_, _) | ControlSeq(_, _) | Held(_, _))
-      taken += nextToken()
-    val isClosed = not top.spent and peekToken() is EndGroup(_)
+        and mayBeOfAmount(peekToken()))
+      if depth == 1 and peekToken() is EndGroup(_) then depth = 0
+      else
+        isGiven = isGiven and top.isInArgument
+        val token = nextToken()
+        depth += token.nesting
+        taken += token
     pushBack(taken.toVector)
-    isLength(token: Token) -> bool = meaningOf(token) is Dimen(_) | Glue(_, _, _, _, _)
-    isClosed and not isGiven and (taken.toVector.tail match
-      [text @ Text(_, _)] -> quantityOf(evalText([text])) is Num(_) | Dimen(_)
-      [length] -> isLength(length)
-      [Text(factor, _), length] -> isNumber(factor) and isLength(length)
-      several ->
-        several.forall(_ is Text(_, _) | Space(_, _))
-          and quantityOf(evalText(several)) is Glue(_, _, _, _, _))
+    depth == 0 and not isGiven and isWrittenAsAmount(taken.toVector.tail)
+
+  // Whether a token may stand in an amount. What reads the characters after it as they are does not, since these are not to
+  // be taken as tokens.
+  private mayBeOfAmount(token: Token) -> bool = token match
+    Text(_, _) | Space(_, _) | Held(_, _) | BeginGroup(_) | EndGroup(_) -> true
+    ControlSeq(name, _) -> not literalForms.contains(name) and name != "begin"
+    _ -> false
+
+  // Whether `tokens`, which stand in braces where a text may stand as well, are an amount.
+  private isWrittenAsAmount(tokens: Vector[Token]) -> bool = trimBlanks(tokens) match
+    [] -> false
+    [text @ Text(s, _)] if quantityOf(evalText([text])) is Num(_) | Dimen(_) -> true
+    [text @ Text(s, _)] if isName(s) -> isLengthWorth(Code([text]).whole(), isNumberToo = false)
+    [length] if length.isNamed -> lengthNamed(length).isDefined
+    [Text(factor, _), length] if isNumber(factor) and length.isNamed ->
+      lengthNamed(length).isDefined
+    several ->
+      val span = Code(several).whole()
+      if several.exists(beginsAnyFlex)
+        rehearse(() -> glueInText(several, None)).ok.flatten.isDefined
+      elif not isCalculation(span) then false
+      else
+        // of numbers alone it is one where they are multiplied, or where a variable is among them
+        several.exists(_ is Text(s, _) and s.contains("*"))
+          or isLengthWorth(span, isNumberToo = several.exists(names))
+
+  private isLengthWorth(span: Span, isNumberToo: bool) -> bool =
+    rehearse(() -> evalExpression(span, None)).ok.map(quantityOf) match
+      Some(Dimen(_) | Glue(_, _, _, _, _)) -> true
+      Some(Num(_)) -> isNumberToo or span.first is Text(name, _) and isLengthParameter(name)
+      _ -> false
+
+  // Whether there is a name in `token`, a word of a calculation.
+  private names(token: Token) -> bool =
+    token.isNamed or token is Text(s, _) and s.exists(_.isLetter)
+
+  // The length that `token` names, where it is a variable, a parameter of the engine or a macro that holds one.
+  private lengthNamed(token: Token) -> Option[Value] =
+    if isLength(token) then Some(meaningOf(token)) else lengthHeld(token)
 
   // Takes the spaces that come next, and the end of the line with them where the line after it is not blank.
   private takeBlanks() -> Vector[Token]
@@ -172,38 +249,19 @@ impl Processor
   ) -> Result[Value, TexishError] = stripOuterBraces(argument) match
     [Text(s, _), rest*] if isSignRun(s) and rest.exists(_ is not Space(_, _)) ->
       applySigns(s, quantityOf(evalTokensExpr(rest.dropWhile(_ is Space(_, _)), place)?), place)
-    tokens @ [Text(s, _), length] if factor and isNumber(s) and length.isNamed ->
+    tokens if factor and factorOf(tokens) is Some(length) -> Ok(length)
+    // after a number a macro that holds no length is a part of what is written, `1\n`
+    tokens @ [Text(s, _), length] if factor and isNumber(s) and length.isNamed
+        and meaningOf(length) is not Macro(_, _, _) ->
       applyFactor(tokens, Num(s.toReal), place, depth)
     tokens ->
-      val value = quantityOf(evalTokensExpr(withoutFactors(tokens, place)?, place)?)
+      if factor and glueInText(tokens, place)? is Some(glue) then return Ok(glue)
+      val value = quantityOf(evalTokensExpr(tokens, place)?)
       if factor then applyFactor(tokens, value, place, depth) else Ok(value)
-
-  // `tokens` with the length that each number directly before one makes of it, where they are a glue: `0.5\hsize plus 1fil`.
-  // As a text it would be the number and then the length.
-  private withoutFactors(
-      tokens: Vector[Token],
-      place: Option[Position],
-  ) -> Result[Vector[Token], TexishError]
-    if not tokens.exists(_ is Text("plus" | "minus", _)) then return Ok(tokens)
-    val out = Vector.newBuilder[Token]()
-    var depth = 0
-    var i = 0
-    while i < tokens.length
-      depth += braceDepth(tokens(i))
-      tokens(i) match
-        Text(
-          s,
-          at,
-        ) if depth == 0 and isNumber(s) and tokens.lift(i + 1).exists(mayFollowFactor) ->
-          out.addOne(Held(Variable("", scaleBy(s.toReal, tokens(i + 1))?), at.orElse(place)))
-          i += 1
-        token -> out.addOne(token)
-      i += 1
-    Ok(out.result())
 
   // TeX's factor of a length: a number directly before a length, `0.48\hsize`, `-1.5\baselineskip` or
   // `.5\wd a`, is that multiple of it. The length is a parameter, a length of the document's own, a glue
-  // for its natural size, or a dimension of a box.
+  // for its natural size, a macro that holds one of these, or a dimension of a box.
   //
   // `tokens` were read as `value`. Where they are a number alone, the length has to follow in the source
   // the number was read from, the one at `depth`, which is 0 where none may follow: a number that ends a group or a macro's body is just a
@@ -234,7 +292,13 @@ impl Processor
       // the space ends the name, as it does where there is no factor
       if isWithin(depth) then skipSpaces()
       return scaleBy(factor, length)
-    pushBack(skipped.result())
+    val after = skipped.result()
+    // a length that a parameter stands for, `\kern 2\w`
+    if after.isEmpty and isWithin(depth) and top.isInArgument and top.peek() is Text(s, _)
+        and parseDimension(s, handler.fontUnit) is Some(Dimen(points))
+      nextToken()
+      return Ok(Dimen(factor * points))
+    pushBack(after)
     Ok(Num(factor))
 
   private isWithin(depth: int) -> bool = depth > 0 and sources.length == depth and not top.atEnd()
@@ -242,12 +306,15 @@ impl Processor
   // Whether what comes after a factor is a length, or an error there; anything else has nothing to do with it.
   private mayFollowFactor(token: Token) -> bool =
     token.isNamed
-      and not isCommand(token)
-      and (meaningOf(token) is Dimen(_) | Glue(_, _, _, _, _) | Num(_) | Undefined)
+      and (if isCommand(token) then lengthHeld(token).isDefined
+        else meaningOf(token) is Dimen(_) | Glue(_, _, _, _, _) | Num(_) | Undefined)
 
   // `factor` times the length that `length` stands for, which is a name or a value.
   private scaleBy(factor: real, length: Token) -> Result[Value, TexishError]
-    if isCommand(length) then return Ok(Num(factor))
+    if isCommand(length)
+      return Ok(lengthHeld(length)
+        .flatMap(_.asPoints)
+        .fold(Num(factor), points -> Dimen(factor * points)))
     val place = length.position
     val name = length match
       ControlSeq(name, _) -> name
@@ -427,6 +494,9 @@ private beginsFlex(word: string, keyword: string) -> bool =
 // Whether `s` begins as a number does.
 private startsAmount(s: string) -> bool =
   s.stripPrefix("-").stripPrefix(".").headOption.exists(c -> '0' <= c <= '9')
+
+// How many tokens an amount in braces may be made of that stands where a text may stand as well.
+private val longestAmount: int = 60
 
 private isSignRun(s: string) -> bool = s.nonEmpty and s.forall(c -> c == '-' or c == '+')
 
