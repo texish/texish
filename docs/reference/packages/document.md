@@ -308,7 +308,7 @@ Text.
 ```
 
 `itemize` marks its items with bullets, `enumerate` with numbers. `description` begins each item with a term in bold:
-`\item[term]`. In the other two, `\item[x]` prints x in bold in place of the mark, and counts no number.
+`\item[term]`. In the other two, `\item[x]` prints x in bold in place of the mark, and counts no number. `\item[]` has no mark at all.
 
 ```texish
 \begin{enumerate}
@@ -359,7 +359,7 @@ A single list takes options in brackets, with commas between them. They do not h
 | `noitemsep` | no space between the items, nor between the paragraphs of one |
 | `nosep` | nor any around the list |
 | `label` | the mark of the items, of `itemize` and `enumerate`. In an `enumerate` the number is `\arabic*`, `\alph*`, `\Alph*`, `\roman*` or `\Roman*`; a label with a comma or a bracket stands in braces |
-| `start` | the number of the first item of an `enumerate` |
+| `start` | the number of the first item of an `enumerate`, or an expression that gives it, `start={last + 1}` |
 
 ```texish
 \begin{enumerate}[label=(\alph*), start=3, noitemsep]
@@ -1043,6 +1043,7 @@ A list or a quotation in another is one level further in, and has the margin and
 | `\listingname` | Listing | `\seename`, `\alsoname` | see, see also |
 | `\codelinename` | Line | `\glossaryname`, `\acronymname` | Glossary, Abbreviations |
 | `\paragraphname` | Paragraph | `\subparagraphname` | Subparagraph |
+| `\pagename` | page, before a number by `\autopageref` | | |
 
 ## For writers of packages
 

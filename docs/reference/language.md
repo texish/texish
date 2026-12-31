@@ -79,7 +79,7 @@ An option is written in brackets before the arguments, `name=value`, and a comma
 Equality is one `=`. A condition is `true` or `false`, or a number, of which 0 is false. A text is neither, and an
 error: `given(title)` asks whether there is one. `given` is also the only way to name a variable that may not be set.
 
-The branches of an `\if` are text, also in an expression, so a value in one is written with `\the`:
+A space or the end of the line after `\else` sets nothing. The branches of an `\if` are text, also in an expression, so a value in one is written with `\the`:
 
 ```text
 \set a = {\if {given(gap)}\the{gap}\else 28\fi}   // with a bare gap, a would be the word "gap"
@@ -89,7 +89,7 @@ The branches of an `\if` are text, also in an expression, so a value in one is w
 
 `+ - * / % ^` and parentheses, as anywhere; `%` is the remainder. `*` is always written: `2 * n`, not `2n`. Units are
 `pt pc in cm mm em ex`. A length and a number make a length: `\the{2in + 1pt}` is `145pt`, and `(2in + 1pt) / 1pt` the
-bare 145.
+bare 145. A number is printed with all its digits, `\the{1 / 10000}` as 0.0001.
 
 ```texish
 \set gap = {12pt} \set edge = {4pt} \set n = {2} \set x = {20} \set y = {15}

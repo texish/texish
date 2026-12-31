@@ -18,7 +18,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 | `\renewcommand{\name}[…]{…}` | replaces one there is |
 | `\providecommand{\name}[…]{…}` | makes one only where there is none |
 | `\keep` `\global` | before a `\set`, `\newcommand` and the two like it, `\let`, `\addto` or `\mapset`: it holds to the end of the group around the macro, or of the document |
-| `\let\new\old` | another name for a command |
+| `\let\new\old` | another name for a command, in the place of whatever `\new` was. The name of one of texish's commands holds in the whole document |
 | `\addto\name{…}` | puts code at the end of a macro |
 | `\UseName{name}` | runs the command whose name is worked out, in a formula a sign too, `\UseName{alpha}` |
 | `\inplace\name` | runs a macro as if its body were written here, so that what it sets holds after it; nothing where there is no such macro, as `\inplace{name}` with a name worked out |
@@ -32,7 +32,7 @@ a text, which counts as the list of its characters. A name with a backslash that
 |---|---|
 | `\if {condition} … \else … \fi` | one of two; `\else` may be left out |
 | `\ifx\a\b … \fi` | whether two names mean the same |
-| `\for\x{items}{…}` | the body for each item. `\forloop` says where the loop is: `forloop.index`, `.first`, `.last`, `.length`, and `.rindex` from the end |
+| `\for\x{items}{…}` | the body for each item. `\forloop` says where the loop is: `forloop.index`, `.first`, `.last`, `.length`, and `.rindex` from the end. After the loop `\x` is what it was before, and nothing where it was not set |
 | `\while {condition} {…}` | for as long as it holds |
 
 A conditional has its `\fi`, and at most one `\else`: one that is never ended is an error at its `\if`, and so is an `\else` or a `\fi`

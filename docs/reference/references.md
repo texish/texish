@@ -35,7 +35,7 @@ its address as it is typed, so nothing in it is carried out, and a macro in it i
 | `\ref{beats}` | its number |
 | `\eqref{beats}` | its number in parentheses |
 | `\autoref{beats}` | the word and the number: Section 3.2 |
-| `\pageref{beats}` `\autopageref{beats}` | its page, and with the word: page 84 |
+| `\pageref{beats}` `\autopageref{beats}` | its page, and with the word that `\pagename` is, `page` if there is none: page 84 |
 | `\nameref{beats}` | its title |
 | `\haslabel{beats}` | whether there is one, for a condition |
 | `\hasnumber{beats}` | whether there is one with a number; that of `\section*` has none |
@@ -60,12 +60,13 @@ See Section~\ref{baets}.
 ```
 
 What a `\label` names is held by three variables, which a macro may set itself: `currentlabel`, the number, `currentlabeltype`, the word
-before it, and `currentlabelname`, the title.
+before it, and `currentlabelname`, the title. `\refstepcounter{order}` steps a counter and sets the first two, to what `\theorder` prints and to
+the word that `\ordername` is, if there is one:
 
 ```texish
 \newcounter{order}
-\newcommand{\order}[words]{\stepcounter{order}\keep\set currentlabel {\value{order}}\keep\set currentlabeltype {Rule}
-  \par\textbf{Rule \value{order}.} \words}
+\newcommand{\ordername}{Rule}
+\newcommand{\order}[words]{\refstepcounter{order}\par\textbf{Rule \theorder.} \words}
 \order{Nobody speaks.}\label{silence}
 
 By \autoref{silence} it is quiet.
@@ -81,17 +82,21 @@ written by hand.
 
 | Command | What it does |
 |---|---|
-| `\newcounter{rule}` | a counter, at 0; `\newcounter{rule}[section]` is within `section` from the start |
+| `\newcounter{rule}` | a counter, at 0, and the macro `\therule`, which prints it; `\newcounter{rule}[section]` is set back by `section` from the start |
 | `\stepcounter{rule}` | adds 1, and sets back those within it |
+| `\refstepcounter{rule}` | the same, and a `\label` after it has the number of the rule |
 | `\addtocounter{rule}{2}` `\setcounter{rule}{7}` | adds a number, or sets it |
 | `\value{rule}` | what it is, `value("rule")` in an expression |
-| `\counterwithin{rule}{section}` | the second sets the first back; `\counterwithout` ends that |
+| `\counterwithin{rule}{section}` | the second sets the first back, and `\therule` has the number of the second before its own, 2.1; `\counterwithout` ends that |
 | `\counterparent{rule}` | the one that sets it back |
 | `\counterexists{rule}` | whether there is one |
 
 A counter belongs to the whole document, whatever group it is changed in. All but `\newcounter` and `\counterexists` are an error where there
 is no such counter. Two are there from the start: `page`, the number of the page, and `footnote`, that of the last footnote. To number the
 footnotes of each page from 1 use the setting [`footnoteperpage`](pages.md#footnotes-and-notes-in-the-margin), since a page is only known to have ended when text of the next has been read.
+
+A name is that of one counter: a second `\newcounter{rule}` is an error, but for the same one met again, as in a loop. `\therule` may be
+defined anew, `\newcommand{\therule}{\Roman{rule}}`, and then it is printed so everywhere. One that you have defined before the counter stays.
 
 `\arabic{rule}`, `\roman{rule}`, `\Roman{rule}`, `\alph{rule}`,
 `\Alph{rule}` and `\fnsymbol{rule}` print a counter that is at 4 as 4, iv, IV, d, D and §. They take a number too, `\roman{4}`, and a

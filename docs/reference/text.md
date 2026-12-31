@@ -98,6 +98,13 @@ A document is read as UTF-8, so `é`, `ß`, `ø`, `Ж` and `漢` are typed as th
 
 The braces may be left out after a sign, `\'e`. The letters by name are `\ss` ß, `\ae` æ, `\AE` Æ, `\oe` œ, `\OE` Œ, `\aa` å,
 `\AA` Å, `\o` ø, `\O` Ø, `\l` ł, `\L` Ł, `\dh` ð, `\DH` Ð, `\th` þ, `\TH` Þ, `\dj` đ, `\DJ` Đ, `\ng` ŋ, `\NG` Ŋ.
+A space or the end of the line after such a name only ends it, for the letter may stand inside a word:
+
+```texish
+Stra\ss e, na\"\i ve, K\o benhavn. A macro is a word of its own: \newcommand{\street}{Stra\ss e}\street in Bern.
+```
+
+After a sign, as `\S` or `\copyright`, and after a macro a space is a space.
 
 A variable of yours that has one of these short names, as the `\i` or `\c` of a loop, goes before the letter or the accent.
 
