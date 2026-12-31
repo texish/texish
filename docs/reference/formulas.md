@@ -184,7 +184,8 @@ By \eqref{f} it is never less than 0.
 
 | Setting | What it is | Default |
 |---|---|---|
-| `abovedisplayskip` `belowdisplayskip` | the space around a display; may stretch | 8.3pt plus 1.7pt minus 1.7pt |
+| `abovedisplayskip` `belowdisplayskip` | the space around a display; may stretch | 10pt plus 2pt minus 5pt, both |
+| `abovedisplayshortskip` `belowdisplayshortskip` | the same where the formula begins more than two ems past the end of the line above it, or no line of text is above. A display of several lines never has them | 0pt plus 3pt, 6pt plus 3pt minus 3pt |
 | `interdisplaylinepenalty` | against ending a page between two rows | 10000 |
 | `mathsurround` | room at each side of a formula in a line | 0pt |
 | `scriptscale` `scriptscriptscale` | the size of scripts, and of the scripts of scripts, as parts of that of the text; at most 1, and the second no more than the first. For the formulas that begin after it is set | 0: what the font says, 0.7 and 0.5 |
