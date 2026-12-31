@@ -33,7 +33,7 @@ The links are set by `tools/docs-commands.zsh --write`; the words are written he
 | | [`railroad`](https://github.com/texish/railroad/blob/v1.1.0/README.md) | the syntax of a grammar |
 | | [`chemistry`](https://github.com/texish/chemistry/blob/v1.1.0/README.md) | formulas, reactions, molecules |
 | | [`map`](https://github.com/texish/map/blob/v1.1.0/README.md) | maps by longitude and latitude |
-| | [`music`](https://github.com/texish/music/blob/v1.2.0/README.md) | staff notation |
+| | [`music`](https://github.com/texish/music/blob/v1.3.0/README.md) | staff notation |
 | | [`chords`](https://github.com/texish/chords/blob/v1.1.0/README.md) | chord boxes for the guitar |
 | | [`chess`](https://github.com/texish/chess/blob/v1.1.0/README.md) | games and positions |
 | What the others share | [`base`](base.md) | type sizes, spaces, alignment, quotations: for a poster or a card, without the rest of `document` |

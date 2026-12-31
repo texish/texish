@@ -166,7 +166,7 @@ What each [package](packages/README.md) defines, on its page. An environment, as
 
 **[math](https://github.com/texish/math/blob/v1.1.0/README.md)** `\corollaryname` · `\definitionname` · `\lemmaname` · `\newtheorem` · `\proofclose` · `\proofheadstyle` · `\proofname` · `\proofopen` · `\proofstyle` · `\qed` · `\qedhere` · `\qedsymbol` · `\remarkname` · `\theorembodystyle` · `\theoremclose` · `\theoremheadstyle` · `\theoremname` · `\theoremopen` · `\theoremstyle` · `\truthtable` · `\truthtablefalse` · `\truthtablestyle` · `\truthtabletrue`
 
-**[music](https://github.com/texish/music/blob/v1.2.0/README.md)** `\chordbox` · `\chordshape` · `\musicchordboxstyle` · `\score`
+**[music](https://github.com/texish/music/blob/v1.3.0/README.md)** `\chordbox` · `\chordshape` · `\musicchordboxstyle` · `\score`
 
 **[plot](https://github.com/texish/plot/blob/v1.1.0/README.md)** `\plot` · `\plotclipped` · `\plotrow`
 

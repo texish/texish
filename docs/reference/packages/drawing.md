@@ -9,7 +9,7 @@ others.
 
 You seldom load it by name. Each package that draws loads it: [barcode](https://github.com/texish/barcode/blob/v1.1.0/README.md), [calendar](https://github.com/texish/calendar/blob/v1.1.0/README.md),
 [chemistry](https://github.com/texish/chemistry/blob/v1.1.0/README.md), [chess](https://github.com/texish/chess/blob/v1.1.0/README.md), [chords](https://github.com/texish/chords/blob/v1.1.0/README.md), [circuit](https://github.com/texish/circuit/blob/v1.1.0/README.md), [diagram](https://github.com/texish/diagram/blob/v1.1.0/README.md),
-[map](https://github.com/texish/map/blob/v1.1.0/README.md), [music](https://github.com/texish/music/blob/v1.2.0/README.md), [plot](https://github.com/texish/plot/blob/v1.1.0/README.md), [railroad](https://github.com/texish/railroad/blob/v1.1.0/README.md) and [timing](https://github.com/texish/timing/blob/v1.1.0/README.md). A document that loads one
+[map](https://github.com/texish/map/blob/v1.1.0/README.md), [music](https://github.com/texish/music/blob/v1.3.0/README.md), [plot](https://github.com/texish/plot/blob/v1.1.0/README.md), [railroad](https://github.com/texish/railroad/blob/v1.1.0/README.md) and [timing](https://github.com/texish/timing/blob/v1.1.0/README.md). A document that loads one
 of them can change these settings.
 
 ## Example
