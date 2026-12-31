@@ -159,7 +159,10 @@ at its head when a list goes on in it, as an index does.
 | `textfloatsep` | between them and the text | 14pt |
 | `intextsep` | around one in the text | 12pt plus 2pt minus 2pt |
 | `textfraction` | the least part of a page that is left to the text | 0.2 |
-| `bottomfraction` | the largest part of a page that one takes at the foot, where none may go to its head | 0.3 |
+| `topfraction` | the largest part of a page that floats take at its head | 0.7 |
+| `bottomfraction` | the largest part that they take at its foot | 0.3 |
+| `floatpagefraction` | the least part of a page that floats fill where they have a page of their own | 0.5 |
+| `topnumber`, `bottomnumber`, `totalnumber` | how many a page has at its head, at its foot and in all; these are counters too | 2, 1, 3 |
 
 A figure with a number and a caption is an environment of [`document`](packages/document.md), as is a table.
 

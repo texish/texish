@@ -1,0 +1,130 @@
+module texish.pages
+
+import avin.math
+import texish.layout.{Box, FloatMark, FloatPage, PageFoot, PageTop, Placement, Sideways, Unlimited}
+
+// How much of a page floats may take, which is what LaTeX's classes say: so many at its top, at its foot and on the whole
+// of it, such a part of it at each edge, and so much left to the text. A float that is `Unlimited` is held to none of
+// this, and is counted for those after it.
+//
+// A float too high for the part it may take of every edge it asks for would never be set. Unless it may be on a page of
+// floats, only the number of floats and the part of the text hold for it; and if there is no room for it even so it has a
+// page of its own.
+
+// Less than any length that matters.
+private val hair = 0.000001
+
+// The edges of a page that the float `box` may go to, in the order it wants them: the top, if it asks for no place but in
+// the text.
+private edgesOf(box: Box) -> Vector[Placement]
+  val wanted = wantedOf(box)
+  val edges = wanted.filter(p -> p is PageTop or p is PageFoot)
+  if edges.isEmpty and not wanted.exists(p -> p is FloatPage or p is Sideways) then [PageTop]
+    else edges
+
+private takesFloatPage(box: Box) -> bool = wantedOf(box).exists(_ is FloatPage)
+
+private isUnlimited(box: Box) -> bool = wantedOf(box).exists(_ is Unlimited)
+
+// The floats set in the text of the page that `items` are on, and the height they take of it, with `space` above and below
+// each.
+private floatsHere(items: Seq[Box], space: real) -> (int, real)
+  var count = 0
+  var taken = 0.0
+  for item in items
+    if item.content is FloatMark(_, height)
+      count += 1
+      if height > 0.0 then taken += height + 2.0 * space
+  (count, taken)
+
+impl PageStyle
+  // The most of a page, as a part of it, and the most in number that floats may be at `edge`.
+  private fractionAt(edge: Placement) -> real =
+    if edge is PageFoot then bottomFraction else topFraction
+  private mostAt(edge: Placement) -> int = if edge is PageFoot then bottomNumber else topNumber
+
+  private isLowFor(edge: Placement, box: Box) -> bool =
+    box.floatSetHere.height <= fractionAt(edge) * height + hair
+
+  // Whether the float `box` is held to the part of a page that floats may take at an edge.
+  private limitsPartOf(box: Box) -> bool =
+    not isUnlimited(box) and (takesFloatPage(box) or edgesOf(box).exists(isLowFor(_, box)))
+
+  // Whether floats that take `taken` of a page leave its text the part it is to have.
+  private leavesText(taken: real) -> bool = taken <= (1.0 - textFraction) * height + hair
+
+  // Whether a page that the float `box` is the first thing on has room for it at one of its edges, and for text.
+  private hasEdgeFor(box: Box) -> bool
+    val alone = Extent().add(box)
+    val isCounted = not isUnlimited(box)
+    val isPart = limitsPartOf(box)
+    alone.size(self) <= height
+      and (isUnlimited(box) or leavesText(alone.floatsSize(self)))
+      and edgesOf(box).exists(edge ->
+        not (isCounted and [mostAt(edge), totalNumber].min <= 0)
+          and (not isPart or isLowFor(edge, box)))
+
+  // Whether the float `box` may go to `edge` of a page that has `items` on it, whose extent is `extent`.
+  private mayTake(box: Box, edge: Placement, items: Seq[Box], extent: Extent) -> bool
+    val all = extent.add(atEdge(box, edge))
+    val (here, hereTaken) = floatsHere(items, inTextSep.natural)
+    val (count, taken) = if edge is PageFoot
+      then (extent.footFloats, floatsHeight(extent.footFloats, extent.footHeight))
+      else (extent.topFloats, floatsHeight(extent.topFloats, extent.topHeight))
+    val isCounted = not isUnlimited(box)
+    if isCounted and count >= mostAt(edge) then return false
+    if isCounted and extent.topFloats + extent.footFloats + here >= totalNumber then return false
+    if isCounted and not leavesText(all.floatsSize(self) + hereTaken) then return false
+    if limitsPartOf(box)
+      and taken + box.floatSetHere.height > fractionAt(edge) * height + hair then return false
+    all.size(self) <= height
+
+  // Whether the float `box` may be set in the text of a page that has `items` on it, whose extent is `extent`.
+  private mayBeHere(box: Box, items: Seq[Box], extent: Extent) -> bool
+    val (here, hereTaken) = floatsHere(items, inTextSep.natural)
+    val taken = box.floatSetHere.height + 2.0 * inTextSep.natural
+    extent.size(self) + taken <= height
+      and (isUnlimited(box)
+        or (extent.topFloats + extent.footFloats + here < totalNumber
+          and leavesText(extent.floatsSize(self) + hereTaken + taken)))
+
+  // How high `floats` are on a page without text, with their footnotes.
+  private floatPageHeight(floats: Seq[Box]) -> real
+    val all = Extent().addAll(floats)
+    val gaps = math.max(0.0, real(floats.length - 1)) * floatPageSep.natural
+    all.topHeight + all.footHeight + gaps + all.notesSize(self)
+
+  // Whether `floats` are enough for a page without text.
+  private fillsFloatPage(floats: Seq[Box]) -> bool =
+    floatPageHeight(floats) + hair >= floatPageFraction * height
+
+// Of the floats `waiting`, in order, the numbers of those that the next page without text has on it, or none if there is to
+// be no such page yet. With `all` there is one for whatever waits.
+//
+// A page of floats begins with the first that may have one, and has all after it that may and that fit, but none that would go
+// ahead of another of its kind. It fills `floatPageFraction` of a page, or else is begun with a later one. One that finds
+// room on no page beside text has a page however little it fills. A float that lies on its side is alone on its page, and
+// waits for those before it that go on a page with text.
+private floatPage(waiting: Vector[Box], style: PageStyle, all: bool) -> Vector[int]
+  mayBeOn(box: Box) -> bool = all or takesFloatPage(box) or not style.hasEdgeFor(box)
+  var passed = Set.empty[string]()
+  for (first, i) in waiting.zipWithIndex
+    val isFree = not kindsOf(first).exists(passed.contains)
+    if liesSideways(first)
+      if all or (isFree and not waiting.take(i).exists(style.hasEdgeFor))
+        return [i]
+    else if isFree and mayBeOn(first)
+      var (numbers, page, behind) = ([i], [first], passed)
+      for n in i + 1..<waiting.length
+        val next = waiting(n)
+        if not liesSideways(next)
+            and mayBeOn(next)
+            and not kindsOf(next).exists(behind.contains)
+            and style.floatPageHeight(page :+ next) <= style.height
+          numbers = numbers :+ n
+          page = page :+ next
+        else behind = behind ++ kindsOf(next)
+      val isOwn = not takesFloatPage(first)
+      if all or isOwn or style.fillsFloatPage(page) then return numbers
+    passed = passed ++ kindsOf(first)
+  []

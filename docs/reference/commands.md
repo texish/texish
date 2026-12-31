@@ -66,7 +66,7 @@ setting it to anything else is an error.
 
 **A** [`abovedisplayskip`](formulas.md) · [`adjdemerits`](paragraphs.md)
 
-**B** [`baselineskip`](paragraphs.md) · [`belowdisplayskip`](formulas.md) · [`binoppenalty`](formulas.md) · [`bleed`](pages.md) · [`bottomfraction`](pages.md) · [`brokenpenalty`](pages.md)
+**B** [`baselineskip`](paragraphs.md) · [`belowdisplayskip`](formulas.md) · [`binoppenalty`](formulas.md) · [`bleed`](pages.md) · [`bottomfraction`](pages.md) · [`bottomnumber`](pages.md) · [`brokenpenalty`](pages.md)
 
 **C** [`cancelcolor`](text.md) · [`cancelrule`](text.md) · [`cjklatinspace`](fonts.md) · [`clubpenalty`](pages.md) · [`codeabove`](code.md) · [`codebackground`](code.md) · [`codebar`](code.md) · [`codebarwidth`](code.md) · [`codebelow`](code.md) · [`codeblankpenalty`](code.md) · [`codeframe`](code.md) · [`codeframewidth`](code.md) · [`codekeeplines`](code.md) · [`codelang`](code.md) · [`codeleading`](code.md) · [`codelinepenalty`](code.md) · [`codemarkfill`](code.md) · [`codeminlines`](code.md) · [`codenotes`](code.md) · [`codenumberfirst`](code.md) · [`codenumbers`](code.md) · [`codenumbersep`](code.md) · [`codenumberstep`](code.md) · [`codepadding`](code.md) · [`codesize`](code.md) · [`codetheme`](code.md) · [`cropmarks`](pages.md)
 
@@ -74,7 +74,7 @@ setting it to anything else is an error.
 
 **E** [`emdashtie`](paragraphs.md) · [`emergencystretch`](paragraphs.md) · [`exhyphenpenalty`](paragraphs.md)
 
-**F** [`fboxrule`](boxes.md) · [`fboxsep`](boxes.md) · [`finalhyphendemerits`](paragraphs.md) · [`floatsep`](pages.md) · [`footnoteleading`](pages.md) · [`footnoteperpage`](pages.md) · [`footnotescale`](pages.md) · [`footnotesep`](pages.md) · [`footskip`](pages.md) · [`frenchspacing`](paragraphs.md)
+**F** [`fboxrule`](boxes.md) · [`fboxsep`](boxes.md) · [`finalhyphendemerits`](paragraphs.md) · [`floatpagefraction`](pages.md) · [`floatsep`](pages.md) · [`footnoteleading`](pages.md) · [`footnoteperpage`](pages.md) · [`footnotescale`](pages.md) · [`footnotesep`](pages.md) · [`footskip`](pages.md) · [`frenchspacing`](paragraphs.md)
 
 **H** [`hangafter`](paragraphs.md) · [`hangindent`](paragraphs.md) · [`hangulpenalty`](fonts.md) · [`hbadness`](paragraphs.md) · [`headsep`](pages.md) · [`hoffset`](pages.md) · [`hsize`](paragraphs.md) · [`hyphenpenalty`](paragraphs.md)
 
@@ -94,7 +94,7 @@ setting it to anything else is an error.
 
 **S** [`scriptscale`](formulas.md) · [`scriptscriptscale`](formulas.md) · [`shapebreaklimit`](fonts.md) · [`sortlanguage`](fonts.md) · [`spaceskip`](paragraphs.md)
 
-**T** [`tabcolsep`](tables.md) · [`tabskip`](tables.md) · [`tabulardecimal`](tables.md) · [`textfloatsep`](pages.md) · [`textfraction`](pages.md) · [`tolerance`](paragraphs.md) · [`topskip`](pages.md) · [`turnpages`](pages.md) · [`twoside`](pages.md)
+**T** [`tabcolsep`](tables.md) · [`tabskip`](tables.md) · [`tabulardecimal`](tables.md) · [`textfloatsep`](pages.md) · [`textfraction`](pages.md) · [`tolerance`](paragraphs.md) · [`topfraction`](pages.md) · [`topnumber`](pages.md) · [`topskip`](pages.md) · [`totalnumber`](pages.md) · [`turnpages`](pages.md) · [`twoside`](pages.md)
 
 **U** [`uchyph`](paragraphs.md) · [`urlcolor`](references.md) · [`usfmintro`](values.md)
 
