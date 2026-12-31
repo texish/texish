@@ -684,7 +684,7 @@ heading, a list, a quotation, a displayed formula, a table, another initial. `\c
 \marginpar{text}
 ```
 
-Sets a note in the margin beside the line it is written in, in the size of the text and ragged at the right. The text is set as if the note were not there. The note is at the right, and in a
+Sets a note in the margin beside the line it is written in, or the first line of a paragraph that begins right after it, in the size of the text and ragged at the right. The text is set as if the note were not there. The note is at the right, and in a
 document printed on both sides at the outer margin. Notes that would overlap are moved apart. One that is wider
 than the room beside the text is [warned of](#messages).
 

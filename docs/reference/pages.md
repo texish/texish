@@ -137,7 +137,7 @@ Still four.
 | Command | What it does |
 |---|---|
 | `\footnote{…}` | a number here, and the note at the foot of the page. `\footnote[*]{…}` with a mark of your own, which is not counted |
-| `\marginalnote{offset}{width}{…}` | a note beside the text, `offset` from its left edge. Its first line is level with the line that it is written in, whatever the size of either, and its first paragraph has no indent. Of its options `rise` moves it up, and `above` is the least space between two |
+| `\marginalnote{offset}{width}{…}` | a note beside the text, `offset` from its left edge. Its first line is level with the line that it is written in, or before a paragraph with the first line of that, whatever the size of either, and its first paragraph has no indent. Of its options `rise` moves it up, and `above` is the least space between two |
 | `\notefont` | in a heading: its footnotes are in the font of the text as it is here |
 | `\closeup{…}` | what belongs to the word before it, as a mark does: no space before it, and a stop that follows is set first. `\closeup[stops=.,]{…}` says which characters those are |
 
