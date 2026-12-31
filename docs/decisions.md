@@ -1563,4 +1563,7 @@ ewtheorem*` has the same | new |
 | 2026-12-31 | A loose `\hbox` is warned of by `hbadness`, and a display that is too wide says so once, `align`, `gather` and `multline` too | TeX; "overfull \hbox" named a box that nobody wrote | warnings |
 | 2026-12-31 | `\centerpar` is always a paragraph, so that its marks hang in the margin where it has one line too | a title of one line stood a fraction of a point beside one of two | by less than a point |
 | 2026-12-31 | `\boldsymbol` warns of signs that stay light, by name | no bold math font comes with texish | a warning |
-| 2026-12-31 | `\letafter{…}\new\old` makes `\new` what `\old` means after the code in braces has run | a theorem's style was run twice | new |
+| 2026-12-31 | `\letafter{…}\new\old` gives `\new` the meaning that `\old` has after a rehearsal of the code in braces | a theorem's style was run twice | new |
+| 2026-12-31 | The columns of a row begin at the same height, and each has its first line `topskip` below that, as a page has; what is higher than a `baselineskip`, or a picture, begins at the top. A float at the head of a column stands about 3pt higher than before | the columns were level at the foot of a picture; TeX would let large type go uneven | columns that begin with a picture or a float |
+| 2026-12-31 | The number of columns is a whole one, 1 or more, or an error | 0 and -2 were taken as 1 | an error |
+| 2026-12-31 | A mark between two paragraphs belongs to the second, so `\headmark` of a page that begins with the first is the mark before it | what the manual says, and TeX's `\topmark` with a mark at the head | running heads |

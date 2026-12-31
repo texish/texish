@@ -126,7 +126,7 @@ numbers in another way defines `\renewcommand{\thepage}{\roman{page}}`; [`docume
 [`book`](https://github.com/texish/book/blob/v1.1.0/README.md) have a page number and a running head ready made.
 
 **Marks** tell a head what is on its page. `\mark{…}` leaves a text, and the head reads `\firstmark`, the first on the page,
-`\botmark`, the last, `\topmark`, the last of the page before, or `\headmark`, the one that holds at the top. `\submark{…}` is a second
+`\botmark`, the last, `\topmark`, the last of the page before, or `\headmark`, the one that holds at the top: that of the first line or of a heading there, and else the last of the page before. A mark between two paragraphs is of the second. `\submark{…}` is a second
 stream, read as `\firstsubmark` and so on, and `\newmark{verse}` makes another: `\mark[verse]{…}`, `\firstversemark`.
 
 ```texish
@@ -179,9 +179,10 @@ hour, the wind, and the name of the boat.
 \end{multicols}
 ```
 
-`\begin{multicols}{n}` sets its content in `n` columns, `columnsep` apart, 10pt, where `gap=` is not given, with `multicolsep` above and below, 12pt plus 4pt minus 3pt, and ends them at one height; in
+`\begin{multicols}{n}` sets its content in `n` columns, a whole number from 1, `columnsep` apart, 10pt, where `gap=` is not given, with `multicolsep` above and below, 12pt plus 4pt minus 3pt, and ends them at one height; in
 `multicols*` each is filled before the next begins. Where a page has room for only one line of each they begin on the next, and a
-column has no row of a `longtable` alone, be it the first, the last or one between them, where it can end elsewhere. `\columnbreak` ends a column. `\carryover[level=1]{…}` says what a column repeats
+column has no row of a `longtable` alone, be it the first, the last or one between them, where it can end elsewhere. The first lines of the
+columns are level, `topskip` below the top, and what is higher than that at the head of a column, a picture or a table, begins at the top, as on a page. `\columnbreak` ends a column. `\carryover[level=1]{…}` says what a column repeats
 at its head when a list goes on in it, as an index does.
 
 ## Figures that float
