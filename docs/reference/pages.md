@@ -137,7 +137,7 @@ hour, the wind, and the name of the boat.
 \end{multicols}
 ```
 
-`\begin{multicols}{n}` sets its content in `n` columns, an em apart where `gap=` is not given, and ends them at one height; in
+`\begin{multicols}{n}` sets its content in `n` columns, `columnsep` apart, 10pt, where `gap=` is not given, with `multicolsep` above and below, 12pt plus 4pt minus 3pt, and ends them at one height; in
 `multicols*` each is filled before the next begins. Where a page has room for only one line of each they begin on the next, and a
 column has no row of a `longtable` alone, be it the first, the last or one between them, where it can end elsewhere. `\columnbreak` ends a column. `\carryover[level=1]{…}` says what a column repeats
 at its head when a list goes on in it, as an index does.

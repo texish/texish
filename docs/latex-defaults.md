@@ -52,7 +52,7 @@ With marks in the margin and LaTeX's space after a sentence 282 lines are the sa
 | foot of the page | ragged | ragged | *alike* | D 95 |
 | page number | centered at the foot, 10pt | the same | *alike* | D 109 |
 | head | none | none | *alike* | |
-| gap of columns, rule between them | 1em, none | `columnsep` 10, none | *alike* | `page_matter.avin` 410 |
+| gap of columns, rule between them | 1em, none | `columnsep` 10, none | **change**: `columnsep`, the same at 10pt | `page_matter.avin` 410 |
 | space around `multicols` | 0 | 12 plus 4 minus 3 (package `multicol`) | **change** | `page_matter.avin` 398 |
 | two columns for the whole document | there is no option | text 469 wide, no margins but 1in | not a default | |
 
@@ -193,6 +193,12 @@ From line to line with nothing stretched, which is what a test should hold to:
 | `\subsubsection` | 22.0 now, 26.00 | 17.0 now, 18.45 |
 | `\paragraph`, `\subparagraph` | 18.0 and 15.0 now, 26.00 | |
 
+What the table leaves open, as it is built:
+
+- `em` is the size of the type in texish and the font's own in LaTeX, where the bold cuts of Latin Modern have 1.125 and 1.15 times the size. So the space after the number is 1.125em, and 1.15em in `\subsubsection`.
+- A heading straight under another has the space below that one alone: 23.90 from `\section` to `\subsection`, 18.45 from there to the next, 21.90 from `\section` to `\paragraph`.
+- The first line of a heading has the leading of its style above it, 18 and not 12, whether the title has one line or more.
+
 ## Title and abstract
 
 | Default | texish now | LaTeX | Done | Place |
@@ -212,7 +218,11 @@ From line to line with nothing stretched, which is what a test should hold to:
 | its first line | flush | indented by 1.5em, and all its paragraphs | **change** | D 394 |
 | abstract → text | 12.0 | 18.0 | **change** | D 373 |
 
-The subtitle is texish's own. It keeps its size between the two others, 13, and stands 14 to 18pt below the title.
+The subtitle is texish's own. It keeps its size between the two others, 13, and stands 17.6pt below the title.
+
+As it is built: the space from the author to the date is .947em, since the box of LaTeX's authors takes half a point off the 1em. An indent of 1.5em in the abstract is 13.87 in LaTeX, whose em at 9pt is 9.25, and so 1.541em here. The margins are 2.5em of the text
+when the package is loaded, as LaTeX's are. An abstract with text above it has 19.0 from that to "Abstract". Without a date, or without an author, neither a line nor a space is left; LaTeX leaves the line of a missing author empty, and warns of it. Under a heading "Abstract"
+is 20.90 from it, and in the midst of a paragraph LaTeX has 13.67 in place of 15.67 below the word: that is an accident of its lists, and is not taken.
 
 ## Contents and lists
 
@@ -229,6 +239,11 @@ The subtitle is texish's own. It keeps its size between the two others, 13, and 
 | heading | a `\section*` | the same | *alike* | D 719 |
 | lowest level | subsubsection | the same in `article`, `tocdepth` 3 | *alike* | |
 | figures and tables: indent, number | 0, its width and 8 | 1.5em, a box of 2.3em | **change** | D 735, 736 |
+
+The box of the number is 1.5em for a section too, and the box of the page is the margin at the right of a section's title. A title of many lines goes on where titles begin, also one without a number. Two things are texish's: a number too wide
+for its box moves its title to 0.3em after it, where LaTeX prints the one over the other (`10.10` leaves 0.2pt), and a page number too wide for its box keeps to the margin. Titles of many lines stay ragged, as headings are.
+
+`secnumdepth` and `tocdepth` are counters as in LaTeX, 3 in `document`.
 
 ## Lists
 
@@ -255,6 +270,15 @@ setting, `parsep`, 4 plus 2 minus 1, which `itemsep` is added to. **A package th
 | `description`: indent of the text | 22 | 25 | **change**, with the first line | D 1099 |
 | `noitemsep`, `nosep` | as in `enumitem` | the same, with `parsep` | **change**: `parsep` with them | D 1036 |
 
+So it is built, with what LaTeX has where these rows say nothing:
+
+- A quotation counts as a level, as in LaTeX: one in an item is set in by 22 and has the spaces of the second level, and so has a list in a quotation. `center`, `flushleft` and `flushright` take the space of the level they are in.
+- The mark of an item goes by the lists of its own kind around it, so the first `enumerate` in an `itemize` has 1. and not (a). It went by all lists.
+- `sublistabove`, `sublistbelow` and `subitemsep` are those of the second level, with `subparsep` beside them, and `subsublistabove`, `subsublistbelow` and `subsubparsep` those from the third on.
+- A list deeper than the fourth level goes on as the fourth does. LaTeX has 1em there, and stops after the sixth.
+- Three differences are left, none of them in the tables. After a blank line a list of the third level or deeper stands 2pt further from the text, as all blocks do, where LaTeX has 1. A listing in the second level and deeper has the 8pt of any
+  other, where LaTeX has 4 and 2. A list that an item begins with has its first mark on a line of its own, where LaTeX puts it beside that of the item.
+
 ## Quotations, verse and centered text
 
 | Default | texish now | LaTeX | Done | Place |
@@ -274,6 +298,9 @@ setting, `parsep`, 4 plus 2 minus 1, which `itemsep` is added to. **A package th
 | `verbatim`: above and below | 0 | 8 plus 2 minus 4, and 2 more after a blank line | **change**: the space of a block | `listings.avin` 249 |
 | `code`: above and below | 0 | 6 plus 2 minus 2 in `listings`, which has no size of its own either | **change**: that of `verbatim` | `listings.avin` 249 |
 | typeface of `code` | JetBrains Mono | that of the text in `listings`; `minted` and `verbatim` the monospaced family | **change** | `listings.avin` 92 |
+
+The space between the paragraphs of a quotation is `quoteparsep` and does not follow `parsep`: a document or a package that has its lists close, with `parsep` 0, would else have quotations whose paragraphs nothing tells apart. In a listing with a caption the
+spaces are those of the caption and of the whole, and the code in it has none of its own. Centered and ragged lines keep the margins of the list or quotation they are in, as in LaTeX; `center` in an item was centered on the page.
 
 ## Footnotes and notes in the margin
 
@@ -352,6 +379,14 @@ The line after a float in the text is spaced from the line before the float, as 
 TeX takes the short spaces where the last line of the text above ends more than 2em before the formula begins; at `align` it never does. Measured: text →
 formula 12 and formula → text 18, where it is 22 and 22 otherwise. It is the one thing on this page that a reader sees most often in a mathematical text.
 
+What else was measured, and is done as in LaTeX:
+
+- A formula with no line of text above it, but a heading, a list or another formula, has the short spaces. The space of the block or the heading above parts the two, and from one formula to the next it is 18.
+- A `split` in an `equation` has the usual spaces, an `aligned` may have the short ones. A `multline` begins 3 further down.
+- A formula with its number at the left, `\leqno`, has the usual spaces. Where the number has no room beside the formula, there is no space on the side where its line is.
+
+A blank line before a formula makes no difference in texish: the line above counts as it does without. LaTeX sets an empty line there, 24 from the text to the formula in place of 12, which its guides warn of.
+
 ## The index and the list of works
 
 | Default | texish now | LaTeX | Done | Place |
@@ -363,6 +398,7 @@ formula 12 and formula → text 18, where it is 22 and 22 otherwise. It is the o
 | subentries | 10 for each level | 20, 30 | **change** | D 1494 |
 | a line that runs over | 20 further in | 40 from the edge of the column | **change** | D 1495 |
 | between groups | 8 plus 3 | 10 plus 5 minus 3 | **change** | D 1496 |
+| below `thebibliography` | 0 | 10 | **change** | |
 | letters over the groups | there | none | *stays* ([5](#exceptions)) | D 1528 |
 
 ## The package `book`
@@ -462,7 +498,9 @@ These are no defaults. They were seen while measuring, and are not mended here.
 
 - A page of 550 has 45 lines, and in LaTeX 46: there the depth of the last line may hang below the text block, by `\maxdepth`. So the last line and the footnotes stand 2 to 2.8pt higher than LaTeX's.
 - A raised mark stands 4.8 above the line, by what the font's own table says, and LaTeX's 3.6; in a note 3.8 and 2.8.
-- The line after `multicols` is too near: 10.11pt below the last line of the columns in place of 12, as if the depth of the columns were taken off. The 12pt of `multicolsep` will hide it and not mend it.
+- The line after `multicols` was too near: 10.11pt below the last line of the columns in place of 12. It was set `lineskip` below the whole row, whose depth is that of all its lines but the first. It is a baseline's distance from the last line now, so with
+  `multicolsep` it is 24, as in LaTeX.
+- A line of centered text was half a space off the center where the source went on on a new line after its `\\`: that end of line was a space at the end of the line before. Mended.
 
 ## The other packages
 

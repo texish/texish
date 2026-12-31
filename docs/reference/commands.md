@@ -64,11 +64,11 @@ Those of [the packages](#commands-of-the-packages) are at the end.
 These are variables, given a value with `\set name {…}`. Each takes one kind of value, a length, a color, a word, and
 setting it to anything else is an error.
 
-**A** [`abovedisplayskip`](formulas.md) · [`adjdemerits`](paragraphs.md)
+**A** [`abovedisplayshortskip`](formulas.md) · [`abovedisplayskip`](formulas.md) · [`adjdemerits`](paragraphs.md)
 
-**B** [`baselineskip`](paragraphs.md) · [`belowdisplayskip`](formulas.md) · [`binoppenalty`](formulas.md) · [`bleed`](pages.md) · [`bottomfraction`](pages.md) · [`bottomnumber`](pages.md) · [`brokenpenalty`](pages.md)
+**B** [`baselineskip`](paragraphs.md) · [`belowdisplayshortskip`](formulas.md) · [`belowdisplayskip`](formulas.md) · [`binoppenalty`](formulas.md) · [`bleed`](pages.md) · [`bottomfraction`](pages.md) · [`bottomnumber`](pages.md) · [`brokenpenalty`](pages.md)
 
-**C** [`cancelcolor`](text.md) · [`cancelrule`](text.md) · [`cjklatinspace`](fonts.md) · [`clubpenalty`](pages.md) · [`codeabove`](code.md) · [`codebackground`](code.md) · [`codebar`](code.md) · [`codebarwidth`](code.md) · [`codebelow`](code.md) · [`codeblankpenalty`](code.md) · [`codeframe`](code.md) · [`codeframewidth`](code.md) · [`codekeeplines`](code.md) · [`codelang`](code.md) · [`codeleading`](code.md) · [`codelinepenalty`](code.md) · [`codemarkfill`](code.md) · [`codeminlines`](code.md) · [`codenotes`](code.md) · [`codenumberfirst`](code.md) · [`codenumbers`](code.md) · [`codenumbersep`](code.md) · [`codenumberstep`](code.md) · [`codepadding`](code.md) · [`codesize`](code.md) · [`codetheme`](code.md) · [`cropmarks`](pages.md)
+**C** [`cancelcolor`](text.md) · [`cancelrule`](text.md) · [`cjklatinspace`](fonts.md) · [`clubpenalty`](pages.md) · [`codeabove`](code.md) · [`codebackground`](code.md) · [`codebar`](code.md) · [`codebarwidth`](code.md) · [`codebelow`](code.md) · [`codeblankpenalty`](code.md) · [`codeframe`](code.md) · [`codeframewidth`](code.md) · [`codekeeplines`](code.md) · [`codelang`](code.md) · [`codeleading`](code.md) · [`codelinepenalty`](code.md) · [`codemarkfill`](code.md) · [`codeminlines`](code.md) · [`codenotes`](code.md) · [`codenumberfirst`](code.md) · [`codenumbers`](code.md) · [`codenumbersep`](code.md) · [`codenumberstep`](code.md) · [`codepadding`](code.md) · [`codesize`](code.md) · [`codetheme`](code.md) · [`columnsep`](pages.md) · [`cropmarks`](pages.md)
 
 **D** [`doublehyphendemerits`](paragraphs.md)
 
@@ -82,7 +82,7 @@ setting it to anything else is an error.
 
 **L** [`leftfill`](paragraphs.md) · [`leftskip`](paragraphs.md) · [`linepenalty`](paragraphs.md) · [`lineskip`](paragraphs.md) · [`lineskiplimit`](paragraphs.md) · [`linkcolor`](references.md)
 
-**M** [`mathsurround`](formulas.md) · [`monobreaklimit`](fonts.md)
+**M** [`mathsurround`](formulas.md) · [`monobreaklimit`](fonts.md) · [`multicolsep`](pages.md)
 
 **N** [`numerals`](fonts.md)
 
