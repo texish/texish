@@ -11,8 +11,8 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
   the first of the next line, so leave a space, `High water. // note`. The slashes of an address, `https://…`, are text, and so is a `//`
   in braces that close on the same line. There is no comment that ends within a line.
 - After a command that is a word, a space is there to end its name. After one that sets something, as `\TeX` does, it is also
-  a space in the text; after one that only changes something, as `\bfseries`, or is itself a space or fills one, as `\quad` and
-  `\hfill`, it is not.
+  a space in the text; after one that sets nothing you see, as `\bfseries`, `\noindent`, `\strut`, `\quad`, `\smallskip` or a macro of your own
+  that does no more, it is not. One that only keeps something in mind, as `\label`, leaves the space there would be without it.
 
 | Written | What it is |
 |---|---|
@@ -25,12 +25,14 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
 | `\@` | before a stop: it ends a sentence, though a capital is before it: `at NASA\@.` |
 | `\ignorespaces` | leaves out the space that comes next, for the end of a macro; the end of a line in the macro and that of the line it stands on both |
 
-After a full stop, a question mark, an exclamation mark and a colon the space is a third wider than between words, and it stretches more where the line has to be filled. After a comma
-and a semicolon it only stretches more. `\frenchspacing` makes all alike to the end of the group, and `\nonfrenchspacing` ends that.
+After a full stop, a question mark, an exclamation mark or a colon the space is a third wider than between words, and where a line is
+filled it stretches more: three times as much after the first three, and twice after a colon. After a semicolon and a comma
+it is as wide as between words, and stretches by a half and by a quarter more. So it is in English, and in text of
+no language; in others all spaces are alike. A closing quote or bracket after the mark changes nothing.
+`\frenchspacing` makes them all alike to the end of the group, and `\nonfrenchspacing` ends that.
 
 - A stop after a capital is taken for that of an initial, `J. Hale`, and one after `Mr`, `Dr`, `Prof` and other titles, or after a book of the Bible as `Gen`, for that of an abbreviation: the space is
   that between words.
-- In a language other than English all spaces are alike, as when `\selectlanguage{de}` has chosen one.
 
 ## Characters with a meaning
 

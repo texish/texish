@@ -10,7 +10,7 @@ A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a s
 
 | Command | What it does |
 |---|---|
-| a blank line, or `\par` | ends the paragraph |
+| a blank line, or `\par` | ends the paragraph. In [a box of one line](boxes.md#making-a-box) there is none to end, and it is warned of |
 | `\\` | ends the line, and the paragraph goes on; `\\[4pt]` leaves so much more space below it. In a table it ends the row |
 | `\newline` | ends the line, in a table too. In a box of one line, as `\hbox`, it is a space, with a warning, and so is `\\` |
 | `\noindent` | begins a paragraph without an indent |
@@ -33,6 +33,7 @@ A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a s
 | `hangindent` | an indent of its other lines; it ends with the paragraph | 0pt |
 | `hangafter` | after how many lines that begins; for a negative number, for how many it holds | 1 |
 | `runoverindent` | how much further in a line begins that the text ran on to, for poetry | 0pt |
+| `linestartspace` | 1 where space after `\\` sets the new line in, as in centered and ragged text and in `verse` | 0 |
 | `hsize` | the width of the lines, also `\hsize` in a length. `\textwidth`, `\linewidth` and `\columnwidth` are the same length wherever one is read, as in `0.5\textwidth` | that of the page's text |
 
 ```texish
@@ -72,10 +73,19 @@ The first paragraph of a document has an indent as every other has. The first be
 
 | Setting | What it is | Default |
 |---|---|---|
-| `spaceskip` | the space between two words; may stretch | that of the font |
-| `xspaceskip` | the space after a sentence and after a colon; 0 is for that of the font, which is a third wider than between words | 0pt |
+| `spaceskip` | the space between two words; may stretch. 0pt is that of the font | 0pt |
+| `xspaceskip` | the space after a sentence and after a colon; 0pt is that between words and what the font adds to it | 0pt |
 | `frenchspacing` | 1 where the space after every mark is as any other | 0 |
 | `emdashtie` | 1 where no line ends at the space before a dash | 1 |
+
+A space that is set holds to the end of the group, whatever the font is changed to; `\set spaceskip {0pt}` brings back the font's own, which
+goes with its size. With `spaceskip` alone the space after a sentence is that one too, with what the font adds, a third
+of its own space and in a monospaced font nothing, and stretches [as it does](text.md#words-spaces-and-paragraphs) after each mark. A tie `~` and `\ ` are as wide as
+`spaceskip`.
+
+```texish
+{\set spaceskip {6pt plus 2pt minus 1pt}The words of these lines stand further apart, and \textbf{bold ones too}.\par}
+```
 
 ## Breaking lines
 
@@ -168,7 +178,7 @@ Space that is written at the top of a page stays, as after `\newpage`; where a p
 
 | Command | What it does |
 |---|---|
-| `\hspace{12pt plus 1fil}` | space, which may stretch. It falls away where a line begins; that of `\hspace*{12pt}` does not. What comes after the braces is text: `a\hspace{6pt} b` has the space of the source as well |
+| `\hspace{12pt plus 1fil}` | space, which may stretch. It falls away [where a line begins](#space-where-a-line-begins); that of `\hspace*{12pt}` does not. What comes after the braces is text: `a\hspace{6pt} b` has the space of the source as well |
 | `\hfil` `\hfill` `\hss` | space that fills the line; `\hfill` goes before `\hfil`, and `\hss` may also shrink |
 | `\kern{-1pt}` | a fixed distance. A line ends at it only where a space comes straight after it, and then the distance is gone; after `~` no line ends there |
 | `\dotfill` `\hrulefill` | fill the line with dots, which stand under those of the lines above, or with a rule |
@@ -181,6 +191,23 @@ Space that is written at the top of a page stays, as after `\newpage`; where a p
 
 Name: \hrulefill\ Date: \hbox[to=80pt]{\hrulefill}
 ```
+
+### Space where a line begins
+
+Where a line ends by itself at a space, that space falls away. So does all that is written first after `\\` or `\newline`:
+`\hspace`, `\hfill`, `\quad`, `\,`, `\kern`, `~` and `\ `. `\hspace*` stays, and so do a rule or dots that fill the line, and
+space after something that is set, if only an empty `\mbox{}`. At the beginning of a paragraph space stays as well, after `\noindent`
+too.
+
+In centered and ragged text and in `verse` a line after `\\` begins as a paragraph does, as in LaTeX, and space there sets it in;
+after `\newline` it falls away there too. It is so wherever `linestartspace` is 1, but not in what has a place of its own in such a
+text: a `\parbox`, a `minipage`, a column of paragraphs, a float or a footnote.
+
+```texish
+\noindent Four beats\\\hspace*{20pt}and a rest
+```
+
+### Leaders
 
 After `\leaders` comes a box, `\hbox`, `\vbox` or a command that makes one, or a rule, `\hrule[height=2pt]` or `\vrule`, and then any
 glue: `\hfill`, `\hspace{0pt plus 1fil}`, or the bare `0pt plus 1fil`. A rule is as long as the space, and as thick as its `height` and
