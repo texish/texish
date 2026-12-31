@@ -41,7 +41,14 @@ data Setting(
 )
 
 // A face of a family whose file has been found.
-private data FoundCut(file: Asset, style: Set[string], ligatures: Set[char])
+private data FoundCut(
+    file: Asset,
+    style: Set[string],
+    ligatures: Set[char],
+
+    // The sizes that it is cut for, where the family has faces of its style for several.
+    sizes: Option[DesignSizes] = None,
+)
 
 // A family and the faces of it there are: those of the catalogue that are installed, or that a project brings, which are
 // looked for at the first question, and those a document registered. One that is `over` another has the faces of that, but for
@@ -73,7 +80,8 @@ private class Shelf(
         []
     None ->
       family.cuts.flatMap(cut ->
-        files.find(cut.file).ok.map(file -> FoundCut(file, cut.style, cut.ligatures)))
+        files.find(cut.file).ok.map(file ->
+          FoundCut(file, cut.style, cut.ligatures, cut.sizes)))
 
   // The name it has in the catalogue.
   name -> string = family.name
@@ -134,6 +142,18 @@ private class Shelf(
   // The face nearest to `style`, of those as near the first there is.
   nearest(style: Set[string]) -> Option[FoundCut] =
     cuts.flatMap(cut -> distance(style, cut.style).map(far -> (cut, far))).minByOption(_.1).map(_.0)
+
+  // Of the faces of the style nearest to `style`, the one that is cut for letters of `size` points, or for the sizes nearest to
+  // that.
+  nearest(style: Set[string], size: real) -> Option[FoundCut] = nearest(style).map(first ->
+    cuts
+      .filter(_.style == first.style)
+      .minBy(cut -> cut.sizes.fold((false, 0.0), sizes -> (not sizes.holds(size), sizes farFrom size))))
+
+  // The faces of the very style `style`, of which there are several where they are cut for different sizes.
+  allOf(style: Set[string]) -> Vector[FoundCut] = cuts.find(cut ->
+    isOfStyle(style, cut.style)).fold([], first -> cuts.filter(_.style == first.style).toVector)
+
   has(tag: string) -> bool = cuts.exists(_.style contains tag)
 
   add(cut: FoundCut)
@@ -144,8 +164,9 @@ private class Shelf(
   // The file whose absence is reported.
   wanted -> Option[string] = family.cuts.headOption.map(_.file)
 
-// The faces that the files `found` are for the typeface `name`. One whose style is not given is opened for it. Two of one style are an
-// error, for which `isPackage` says whether a manifest can part them.
+// The faces that the files `found` are for the typeface `name`. One whose style is not given is opened for it, and one of several of
+// a style whose sizes are not given, for those. Two of one style are an error where a size is of both, or one of them is for no sizes
+// that are known; `isPackage` says whether a manifest can part them.
 private facesIn(
     name: string,
     files: FontFiles,
@@ -157,15 +178,31 @@ private facesIn(
     val style = face.style match
       Some(given) -> given
       None -> styleIn(files.tables(files.face(file)?))
-    if faces.find(_.1.style == style) is Some((other, _))
-      val cure =
-        if isPackage then "its typeface.faces has to say the style of each"
-        else raw"take one of them out, or name each for its style, \setmainfont{…}[BoldFont=…]"
-      return Err(TexishError(
-        s"typeface '$name': $other and ${face.file} are both ${described(style)}: $cure"
-      ))
-    faces = faces :+ (face.file, FoundCut(file, style, face.ligatures))
-  Ok(faces.map(_.1))
+    faces = faces :+ (face.file, FoundCut(file, style, face.ligatures, face.sizes))
+  val several = faces.groupBy(_.1.style).filter((_, same) -> same.length > 1)
+  if several.isEmpty then return Ok(faces.map(_.1))
+  val sized = faces.traverse((called, cut) ->
+    val sizes =
+      if cut.sizes.isDefined or not several.contains(cut.style) then Ok(cut.sizes)
+      else files.face(cut.file).map(face ->
+        files.tables(face).designSizes.map((first, last) -> DesignSizes(first, last)))
+    sizes.map(found -> (called, cut with {sizes = found})))?
+  for ((called, cut), i) in sized.zipWithIndex
+    for (other, before) in sized.take(i) if before.style == cut.style
+      val both = s"typeface '$name': $other and $called are both ${described(cut.style)}"
+      (before.sizes, cut.sizes) match
+        (Some(some), Some(others)) ->
+          if some.common(others) is Some(size) then
+            val cure =
+              if isPackage then "its typeface.faces has to say the sizes of each, and none twice"
+              else "take one of them out"
+            return Err(TexishError(s"$both at $size points: $cure"))
+        _ ->
+          val cure =
+            if isPackage then "its typeface.faces has to say the style of each"
+            else raw"take one of them out, or name each for its style, \setmainfont{…}[BoldFont=…]"
+          return Err(TexishError(s"$both: $cure"))
+  Ok(sized.map(_.1))
 
 // The one of `brought` that has faces and is called `name`.
 private namedAmong(brought: Vector[BroughtTypeface], name: string) -> Option[BroughtTypeface] =
@@ -323,21 +360,24 @@ class DocumentFonts(
           (TypefaceFace(fs.fileName(font.path).getOrElse(font.path)), font)),
       ))
 
-  // The face that `other` asks for, for its style. One of small capitals has no letters cut as one.
-  private cutFor(other: OtherFace) -> Result[FoundCut, TexishError]
+  // The face that `other` asks for, for its style, at all the sizes that there is one for. One of small capitals has no letters cut
+  // as one.
+  private cutsFor(other: OtherFace) -> Result[Vector[FoundCut], TexishError]
     val shelf = shelfOf(other.typeface)?
-    val cut = shelf.cuts.find(cut -> isOfStyle(other.face, cut.style)).okOrElse(() ->
-      noSuchStyle(shownName(other.typeface), other.face, shelf))?
-    val ligatures =
-      if other.style contains "smallcaps" then cut.ligatures -- Ligatures.joined
-      else cut.ligatures
-    Ok(FoundCut(cut.file, other.style, ligatures))
+    val cuts = shelf allOf other.face
+    if cuts.isEmpty then
+      return Err(noSuchStyle(shownName(other.typeface), other.face, shelf))
+    Ok(cuts.map(cut ->
+      val ligatures =
+        if other.style contains "smallcaps" then cut.ligatures -- Ligatures.joined
+        else cut.ligatures
+      cut with {style = other.style, ligatures = ligatures}))
 
   override withFaces(
       typeface: string,
       faces: Vector[OtherFace],
   ) -> Result[string, TexishError]
-    val cuts = faces.traverse(cutFor)?
+    val cuts = faces.traverse(cutsFor)?.flatten
     val what = cuts.map(cut -> s"${listed(cut.style)}=${cut.file.identity}").mkString("\n")
     ownTypeface(s"$typeface\n$what", shownName(typeface), () ->
       Ok(shelfOf(typeface)?.withFaces(cuts)))
@@ -388,7 +428,7 @@ class DocumentFonts(
       None -> Ok(Option.when(kindOf(font.typeface) == Some(role), font))
 
   // The nearest there is to `choice`: the face of its very style, or that which [distance] is least for. A heavy weight
-  // the family lacks is drawn. Where text is set in another style than was asked for, that is warned of, once for each
+  // the family lacks is drawn. Of the faces of a style that are cut for different sizes it is the one for that of the letters. Where text is set in another style than was asked for, that is warned of, once for each
   // typeface and style. A style that has a word of no axis, or that names a member, has to be one of the typeface.
   override font(choice: FontChoice) -> Result[Font, TexishError]
     val style = choice.style.map(_.toLower).excl("regular")
@@ -403,7 +443,7 @@ class DocumentFonts(
       if choice.style.contains("allsmallcaps") then
         choice.style.excl("allsmallcaps").incl("smallcaps")
       else choice.style
-    shelf.nearest(wanted) match
+    shelf.nearest(wanted, choice.size) match
       Some(cut) -> make(choice, wanted, shelf, cut)
       None -> Err(noSuchStyle(shownName(choice.typeface), choice.style, shelf))
 
