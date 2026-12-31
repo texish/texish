@@ -79,7 +79,7 @@ An option is written in brackets before the arguments, `name=value`, and a comma
 Equality is one `=`. A condition is `true` or `false`, or a number, of which 0 is false. A text is neither, and an
 error: `given(title)` asks whether there is one. `given` is also the only way to name a variable that may not be set.
 
-The branches of an `\if` are text, also in an expression, so a value in one is written with `\the`:
+A space or the end of the line after `\else` sets nothing. The branches of an `\if` are text, also in an expression, so a value in one is written with `\the`:
 
 ```text
 \set a = {\if {given(gap)}\the{gap}\else 28\fi}   // with a bare gap, a would be the word "gap"
