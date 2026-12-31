@@ -2,6 +2,8 @@ module texish.highlight
 
 import avin.collections.mutable.{Map as MutableMap}
 
+import texish.code.languageNamed
+
 // Grammars by language name, each loaded once and kept for as long as the library is.
 //
 // `bundled` holds the grammars texish carries. A search may name other sources to look in first,
@@ -10,17 +12,19 @@ import avin.collections.mutable.{Map as MutableMap}
 class GrammarLibrary(val bundled: GrammarSource)
   // what loading the grammar at each place gave
   private val loaded = MutableMap[string, Result[Grammar, string]]()
+  // the scope name in the file at each place that was read for it, which is what other grammars ask by
+  private val scopes = MutableMap[string, Option[string]]()
 
   // The languages texish carries grammars for, sorted; none where they cannot be listed.
   languages() -> Vector[string] = bundled.languages().getOrElse([])
 
   // The grammar of `language`, from the first of `first` that has one, or else from the bundled
-  // grammars. An `Err` is the message for the document's author.
+  // grammars. A language may be called by a short name, `js`, and in letters of any case; a grammar whose file has
+  // the very name that is asked for comes before that. The grammars of the languages that stand within this one, as CSS
+  // does within HTML, are looked for in the same places. An `Err` is the message for the document's author.
   forLanguage(language: string, first: Vector[GrammarSource] = []) -> Result[Grammar, string]
-    for source in first :+ bundled
-      source.find(language) match
-        Some(place) -> return loaded.getOrElseUpdate(place, load(source, place))
-        None -> ()
+    if found(language, first) is Some((source, place))
+      return loaded.getOrElseUpdate(place, load(source, place, first))
     val have = languages().mkString(", ")
     val missing = s"no grammar bundled for code language '$language' (have: $have)"
     val file = grammarFileName(language)
@@ -28,14 +32,45 @@ class GrammarLibrary(val bundled: GrammarSource)
 
   // Whether there is a grammar of `language`, readable or not, in `first` or among the bundled ones.
   knows(language: string, first: Vector[GrammarSource] = []) -> bool =
-    (first :+ bundled).exists(_.find(language).isDefined)
+    found(language, first).isDefined
+
+  // Where the grammar of `language` is, and what reads it.
+  private found(language: string, first: Vector[GrammarSource]) -> Option[(GrammarSource, string)]
+    for name in [language, languageNamed(language)].distinct
+      for source in first :+ bundled
+        if source.find(name) is Some(place) then return Some((source, place))
+    None
 
   // Gives back every grammar loaded. One asked for after this is loaded anew.
   close()
     for grammar in loaded.values.flatMap(_.ok) do grammar.close()
     loaded.clear()
 
-  private load(source: GrammarSource, place: string) -> Result[Grammar, string]
+  private load(
+      source: GrammarSource,
+      place: string,
+      first: Vector[GrammarSource],
+  ) -> Result[Grammar, string]
     val text =
       source.read(place).mapErr(e -> s"cannot read grammar file '$place': ${e.kind.description}")?
-    Grammar.parse(text).mapErr(e -> s"grammar file '$place': $e")
+    Grammar.parse(text, scope -> textOf(scope, first)).mapErr(e -> s"grammar file '$place': $e")
+
+  // The text of the grammar whose scope name is `scope`. One that a document brings comes before a bundled one, whatever
+  // their files are called.
+  private textOf(scope: string, first: Vector[GrammarSource]) -> Option[string]
+    val own = placesOf(bundled)
+    val carried = own.map((_, place) -> place).toSet
+    val brought = first.flatMap(placesOf).filter((_, place) -> not carried.contains(place))
+    for (source, place) in brought ++ own
+      if scopeAt(source, place) == Some(scope) then return source.read(place).ok
+    None
+
+  // Where all the grammars of a source are, by the names of their languages.
+  private placesOf(source: GrammarSource) -> Vector[(GrammarSource, string)] =
+    source
+      .languages()
+      .getOrElse([])
+      .flatMap(language -> source.find(language).map(place -> (source, place)))
+
+  private scopeAt(source: GrammarSource, place: string) -> Option[string] =
+    scopes.getOrElseUpdate(place, source.read(place).ok.flatMap(Grammar.scopeName))

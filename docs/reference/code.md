@@ -57,9 +57,58 @@ Words of a script that the font of the code has not, as Arabic, Hindi or Amharic
 what follows comes right after them. What has two spaces or more before it in the source, as a column of comments, stays in its column if
 the words leave it room. Chinese and Japanese characters take two columns each.
 
-The languages are `algol`, `avin`, `b`, `bash`, `bib`, `bnf`, `c`, `clojure`, `emit`, `erlang`, `fortran`, `go`, `haskell`, `java`, `json`,
-`lisp`, `prolog`, `python`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `sysl`, `texish` and `usfm`. A grammar for another,
-`klingon.tmLanguage.json`, may stand beside the document.
+## Languages
+
+The languages are `algol`, `avin`, `b`, `bash`, `bib`, `bnf`, `c`, `clojure`, `cpp`, `csharp`, `css`, `emit`, `erlang`,
+`fortran`, `go`, `haskell`, `html`, `java`, `javascript`, `json`, `kotlin`, `lisp`, `markdown`, `php`, `prolog`, `python`,
+`ruby`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `swift`, `sysl`, `texish`, `toml`, `tsx`,
+`typescript`, `usfm`, `xml` and `yaml`.
+
+Most have a short name too, which may be written instead, and letters of either case do for all of them:
+
+| Language | Also |
+|---|---|
+| `bash` | `sh`, `shell`, `zsh`, `console` |
+| `bib` | `bibtex` |
+| `c` | `h` |
+| `clojure` | `clj` |
+| `cpp` | `c++`, `cc`, `cxx`, `hpp` |
+| `csharp` | `c#`, `cs` |
+| `erlang` | `erl` |
+| `fortran` | `f77`, `f90` |
+| `go` | `golang` |
+| `haskell` | `hs` |
+| `html` | `htm`, `xhtml` |
+| `javascript` | `js`, `jsx`, `mjs`, `cjs` |
+| `kotlin` | `kt`, `kts` |
+| `lisp` | `common-lisp` |
+| `markdown` | `md` |
+| `python` | `py` |
+| `ruby` | `rb` |
+| `rust` | `rs` |
+| `sql` | `postgresql`, `mysql`, `sqlite` |
+| `typescript` | `ts` |
+| `xml` | `svg`, `xsl`, `xslt` |
+| `yaml` | `yml` |
+
+`\codefile` knows the language by the ending of the file, `shop.rb`, or by the name of a `Makefile`, `Dockerfile`, `Gemfile` or `Rakefile`; `lang`
+says it for others. Two endings are shared, and there what the file holds decides: `.pl` is Perl or Prolog, and `.m` is Matlab or Objective-C.
+
+What stands in one language within another has its own colors: the CSS and JavaScript in a page of HTML, HTML around PHP, the code between
+the fences of Markdown, the assembly in C.
+
+```texish
+\begin{code}[html]
+<style>p { color: #336699; }</style>
+<p onclick="ring(4)">Four bells</p>
+\end{code}
+\begin{code}[C++]
+auto beats = std::vector<int>{1, 2, 3};
+\end{code}
+```
+
+A grammar for another language, `klingon.tmLanguage.json`, may stand beside the document, and so may a better one for a language of the list. It
+is a TextMate grammar, as most editors have them, and may ask for the rules of the others by their scope names.
 
 A listing with a number and a caption is `\begin{listing}` of [the package `document`](packages/document.md).
 
