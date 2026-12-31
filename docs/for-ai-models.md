@@ -247,6 +247,7 @@ These stop the run:
 | `\newcommand*{\greet}{…}` | `\newcommand takes no star` |
 | `\hbox[too=100pt]{x}` | `unknown option 'too' (it takes to, …); did you mean to?` |
 | `\fbox[60pt]{x}` | `\fbox takes no option in brackets; a frame of a width is \framebox[60pt]{…}` |
+| `\fbox \begin{center}…` | `\fbox takes an environment only in braces` |
 | `7 mod 2` | `write '%', not 'mod'` |
 | `\begin{table}[H]` | `'H' is no place for a float`; the places are `h`, `t`, `b`, `p` and `!` |
 | `\renewcommand{\topfraction}{0.9}` | `topfraction is a setting, and no macro is read there; write \set topfraction {…}` |

@@ -118,7 +118,7 @@ A path is drawn as one, with one color inside:
 | Command | What it does |
 |---|---|
 | `\path{…}` | draws what is in the braces; `radius`, `arrow=end`, `head`, `size` and `name` as above |
-| `\moveto{x y}` | begins at a point |
+| `\moveto{x y}` | begins at a point. A path begins with it, or with a shape |
 | `\lineto{x y}` | a line to a point |
 | `\curveto{x1 y1 x2 y2 x y}` | a curve to the last point, by two that pull it; `\quadto{x1 y1 x y}` by one |
 | `\rmoveto` `\rlineto` `\rcurveto` `\rquadto` | the same, counted from where the path is |
