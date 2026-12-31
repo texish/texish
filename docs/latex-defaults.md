@@ -193,6 +193,12 @@ From line to line with nothing stretched, which is what a test should hold to:
 | `\subsubsection` | 22.0 now, 26.00 | 17.0 now, 18.45 |
 | `\paragraph`, `\subparagraph` | 18.0 and 15.0 now, 26.00 | |
 
+What the table leaves open, as it is built:
+
+- `em` is the size of the type in texish and the font's own in LaTeX, where the bold cuts of Latin Modern have 1.125 and 1.15 times the size. So the space after the number is 1.125em, and 1.15em in `\subsubsection`.
+- A heading straight under another has the space below that one alone: 23.90 from `\section` to `\subsection`, 18.45 from there to the next, 21.90 from `\section` to `\paragraph`.
+- The first line of a heading has the leading of its style above it, 18 and not 12, whether the title has one line or more.
+
 ## Title and abstract
 
 | Default | texish now | LaTeX | Done | Place |
@@ -212,7 +218,11 @@ From line to line with nothing stretched, which is what a test should hold to:
 | its first line | flush | indented by 1.5em, and all its paragraphs | **change** | D 394 |
 | abstract → text | 12.0 | 18.0 | **change** | D 373 |
 
-The subtitle is texish's own. It keeps its size between the two others, 13, and stands 14 to 18pt below the title.
+The subtitle is texish's own. It keeps its size between the two others, 13, and stands 17.6pt below the title.
+
+As it is built: the space from the author to the date is .947em, since the box of LaTeX's authors takes half a point off the 1em. An indent of 1.5em in the abstract is 13.87 in LaTeX, whose em at 9pt is 9.25, and so 1.541em here. The margins are 2.5em of the text
+when the package is loaded, as LaTeX's are. An abstract with text above it has 19.0 from that to "Abstract". Without a date, or without an author, neither a line nor a space is left; LaTeX leaves the line of a missing author empty, and warns of it. Under a heading "Abstract"
+is 20.90 from it, and in the midst of a paragraph LaTeX has 13.67 in place of 15.67 below the word: that is an accident of its lists, and is not taken.
 
 ## Contents and lists
 
