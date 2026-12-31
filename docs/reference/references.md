@@ -81,7 +81,7 @@ written by hand.
 
 | Command | What it does |
 |---|---|
-| `\newcounter{rule}` | a counter, at 0; `\newcounter{rule}[section]` is within `section` from the start. It is an error where there is one already |
+| `\newcounter{rule}` | a counter, at 0; `\newcounter{rule}[section]` is within `section` from the start |
 | `\stepcounter{rule}` | adds 1, and sets back those within it |
 | `\addtocounter{rule}{2}` `\setcounter{rule}{7}` | adds a number, or sets it |
 | `\value{rule}` | what it is, `value("rule")` in an expression |
