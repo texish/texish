@@ -235,7 +235,7 @@ The bag of \autoref{bag} in \autoref{walk}, \nameref{walk}, is on page \pageref{
 This prints: The bag of item 2 in Section 1, The walk, is on page 1.
 
 The words are macros, to be redefined for another language: `\sectionname`, `\subsectionname`, `\subsubsectionname`,
-`\appendixname`, `\figurename`, `\tablename`, `\listingname`, `\codelinename`, `\equationname`, `\itemname` and `\footnotename`.
+`\paragraphname`, `\subparagraphname`, `\appendixname`, `\figurename`, `\tablename`, `\listingname`, `\codelinename`, `\equationname`, `\itemname` and `\footnotename`.
 
 ## The table of contents
 
@@ -976,6 +976,7 @@ and `centerbelow`.
 | `\tablename` | Table | `\indexcontinuedname` | continued |
 | `\listingname` | Listing | `\seename`, `\alsoname` | see, see also |
 | `\codelinename` | Line | `\glossaryname`, `\acronymname` | Glossary, Abbreviations |
+| `\paragraphname` | Paragraph | `\subparagraphname` | Subparagraph |
 
 ## For writers of packages
 
