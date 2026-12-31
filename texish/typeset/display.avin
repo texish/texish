@@ -5,8 +5,9 @@ import texish.engine.{Mode, Param, VerticalMode}
 import texish.lang.{Outcome, TexishError}
 
 import texish.layout.{
-  AboveDisplaySkip, BelowDisplaySkip, Box, Flex, HBox, Metrics, Part, To, filGlue, hbox, hspace,
-  inhibitBreak, penalty, placed, vspace
+  AboveDisplayShortSkip, AboveDisplaySkip, Aligned, BelowDisplayShortSkip, BelowDisplaySkip, Box,
+  Flex, Glue, HBox, HeadingSkip, Metrics, Part, To, filGlue, hbox, hspace, inhibitBreak, penalty,
+  placed, vspace, zeroGlue
 }
 
 import texish.math.{ArrayBox, EquationNumber, strutAscent, strutDescent}
@@ -39,19 +40,31 @@ data DisplayLine(
 private val lastResort = inhibitBreak - 1
 
 // The room for a display between the figures beside it: the list it goes on, how far the room begins from the left margin,
-// how wide it is, and what a figure takes at the right.
-data DisplayRoom(galley: VerticalMode, atLeft: real, width: real, atRight: real)
+// how wide it is, what a figure takes at the right, and the space that comes below the display.
+data DisplayRoom(galley: VerticalMode, atLeft: real, width: real, atRight: real, below: Glue)
 
 impl DisplayRoom
   // Adds a line of the display, `width` wide.
   private add(line: Box) -> Outcome = galley.addBeside(line, (atLeft, atRight))
 
 private isAboveDisplay(item: Box) -> bool = item.content match
-  Flex(glue) -> glue.source == AboveDisplaySkip
+  Flex(glue) -> glue.isAboveDisplay
   _ -> false
+
+// What decides on the spaces around a display: whether they may be the short ones, with how far from the margin where reading
+// begins the formula is in a room of a given width, and whether its number is on a line of its own above it.
+data DisplaySpaces
+  Usual
+  ByLineAbove(begins: real -> real)
+  NumberAbove
 
 // Displayed formulas, on the vertical list between `\abovedisplayskip` and `\belowdisplayskip`. The one has no place at
 // the head of a box, nor the other at its foot.
+//
+// As in TeX a formula that begins more than two ems past the end of the line above it is set between
+// `\abovedisplayshortskip` and `\belowdisplayshortskip`: the end of that line leaves room enough. So is one with no line of
+// text above it, but a block, a heading or another display, whose own space parts the two. A display of several lines
+// takes the whole width, and never has these.
 impl Typesetting
   // Sets a displayed formula, with its number where it has one.
   //
@@ -62,8 +75,16 @@ impl Typesetting
   // The number is where the reading of a line ends, or where it begins if it is one of `\leqno`: at the right or the
   // left, and the other way round in text read from the right.
   //
+  // As in TeX there is no space between the display and the text on the side where the number has a line of its own.
+  //
+  // One that `fillsLines`, as a `split` does, has the spaces of a display of several lines.
+  //
   // In a line there is no place for a display: the formula stands there as it is, its number after it.
-  placeDisplay(formula: Box, number: Option[EquationNumber]) -> Outcome
+  placeDisplay(
+      formula: Box,
+      number: Option[EquationNumber],
+      fillsLines: bool = false,
+  ) -> Outcome
     val first = number.exists(_.onLeft)
     val onLeft = first != engine.params.isOn(Param.parDir)
     val shown = number.map(_.box).filter(_.width > 0.0)
@@ -72,23 +93,30 @@ impl Typesetting
       galley: VerticalMode -> galley
       _ -> return engine.add(shown.fold(formula, box -> hbox([formula, hspace(quad), box])))
     val whole = formula.width + shown.fold(0.0, quad + _.width)
-    val place = beginDisplay(galley, whole, formula.height)?
+    // how far from the left margin the formula is in a `room`, and from the margin where reading begins
+    val leftIn = (room: real) ->
+      val margin = (room - formula.width) / 2.0
+      shown match
+        Some(box) if whole <= room and margin < 2.0 * box.width ->
+          margin + (if onLeft then box.width / 2.0 else -box.width / 2.0)
+        _ -> margin
+    val begins = (room: real) ->
+      if engine.params.isOn(Param.parDir) then room - leftIn(room) - formula.width
+      else leftIn(room)
+    val ownLine = shown.isDefined and whole > engine.params.number(Param.hsize)
+    val spaces: DisplaySpaces =
+      if first and shown.isDefined then if ownLine then NumberAbove else Usual
+      elif fillsLines then Usual
+      else ByLineAbove(begins)
+    val place = beginDisplay(galley, whole, formula.height, spaces = spaces)?
     val room = place.width
     val fromRight = engine.params.isOn(Param.parDir)
     val end = shown match
       None ->
         place.add(centred(formula, room)?)?
         DisplayEnd((room - formula.width) / 2.0 - quad, formula.descent)
-      Some(box) if formula.width + quad + box.width <= room ->
-        val margin = (room - formula.width) / 2.0
-        val beside = margin - box.width / 2.0
-        val left =
-          if margin >= 2.0 * box.width
-            margin
-          elif onLeft
-            box.width + beside
-          else
-            beside
+      Some(box) if whole <= room ->
+        val left = leftIn(room)
         val line = lineOf(DisplayLine(formula, left, Some(box)), room, onLeft)
         place.add(line)?
         val free = if fromRight then left else room - left - formula.width
@@ -105,7 +133,8 @@ impl Typesetting
         place.add(lines(1))?
         val free = if first then (room - formula.width) / 2.0 - quad else room
         DisplayEnd(free, lines(1).descent, underNumber = not first)
-    endDisplay(place, end)
+    val below = if ownLine and not first then zeroGlue from BelowDisplaySkip else place.below
+    endDisplay(place with {below = below}, end)
 
   // Sets in `place` a display of `lines`, each an item of the list, so that a page may end between two of them where its `cost`
   // lets it. In one higher than a page it may between any two. `after` is what a page costs that ends below the display, where
@@ -142,24 +171,59 @@ impl Typesetting
 
   // The space above a display, at which no page ends unless `\predisplaypenalty` lets it, with `lead` more, and the room
   // there for one `width` wide and `height` high. It stands between the figures beside it if it fits there whole, and
-  // else goes down past them.
+  // else goes down past them. `spaces` says what the space is, and that below the display, which the room has.
   beginDisplay(
       galley: VerticalMode,
       width: real,
       height: real,
       lead: real = 0.0,
+      spaces: DisplaySpaces = Usual,
   ) -> Result[DisplayRoom, TexishError]
     // the space is below an initial that the display goes under
     galley.clearInitials()?
-    galley.addAboveDisplay(engine.params.glue(Param.aboveDisplaySkip) from AboveDisplaySkip)?
+    val params = engine.params
+    val usual = params.glue(Param.aboveDisplaySkip) from AboveDisplaySkip
+    val below = params.glue(Param.belowDisplaySkip) from BelowDisplaySkip
+    val measure = params.number(Param.hsize)
+    val isShort = spaces match
+      ByLineAbove(begins) ->
+        galley.roomBeside(width, usual.natural + height).exists((left, right) ->
+          val margin = if params.isOn(Param.parDir) then right else left
+          endAbove(galley).forall(end ->
+            margin + begins(measure - left - right) > end + 2.0 * engine.font.size))
+      _ -> false
+    val (above, after) =
+      if isShort
+        (
+          params.glue(Param.aboveDisplayShortSkip) from AboveDisplayShortSkip,
+          params.glue(Param.belowDisplayShortSkip) from BelowDisplayShortSkip,
+        )
+      elif spaces is NumberAbove
+        (zeroGlue from AboveDisplaySkip, below)
+      else
+        (usual, below)
+    galley.addAboveDisplay(above)?
     // the penalty is above that space and below any there was before, at which a page may end as at any other
     if galley.items.lastOption.exists(isAboveDisplay)
       val cost = engine.params.number(Param.preDisplayPenalty).toInt
       galley.list.insert(galley.items.length - 1, penalty(cost))
     if lead > 0.0 then engine.add(vspace(lead))?
     val (atLeft, atRight) = galley.roomFor(width, height)?
-    val measure = engine.params.number(Param.hsize)
-    Ok(DisplayRoom(galley, atLeft, measure - atLeft - atRight, atRight))
+    Ok(DisplayRoom(galley, atLeft, measure - atLeft - atRight, atRight, after))
+
+  // How far from the margin where reading begins the line of text ends that is above what comes next, or `None` where there is
+  // none, but the end of a block or a display, a heading, or nothing.
+  private endAbove(galley: VerticalMode) -> Option[real]
+    if galley.spaceAbove.exists(glue -> glue.partsBlocks or glue.source == HeadingSkip) then
+      return None
+    val fromRight = engine.params.isOn(Param.parDir)
+    galley.items.findLast(_.isMaterial).map(item ->
+      val (line, shift) = item.content match
+        Aligned(inner, by) -> (inner, by)
+        _ -> (item, 0.0)
+      val free = freeAtEnd(line, fromRight)
+      if fromRight then engine.params.number(Param.hsize) - shift - free
+      else shift + line.width - free)
 
   // The space below a display in `place` whose last line ends as `end` says. A page that ends there costs `asked`, or else
   // what `\postdisplaypenalty` says.
@@ -171,7 +235,7 @@ impl Typesetting
     // a page may end at the space as it is
     val cost = asked.getOrElse(engine.params.number(Param.postDisplayPenalty).toInt)
     if cost != 0 then engine.penalty(cost)?
-    engine.glue(engine.params.glue(Param.belowDisplaySkip) from BelowDisplaySkip)?
+    engine.glue(place.below)?
     handler.endBlock()?
     val was = lastDisplay
     handler.variables.whenUndone(() -> lastDisplay = was)

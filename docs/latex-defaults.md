@@ -338,6 +338,14 @@ LaTeX's `\footnotesep` is another thing than texish's `footnotesep`: the height 
 TeX takes the short spaces where the last line of the text above ends more than 2em before the formula begins; at `align` it never does. Measured: text →
 formula 12 and formula → text 18, where it is 22 and 22 otherwise. It is the one thing on this page that a reader sees most often in a mathematical text.
 
+What else was measured, and is done as in LaTeX:
+
+- A formula with no line of text above it, but a heading, a list or another formula, has the short spaces. The space of the block or the heading above parts the two, and from one formula to the next it is 18.
+- A `split` in an `equation` has the usual spaces, an `aligned` may have the short ones. A `multline` begins 3 further down.
+- A formula with its number at the left, `\leqno`, has the usual spaces. Where the number has no room beside the formula, there is no space on the side where its line is.
+
+A blank line before a formula makes no difference in texish: the line above counts as it does without. LaTeX sets an empty line there, 24 from the text to the formula in place of 12, which its guides warn of.
+
 ## The index and the list of works
 
 | Default | texish now | LaTeX | Done | Place |
