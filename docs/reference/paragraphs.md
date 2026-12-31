@@ -193,6 +193,7 @@ Space that is written at the top of a page stays, as after `\newpage`; where a p
 | Command | What it does |
 |---|---|
 | `\hspace{12pt plus 1fil}` | space, which may stretch. It falls away [where a line begins](#space-where-a-line-begins); that of `\hspace*{12pt}` does not. What comes after the braces is text: `a\hspace{6pt} b` has the space of the source as well |
+| `\unskip` | takes away the space that stands last, between words or by one of these commands. Where something else stands last, as a `\kern` or a `\quad`, it does nothing. Between paragraphs it takes away that of a `\vspace` before it, while that is on the page that is being filled |
 | `\hfil` `\hfill` `\hss` | space that fills the line; `\hfill` goes before `\hfil`, and `\hss` may also shrink |
 | `\kern{-1pt}` | a fixed distance. A line ends at it only where a space comes straight after it, and then the distance is gone; after `~` no line ends there |
 | `\dotfill` `\hrulefill` | fill the line with dots, which stand under those of the lines above, or with a rule |
