@@ -59,30 +59,47 @@ the words leave it room. Chinese and Japanese characters take two columns each.
 
 ## Languages
 
-The languages are `algol`, `avin`, `b`, `bash`, `bib`, `bnf`, `c`, `clojure`, `cpp`, `csharp`, `css`, `emit`, `erlang`,
-`fortran`, `go`, `haskell`, `html`, `java`, `javascript`, `json`, `kotlin`, `lisp`, `markdown`, `php`, `prolog`, `python`,
-`ruby`, `rust`, `scala`, `scheme`, `simula`, `smalltalk`, `sml`, `sql`, `swift`, `sysl`, `texish`, `toml`, `tsx`,
-`typescript`, `usfm`, `xml` and `yaml`.
+The languages are `algol`, `assembly`, `avin`, `b`, `bash`, `bib`, `bnf`, `c`, `clojure`, `cpp`, `csharp`, `css`, `dart`,
+`diff`, `dockerfile`, `elixir`, `emit`, `erlang`, `fish`, `fortran`, `fsharp`, `go`, `graphql`, `haskell`, `hocon`, `html`,
+`ini`, `java`, `javascript`, `json`, `jsonc`, `julia`, `kotlin`, `latex`, `less`, `lisp`, `lua`, `make`, `markdown`,
+`matlab`, `objective-c`, `ocaml`, `pascal`, `perl`, `php`, `powershell`, `prolog`, `python`, `r`, `ruby`, `rust`, `scala`,
+`scheme`, `scss`, `simula`, `smalltalk`, `sml`, `sql`, `swift`, `sysl`, `tex`, `texish`, `toml`, `tsx`, `typescript`, `usfm`,
+`xml`, `yaml` and `zig`.
 
 Most have a short name too, which may be written instead, and letters of either case do for all of them:
 
 | Language | Also |
 |---|---|
+| `assembly` | `asm`, `nasm`, `gas` |
 | `bash` | `sh`, `shell`, `zsh`, `console` |
 | `bib` | `bibtex` |
 | `c` | `h` |
 | `clojure` | `clj` |
 | `cpp` | `c++`, `cc`, `cxx`, `hpp` |
 | `csharp` | `c#`, `cs` |
+| `diff` | `patch` |
+| `dockerfile` | `docker`, `containerfile` |
+| `elixir` | `ex`, `exs` |
 | `erlang` | `erl` |
 | `fortran` | `f77`, `f90` |
+| `fsharp` | `f#`, `fs` |
 | `go` | `golang` |
+| `graphql` | `gql` |
 | `haskell` | `hs` |
 | `html` | `htm`, `xhtml` |
+| `ini` | `cfg` |
 | `javascript` | `js`, `jsx`, `mjs`, `cjs` |
+| `jsonc` | `json5` |
+| `julia` | `jl` |
 | `kotlin` | `kt`, `kts` |
 | `lisp` | `common-lisp` |
+| `make` | `makefile`, `mk` |
 | `markdown` | `md` |
+| `matlab` | `octave` |
+| `objective-c` | `objc`, `obj-c`, `objectivec` |
+| `ocaml` | `ml` |
+| `pascal` | `delphi` |
+| `powershell` | `ps1`, `pwsh` |
 | `python` | `py` |
 | `ruby` | `rb` |
 | `rust` | `rs` |
