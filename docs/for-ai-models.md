@@ -71,7 +71,6 @@ the commands do on a line before the first, so look there before you say these a
 | `\thetask` for a counter of your own | `\arabic{task}` |
 | `\lstlisting` `minted` | `\begin{code}[python]…\end{code}` |
 | `tikzpicture` | `\picture{…}`, or the packages `diagram`, `plot`, `circuit` |
-| `\framebox[60pt]{x}` | `\fbox{\makebox[60pt]{x}}` |
 | `\bibliography{refs}` | `\usepackage{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
 | `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
@@ -247,7 +246,7 @@ These stop the run:
 | `\usepackage[draft]{document}` | `a package takes no options in brackets` |
 | `\newcommand*{\greet}{…}` | `\newcommand takes no star` |
 | `\hbox[too=100pt]{x}` | `unknown option 'too' (it takes to, …); did you mean to?` |
-| `\framebox[60pt]{x}` | `\framebox takes no option in brackets; a box of a width is \framebox{\hbox[to=60pt]{…}}` |
+| `\fbox[60pt]{x}` | `\fbox takes no option in brackets; a frame of a width is \framebox[60pt]{…}` |
 | `7 mod 2` | `write '%', not 'mod'` |
 | `\begin{table}[H]` | `'H' is no place for a float`; the places are `h`, `t`, `b`, `p` and `!` |
 | `\renewcommand{\topfraction}{0.9}` | `topfraction is a setting, and no macro is read there; write \set topfraction {…}` |

@@ -56,7 +56,8 @@ its depth too, so that two of one height are as high as each other.
 
 | Command | What it does |
 |---|---|
-| `\fbox{…}` `\framebox{…}` | a frame around words on one line |
+| `\fbox{…}` | a frame around words on one line |
+| `\framebox[60pt][r]{…}` | the same in a width, that of the frame; the content is placed as by `\makebox`, and warned of where it is too wide |
 | `\colorbox{lightblue}{…}` | a color behind them |
 | `\fcolorbox{navy}{lightblue}{…}` | a frame and a color |
 

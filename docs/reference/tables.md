@@ -20,7 +20,7 @@ Birch & 87.25 & as far as berth 9 \\
 
 | Option | What it is | Default |
 |---|---|---|
-| `width` | how wide the table is, a length or a part of the line, `0.5\linewidth`; `X` columns take what the others leave, and without any the spaces between the columns grow. LaTeX has `tabular*` and `tabularx` for this | its own width |
+| `width` | how wide the table is, a length or a part of the line, `0.5\linewidth`; `X` columns take what the others leave, and without any the spaces between the columns grow. What is too wide for it stands out at the right, with a warning. LaTeX has `tabular*` and `tabularx` for this | its own width |
 | `pos` | which line stands on that of the text: the first, `t`, the last, `b`, or the middle, `c`. It needs no name, `\begin{tabular}[t]{…}` | `c` |
 
 ## Columns
