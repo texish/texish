@@ -24,7 +24,7 @@ A small page.
 | `textwidth` `textheight` | the size of the text, also `width` and `height`; the margins follow from it |
 | `centering` | the text in the middle of the paper; `hcentering` and `vcentering` are for one direction |
 | `twoside` | printed on both sides: left and right pages differ. It is a switch as `landscape` is, and `twoside=false` turns it off |
-| `binding=right` | bound at the right, for a script that is read from there |
+| `binding=right` | bound at the right, for a script that is read from there; `\rtl` before anything else does it too. The PDF says so, and a viewer that shows two pages side by side has the first at the right |
 | `headsep` `footskip` | from the line at the head to the text, and from the text to the line at the foot |
 | `bleed` `innerbleed` `marks` `turnpages` | see [for a printer](#for-a-printer) |
 
