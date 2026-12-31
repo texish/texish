@@ -293,7 +293,12 @@ setting, `parsep`, 4 plus 2 minus 1, which `itemsep` is added to. **A package th
 | lines | ragged | justified | *stays* ([3](#exceptions)) | D 860 |
 | between two notes | 5 | 5 | *alike* | D 859 |
 
-LaTeX's `\footnotesep` is another thing than texish's `footnotesep`: the height of the strut of a note. texish's is the space above the rule, which LaTeX calls `\skip\footins`. The page of settings should say so.
+LaTeX's `\footnotesep` is another thing than texish's `footnotesep`: the height of the strut of a note. texish's is the space above the rule, which LaTeX calls `\skip\footins`. The page of settings should say so. LaTeX's rule goes 3 back up into that space, so texish's 6 are its 9.
+
+- The 1.8em and the 1em are of Latin Modern at 8pt, whose em is 8.5: 15.3 and 8.5. They are kept as parts of the size, 1.9125 and 1.0625, for every typeface.
+- A marker that is wider than that, as a word is, begins at the margin and has a space after it. LaTeX lets it stick out to the left of the text.
+- On a page that is ragged the notes stay at the very foot. LaTeX sets them right below the text there.
+- The first line of a `\marginpar` is level with the line it is written in, whatever the size of either.
 
 ## Figures, tables and captions
 
@@ -320,6 +325,15 @@ LaTeX's `\footnotesep` is another thing than texish's `footnotesep`: the height 
 | `booktabs`: spaces | 1.72 above a rule, 2.80 below | the same | *alike* | `table_mode.avin` 450 |
 | `longtable`: above and below | 12 plus 4 minus 4 | the same | *alike* | D 1258 |
 | `fboxsep`, `fboxrule` | 3, 0.4 | the same | *alike* | `known_variables.avin` 70 |
+
+**Where a float goes** is LaTeX's, but for this:
+
+- The order of the letters says what is tried first, `[bt]` the foot and then the top. LaTeX takes any order as "here, top, foot, page".
+- A float that is too high for the part of the page that its places have, and does not ask for `p`, goes there all the same, if a fifth of the page is left for text, and else has a page of floats. LaTeX keeps it, and every one after it, to the end of the document.
+- What needs a page to itself and is written where the page is still empty has that page at once.
+- The limits do not hold in `multicols`, where `p` means the top of a column.
+
+The line after a float in the text is spaced from the line before the float, as in LaTeX. `!` goes past a `\suppressfloats` too.
 
 ## Formulas and theorems
 
@@ -446,7 +460,8 @@ that follow from the first.
 
 These are no defaults. They were seen while measuring, and are not mended here.
 
-- A figure set in the text stands 1pt too low. From the line above to its top it is 15.05pt, of which 12 are `intextsep` and 2.05 the depth of the line; `lineskip` is added once more. LaTeX has 13.94.
+- A page of 550 has 45 lines, and in LaTeX 46: there the depth of the last line may hang below the text block, by `\maxdepth`. So the last line and the footnotes stand 2 to 2.8pt higher than LaTeX's.
+- A raised mark stands 4.8 above the line, by what the font's own table says, and LaTeX's 3.6; in a note 3.8 and 2.8.
 - The line after `multicols` is too near: 10.11pt below the last line of the columns in place of 12, as if the depth of the columns were taken off. The 12pt of `multicolsep` will hide it and not mend it.
 
 ## The other packages
