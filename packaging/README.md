@@ -69,7 +69,8 @@ A program that is tried from its build needs the typefaces too, in the `fonts` o
 makes such a folder, of links. Beside it go links to `packages`, `hyphenation`, `grammars` and `words` of the working copy.
 The packages with repositories of their own are links there, so clone these beside texish's. `TEXISHHOME=<directory>` names the whole to texish.
 
-The tests that read real fonts look for them in `../../texish-old/fonts`, and pass without them, saying so.
+The tests that read real fonts look for them in `../../texish-old/fonts`, and pass without them, saying so. The files of the
+catalogue that are not there are looked for in `../font-tree/fonts`, which `link-fonts.zsh` makes.
 
 ## Installing without Homebrew
 
