@@ -302,12 +302,18 @@ The description of a typeface names the sizes of a cut, from the first up to but
 
 ```hocon
 faces = [
-  { file = "fonts/LatinModernRoman/lmroman8-regular.otf", style = "regular", sizes = "7.5-8.5" }
   { file = "fonts/LatinModernRoman/lmroman10-regular.otf", style = "regular", sizes = "9.5-11" }
+  { file = "fonts/LatinModernRoman/lmroman5-regular.otf", style = "regular", sizes = "-5.5" }
+  { file = "fonts/LatinModernRoman/lmroman17-regular.otf", style = "regular", sizes = "15-" }
 ]
 ```
 
-- Without `sizes` a file is asked: the feature `size` of its table `GPOS`, which Latin Modern has, or the optical sizes in its table `OS/2`. A folder of cuts
+- **Latin Modern has the sizes of LaTeX's font definitions** (`t1lmr.fd`, `t1lmss.fd` and `t1lmtt.fd`), and not those that its files say. These differ at one place: a file of 17 points says that it is for 14 and more, where
+  LaTeX takes the one for 12 up to 15, and up to 15.5 in the sans-serif. So `\Large`, 14.4, is in the cut for 12.
+- Regular has cuts for 5 to 10, 12 and 17, bold for 5 to 10 and 12, italic for 7 to 10 and 12, slanted for 8 to 10, 12 and 17; the sans-serif for 8 to 10, 12 and 17, upright and oblique; the monospaced for 8 to 10 and 12, upright. All else
+  has one cut, for 10. So has Latin Modern Math: formulas do not change.
+
+- Without `sizes` a file is asked, if there is another of its style: the feature `size` of its table `GPOS`, which Latin Modern has, or the optical sizes in its table `OS/2`. A folder of cuts
   so needs no manifest, and a document no option.
 - **The cut is that whose sizes hold the size of the letters as drawn**, after `Scale`. If none does it is the nearest. What a `\scalebox` or a drawing
   does to them later does not count.
