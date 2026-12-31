@@ -194,7 +194,7 @@ which nobody hears twice in one night unless the fog is thick and the keeper has
 |---|---|
 | `\begin{landscape}…\end{landscape}` | content that is wider than it is high, on the next page, turned a quarter; the text goes on filling this one. See [below](#a-page-on-its-side) |
 | `\shipout[label=cover]{…}` | a page made of this alone, from the corner of the paper, with no head, foot or number. `folds={…}` marks where a cover is folded |
-| `\pagecolor{ivory}` | the color of the paper, for all pages from this one on |
+| `\pagecolor{ivory}` | the [color of the paper](color.md#the-color-of-the-paper), for this page and all after it; `\nopagecolor` takes it back |
 
 ### A page on its side
 
