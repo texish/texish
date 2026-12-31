@@ -229,6 +229,14 @@ A figure with a number and a caption is an environment of [`document`](packages/
 
 `wrapsep` is the distance from the text, 12pt, and `wrappenalty`, 10000, how bad it is to end a page beside a figure.
 
+- **A figure with no room** above the foot of its page goes to the next, whatever comes after it, and so does a heading right above it.
+  In columns it goes to the next column. One that is higher than a page begins a page of its own, with the text beside it, and a warning
+  says by how much it is too high.
+- **A second figure at the same margin** stands `intextsep` below the first, and the text goes on beside both. Where there is no room for it
+  there, it goes to the next page.
+- **A figure at the other margin** stands beside the first if that leaves room for text between them, and else below it. None begins
+  above one that was written before it.
+
 ```texish
 \wrapbox{right}{90pt}{\picture[width=90pt, height=50pt]{\fill{lightblue}\rect{0 0 90 50}}}
 The text that comes after the box goes around it, line after line, and where the box ends the lines are as wide as the

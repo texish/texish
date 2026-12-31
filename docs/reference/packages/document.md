@@ -548,6 +548,9 @@ with the capitals of the first line beside it, and at the head of a page it is a
 
 `\clearwrap` moves what follows below the figure. A heading, a listing and a framed box go below it by themselves.
 
+A figure that has no room above the foot of its page goes to the next. A second one at the same margin stands `\intextsep` below the
+first, with the text beside both; one at the other margin stands beside the first if there is room for text between the two.
+
 ```texish
 \begin{wrapfigure}{l}{1.2in}
 \picture[width=1.2in, height=0.8in]{\fill{lightsteelblue}\rect{0 0 1.2in 0.8in}}
