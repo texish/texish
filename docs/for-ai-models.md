@@ -231,7 +231,7 @@ These stop the run:
 |---|---|
 | `\section{x}` without `\usepackage{document}` | `Unknown command: \section`, and `Unknown environment 'itemize'` for a list |
 | `\begin{document}` | `Unknown environment 'document'` |
-| `\usepackage{tikz}` | `\usepackage: module 'tikz' not found` |
+| `\usepackage{tikz}` | `tikz: drawing is in texish itself; leave the line out`; for a package that nobody knows `module 'name' not found` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}` |
 | `\set n += {1}` | `what is computed stands in braces: \set n = {n + …}` |
 | `\color[HTML]{14213d}` | `a colour is written with its code or its parts and no model, as \color{#14213d}` |
@@ -259,5 +259,6 @@ These give **no message**, and a page that is wrong. Look for them before you ha
 | Written | What comes out |
 |---|---|
 | `% a comment` | the comment, printed |
+| `\setlength{\topsep}{3pt}` | the space as it was; it is `\set listabove {3pt}` and `\set listbelow {3pt}` |
 | `\set sum = {…}` in a table, used after it | the value from before the table; write `\global\set` |
 | `word// note` and a word on the next line | the two words joined: a comment takes the end of its line. Leave a space before it |
