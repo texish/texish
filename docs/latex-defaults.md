@@ -52,7 +52,7 @@ With marks in the margin and LaTeX's space after a sentence 282 lines are the sa
 | foot of the page | ragged | ragged | *alike* | D 95 |
 | page number | centered at the foot, 10pt | the same | *alike* | D 109 |
 | head | none | none | *alike* | |
-| gap of columns, rule between them | 1em, none | `columnsep` 10, none | *alike* | `page_matter.avin` 410 |
+| gap of columns, rule between them | 1em, none | `columnsep` 10, none | **change**: `columnsep`, the same at 10pt | `page_matter.avin` 410 |
 | space around `multicols` | 0 | 12 plus 4 minus 3 (package `multicol`) | **change** | `page_matter.avin` 398 |
 | two columns for the whole document | there is no option | text 469 wide, no margins but 1in | not a default | |
 
@@ -255,6 +255,15 @@ setting, `parsep`, 4 plus 2 minus 1, which `itemsep` is added to. **A package th
 | `description`: indent of the text | 22 | 25 | **change**, with the first line | D 1099 |
 | `noitemsep`, `nosep` | as in `enumitem` | the same, with `parsep` | **change**: `parsep` with them | D 1036 |
 
+So it is built, with what LaTeX has where these rows say nothing:
+
+- A quotation counts as a level, as in LaTeX: one in an item is set in by 22 and has the spaces of the second level, and so has a list in a quotation. `center`, `flushleft` and `flushright` take the space of the level they are in.
+- The mark of an item goes by the lists of its own kind around it, so the first `enumerate` in an `itemize` has 1. and not (a). It went by all lists.
+- `sublistabove`, `sublistbelow` and `subitemsep` are those of the second level, with `subparsep` beside them, and `subsublistabove`, `subsublistbelow` and `subsubparsep` those from the third on.
+- A list deeper than the fourth level goes on as the fourth does. LaTeX has 1em there, and stops after the sixth.
+- Three differences are left, none of them in the tables. After a blank line a list of the third level or deeper stands 2pt further from the text, as all blocks do, where LaTeX has 1. A listing in the second level and deeper has the 8pt of any
+  other, where LaTeX has 4 and 2. A list that an item begins with has its first mark on a line of its own, where LaTeX puts it beside that of the item.
+
 ## Quotations, verse and centered text
 
 | Default | texish now | LaTeX | Done | Place |
@@ -274,6 +283,9 @@ setting, `parsep`, 4 plus 2 minus 1, which `itemsep` is added to. **A package th
 | `verbatim`: above and below | 0 | 8 plus 2 minus 4, and 2 more after a blank line | **change**: the space of a block | `listings.avin` 249 |
 | `code`: above and below | 0 | 6 plus 2 minus 2 in `listings`, which has no size of its own either | **change**: that of `verbatim` | `listings.avin` 249 |
 | typeface of `code` | JetBrains Mono | that of the text in `listings`; `minted` and `verbatim` the monospaced family | **change** | `listings.avin` 92 |
+
+The space between the paragraphs of a quotation is `quoteparsep` and does not follow `parsep`: a document or a package that has its lists close, with `parsep` 0, would else have quotations whose paragraphs nothing tells apart. In a listing with a caption the
+spaces are those of the caption and of the whole, and the code in it has none of its own. Centered and ragged lines keep the margins of the list or quotation they are in, as in LaTeX; `center` in an item was centered on the page.
 
 ## Footnotes and notes in the margin
 
@@ -447,7 +459,9 @@ that follow from the first.
 These are no defaults. They were seen while measuring, and are not mended here.
 
 - A figure set in the text stands 1pt too low. From the line above to its top it is 15.05pt, of which 12 are `intextsep` and 2.05 the depth of the line; `lineskip` is added once more. LaTeX has 13.94.
-- The line after `multicols` is too near: 10.11pt below the last line of the columns in place of 12, as if the depth of the columns were taken off. The 12pt of `multicolsep` will hide it and not mend it.
+- The line after `multicols` was too near: 10.11pt below the last line of the columns in place of 12. It was set `lineskip` below the whole row, whose depth is that of all its lines but the first. It is a baseline's distance from the last line now, so with
+  `multicolsep` it is 24, as in LaTeX.
+- A line of centered text was half a space off the center where the source went on on a new line after its `\\`: that end of line was a space at the end of the line before. Mended.
 
 ## The other packages
 
