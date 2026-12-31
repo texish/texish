@@ -82,7 +82,7 @@ setting it to anything else is an error.
 
 **L** [`leftfill`](paragraphs.md) · [`leftskip`](paragraphs.md) · [`linepenalty`](paragraphs.md) · [`lineskip`](paragraphs.md) · [`lineskiplimit`](paragraphs.md) · [`linestartspace`](paragraphs.md) · [`linkcolor`](references.md)
 
-**M** [`mathsurround`](formulas.md) · [`monobreaklimit`](fonts.md) · [`multicolsep`](pages.md)
+**M** [`mathsurround`](formulas.md) · [`maxdepth`](pages.md) · [`monobreaklimit`](fonts.md) · [`multicolsep`](pages.md)
 
 **N** [`numerals`](fonts.md)
 

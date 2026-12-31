@@ -49,6 +49,7 @@ With marks in the margin and LaTeX's space after a sentence 282 lines are the sa
 | `headsep` | 18, to the baseline of the head | 25, to the bottom of a box 12 high, and the baseline of the head is on that | **change**: 25 | P 390 |
 | `footskip` | 24 | 30 | **change** | P 391 |
 | `topskip` | 10 | 10 | *alike* | D 92 |
+| `maxdepth` | none: the depth of the last line had to fit | 5, half of `topskip` | **change**: 5 | |
 | foot of the page | ragged | ragged | *alike* | D 95 |
 | page number | centered at the foot, 10pt | the same | *alike* | D 109 |
 | head | none | none | *alike* | |
@@ -57,6 +58,14 @@ With marks in the margin and LaTeX's space after a sentence 282 lines are the sa
 | two columns for the whole document | there is no option | text 469 wide, no margins but 1in | not a default | |
 
 The text of the same 60 paragraphs is 5 pages long now and 7 with LaTeX's block.
+
+**A page is as high as its last baseline.** The depth of the last line hangs below the block, up to `maxdepth`; what is deeper counts. As measured in LaTeX:
+
+- Without notes the last baseline of a full page is at the foot of the block, `\raggedbottom` or not. With notes it is that of the last note, whose last line is as deep as a strut.
+- Text above notes fits by its last baseline too. Its depth goes into the space above the notes, which shrinks for it, and so above a float at the foot. A float counts with all its depth: nothing hangs below one.
+- Columns end as a page does.
+
+Ten pages of text with notes and floats, seven with notes and six without either end at the same lines as LaTeX's, where `clubpenalty`, `widowpenalty` and `parskip` are the same.
 
 **The block goes by the paper and the size of the type**, so it is computed and is no four numbers. What LaTeX does was found from the papers and sizes measured; this gives them all, to within the point that LaTeX rounds down to:
 
@@ -496,7 +505,9 @@ that follow from the first.
 
 These are no defaults. They were seen while measuring, and are not mended here.
 
-- A page of 550 has 45 lines, and in LaTeX 46: there the depth of the last line may hang below the text block, by `\maxdepth`. So the last line and the footnotes stand 2 to 2.8pt higher than LaTeX's.
+- A page of 550 had 45 lines, and in LaTeX 46: there the depth of the last line may hang below the text block, by `\maxdepth`. The last line and the footnotes stood 2 to 2.8pt higher than LaTeX's. Mended: see [the page](#the-page).
+- A page with footnotes was ended before the space above them had shrunk, which LaTeX does first, so some had a line less. Mended.
+- On a ragged page texish's footnotes are at the foot of the page, and LaTeX's straight below the text.
 - A raised mark stands 4.8 above the line, by what the font's own table says, and LaTeX's 3.6; in a note 3.8 and 2.8.
 - The line after `multicols` was too near: 10.11pt below the last line of the columns in place of 12. It was set `lineskip` below the whole row, whose depth is that of all its lines but the first. It is a baseline's distance from the last line now, so with
   `multicolsep` it is 24, as in LaTeX.
