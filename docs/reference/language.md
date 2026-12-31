@@ -89,7 +89,7 @@ The branches of an `\if` are text, also in an expression, so a value in one is w
 
 `+ - * / % ^` and parentheses, as anywhere; `%` is the remainder. `*` is always written: `2 * n`, not `2n`. Units are
 `pt pc in cm mm em ex`. A length and a number make a length: `\the{2in + 1pt}` is `145pt`, and `(2in + 1pt) / 1pt` the
-bare 145.
+bare 145. A number is printed with all its digits, `\the{1 / 10000}` as 0.0001.
 
 ```texish
 \set gap = {12pt} \set edge = {4pt} \set n = {2} \set x = {20} \set y = {15}
