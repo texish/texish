@@ -3,7 +3,7 @@ module texish.typeset
 import avin.collections.mutable
 
 import texish.engine.{
-  BlockWatch, Engine, HorizontalMode, Mode, ParagraphMode, VerticalMode, isParameter
+  BlockWatch, Engine, HBoxMode, HorizontalMode, Mode, ParagraphMode, VerticalMode, isParameter
 }
 
 import texish.lang.{
@@ -30,11 +30,12 @@ private data Pause
   // Nothing: something has been set since, or there was none.
   Over
 
-  // A space, to be set when something follows in the same list, the one in `mode`.
-  Due(mode: Mode)
+  // A space, to be set when something follows in the same list, the one in `mode`. In a box of one line `parted` is where
+  // the author has ended a paragraph since, which is warned of when something follows.
+  Due(mode: Mode, parted: Option[Position] = None)
 
-  // The end of a line that a command has taken, which sets no space.
-  Taken(mode: Mode)
+  // The end of a line that a command has taken, which sets no space, or that of a paragraph in a box of one line.
+  Taken(mode: Mode, parted: Option[Position] = None)
 
   // The end of a paragraph, which has been ended.
   Ended(mode: Mode)
@@ -172,8 +173,8 @@ class TypesettingHandler(
     // a line break is a space already, or the end of a paragraph, in the list it was in, and nothing in any other
     val broken = pause match
       Over -> false
-      Due(seen) -> seen == engine.mode
-      Taken(seen) -> seen == engine.mode
+      Due(seen, _) -> seen == engine.mode
+      Taken(seen, _) -> seen == engine.mode
       Ended(seen) -> seen == engine.mode
     if broken and engine.mode is not ReadingMode then Ok(())
     else if lineEnd then engine.lineEnd(tying)
@@ -202,7 +203,9 @@ class TypesettingHandler(
 
   // One line break is a space, set when something follows it, and one that ends a blank line ends the
   // paragraph.
-  override newline() -> Outcome
+  override newline() -> Outcome = newlineAt(None)
+
+  override newlineAt(place: Option[Position]) -> Outcome
     if diverted("\n") then return Ok(())
     val blank = not lineHasContent
     lineHasContent = false
@@ -213,8 +216,8 @@ class TypesettingHandler(
         watchBlock(galley, blank)
         Ok(())
       line: HorizontalMode -> pause match
-        Due(seen) if seen == line -> endLine(line, blank)
-        Taken(seen) if seen == line -> endLine(line, blank)
+        Due(seen, _) if seen == line -> endLine(line, blank, place)
+        Taken(seen, _) if seen == line -> endLine(line, blank, place)
         Ended(seen) if seen == line -> Ok(())
         _ ->
           pause = Due(line)
@@ -222,11 +225,31 @@ class TypesettingHandler(
       _ -> Ok(())
 
   // The end of a line whose space is settled: a blank one ends the paragraph.
-  private endLine(line: HorizontalMode, blank: bool) -> Outcome =
-    if blank then
+  private endLine(line: HorizontalMode, blank: bool, place: Option[Position]) -> Outcome =
+    if not blank then Ok(())
+    elif line is ParagraphMode then
       pause = Ended(line)
       engine.endParagraph()
-    else Ok(())
+    else
+      partLine(line, place)
+      Ok(())
+
+  // The end of a paragraph, which the author has written at `place` if there is one. In a box of one line it ends nothing.
+  endParagraphAt(place: Option[Position]) -> Outcome = engine.mode match
+    line: HBoxMode if not outputSuppressed and not capturing ->
+      partLine(line, place)
+      Ok(())
+    _ -> engine.endParagraph()
+
+  // Notes the end of a paragraph in `line`, which has only one. The space that is due before it stays due, and the end of a
+  // line after it is none.
+  private partLine(line: HorizontalMode, place: Option[Position])
+    val hasContent = line.items.exists(box -> not box.isSpace and not box.isControl)
+    val at = place.filter(_ -> line is HBoxMode and line.hasOneLine and hasContent)
+    pause = pause match
+      Due(seen, parted) if seen == line -> Due(line, parted orElse at)
+      Taken(seen, parted) if seen == line -> Taken(line, parted orElse at)
+      _ -> Taken(line, at)
 
   // A space that is due from the line before stays so.
   override passLineEnd() -> Outcome = engine.mode match
@@ -236,7 +259,10 @@ class TypesettingHandler(
       Ok(())
     line: HorizontalMode ->
       lineHasContent = false
-      if pause is not Due(seen) or seen != line then pause = Taken(line)
+      pause = pause match
+        Due(seen, _) if seen == line -> pause
+        Taken(seen, _) if seen == line -> pause
+        _ -> Taken(line)
       Ok(())
     _ -> newline()
 
@@ -257,10 +283,16 @@ class TypesettingHandler(
   // centres what comes next, as in `\centerline{`, or that sets it to one side. What builds a box calls this before it begins one, so
   // that the space is set in front of the box.
   flushSpace() -> Outcome
-    val due = pause match
-      Due(line: HorizontalMode) -> line == engine.mode and not line.isOpening
-      _ -> false
+    val (due, parted) = pause match
+      Due(line: HorizontalMode, at) if line == engine.mode -> (not line.isOpening, at)
+      Taken(line, at) if line == engine.mode -> (false, at)
+      _ -> (false, None)
     pause = Over
+    if parted.isDefined and not isIsolated and not isReprint
+      warning(
+        raw"a box of one line has no second paragraph; \parbox and \vbox have several, and \shortstack has lines",
+        parted,
+      )
     if due then engine.lineEnd(tying) else Ok(())
 
   // Adds `box` to what is being built, unless output is being dropped.
@@ -293,7 +325,7 @@ class TypesettingHandler(
   // in the line.
   besideText[A](body: () -> A) -> A
     val outer = pause
-    defer if outer is Due(line) and line == engine.mode then pause = outer
+    defer if outer is Due(line, _) and line == engine.mode then pause = outer
     body()
 
   // Runs `body`, which sets something apart from the text, as a running head is: nothing of the state of the

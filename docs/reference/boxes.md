@@ -18,6 +18,9 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 | `\vtop{…}` | the same, hanging from the first line |
 | `\vcenter{…}` | in a formula: the same, about the height of a minus sign |
 
+`\mbox`, `\makebox`, `\hbox` and the frames below are boxes of one line. An empty line in one is a space, and `\par` nothing; between two
+things in the box both are warned of, as `\\` is. For several paragraphs take `\parbox` or `\vbox`, and for short lines `\shortstack`.
+
 `\hbox`, `\vbox` and `\vtop` take a size in brackets, `\hbox[to=3cm]{…}`, or by how much they are larger than their own, `\vbox[spread=6pt]{…}`. LaTeX's `\hbox to 3cm{…}` is not
 there. An `\hbox` also has the options `within`, a width beyond which there is a warning, and `order=line`, which has the first thing at the right in a text that is read from there. With
 `reported` there is no warning where the box is wider than the text: it is for a macro that has given a better one itself.

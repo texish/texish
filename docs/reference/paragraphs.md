@@ -10,7 +10,7 @@ A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a s
 
 | Command | What it does |
 |---|---|
-| a blank line, or `\par` | ends the paragraph |
+| a blank line, or `\par` | ends the paragraph. In [a box of one line](boxes.md#making-a-box) there is none to end, and it is warned of |
 | `\\` | ends the line, and the paragraph goes on; `\\[4pt]` leaves so much more space below it. In a table it ends the row |
 | `\newline` | ends the line, in a table too. In a box of one line, as `\hbox`, it is a space, with a warning, and so is `\\` |
 | `\noindent` | begins a paragraph without an indent |
