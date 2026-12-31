@@ -291,6 +291,14 @@ The language says where words are parted at the end of a line, how quotations ar
 A word is parted between two letters that the font draws as one, too: `dif-ferent` with an ff, `dif-fi-cult` with an ffi. In the
 languages of India at least two letters stay on either side of the hyphen, a letter being a consonant, or several joined, with the signs on it.
 
+Capitals, small letters and small capitals are those of the language. In Turkish and Azeri i and İ are one letter, and ı and I another:
+`\MakeUppercase{ilik}` gives İLİK there, and `\textsc{ilik}` has the dots too, in typefaces without rules for Turkish as well. Lithuanian
+keeps the dot of a small i under an accent, and has none in the capital.
+
+```texish
+\MakeUppercase{ilik} \selectlanguage{tr} \MakeUppercase{ilik ılık} \textsc{ilik ılık}
+```
+
 The PDF says which language most of its text is in, so that a program that reads it aloud pronounces it right. In a document that is
 not in English, say its language even if nothing in it is parted, as in Japanese.
 
