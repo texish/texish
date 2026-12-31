@@ -33,7 +33,7 @@ A length has a unit, `pt pc in cm mm em ex`; a number alone is points. Where a s
 | `hangindent` | an indent of its other lines; it ends with the paragraph | 0pt |
 | `hangafter` | after how many lines that begins; for a negative number, for how many it holds | 1 |
 | `runoverindent` | how much further in a line begins that the text ran on to, for poetry | 0pt |
-| `linestartspace` | 1 where space after `\\` or `\newline` sets the new line in, for poetry | 0 |
+| `linestartspace` | 1 where space after `\\` sets the new line in, as in centered and ragged text and in `verse` | 0 |
 | `hsize` | the width of the lines, also `\hsize` in a length. `\textwidth`, `\linewidth` and `\columnwidth` are the same length wherever one is read, as in `0.5\textwidth` | that of the page's text |
 
 ```texish
@@ -189,7 +189,11 @@ Name: \hrulefill\ Date: \hbox[to=80pt]{\hrulefill}
 Where a line ends by itself at a space, that space falls away. So does all that is written first after `\\` or `\newline`:
 `\hspace`, `\hfill`, `\quad`, `\,`, `\kern`, `~` and `\ `. `\hspace*` stays, and so do a rule or dots that fill the line, and
 space after something that is set, if only an empty `\mbox{}`. At the beginning of a paragraph space stays as well, after `\noindent`
-too. In a poem, and wherever `linestartspace` is 1, it sets the line in.
+too.
+
+In centered and ragged text and in `verse` a line after `\\` begins as a paragraph does, as in LaTeX, and space there sets it in;
+after `\newline` it falls away there too. It is so wherever `linestartspace` is 1, but not in what has a place of its own in such a
+text: a `\parbox`, a `minipage`, a column of paragraphs, a float or a footnote.
 
 ```texish
 \noindent Four beats\\\hspace*{20pt}and a rest
