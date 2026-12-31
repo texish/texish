@@ -16,7 +16,7 @@ In the last column **change** means that LaTeX's value is taken, *alike* that no
 
 - `clubpenalty` and `widowpenalty` stay 10000. LaTeX, as measured here, has 150 for both.
 - `emergencystretch` stays 3em. LaTeX has 0.
-- Marks hang in the margin (protrusion) from the start. LaTeX does it only with `microtype`. In the commit measured here it is still off (P 377, and `docs/reference/paragraphs.md` 116 says so), so it is to be turned on where that is not done already.
+- Marks hang in the margin (protrusion) from the start. LaTeX does it only with `microtype`. In the commit measured here it was still off (P 377).
 - Listings, `code` too, are in the monospaced family of the document, and no longer in JetBrains Mono.
 - The text block, the space around formulas and floats, `headsep`, `footskip` and `parskip` are LaTeX's, as in the tables here.
 
