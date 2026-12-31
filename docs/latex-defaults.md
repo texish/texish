@@ -230,6 +230,11 @@ The subtitle is texish's own. It keeps its size between the two others, 13, and 
 | lowest level | subsubsection | the same in `article`, `tocdepth` 3 | *alike* | |
 | figures and tables: indent, number | 0, its width and 8 | 1.5em, a box of 2.3em | **change** | D 735, 736 |
 
+The box of the number is 1.5em for a section too, and the box of the page is the margin at the right of a section's title. A title of many lines goes on where titles begin, also one without a number. Two things are texish's: a number too wide
+for its box moves its title to 0.3em after it, where LaTeX prints the one over the other (`10.10` leaves 0.2pt), and a page number too wide for its box keeps to the margin. Titles of many lines stay ragged, as headings are.
+
+`secnumdepth` and `tocdepth` are counters as in LaTeX, 3 in `document`.
+
 ## Lists
 
 LaTeX has the space between two items in two parts, `itemsep` and `parsep`; the second is also between the paragraphs of an item. texish has only the first, and the paragraphs of an item are set as those of the text. So there is a new
@@ -357,6 +362,7 @@ A blank line before a formula makes no difference in texish: the line above coun
 | subentries | 10 for each level | 20, 30 | **change** | D 1494 |
 | a line that runs over | 20 further in | 40 from the edge of the column | **change** | D 1495 |
 | between groups | 8 plus 3 | 10 plus 5 minus 3 | **change** | D 1496 |
+| below `thebibliography` | 0 | 10 | **change** | |
 | letters over the groups | there | none | *stays* ([5](#exceptions)) | D 1528 |
 
 ## The package `book`
