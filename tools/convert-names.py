@@ -39,6 +39,9 @@ OWN = {
     'vskip': 'vspace', 'hskip': 'hspace', 'include': 'input', 'use': 'usepackage', 'usename': 'UseName', 'addtohook': 'AddToHook',
     'usehook': 'UseHook', 'columns': 'multicols', 'pdfinfo': 'hypersetup', 'def': 'newcommand', 'gdef': 'newcommand',
 }
+# Commands whose first argument is a name, which stands in braces also where a macro hands it on, `\\UseHook{\\name}`.
+NAMED = set("""usehook UseHook addtohook AddToHook use usepackage include input begin end language selectlanguage foreign foreignlanguage
+    newcounter stepcounter setcounter addtocounter value""".split())
 FUNCTIONS = {'upcase': 'MakeUppercase', 'downcase': 'MakeLowercase'}
 # Commands that are new. A variable of a document that has one of these names is not what `\name` is any more.
 TAKEN = {name for name in list(NAMES.values()) + list(OWN.values()) if name.isalpha()} | {
@@ -365,6 +368,11 @@ def bare(s):
     return s[1:-1] if s.startswith('{') and partner(s, 0) == len(s) - 1 else s
 
 
+def typed(fields):
+    """The types of the `fields` of a file of data, `sold=number, opened=date`, whatever stands between a field and its type."""
+    return re.sub(r'\s*:\s*(?=(?:number|text|truth|date)\s*(?:,|$))', '=', fields)
+
+
 def held(value, names=()):
     """The value of an option as it stands in brackets: in braces only where it would be misread without."""
     plain = re.sub(r'\\.', '', value)
@@ -515,6 +523,7 @@ class Converter:
     engine = None
 
     def __init__(self, options=(), packages=(), known=None, reading=(), given=None):
+        self.lets = set()
         self.options = set(options)
         self.given = given or {}  # the files that are converted together, by their names, the packages among them
         self.folders = [os.path.abspath(p) for p in packages]
@@ -683,6 +692,8 @@ class Converter:
         first = self.pass_over(source, found, strict, raws, start)[1]
         self.quiet -= 1
         out, self.last = self.pass_over(source, first, strict, raws, start)
+        # in an expression they are a text in quotes, `readdata("lines.csv", types: "opened=date")`
+        out = re.sub(r'''(\btypes:\s*(["']))([^"'\n]*)(?=\2)''', lambda m: m[1] + typed(m[3]), out)
         return self.in_comments(out) if strict else out
 
     @staticmethod
@@ -702,6 +713,7 @@ class Converter:
         self.scopes, self.learned, self.here = [Scope('document')], learned, Learned()
         self.branches, self.switches, self.reach = [], [[]], None
         self.mine = set()  # the macros that this source has defined first
+        self.lets = set()  # the names that \let has given a meaning
         self.scopes[0].names.update(start or {})
         out = show(self.run(read(source, strict, raws)))
         done = Learned()
@@ -868,12 +880,18 @@ class Converter:
         node = items[i]
         name = node.text
         kind = self.kind_of(name)
+        if name in NAMED and kind is None:
+            self.brace_name(items, i + 1)
         if name in ('pageno', 'footnoteno') and kind in (None, 'variable'):
             return self.page_number(items, i)
         if kind in ('param', 'variable'):
             if kind == 'variable' and name in TAKEN and not self.frame():
                 self.note(node.at, f'\\{name} is a command of texish now, and no more the variable {name}; give that another name')
+            if kind == 'variable':
+                self.not_sure(items, i, 'a variable')
             return [command(self.newer(name), node.at)], i + 1
+        if name in self.lets and self.is_own(name):
+            self.not_sure(items, i, 'given a meaning by \\let')
         if name.isalpha() and not (self.is_own(name) and name not in RUN):
             rule = getattr(self, 'do_' + name, None)
             if rule:
@@ -891,6 +909,21 @@ class Converter:
         if name in NAMES and not self.is_own(name):
             return self.renamed(items, i)
         return self.with_amounts(items, i, command(self.newer(name), node.at))
+
+    def brace_name(self, items, i):
+        """Puts the parameter or variable that comes next, and stands for a name, in braces."""
+        k = past(items, i, 0)
+        if k < len(items) and items[k].kind == 'cs' and self.is_value(items[k].text):
+            items[i:k + 1] = [group([items[k]], items[k].at)]
+
+    def not_sure(self, items, i, what):
+        """Lists a call by the name of a command that has changed, where the name is something of the document's own."""
+        name = items[i].text
+        k = past(items, i + 1, 0)
+        if name in NAMES and is_group(items, k):
+            self.note(items[i].at, f'\\{name} is {what} here, and stays; if texish\'s is meant, it is \\{NAMES[name]}')
+        elif name in OWN and (is_group(items, k) or name in ('def', 'gdef')):
+            self.note(items[i].at, f'\\{name} is {what} here, and stays; if texish\'s is meant, it is \\{OWN[name]}')
 
     def renamed(self, items, i):
         node, new = items[i], NAMES[items[i].text]
@@ -1122,7 +1155,12 @@ class Converter:
             elif word in ('on', 'off') and option.name and macro:
                 self.note(option.at, f'\\{name}: {option.name}={word}, but {option.name} is not declared as a switch, with true or false')
             is_new |= option.is_old or now != option.name or value != (None if option.value is None else show(option.value))
-            turned.append(Option(now, self.keyed(value) if now == 'by' and option.is_old else value, option.gap, option.at))
+            if now == 'by' and option.is_old:
+                value = self.keyed(value)
+            elif name == 'readdata' and now == 'types' and value is not None:
+                was, value = bare(value), '{' + typed(bare(value)) + '}'
+                is_new |= value != '{' + was + '}'
+            turned.append(Option(now, value, option.gap, option.at))
         if not is_new:
             return items[start:end]
         lead, turned = self.unnamed(name if not macro else '', turned) if any(o.is_old for o in found) else ('', turned)
@@ -1138,7 +1176,8 @@ class Converter:
         shown = ''
         for n, option in enumerate(turned):
             separator = '' if not n else ',' + option.gap if '\n' in option.gap else ', '
-            is_key = option.name == 'by' and re.fullmatch(r'\{\\\w+\}', option.value or '')
+            is_key = (option.name == 'by' and re.fullmatch(r'\{\\\w+\}', option.value or '')
+                      or name == 'readdata' and option.name == 'types' and option.value is not None)
             value = option.value if option.value is None or is_key else held(option.value, names)
             shown += separator + (option.name if value is None else value if option.name is None else f'{option.name}={value}')
         return [text(lead + ('[' + shown + ']' if turned else ''), items[start].at)]
@@ -1474,6 +1513,7 @@ class Converter:
                 return [items[i]], i + 1
             raise Skip('\\let without its two names')
         self.define(new, reach, 'macro', self.macro(old))
+        self.lets.add(self.newer(new))
         now = old
         if self.kind_of(old) is None or self.newer(old) != old:
             now = NAMES.get(old, self.newer(old))

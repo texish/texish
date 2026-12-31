@@ -2,7 +2,7 @@
 
 How one place of a document names another, and what is gathered from all of it: the table of contents, an index, the outline that
 a reader of PDF shows. The headings, captions and citations that use these are in the packages
-[`document`](packages/document.md), [`book`](https://github.com/texish/book/blob/v1.0.0/README.md) and [`bibliography`](https://github.com/texish/bibliography/blob/v1.0.0/README.md).
+[`document`](packages/document.md), [`book`](https://github.com/texish/book/blob/v1.1.0/README.md) and [`bibliography`](https://github.com/texish/bibliography/blob/v1.1.0/README.md).
 
 ## Links
 

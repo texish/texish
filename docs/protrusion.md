@@ -229,7 +229,7 @@ not named, has what the rule gives. A letter with an accent goes with the letter
 - **Figures at the margin and initials.** What a figure takes from a line is as before, and marks hang into its gap of 12pt. The gap of 3pt at an initial is too small, so nothing hangs there.
 - **Boxes around text and tables.** In type of 10 points `.”` goes out by 7.5pt and `“` by 4.7pt, and a frame has a padding of 3pt and a cell one of 6pt. The prototype hung them there all the same: the quotation mark lay
   on the rule of the frame, and `dear,”` stood against that of the cell. Hence the em of room in section 3.
-- **Columns.** The gap of `\columns` goes from 1 em to 1.5 em. At 1 em the prototype set `it is,” have` across the gap as if it were one line; at 1.5 em two columns are two.
+- **Columns.** The gap of `multicols` goes from 1 em to 1.5 em. At 1 em the prototype set `it is,” have` across the gap as if it were one line; at 1.5 em two columns are two.
 - **Lists.** The prototype hung the `“` of `“An item,”` as well, and it stood against the bullet. So the first line of an item does not hang there.
 - **PDF.** Letters keep their order, and a negative kern is no space. The text of the 107 pages is the same to the letter with and without, but for hyphens. A tagged PDF, when there is one, sees no difference. There is
   no HTML output.
@@ -317,4 +317,4 @@ with it. microtype's name for it is `expansion`, in the same `\microtypesetup`.
 
 **Decided here**, and to be changed by a word: amounts from the outlines and no tables; names and units of microtype; centered lines are centered by their letters; nothing hangs in rows with `\hfill` and in the contents, in
 boxes, in monospaced text, after an indent or a label, and in Chinese and Japanese; all light marks at an edge hang together; `!`, `?`, dashes and the ellipsis stay in; nothing hangs where there is less than an em of room, so not in `\fbox`, in cells and at an initial as they are
-by themselves; the gap of `\columns` is 1.5 em; no letter is moved in; `opbd` is not read; `\usepackage{microtype}` is an error with advice.
+by themselves; the gap of `multicols` is 1.5 em; no letter is moved in; `opbd` is not read; `\usepackage{microtype}` is an error with advice.

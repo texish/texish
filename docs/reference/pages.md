@@ -93,7 +93,7 @@ document has outside every group, and so are the spaces and margins of the lines
 The number of the page is the counter `page`: `\setcounter{page}{7}` numbers this page 7, and `\value{page}` is what it is. A
 [counter](references.md#counters) that is within it begins again on each page. A document that prints its
 numbers in another way defines `\renewcommand{\thepage}{\roman{page}}`; [`document`](packages/document.md) and
-[`book`](https://github.com/texish/book/blob/v1.0.0/README.md) have a page number and a running head ready made.
+[`book`](https://github.com/texish/book/blob/v1.1.0/README.md) have a page number and a running head ready made.
 
 **Marks** tell a head what is on its page. `\mark{…}` leaves a text, and the head reads `\firstmark`, the first on the page,
 `\botmark`, the last, `\topmark`, the last of the page before, or `\headmark`, the one that holds at the top. `\submark{…}` is a second

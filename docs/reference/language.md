@@ -453,7 +453,8 @@ name:
   the first option without its name, as in `\recipe[4 = 2 + 2]{Bread}`.
 - After the last argument a bracket belongs to the command only straight after the brace, so in `\bell{Ash} [sic]` it is text.
 - Where an argument is wanted and the command has no option, a `[` is an error; a bracket itself is written `{[}`.
-- An argument has no name in a call and cannot be left out. In `\oven{425}, and`, where `\oven` takes two, the second is the comma, and there is a warning of that. An empty argument is written `{}`.
+- An argument has no name in a call and cannot be left out. In `\oven{425}, and`, where `\oven` takes two, the second is the comma, and there is a warning of that, as there is for `\textcolor{red}, hot`. An empty argument is written `{}`.
+- An argument without braces is one word, one command or one formula: `\underline $x + y$` is `\underline{$x + y$}`.
 
 **A parameter with `value`** takes an expression, and is the number, the length or the list that it gives. Without `value` a parameter is a text, and nothing can be computed with `n + 1`:
 
@@ -577,6 +578,8 @@ A macro reads the variables of the macro that calls it, and changes none of them
 | `\set x …` | the end of the macro or group it stands in |
 | `\keep\set x …` | the end of the innermost group, past all macros |
 | `\global\set x …` | the end of the document |
+
+Before anything that is no assignment, as `\global\bfseries` or `\keep a`, the two are an error.
 
 `\keep` is for a macro that is there to set something, and stands before `\newcommand` and the two like it, `\let`, `\addto` and `\mapset` too:
 

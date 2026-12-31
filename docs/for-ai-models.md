@@ -193,15 +193,15 @@ other.
 |---|---|---|
 | `document` | articles and reports | `\section{Beats} Four.` |
 | `book` | books: `\frontmatter`, `\mainmatter`, `\part`, `\chapter`, `\backmatter` | `\chapter{The Bell} It rings.` |
-| `letter` | letters | `\sender{Ann Lee \\ 4 Harbor Street} \begin{letter}[to={The Harbor Office \\ Quay 2}, date={May 4, 2027}, greeting={Dear Mr. Hale,}, closing={Yours sincerely,}] The gate does not close. \end{letter}`; without `date` it has the date of `\date`, or else that of the day |
+| `letter` | letters | `\address{Ann Lee \\ 4 Harbor Street} \begin{letter}[date={May 4, 2027}, greeting={Dear Mr. Hale,}, closing={Yours sincerely,}]{The Harbor Office \\ Quay 2} The gate does not close. \end{letter}`; without `date` it has the date of `\date`, or else that of the day |
 | `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry}[Engineer, place=Harbor Office, dates=2021–2027] Rebuilt the bells. \end{entry}` |
-| `slides` | a talk | `\title{Bells} \author{Ann Lee} \titleslide \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
+| `slides` | a talk | `\title{Bells} \author{Ann Lee} \titlepage \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
 | `bibliography` | citations from BibTeX, | `\bibliographydata{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
 | `box` | framed boxes over pages | `\begin{framed}[For the night shift] Words. \end{framed}` |
 | `math` | theorems, proofs | `\begin{theorem}[Euclid]\label{e} There are infinitely many primes. \end{theorem} \begin{proof} Multiply, and add 1. \end{proof}` |
 | `exercises` | exercises and solutions | `\begin{exercise} Reverse a list. \end{exercise} \begin{solution} Fold it. \end{solution} \printsolutions` |
 | `glossary` | terms and abbreviations | `\newacronym{doi}{DOI}{digital object identifier} A \term{doi}. \printacronyms` |
-| `units` | quantities | `\quantity{1.5}{V} and \quantity{-10..50}{°C}` |
+| `units` | quantities | `\qty{1.5}{V} and \qty{-10..50}{°C}` |
 | `calendar` | months | `\calendar[mark=3 10, weekstart=monday]{2027}{6}` |
 | `barcode` | codes to scan | `\qrcode[width=1in]{https://example.com}` |
 | `diagram` | flowcharts, automata, trees | `\flowchart{\start{a}{Train passes} \decision{b}{Tail lamp?} \process{c}{Close} \arrow{a b} \arrow[yes]{b c}}` |

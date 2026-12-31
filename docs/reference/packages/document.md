@@ -10,8 +10,8 @@ listings, a table of contents, references and an index.
 The text is in Latin Modern Roman at 10 points, with 12 points from line to line, a first-line indent and a page number at the
 foot of each page. All of it can be changed.
 
-For chapters and parts, use [`book`](https://github.com/texish/book/blob/v1.0.0/README.md), which builds on this package. For a talk, use [`slides`](https://github.com/texish/slides/blob/v1.0.0/README.md); for a letter,
-[`letter`](https://github.com/texish/letter/blob/v1.0.0/README.md).
+For chapters and parts, use [`book`](https://github.com/texish/book/blob/v1.1.0/README.md), which builds on this package. For a talk, use [`slides`](https://github.com/texish/slides/blob/v1.1.0/README.md); for a letter,
+[`letter`](https://github.com/texish/letter/blob/v1.1.0/README.md).
 
 - [A small document](#a-small-document)
 - [The title](#the-title)
@@ -697,14 +697,14 @@ in two columns. `\index` stands on one line of the source.
 | `\index{tide}` | an entry with this page |
 | `\index{tide!neap}` | an entry under "tide" |
 | `\index{Tempest@The Tempest}` | the entry printed as after the `@`, in the place of what is before it |
-| `\index{tide\|bold}` | this page number in bold; any command that takes a text will do |
+| `\index{tide\|textbf}` | this page number in bold; any command that takes a text will do |
 | `\index{tide\|(}` … `\index{tide\|)}` | all pages between the two, as a range |
 | `\index{flood\|see{tide}}` | "see tide" in place of a page |
 | `\index{ebb\|seealso{tide!neap; moon}}` | "see also", with two entries, one of them under another |
 
 ```texish
 \section{Tides}
-The tide\index{tide} is highest at the full moon.\index{tide!spring}\index{moon|bold}\index{flood|see{tide}}
+The tide\index{tide} is highest at the full moon.\index{tide!spring}\index{moon|textbf}\index{flood|see{tide}}
 
 \printindex[note=Pages in bold have the explanation.]
 ```
@@ -736,7 +736,7 @@ The tables are old \cite{lubbock}, and the theory is older \cite{newton, lubbock
 \end{thebibliography}
 ```
 
-To have the list made from a file of works, use [`bibliography`](https://github.com/texish/bibliography/blob/v1.0.0/README.md).
+To have the list made from a file of works, use [`bibliography`](https://github.com/texish/bibliography/blob/v1.1.0/README.md).
 
 ## The page number and the running head
 
@@ -1129,9 +1129,9 @@ be hyphenated.
 
 ## What it does not do
 
-- It has no `\chapter` and no `\part`. They are in [`book`](https://github.com/texish/book/blob/v1.0.0/README.md).
+- It has no `\chapter` and no `\part`. They are in [`book`](https://github.com/texish/book/blob/v1.1.0/README.md).
 - `\maketitle` makes no page of its own. Write `\clearpage` after it for one.
 - `\maketitle` prints no date of its own. Write `\date{\today}` for that of the day.
 - It has one column. [`\begin{multicols}{2}`](../pages.md#columns) sets text in several.
 - `\subparagraph` is the lowest heading, and there is no setting that leaves the lower levels out of the contents.
-- Theorems and proofs are in [`math`](https://github.com/texish/math/blob/v1.0.0/README.md), and framed boxes in [`box`](https://github.com/texish/box/blob/v1.0.0/README.md).
+- Theorems and proofs are in [`math`](https://github.com/texish/math/blob/v1.1.0/README.md), and framed boxes in [`box`](https://github.com/texish/box/blob/v1.1.0/README.md).

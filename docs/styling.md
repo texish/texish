@@ -149,7 +149,7 @@ A quotation in a quotation is not styled again, or each would be smaller than th
 ## Kinds
 
 Where a document makes its own elements, as `\newtheorem{lemma}` and `\newboxkind{warning}` do, the kind has one name of
-its own, `\lemmastyle`. It is run after the family's `\theoremstyle` and before anything is set, so it may change any
+its own, `\lemmastyle`. It is run after the family's `\theorembodystyle` and before anything is set, so it may change any
 setting of the family for that kind:
 
 ```texish
@@ -157,7 +157,7 @@ setting of the family for that kind:
 ```
 
 The `\upshape` is there because the head's style is set over that of the text, which is italic. `\newtheorem{theorem}` has
-no style of its own, since its name is the family's.
+no style of its own: `\theoremstyle{definition}` is the command that chooses among the looks of the package.
 
 It need not exist. A package runs it with `\inplace{\cat{\env}{style}}`, which runs the macro whose name it works out, and
 nothing where there is none. Every style and every `\…open` is run with `\inplace`, `\inplace\boxstyle`: what it sets then
@@ -257,6 +257,6 @@ every anchor, point of a border and loop: `\at[anchor=above-right]`, `(a.below 2
 ## Where the names are listed
 
 The page of each package in [`reference/packages`](reference/packages) has a table of its styles, layouts and settings, with their defaults. Those of sections, lists, quotations, captions, the contents and the index are on the page of
-[`document`](reference/packages/document.md#settings-and-styles), and those of chapters, parts and covers on that of [`book`](https://github.com/texish/book/blob/v1.0.0/README.md#settings-and-styles).
+[`document`](reference/packages/document.md#settings-and-styles), and those of chapters, parts and covers on that of [`book`](https://github.com/texish/book/blob/v1.1.0/README.md#settings-and-styles).
 
 Where LaTeX has a name for exactly the same thing, that is the name here too, `marginparsep`, `\chaptername`, `\labelitemi`, `abovecaptionskip`. All others follow the pattern.

@@ -111,6 +111,9 @@ class Processor(
   private val conditionals = Buffer[OpenConditional]()
   private var conditionalsBelow = 0
 
+  // The `\keep` or `\global` that was read last, while nothing has come after it.
+  private var prefix: Option[Prefix] = None
+
   // The environments open now, outermost first. The commands that open and close one keep it, and input that ends
   // inside one is reported by its name.
   val openEnvironments = Buffer[OpenEnvironment]()
@@ -141,6 +144,12 @@ class Processor(
 
   // What the author has set and the packages have read, and how many tokens had been taken when a command failed last.
   private val choices = ReadChoices()
+
+  // The command of a package for which others are run now, as `\onbehalf` says.
+  var speaker: Option[string] = None
+
+  // The command that a message is to name where `command` has something to say: the one that it is run for, or itself.
+  speaking(command: string) -> string = speaker.getOrElse(command)
   private var failedAt = -1
 
   // The warnings that are given once.
@@ -273,12 +282,15 @@ class Processor(
     val base = openGroups.length
     val environments = openEnvironments.length
     val outcome = processSource(TextSource(tokenizer, lines, None))
-    val ended = if outcome.isOk and outermost then checkGroupsClosed(base) else outcome
+    val ended =
+      if outcome.isOk and outermost then checkGroupsClosed(base).flatMap(_ -> checkPrefix())
+      else outcome
     if ended.isErr
       closeGroups(base)
       if openEnvironments.length > environments
         openEnvironments.trimEnd(openEnvironments.length - environments)
       handler.reach = Here
+      prefix = None
     ended
 
   // Processes a list of tokens where it stands, and comes back when all of them, and all they expanded to,
@@ -319,7 +331,11 @@ class Processor(
   // given, and what comes next in the input. It ends at the first token that it says ends it, and what it has
   // after it is then read, up to that token, which no command reads: it is processed when all before it has been.
   beginEntry(entry: TableEntry, before: Vector[Token], opening: Vector[Token] = [])
-    pushBack(opening)
+    if opening.nonEmpty
+      val given = ListSource(opening)
+      // it was given by the last command of a macro, and may ask for what that has set
+      takeOver(given)
+      pushInFront(given)
     val source = ListSource(before)
     openEntry = Some(OpenEntry(entry, source))
     pushSource(source)
@@ -488,40 +504,43 @@ class Processor(
   // does not end a paragraph. A closing brace does not: a line of only `}` still ends it, since a group
   // that changes the font or direction is closed on its own line before the next one changes it back. The end of a macro
   // does, and so does that of a command: what they are written in is no blank line, whatever the lines in them were.
-  private perform(token: Token) -> Outcome = token match
-    Text(s, at) ->
-      notePlace(at)
-      handler.lineContent()
-      hasPrinted()
-      handler.text(s)
-    ControlSeq(name, place) ->
-      handler.lineContent()
-      top.printedBefore = printed
-      runControlSeq(name, place)
-    Space(_, _) ->
-      if token.isLayoutSpace then Ok(()) else space()
-    BeginGroup(place) ->
-      handler.lineContent()
-      before = Blank(false)
-      openGroups.addOne(place)
-      enterScope()
-    EndGroup(place) ->
-      hasPrinted()
-      closeGroup(place)
-    Newline(_) ->
-      newline()
-    Literal(s, _, _) ->
-      handler.lineContent()
-      hasPrinted()
-      handler.text(s)
-    Active(c, place) ->
-      handler.lineContent()
-      runActive(c, place)
-    Held(variable, _) ->
-      handler.lineContent()
-      top.printedBefore = printed
-      runHeld(variable, token.position)
-    EndOfInput(_) -> Ok(())
+  private perform(token: Token) -> Outcome
+    if prefix.isDefined and token is not (ControlSeq(_, _) | Space(_, _) | Newline(_) | Held(_, _))
+      checkPrefix()?
+    token match
+      Text(s, at) ->
+        notePlace(at)
+        handler.lineContent()
+        hasPrinted()
+        handler.text(s)
+      ControlSeq(name, place) ->
+        handler.lineContent()
+        top.printedBefore = printed
+        runControlSeq(name, place)
+      Space(_, _) ->
+        if token.isLayoutSpace then Ok(()) else space()
+      BeginGroup(place) ->
+        handler.lineContent()
+        before = Blank(false)
+        openGroups.addOne(place)
+        enterScope()
+      EndGroup(place) ->
+        hasPrinted()
+        closeGroup(place)
+      Newline(_) ->
+        newline()
+      Literal(s, _, _) ->
+        handler.lineContent()
+        hasPrinted()
+        handler.text(s)
+      Active(c, place) ->
+        handler.lineContent()
+        runActive(c, place)
+      Held(variable, _) ->
+        handler.lineContent()
+        top.printedBefore = printed
+        runHeld(variable, token.position)
+      EndOfInput(_) -> Ok(())
 
   // `error` at the command of the document that led to it, where it is in a package that was loaded before. In a
   // package that is being loaded it stays where it is.
@@ -591,9 +610,12 @@ class Processor(
       _ -> hasPrinted()
     Ok(())
 
-  // A stray `}` is reported where it stands, and never reaches the handler, whose groups it would unbalance.
+  // A stray `}` is reported where it stands, and never reaches the handler, whose groups it would unbalance. One is stray
+  // too where the group it would close is that of an environment, which its `\end` closes.
   private closeGroup(place: Option[Position]) -> Outcome
     if openGroups.isEmpty then return failure("Unmatched '}'", place)
+    if openEnvironments.lastOption is Some(open) and open.group == openGroups.length - 1
+      return failure(s"Unmatched '}' in \\begin{${open.name}}, whose \\end comes after it", place)
     openGroups.remove(openGroups.length - 1)
     exitScope()
 
@@ -609,6 +631,15 @@ class Processor(
     elif handler.sink is Some(collector) then collector.closeGroup()
     handler.exitScope()
 
+  // Fails if a group that was opened in `environment`, which ends here, is still open, at the outermost of them.
+  private checkGroupsClosedIn(environment: OpenEnvironment) -> Outcome =
+    if openGroups.length <= environment.group + 1 then Ok(())
+    else
+      failure(
+        s"the brace opened here is not closed before \\end{${environment.name}}",
+        openGroups(environment.group + 1),
+      )
+
   // Fails if a group opened since there were `base` is still open, at the outermost. The group an open
   // environment is in is the one its `\begin` opened, so then the environment is named.
   private checkGroupsClosed(base: int) -> Outcome
@@ -621,23 +652,57 @@ class Processor(
 
   // A macro comes before a primitive of its name, so a document can redefine any command, and a primitive
   // before a variable, so that setting one cannot hide a command by accident, but for a primitive that yields to one.
+  //
+  // A `\keep` or a `\global` before it is for the assignment that it is. One before a macro, or before a command that
+  // says what is read next, is for an assignment that comes of that.
   private runControlSeq(name: string, place: Option[Position]) -> Outcome
     val value = handler.get(name)
+    val before = prefix
+    prefix = None
     if value is Macro(params, body, _) then return expandMacro(name, params, body, place)
     primitiveBefore(value, name) match
       Some(primitive) ->
         // the command is run, whatever the variable of its name holds
         if value is not Undefined then handler.variables.passOver(name)
-        runInText(name, primitive, place)
-      None -> setInText(() ->
-        if value is not Undefined then checkSign(name, place)
-        if value is Undefined
-          // a variable that is set to nothing prints nothing, unless its name is read as a built-in one
-          if handler.variables.isSet(name) and not handler.builtInNames.contains(name)
-            return Ok(())
-          outputValue(handler.command(name, place)?)
-        elif value is Mapping(_) then outputVariable(name, value, place)
-        else handler.showVariable(self, name, value))
+        runInText(name, primitive, place)?
+        if primitive.effect == Steers then Ok(()) else checkTaken(before, Some(primitive), place)
+      None ->
+        setInText(() -> runNamed(name, value, place))?
+        checkTaken(before, None, place)
+
+  // Runs the command `name` of the handler, or writes the variable of that name, whose value is `value`.
+  private runNamed(name: string, value: Value, place: Option[Position]) -> Outcome
+    if value is not Undefined then checkSign(name, place)
+    if value is Undefined
+      // a variable that is set to nothing prints nothing, unless its name is read as a built-in one
+      if handler.variables.isSet(name) and not handler.builtInNames.contains(name)
+        return Ok(())
+      outputValue(handler.command(name, place)?)
+    elif value is Mapping(_) then outputVariable(name, value, place)
+    else handler.showVariable(self, name, value)
+
+  // Fails where a `\keep` or a `\global` stands before something that is no assignment.
+  private checkPrefix() -> Outcome = prefix.fold(Ok(()), it ->
+    failure(s"${misplaced(it)}, and none comes after it", it.place))
+
+  // The same once the command at `place` has run, `primitive` or one of the handler's, which `before` stands before. What a
+  // command does for the whole document in any case, as `\setcounter`, may have a `\global` before it.
+  private checkTaken(
+      before: Option[Prefix],
+      primitive: Option[Primitive],
+      place: Option[Position],
+  ) -> Outcome
+    if handler.reach == Here or before is not Some(it) then return Ok(())
+    if handler.reach == Everywhere and primitive.exists(_.effect == Notes)
+      handler.reach = Here
+      return Ok(())
+    failure(
+      s"${misplaced(it)}, and ${place.flatMap(_.command).getOrElse("what comes after it")} is none",
+      it.place,
+    )
+
+  private misplaced(it: Prefix) -> string =
+    s"\\${it.name} stands before an assignment, as in \\${it.name}\\set x {1}"
 
   // Runs `body`, which sets something, a value or what a command makes, and reads nothing that is in the text here.
   private setInText(body: () -> Outcome) -> Outcome
@@ -647,8 +712,12 @@ class Processor(
 
   // Writes the value a token holds, or runs it where it has been made a macro since.
   private runHeld(variable: Variable, place: Option[Position]) -> Outcome = variable.value match
-    Macro(params, body, _) -> expandMacro(variable.name, params, body, place)
-    value -> setInText(() -> outputVariable(variable.name, value, place))
+    Macro(params, body, _) ->
+      prefix = None
+      expandMacro(variable.name, params, body, place)
+    value ->
+      checkPrefix()?
+      setInText(() -> outputVariable(variable.name, value, place))
 
   // Writes the value of the variable `name`, or that of the entry of it which is named next, at any depth.
   private outputVariable(name: string, value: Value, place: Option[Position]) -> Outcome
@@ -723,15 +792,19 @@ class Processor(
       )
     val source = SpanSource(body)
     if not hasScope then source.placedSince = handler.variables.nextMacro
-    if endedSince >= 0
-      source.since = endedSince
-      source.callerSince = endedCaller
-      source.begunIn = endedBegun
-      endedSince = -1
-    elif hasScope then beginMacro(source)
+    if not takeOver(source) and hasScope then beginMacro(source)
     pushSource(source)
     if source.since >= 0 then handler.variables.running = source.since
     Ok(())
+
+  // Has `source` go on with the scope of the macro that ended with the command being run, if one did, and answers whether.
+  private takeOver(source: TokenSource) -> bool
+    if endedSince < 0 then return false
+    source.since = endedSince
+    source.callerSince = endedCaller
+    source.begunIn = endedBegun
+    endedSince = -1
+    true
 
   // Has `source` be the body of a macro called now, with a scope of its own.
   private beginMacro(source: TokenSource)

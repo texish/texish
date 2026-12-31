@@ -138,7 +138,7 @@ A [project](projects.md#defaults) can say in its manifest whether marks hang, fo
 - The names are those of LaTeX's package microtype. There is nothing to load, and its other options are errors that say why.
 
 **For packages:** `protrusionroom` is how much room there is beside the text. A package that sets text in paragraphs with something close beside it, a frame or a
-ground, says so in the group of the text, `\set protrusionroom {\boxpad}`, or a mark may stand on the frame. The commands of texish itself, as `\fbox`, tables and `\columns`, do it by themselves.
+ground, says so in the group of the text, `\set protrusionroom {\boxpad}`, or a mark may stand on the frame. The commands of texish itself, as `\fbox`, tables and `multicols`, do it by themselves.
 Without it that is the margin of the page.
 
 ## Space between paragraphs

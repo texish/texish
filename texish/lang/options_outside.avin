@@ -1,0 +1,156 @@
+module texish.lang
+
+// Options that stand in no brackets, `to:3cm` or `to 3cm` where `[to=3cm]` is meant: an error that shows the brackets with the
+// words of the document in them.
+
+// What stands after the options of a command.
+data AfterOptions
+  // An argument.
+  ArgumentFollows
+  // The text of the document.
+  TextFollows
+
+// The error of options of `command` in no brackets, which stand in them as `shown`.
+outsideBrackets(command: string, shown: string) -> string =
+  s"options stand in brackets: \\$command$shown"
+
+impl Processor
+  // Fails where an option of the command that `rules` are of comes next in no brackets: the name of one with a colon or an
+  // equals sign and a value after it, or a name that is nearly one with a value straight after the sign. Before the text of the
+  // document it is one only if the value stands straight after the sign or is an amount.
+  //
+  // Where it `mayBeBare` the name alone is one too: with nothing or an amount between it and an argument in braces, `to 3cm {…}`, and
+  // before the text with a length after it.
+  //
+  // A word that a macro was given may be any.
+  private checkOutside(
+      rules: OptionRules,
+      before: AfterOptions,
+      place: Option[Position],
+      mayBeBare: bool = false,
+  ) -> Outcome
+    if rules.known.isEmpty or not (peekToken().isBlank or peekToken() is Text(_, _))
+      return Ok(())
+    val skipped = Buffer[TakenAhead]()
+    passBlanks(skipped)
+    if outsideNext(rules.known, mayBeBare).isEmpty
+      putBack(skipped)
+      return Ok(())
+    val at = peekToken().position orElse place
+    val said = lookingAhead(passed ->
+      if not isMeantOutside(passed, rules, before)? then return Ok(None)
+      putBack(passed)
+      passed.clear()
+      val options = Vector.newBuilder[string]()
+      while outsideNext(rules.known, mayBeBare) is Some((name, sign))
+        options.addOne(passOutside(passed, name, sign, rules.switches)?)
+        passBlanks(passed)
+      val isArgumentNext = before is ArgumentFollows and peekToken() is BeginGroup(_)
+      val written = options.result().mkString(", ")
+      Ok(Some(outsideBrackets(
+            rules.command,
+            s"[$written]${if isArgumentNext then "{…}" else ""}",
+      ))))?
+    putBack(skipped)
+    said.fold(Ok(()), failure(_, at))
+
+  // The name and the sign of an option in no brackets that comes next, the sign empty where it `mayBeBare`.
+  private outsideNext(known: Vector[string], mayBeBare: bool) -> Option[(string, string)]
+    if (top.isInArgument
+        or peekToken() is not Text(first, _)
+        or not first.headOption.exists(_.isLetter))
+      return None
+    joinName()
+    if peekToken() is not Text(s, _) then return None
+    val name = s.takeWhile(isNameChar)
+    val rest = s.stripPrefix(name)
+    val sign = if rest.startsWith(":") then ":" else if rest.startsWith("=") then "=" else ""
+    val isOption =
+      if sign.isEmpty then mayBeBare and rest.isEmpty and known.contains(name)
+      else if known.contains(name) then not rest.startsWith("://")
+      else
+        rest.byteLength > 1
+          and not ["::", "://", "=="].exists(rest.startsWith(_))
+          and nearestTo(name, known).isDefined
+    Option.when(isOption, (name, sign))
+
+  // Whether what comes next can be nothing but an option. What is taken is added to `passed`.
+  private isMeantOutside(
+      passed: Buffer[TakenAhead],
+      rules: OptionRules,
+      before: AfterOptions,
+  ) -> Result[bool, TexishError]
+    val written = if peekToken() is Text(s, _) then s else ""
+    val name = written.takeWhile(isNameChar)
+    val isDirect = written.byteLength > name.byteLength + 1
+    val hasSign = written != name
+    if hasSign and (isDirect or before is ArgumentFollows) then return Ok(true)
+    passed += pass()
+    passSpaces(passed)
+    // the amount after the name, `3cm` or `0.5\hsize`
+    val from = passed.length
+    while peekToken() is Text(_, _) | ControlSeq(_, _) | Held(_, _) and passed.length < from + 2
+      passed += pass()
+    val value = passed.toVector.drop(from).flatMap(_.span.tokens)
+    val quantity = parseQuantity(sourceText(value).trim, handler.fontUnit)
+    val isLength = value.nonEmpty
+      and (meaningOf(value.last).asPoints.isDefined or quantity is Dimen(_))
+    if before is TextFollows then return Ok(isLength)
+    passSpaces(passed)
+    Ok(peekToken() is BeginGroup(_) and (value.isEmpty or isLength or quantity is not Text(_, _)))
+
+  // Takes the option `name` that comes next with the `sign` after it, and answers how it stands in brackets.
+  private passOutside(
+      passed: Buffer[TakenAhead],
+      name: string,
+      sign: string,
+      switches: Vector[string],
+  ) -> Result[string, TexishError]
+    val written = if peekToken() is Text(s, _) then s else name
+    passed += pass()
+    val direct = written.stripPrefix(name).stripPrefix(sign)
+    if direct.isEmpty
+      if sign.isEmpty and switches.contains(name) then return Ok(name)
+      passSpaces(passed)
+    val value =
+      if direct.isEmpty and peekToken() is BeginGroup(_) and sign.nonEmpty
+        val group = passGroup()?
+        passed += group
+        val inside = stripOuterBraces(group.span.tokens)
+        // braces hold a comma and a bracket
+        if inside.exists(_ is Text(s, _) and s.exists(c -> ",[]".contains(c.toString)))
+          sourceText(group.span.tokens)
+        else sourceText(inside).trim
+      else
+        val from = passed.length
+        while peekToken() is Text(_, _) | ControlSeq(_, _) | Held(_, _) | Active(_, _)
+          passed += pass()
+        direct + sourceText(passed.toVector.drop(from).flatMap(_.span.tokens))
+    if switches.contains(name)
+      if ["on", "true"].contains(value) then return Ok(name)
+      if value == "off" then return Ok(s"$name=false")
+    Ok(s"$name=${if value.isEmpty then "…" else value}")
+
+  private passSpaces(passed: Buffer[TakenAhead]) =
+    while peekToken() is Space(_, _) do passed += pass()
+
+  // Takes the group that comes next, which is to be put back.
+  private passGroup() -> Result[TakenAhead, TexishError]
+    _ = peekToken()
+    val isGiven = top.isInArgument
+    readWholeGroup().map(TakenAhead(_, isGiven))
+
+  // Runs `look`, which takes what comes next and adds it to what it is given, and puts that back.
+  private lookingAhead[A](
+      look: Buffer[TakenAhead] -> Result[A, TexishError],
+  ) -> Result[A, TexishError]
+    // nothing is read past the source that the word is in, which for the body of a macro would end the macro
+    var source = sources.length - 1
+    while source > 0 and sources(source).isPutBack do source -= 1
+    val outerWall = wall
+    if source >= wall then wall = source + 1
+    val passed = Buffer[TakenAhead]()
+    val outcome = look(passed)
+    putBack(passed)
+    wall = outerWall
+    outcome
