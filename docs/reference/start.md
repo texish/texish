@@ -150,8 +150,10 @@ The ones met most often:
 | `Unknown environment 'itemize'` | the same, for a `\begin{…}` |
 | `overfull \hbox (12.3pt too wide)` | something stands out of the line by that much: a long word, a wide box, or an address. Reword it, or give the line [more freedom](paragraphs.md#breaking-lines) |
 | `overfull line: a picture 600.00pt wide does not fit the 345.00pt measure in paragraph` | a picture, a box or a rule is wider than the text, in a line or as a paragraph of its own. Make it narrower |
+| `overfull display: the formula is 483.78pt wide, …` | a displayed formula, or a line of an `align`, a `gather` or a `multline`, is wider than the text. Break it into lines |
+| `overfull tabular (14.00pt too wide): …` | the columns of a table take more than its `width` |
 | `\begin{itemize} is never ended` | an `\end{itemize}` is missing |
-| `a formula cannot have a blank line in it` | a `$` that begins a formula has none that ends it. A dollar sign in the text is `\$` |
+| `a formula cannot have a blank line in it` | a `$` that begins a formula has none that ends it, or one before it has none, and the message says where the first is. A dollar sign in the text is `\$` |
 | `there is no typeface '…' here` | do what the message says: install `texish-fonts`, or add the typeface to a [project](projects.md#typefaces) |
 | `there is no typeface 'lora'` | the name is misspelled, or the typeface is still to be added: a family of [Google Fonts](projects.md#google-fonts) with `texish add "google:Lora"` |
 | `the document has no pages` | nothing in it is set |

@@ -72,7 +72,7 @@ These arrows are as long as the words over them, and under them in brackets, `\x
 |---|---|
 | `\mathbb{R}` `\mathcal{L}` `\mathfrak{g}` | double, script and Fraktur letters, capital and small |
 | `\mathscr{L}` | script letters of another hand, rounder than those of `\mathcal` |
-| `\mathbf{x}` `\boldsymbol{\alpha}` | bold upright, and bold as the letter is |
+| `\mathbf{x}` `\boldsymbol{\alpha}` | bold upright, and bold as the letter is. No math font here has bold signs: `+` or `\to` in a `\boldsymbol` stays as it is, with a warning |
 | `\mathrm{d}` `\mathit{ab}` `\mathsf{A}` `\mathtt{A}` | upright, italic as a word, sans-serif, monospaced |
 
 Each takes one sign, as `\hat` does, or what stands in braces: in `\mathbf ab` the a is bold.

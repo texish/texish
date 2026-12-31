@@ -22,7 +22,8 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 things in the box both are warned of, as `\\` is. For several paragraphs take `\parbox` or `\vbox`, and for short lines `\shortstack`.
 
 `\hbox`, `\vbox` and `\vtop` take a size in brackets, `\hbox[to=3cm]{…}`, or by how much they are larger than their own, `\vbox[spread=6pt]{…}`. LaTeX's `\hbox to 3cm{…}` is not
-there. An `\hbox` also has the options `within`, a width beyond which there is a warning, and `order=line`, which has the first thing at the right in a text that is read from there. With
+there. An `\hbox` also has the options `within`, a width beyond which there is a warning, `order=line`, which has the first thing at the right in a text that is read from there, and
+`inmargins`, which has it begin between paragraphs where the lines of the text do, in a quotation too, and not at the edge of the page. With
 `reported` there is no warning where the box is wider than the text: it is for a macro that has given a better one itself.
 
 ```texish
@@ -33,11 +34,14 @@ A \parbox{90pt}{\noindent box of two or three short lines} in the text, and \mak
 
 A box has the size it is given, whatever is in it. What is wider than its box stands out of it at the right, or below where it is
 higher than a `\vbox` or a `\vtop`, over what comes after, and there is a warning. `\hss` at the side where that is wanted, or `\vss`
-in a `\vbox`, keeps it quiet. The size of a `\vbox` or a `\vtop` is its height and depth together.
+in a `\vbox`, keeps it quiet. An `\hbox` with nothing in it that stretches, or whose spaces are looser than `hbadness` allows, is warned of too: `\hfil` at the end fills it.
+
+The size of a `\vbox` is its height, and the depth of its last line is below that. That of a `\vtop` is counted so too, from its top to its last line.
 
 `\makebox` has that glue at the side that is open, so its content stands out at the right with `l`, at the left with `r`, and at both sides
 without a letter, and nothing is said: `\makebox[0pt][l]{…}` lays something over what follows. With `s` there is a warning where the
-content is too wide, and where its spaces are looser than `hbadness` allows. The height of a `\parbox` or a minipage works in the same way.
+content is too wide, and where its spaces are looser than `hbadness` allows. The height of a `\parbox` or a minipage works in the same way, and is that of the whole,
+its depth too, so that two of one height are as high as each other.
 
 ## Moving a box
 
@@ -52,7 +56,8 @@ content is too wide, and where its spaces are looser than `hbadness` allows. The
 
 | Command | What it does |
 |---|---|
-| `\fbox{…}` `\framebox{…}` | a frame around words on one line |
+| `\fbox{…}` | a frame around words on one line |
+| `\framebox[60pt][r]{…}` | the same in a width, that of the frame; the content is placed as by `\makebox`, and warned of where it is too wide |
 | `\colorbox{lightblue}{…}` | a color behind them |
 | `\fcolorbox{navy}{lightblue}{…}` | a frame and a color |
 
@@ -123,6 +128,8 @@ These give a value, and set nothing of their content. In the text they print it;
 `\rehearse` sets its content and works the value out while all is as the content has left it: what it sets with `\set`, `\keep` or
 `\global\set`, its macros and its counters. Then everything is as it was before, the labels, notes, marks and random numbers in it too, and
 nothing in it is warned of. In an expression it is `rehearse("…", value)`.
+
+`\letafter{…}\new\old` rehearses its content too, and gives `\new` the meaning that the macro `\old` has after it: what a style would make of `\old`, without the style having done anything.
 
 ```texish
 \set n {0}

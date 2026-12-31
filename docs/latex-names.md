@@ -232,8 +232,8 @@ There named options may stand in either place.
 - After a command without arguments (`\item`, `\\`, `\toprule`, `\printindex`) white space may stand before it, as in LaTeX. `\item {[x]}` sets a bracket. A bracket is read only while an option without a
   name is left for it: `\item[a] [b]` sets `[b]`.
 - **`\hline` has its bracket straight after it**, `\hline[2pt]`, since the row that comes next may begin with one, `\hline [a] & b`. So has `\\` in a formula, where a row may begin with an interval, `\\ [0, 1]`.
-- **Where an argument is wanted and the command takes no options, a `[` is an error**: `\marginpar takes no options in brackets here; a bracket itself is written {[}`. LaTeX's `\marginpar[left]{right}` and
-  `\framebox[60pt]{x}` print a bracket today, and say nothing.
+- **Where an argument is wanted and the command takes no options, a `[` is an error**: `\marginpar takes no options in brackets here; a bracket itself is written {[}`. LaTeX's `\marginpar[left]{right}`
+  prints a bracket today, and says nothing.
 
 **`\begin{name}[…]{…}`** follows the same rules, as the command `\name` would.
 

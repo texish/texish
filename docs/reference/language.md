@@ -61,7 +61,7 @@ An option is written in brackets before the arguments, `name=value`, and a comma
 ```
 
 ```text
-\hbox: unknown option 'too' (it takes to, spread, within, order, reported); did you mean to? (line 1, column 7):
+\hbox: unknown option 'too' (it takes to, spread, within, order, reported, inmargins); did you mean to? (line 1, column 7):
 \hbox[too=100pt]{Ash}
 ```
 

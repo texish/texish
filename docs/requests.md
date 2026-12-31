@@ -54,7 +54,6 @@ First candidates, with a proposal for each, not decided:
 | Feature | Proposal |
 |---|---|
 | `\definecolor` | engine: a name for a color, in any document |
-| `\framebox` with a width and a position | engine: `\fbox` and `\makebox` are there |
 | `\DeclareMathOperator` | engine: a name for an operator, beside `\operatorname` |
 | `\clearpage` | engine: a new page after all floats that wait |
 | `\pagestyle`, `\thispagestyle` | the package `document`: they choose the look of heads and feet |
