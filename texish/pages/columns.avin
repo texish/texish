@@ -3,9 +3,9 @@ module texish.pages
 import avin.math
 
 import texish.layout.{
-  Aligned, Box, Float, HBox, Here, Kept, Metrics, Natural, Penalty, Rule, Seam, VBox, closeCut,
-  columnAscent, floatMark, forceBreak, hbox, hspace, kept, lineAbove, lonelyRow, seamEnds, strut,
-  vset, vspace, vtop
+  Aligned, Box, Float, HBox, Here, Kept, Metrics, Natural, Penalty, Rule, Seam, Strip, VBox,
+  closeCut, columnAscent, floatMark, forceBreak, hbox, hspace, kept, lineAbove, lonelyRow, seamEnds,
+  strut, vset, vspace, vtop
 }
 
 private val tolerance = 0.000001
@@ -18,12 +18,12 @@ private data ColumnEnd(at: int, depth: real)
 
 // Every place `items`, which is not empty, may end a column: each break, and the end of the list, or the first place
 // where the column is ended by hand. The depth of the last line counts as it does at the foot of a page. Space at the foot of a column does not count, and the floats in a column do, with
-// what sets them off from the text.
-private columnEnds(items: Vector[Box], style: PageStyle) -> Vector[ColumnEnd]
-  val ascent = leadingAscent(items)
+// what sets them off from the text. A column that begins at the top of its row begins `top` above the first baseline.
+private columnEnds(items: Vector[Box], top: real, style: PageStyle) -> Vector[ColumnEnd]
+  val ascent = headAscent(items, top, style)
 
-  // The height of each prefix, without the space at its end.
-  val depths = Buffer[real](0.0)
+  // How far each prefix reaches below the first baseline, without the space at its end.
+  val depths = Buffer[real](-ascent)
   val extents = Buffer[Extent](Extent())
   var height = 0.0
   var text = 0.0
@@ -40,6 +40,7 @@ private columnEnds(items: Vector[Box], style: PageStyle) -> Vector[ColumnEnd]
     depths += text
       + floats.floatsSize(style)
       - (if text == 0.0 then unparted(floats, style) else 0.0)
+      - (if floats.topFloats > 0 then top else ascent)
     extents += ended
 
   val last = items.indexWhere(isForced) match
@@ -48,15 +49,51 @@ private columnEnds(items: Vector[Box], style: PageStyle) -> Vector[ColumnEnd]
   val ends = (1..<last).filter(i -> isListBreak(items, i)) :+ last
   ends.map(i ->
     val hanging = endedAt(extents(i), items, i) with {notes = []}
-    ColumnEnd(i, depths(i) - ascent + cutHeight(items, i) - hanging.hangingAtFoot(style)))
+    ColumnEnd(i, depths(i) + cutHeight(items, i) - hanging.hangingAtFoot(style)))
 
 // What the space between floats and text comes to in `floats`, which is not there where there is no text.
 private unparted(floats: Extent, style: PageStyle) -> real =
   real([floats.topFloats, floats.footFloats].count(_ > 0)) * style.textFloatSep.natural
 
-// How far the first line of text in `items` rises above its baseline. The baselines of the first lines of the columns in
-// a row are level, and a float at the head of a column begins as high as such a line does.
-private leadingAscent(items: Vector[Box]) -> real = columnAscent(items)
+// Whether `column` begins with something so high that it begins at the top of the row, as it would at the top of a page: what
+// is higher than the topskip. A line of text is not, in whatever size, while lines like it are a baselineskip apart. Nor is
+// a line of a listing, with the padding above it.
+private beginsHigh(column: Vector[Box], style: PageStyle) -> bool =
+  column.find(_.standsInColumn).exists(box ->
+    val first = box.firstLine
+    val most = first.content match
+      Strip -> first.ascent
+      HBox -> math.max(style.topSkip.natural, style.leading.baselineSkip.natural)
+      _ -> style.topSkip.natural
+    first.ascent > most + tolerance)
+
+private beginsWithFloat(column: Vector[Box]) -> bool =
+  column.exists(box -> isFloat(box) and isAtTop(box))
+
+// How far above its first baseline a row begins that has `column` in it: the topskip, as a page does, or the ascent of the
+// line of text at the head of the column where that is more.
+private lineTop(column: Vector[Box], style: PageStyle) -> real =
+  if beginsHigh(column, style) then style.topSkip.natural
+  else math.max(style.topSkip.natural, columnAscent(column))
+
+// How far above its first baseline a row of `columns` begins.
+private rowTop(columns: Vector[Vector[Box]], style: PageStyle) -> real =
+  columns.foldLeft(style.topSkip.natural, (top, column) -> math.max(top, lineTop(column, style)))
+
+// How far `column` reaches above the first baseline of its row, which has its top `top` above that.
+private headAscent(column: Vector[Box], top: real, style: PageStyle) -> real =
+  if beginsHigh(column, style) then top else columnAscent(column)
+
+// How far a row of `columns` reaches above its first baseline.
+//
+// The baselines of the lines of text at the heads of the columns are level. A picture or anything else that is high begins
+// at the top of the row and does not push the text of the others down, and so does a float. So it is on a page, where the
+// first baseline is the topskip below the top and what is higher than that begins at the top.
+private rowAscent(columns: Vector[Vector[Box]], style: PageStyle) -> real
+  val top = rowTop(columns, style)
+  columns
+    .map(column -> if beginsWithFloat(column) then top else headAscent(column, top, style))
+    .maxOption getOrElse 0.0
 
 // Whether a column is ended here by hand.
 private isForced(box: Box) -> bool = box.content match
@@ -87,9 +124,10 @@ fillColumns(
 ) -> Option[ColumnFill]
   var rest = items
   val columns = Buffer[Vector[Box]]()
+  val top = lineTop(items, style)
 
   while columns.length < count and rest.nonEmpty
-    fillColumn(rest, depth, force and columns.isEmpty, style, keepsRows, pairsRows) match
+    fillColumn(rest, depth, top, force and columns.isEmpty, style, keepsRows, pairsRows) match
       Some((column, left)) ->
         columns += column
         rest = left
@@ -102,6 +140,7 @@ fillColumns(
 private fillColumn(
     items: Vector[Box],
     depth: real,
+    top: real,
     force: bool,
     style: PageStyle,
     keepsRows: bool,
@@ -113,7 +152,7 @@ private fillColumn(
   // Where the first of the floats that wait was.
   var parted = 0
   loop
-    val ends = columnEnds(text, style)
+    val ends = columnEnds(text, top, style)
     val within = ends.filter(end -> end.depth <= depth + tolerance)
     val fitting = within
       .findLast(end -> not isLonely(text, end.at) and not (pairsRows and isRowAlone(text, end.at)))
@@ -193,15 +232,15 @@ private isRow(box: Box) -> bool = box.content match
 // Whether `columns`, which begin `items` and are as deep as the room lets them, are one line deep, where more room would have
 // the first of them deeper. So they leave the first row of what stands in rows across them alone at the foot of a page.
 isOneRow(columns: Vector[Vector[Box]], items: Vector[Box], style: PageStyle) -> bool =
-  columns.forall(isOneLine)
+  columns.forall(column -> isOneLine(column, style))
     and fillColumns(items, 1, deepest(items, style), force = true, style = style).exists(fill ->
-      not fill.columns.forall(isOneLine))
+      not fill.columns.forall(column -> isOneLine(column, style)))
 
-private isOneLine(column: Vector[Box]) -> bool = column.filter(isSet) match
+private isOneLine(column: Vector[Box], style: PageStyle) -> bool = column.filter(isSet) match
   [] -> true
   [only] -> only.content match
     Kept(_) | VBox(_) | Float -> false
-    _ -> true
+    _ -> not beginsHigh(column, style)
   _ -> false
 
 // All of `items` in at most `count` level columns that reach no deeper than `limit`, where there is
@@ -249,9 +288,9 @@ private deepest(items: Vector[Box], style: PageStyle) -> real =
   columnEnds(items.flatMap(box -> box.content match
     Penalty(value) if value <= forceBreak -> []
     Seam(_, _, unbroken, _) -> unbroken
-    _ -> [box]), style).last.depth
+    _ -> [box]), lineTop(items, style), style).last.depth
 
-// `columns` side by side, their first baselines level and `gap` between them. A block too short for
+// `columns` side by side, their heads as [rowAscent] has them and `gap` between them. A block too short for
 // `count` columns has empty ones after it. The floats in a column are at its top and its foot. The first column is at
 // the left, or at the right where they are read `fromRight`.
 columnRow(
@@ -261,12 +300,11 @@ columnRow(
     style: PageStyle = PageStyle(),
     fromRight: bool = false,
 ) -> Box
-  val led = columns.filterNot(column -> column.exists(box -> isFloat(box) and isAtTop(box)))
-  val ascent = led.map(leadingAscent).maxOption getOrElse 0.0
+  val top = rowTop(columns, style)
   val row = Buffer[Box]()
   for column in columns.padTo(count, [])
     if row.nonEmpty then row += hspace(gap)
-    row += columnBox(column, ascent, style)
+    row += columnBox(column, top, style)
   hbox(if fromRight then row.toVector.reverse else row.toVector)
 
 // `row`, a row of columns, such that what comes below it is as far from the last line of the longest column as from a line of
@@ -290,14 +328,15 @@ private partsOf(box: Box) -> Vector[Box] = box.content match
 private deepestAt(ends: Vector[(real, real)], last: real) -> real =
   ends.filter(_.0 >= last - tolerance).map(_.1).max
 
-// The vertical box of a column. One that begins with a float begins as high as a line with `ascent` does.
-private columnBox(column: Vector[Box], ascent: real, style: PageStyle) -> Box
-  if not column.exists(isFloat) then return vtop(column)
-  val box = vtop(vset(withFloats(column, [], style), Natural, _ -> ()))
-  if not column.exists(box -> isFloat(box) and isAtTop(box)) then box
+// The vertical box of a column. One that begins with a float or something high begins `top` above the first baseline of its row.
+private columnBox(column: Vector[Box], top: real, style: PageStyle) -> Box
+  val box =
+    if not column.exists(isFloat) then vtop(column)
+    else vtop(vset(withFloats(column, [], style), Natural, _ -> ()))
+  if not beginsWithFloat(column) and not beginsHigh(column, style) then box
   else
-    val top = math.min(ascent, box.height)
-    box with {metrics = Metrics(box.width, top, box.height - top)}
+    val ascent = math.min(top, box.height)
+    box with {metrics = Metrics(box.width, ascent, box.height - ascent)}
 
 // The vertical list `items` as rows of `count` level columns with `gap` between them, and after each what of
 // it belongs to the page. There is one row, unless more columns are ended by hand than there are in one. An empty list
