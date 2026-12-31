@@ -308,7 +308,7 @@ Text.
 ```
 
 `itemize` marks its items with bullets, `enumerate` with numbers. `description` begins each item with a term in bold:
-`\item[term]`. In the other two, `\item[x]` prints x in bold in place of the mark, and counts no number.
+`\item[term]`. In the other two, `\item[x]` prints x in bold in place of the mark, and counts no number. `\item[]` has no mark at all.
 
 ```texish
 \begin{enumerate}
