@@ -4,7 +4,11 @@ import avin.fs
 import dev.avinlang.hocon
 import texish.assets.{DiskStore, pathBelow}
 import texish.data.readDay
-import texish.font.{BroughtTypeface, TypefaceFace, isFontFile, isShown, readTypefaceBlock}
+
+import texish.font.{
+  BroughtTypeface, TypefaceFace, isFontFile, isShown, ownSection, plainName, readTypefaceBlock
+}
+
 import texish.lang.{Position, Source, Value, nearestTo}
 import texish.sections.{SectionReader, kindOf}
 
@@ -45,16 +49,20 @@ private data PackageManifest(
     packages: Vector[PackageEntry],
     warnings: Vector[string],
 
-    // What the package is as a typeface. Whoever names it says how it is called.
-    typeface: Option[BroughtTypeface],
+    // The typefaces that the package has. One without a name is called as whoever names the package calls that.
+    typefaces: Vector[BroughtTypeface],
 )
 
 // The fields of `document` that texish acts on. Any other is the author's own.
 private val knownFields =
   ["main", "output", "title", "subtitle", "author", "language", "date", "keywords", "texish"]
 
-// The sections of a manifest. `package` and `typeface` describe the package that the folder is itself.
-private val knownSections = ["document", "defaults", "packages", "assets", "package", "typeface"]
+// The section that describes several typefaces of one package, each under its name.
+private val severalSection = "typefaces"
+
+// The sections of a manifest. `package`, `typeface` and `typefaces` describe the package that the folder is itself.
+private val knownSections =
+  ["document", "defaults", "packages", "assets", "package", ownSection, severalSection]
 
 // The fields of `defaults`: those that are true or false, and those that are a text, each with an example.
 private val switchDefaults = ["protrusion", "hyphenation"]
@@ -102,16 +110,14 @@ private class ManifestReader(
     // what else is there is for whoever works on the package
     for section in sections if section.key == "packages" or section.key == "assets"
       checkSection(section)?
-    val typeface = sections.find(_.key == "typeface") match
-      Some(section) -> Some(typefaceOf(calledItself, section)?)
-      None -> None
+    val typefaces = typefacesOf(sections, _ -> Ok(calledItself))?
     Ok(PackageManifest(
       calledItself,
       version,
       assets.toVector,
       packages.toVector,
       warnings.toVector,
-      typeface,
+      typefaces,
     ))
 
   read(whole: hocon.Value) -> Result[Project, string]
@@ -122,9 +128,7 @@ private class ManifestReader(
     // a manifest for a later engine may hold what this one does not know
     if fields.find(_.key == "texish") is Some(field) then checkEngine(field)?
     for section in sections do checkSection(section)?
-    val typefaces = sections.find(_.key == "typeface") match
-      Some(section) -> [typefaceOf(Some(packageName(sections, section)?), section)?]
-      None -> []
+    val typefaces = typefacesOf(sections, own -> packageName(sections, own).map(Some(_)))?
     val defaults = sections.find(_.key == "defaults") match
       Some(section) -> defaultsOf(section.value)?
       None -> {}
@@ -175,7 +179,8 @@ private class ManifestReader(
     val names = s"${knownDefaults.init.mkString(", ")} and ${knownDefaults.last}"
     wrong(field.keyPlace, s"defaults has $names, and no '$key'; write it in the document")
 
-  // What the package in the folder of a project calls itself, which is the name of its typeface, that `section` describes.
+  // What the package in the folder of a project calls itself, which is the name of the typeface that its section `typeface`
+  // describes.
   private packageName(
       sections: Vector[hocon.Field],
       section: hocon.Field,
@@ -191,32 +196,80 @@ private class ManifestReader(
           "the typeface here has no name: write name = \"signs\" in the section package",
         )
 
-  // The typeface that `section` describes, in a package that is called `called`: its files are there, the license too.
+  // The typefaces that the package has: that of its section `typeface`, which is called `called` as the package is, or those of its
+  // section `typefaces`.
+  private typefacesOf(
+      sections: Vector[hocon.Field],
+      called: hocon.Field -> Result[Option[string], string],
+  ) -> Result[Vector[BroughtTypeface], string]
+    val own = sections.find(_.key == ownSection)
+    (own, sections.find(_.key == severalSection)) match
+      (Some(_), Some(several)) -> wrong(
+        several.keyPlace,
+        "typeface is for a package with one typeface, and typefaces for one with several, each under its name: write one of the two sections",
+      )
+      (Some(section), None) -> Ok([typefaceOf(called(section)?, section, ownSection)?])
+      (None, Some(several)) -> severalOf(several)
+      (None, None) -> Ok([])
+
+  // The typefaces of the section `several`. No two of them go by one name, short or full.
+  private severalOf(several: hocon.Field) -> Result[Vector[BroughtTypeface], string]
+    val fields = fieldsOf(severalSection, several.value)?
+    if fields.isEmpty
+      return wrong(
+        several.keyPlace,
+        "typefaces has no typeface: write each under its name, such as signs { license = \"OFL.txt\" }",
+      )
+    var names: Map[string, string] = {}
+    val typefaces = Buffer[BroughtTypeface]()
+    for field in fields
+      if not isPackageName(field.key)
+        return wrong(
+          field.keyPlace,
+          s"typefaces has '${field.key.filter(c -> not c.isControl)}', and the name of a typeface has letters, digits, - and _: its full name is its title",
+        )
+      val typeface = typefaceOf(Some(field.key), field, s"$severalSection.${field.key}")?
+      for name in field.key +: typeface.traits.title.toVector
+        if names.get(plainName(name)) is Some(other) and other != field.key
+          return wrong(
+            field.keyPlace,
+            s"typefaces.${field.key} and typefaces.$other are both called '$name'",
+          )
+        names = names.updated(plainName(name), field.key)
+      typefaces += typeface
+    Ok(typefaces.toVector)
+
+  // The typeface that `section`, which messages call `where`, describes under the name `called`: its files are there, the license
+  // too.
   private typefaceOf(
       called: Option[string],
       section: hocon.Field,
+      where: string,
   ) -> Result[BroughtTypeface, string]
-    val block = readTypefaceBlock(self, section.value, called)?
+    val block = readTypefaceBlock(self, section.value, called, where)?
     val title = called.fold("the typeface", name -> s"the typeface $name")
     val (license, place) = block.license match
       Some(written) -> written
       None ->
         return wrong(
           section.keyPlace,
-          s"$title has no license: write license = \"OFL.txt\" in its section typeface, for the file with the text",
+          s"$title has no license: write license = \"OFL.txt\" in its section $where, for the file with the text",
         )
     if lookUp(license) is NotThere
       return wrong(
         place,
-        s"$title has no license file: its typeface.license names $license, which is not there",
+        s"$title has no license file: its $where.license names $license, which is not there",
       )
-    checkFile("typeface.license", license, place)?
-    if block.mathFile is Some((file, at)) then checkFile("typeface.math", file, at)?
+    checkFile(s"$where.license", license, place)?
+    if block.mathFile is Some((file, at)) then checkFile(s"$where.math", file, at)?
     val mathFile = block.mathFile.map((file, _) -> fs.normalize(file))
     val faces = block.faces match
       Some(listed) ->
-        for (face, at) in listed do checkFile("typeface.faces", face.file, at)?
+        for (face, at) in listed do checkFile(s"$where.faces", face.file, at)?
         listed.map(_.0)
+      // which of the fonts in the folder are whose is for the manifest to say
+      None if where != ownSection ->
+        return wrong(section.keyPlace, s"$title has no faces: write its fonts in $where.faces")
       None ->
         val files = DiskStore()
           .filesIn(fs.join(root, "fonts"))
@@ -227,11 +280,18 @@ private class ManifestReader(
         if files.isEmpty
           return wrong(
             section.keyPlace,
-            s"$title has no font: there is no .ttf or .otf file in its folder fonts/, and no typeface.faces names one",
+            s"$title has no font: there is no .ttf or .otf file in its folder fonts/, and no $where.faces names one",
           )
-        for file in files do checkFile("typeface", file, section.keyPlace)?
+        for file in files do checkFile(where, file, section.keyPlace)?
         files.map(file -> TypefaceFace(file, ligatures = block.ligatures))
-    Ok(BroughtTypeface(called.getOrElse(""), root, faces, block.script, block.traits))
+    Ok(BroughtTypeface(
+      called.getOrElse(""),
+      root,
+      faces,
+      block.script,
+      block.traits,
+      section = where,
+    ))
 
   // Checks that `file` is a file in the folder of the manifest, by that very name, also where links lead.
   private checkFile(what: string, file: string, place: hocon.Place) -> Result[unit, string] =
@@ -272,7 +332,7 @@ private class ManifestReader(
       "document" -> Ok(())
       // read by itself
       "defaults" -> Ok(())
-      "package" | "typeface" -> fieldsOf(section.key, value).map(_ -> ())
+      "package" | "typeface" | "typefaces" -> fieldsOf(section.key, value).map(_ -> ())
       "packages" ->
         val entries = fieldsOf("packages", value)?
         for entry in entries do checkPackage(entry)?
