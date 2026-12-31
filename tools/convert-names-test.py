@@ -128,6 +128,14 @@ class Special(Case):
     def test_the_end_of_a_line_after_a_space_across(self):
         self.becomes('a\\hskip 3pt\nb', 'a\\hspace{3pt}//\nb')
 
+    def test_a_number_without_a_unit_before_a_command(self):
+        for old, new in [(r'a\hskip 18\par b', r'a\hspace{18}\par b'), (r'\vskip 9\noindent x', r'\vspace{9}\noindent x'),
+                         (r'a\hskip -12\hbox{b}', r'a\hspace{-12}\hbox{b}'), (r'a\hskip 3\bold{b}', r'a\hspace{3}\textbf{b}'),
+                         (r'a\hskip 3\, b', r'a\hspace{3}\, b'), (r'\vskip 9\eject', r'\vspace{9}\clearpage'),
+                         (r'\vskip 2\parskip x', r'\vspace{2\parskip}x'), (r'\vskip 2\gap x', r'\vspace{2\gap}x'), (r'a\hskip 18', r'a\hspace{18}')]:
+            self.becomes(old, new)
+        self.becomes('\\def x {a\\hskip 18\\par\n  \\vskip 9pt}', '\\newcommand{\\x}{a\\hspace{18}\\par\n  \\vspace{9pt}}')
+
     def test_a_skip_that_cannot_be_read(self):
         self.lists(r'\vskip x', 'how much it is cannot be read')
         self.lists(r'\vskip 3pt plus x', 'what comes after plus cannot be read')

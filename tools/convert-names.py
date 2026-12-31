@@ -1785,8 +1785,12 @@ class Converter:
             return m[0], k + 1, 'number'
         if m.end() < len(node.text) or not m[0]:
             return None
-        if k + 1 < len(items) and (items[k + 1].kind == 'cs' or not number and is_group(items, k + 1)):
+        after = items[k + 1] if k + 1 < len(items) else None
+        if after and (after.kind == 'cs' and not (number and after.text in NO_AMOUNT) or not number and is_group(items, k + 1)):
             rest = self.amount(items, k + 1)
+            if number and not rest:
+                # a number without a unit, and a command that is no length
+                return m[0], k + 1, 'number'
             return rest and (m[0] + ('{' + rest[0] + '}' if rest[2] == 'group' else rest[0]), rest[1], 'command' if rest[2] == 'group' else rest[2])
         return (m[0], k + 1, 'number') if number else None
 
