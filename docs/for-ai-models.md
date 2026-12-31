@@ -259,6 +259,5 @@ These give **no message**, and a page that is wrong. Look for them before you ha
 | Written | What comes out |
 |---|---|
 | `% a comment` | the comment, printed |
-| `\setlength{\topsep}{3pt}` | the space as it was; it is `\set listabove {3pt}` and `\set listbelow {3pt}` |
 | `\set sum = {…}` in a table, used after it | the value from before the table; write `\global\set` |
 | `word// note` and a word on the next line | the two words joined: a comment takes the end of its line. Leave a space before it |
