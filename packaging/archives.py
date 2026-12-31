@@ -50,9 +50,12 @@ def listing():
 
 
 def described():
-    """The font files that the descriptions in typefaces/ name, by their paths in `fonts`."""
+    """The font files that the descriptions in typefaces/ name, by their paths in `fonts`: those in the folders of fonts.tsv, since
+    a typeface may have faces that no release brings."""
+    folders = {row[0] for row in listing()}
     texts = [pathlib.Path(file).read_text(encoding="utf-8") for file in sorted(glob.glob(os.path.join(ROOT, "typefaces", "*.hocon")))]
-    return [path for text in texts for path in re.findall(r'"fonts/([^"]+\.[ot]tf)"', text)]
+    paths = [path for text in texts for path in re.findall(r'"fonts/([^"]+\.[ot]tf)"', text)]
+    return [path for path in paths if path.split("/")[0] in folders]
 
 
 def names_in(file):
