@@ -119,7 +119,7 @@ The indent in `\centering` is a fault as well: the first line of a paragraph is 
 The four lines about the spaces are one change: TeX's rule, by which a space goes by the space factor of what is before it. The factor is there already, `spaceFactor`; only whether it is above 1500 is asked today. From a factor f
 the stretch is f / 1000 times that between words and the shrink 1000 / f times, and from 2000 on a third of the space is added. Languages that have no wider space after a sentence go on without it, in all four lines.
 
-`xspaceskip` is 0 from the start, as in TeX: where a document sets it, it is the space from a factor of 2000 on, as it stands. After a capital, whose factor is 999, the space is that between words, which TeX lets stretch a thousandth less. After `Mr.` and the other
+`spaceskip` and `xspaceskip` are 0 from the start, as in TeX, and what a document sets holds through every change of the font. `xspaceskip` is then the space from a factor of 2000 on, as it stands. After a capital, whose factor is 999, the space is that between words, which TeX lets stretch a thousandth less. After `Mr.` and the other
 abbreviations texish knows it stays that between words, where LaTeX has that after a sentence unless one writes `Mr.~`. A monospaced font has one space everywhere, which is rigid.
 
 ## Sizes

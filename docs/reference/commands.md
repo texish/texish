@@ -80,7 +80,7 @@ setting it to anything else is an error.
 
 **I** [`imageScaling`](drawing.md) · [`innerbleed`](pages.md) · [`interdisplaylinepenalty`](formulas.md) · [`interlinepenalty`](pages.md) · [`intextsep`](pages.md)
 
-**L** [`leftfill`](paragraphs.md) · [`leftskip`](paragraphs.md) · [`linepenalty`](paragraphs.md) · [`lineskip`](paragraphs.md) · [`lineskiplimit`](paragraphs.md) · [`linkcolor`](references.md)
+**L** [`leftfill`](paragraphs.md) · [`leftskip`](paragraphs.md) · [`linepenalty`](paragraphs.md) · [`lineskip`](paragraphs.md) · [`lineskiplimit`](paragraphs.md) · [`linestartspace`](paragraphs.md) · [`linkcolor`](references.md)
 
 **M** [`mathsurround`](formulas.md) · [`monobreaklimit`](fonts.md) · [`multicolsep`](pages.md)
 

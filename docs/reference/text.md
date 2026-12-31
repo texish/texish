@@ -25,8 +25,11 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
 | `\@` | before a stop: it ends a sentence, though a capital is before it: `at NASA\@.` |
 | `\ignorespaces` | leaves out the space that comes next, for the end of a macro; the end of a line in the macro and that of the line it stands on both |
 
-After a full stop, a question mark or an exclamation mark the space is a little wider than between words.
-`\frenchspacing` makes the two alike to the end of the group, and `\nonfrenchspacing` ends that. A stop after a capital
+After a full stop, a question mark, an exclamation mark or a colon the space is a third wider than between words, and where a line is
+filled it stretches more: three times as much after the first three, and twice after a colon. After a semicolon and a comma
+it is as wide as between words, and stretches by a half and by a quarter more. So it is in English, and in text of
+no language; in others all spaces are alike. A closing quote or bracket after the mark changes nothing.
+`\frenchspacing` makes them all alike to the end of the group, and `\nonfrenchspacing` ends that. A stop after a capital
 is taken for that of an initial, `J. Hale`.
 
 ## Characters with a meaning
