@@ -80,7 +80,7 @@ The document calls such a file `files:stations`, and one in a folder `files:maps
 | a style of `minted`, `\lstset` | `\set codetheme {dracula}`, with `\set codebackground {theme}` for its background; a theme file of VS Code, `harbor-color-theme.json`, beside the document or in `codethemes/` is `harbor` |
 | `\lstdefinelanguage` | a TextMate grammar, `klingon.tmLanguage.json`, beside the document or in `grammars/`; its `fileTypes` serve `\codefile` |
 | `tikzpicture` | `\picture{…}`, or the packages `diagram`, `plot`, `circuit` |
-| `\bibliography{refs}` | `\usepackage{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
+| `\bibliography{refs}` | `\usepackage{bibliography}`, `\addbibresource{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
 | `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
@@ -195,7 +195,8 @@ Ash & 4.25 & Text in a column of this width goes on in further lines. \\
 An image is `\includegraphics[width=0.5\linewidth]{bell.png}`. Data from a file: `\set rows = {readdata("bells.csv")}`, then
 `\datatable{rows}`, or a loop with `\r.name` for a column of the name `name`.
 
-The usual settings, each `\set name {…}`: `parindent`, `parskip`, `baselineskip`, `language`, `linkcolor`, `codebackground`.
+The usual settings, each `\set name {…}`: `parindent`, `parskip`, `baselineskip`, `linkcolor`, `codebackground`. The language
+is chosen with `\selectlanguage{fr}`.
 In a drawing or a table a color is a name of the web, `navy`, or a code, `#14213d`.
 
 ## The packages
@@ -210,11 +211,11 @@ other.
 | `letter` | letters | `\address{Ann Lee \\ 4 Harbor Street} \begin{letter}[date={May 4, 2027}, greeting={Dear Mr. Hale,}, closing={Yours sincerely,}]{The Harbor Office \\ Quay 2} The gate does not close. \end{letter}`; without `date` it has the date of `\date`, or else that of the day |
 | `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry}[Engineer, place=Harbor Office, dates=2021–2027] Rebuilt the bells. \end{entry}` |
 | `slides` | a talk | `\title{Bells} \author{Ann Lee} \titlepage \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
-| `bibliography` | citations from BibTeX, | `\bibliographydata{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
+| `bibliography` | citations from BibTeX, | `\addbibresource{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
 | `box` | framed boxes over pages | `\begin{framed}[For the night shift] Words. \end{framed}` |
 | `math` | theorems, proofs | `\begin{theorem}[Euclid]\label{e} There are infinitely many primes. \end{theorem} \begin{proof} Multiply, and add 1. \end{proof}` |
 | `exercises` | exercises and solutions | `\begin{exercise} Reverse a list. \end{exercise} \begin{solution} Fold it. \end{solution} \printsolutions` |
-| `glossary` | terms and abbreviations | `\newacronym{doi}{DOI}{digital object identifier} A \term{doi}. \printacronyms` |
+| `glossary` | terms and abbreviations | `\newacronym{doi}{DOI}{digital object identifier} A \gls{doi}. \printacronyms` |
 | `units` | quantities | `\qty{1.5}{V} and \qty{-10..50}{°C}` |
 | `calendar` | months | `\calendar[mark=3 10, weekstart=monday]{2027}{6}` |
 | `barcode` | codes to scan | `\qrcode[width=1in]{https://example.com}` |

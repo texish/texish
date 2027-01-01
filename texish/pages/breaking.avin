@@ -27,6 +27,9 @@ data Extent(
     called: Vector[Note] = [],
     held: Vector[Note] = [],
     divisionCost: real = 0.0,
+
+    // Whether the last footnote is divided between lines that are to stay together.
+    isForced: bool = false,
     topFloats: int = 0,
     topHeight: real = 0.0,
     footFloats: int = 0,
@@ -192,7 +195,7 @@ impl Extent
   floatsSize(style: PageStyle) -> real =
     style.floatsHeight(topFloats, topHeight) + style.floatsHeight(footFloats, footHeight)
 
-  // How bad a page of the style's height is with `size` on it, from 0 to 10000: how hard its glue is
+  // How bad a page of the style's height is with `size` on it, from 0 to [worstBadness]: how hard its glue is
   // worked, that above the footnotes with it. None is a page that is too full however far the glue shrinks.
   private badness(size: real, style: PageStyle) -> Option[real]
     if isFigureTooLow(style) then return None
@@ -226,13 +229,16 @@ impl Extent
       then shrink + style.footnoteSep.shrink
       else shrink
 
+// The most that the badness of a page is.
+private val worstBadness = 10000.0
+
 // The badness of glue that has `available` to give and gives `change`.
 private worked(change: real, available: real) -> real
-  if available <= 0.000001 then 10000.0
+  if available <= 0.000001 then worstBadness
   else
     val ratio = change / available
     val badness = 100.0 * ratio * ratio * ratio
-    if badness < 10000.0 then badness else 10000.0
+    math.min(badness, worstBadness)
 
 // Whether the item at `i` follows something other than space. Marks and landmarks are looked through,
 // so a label below a heading does not make the space after it a place to break. So are footnotes, which are at the foot. Nor
@@ -274,7 +280,7 @@ pageBreak(items: Vector[Box], style: PageStyle) -> Option[int]
 
   for i in breaks.reverse do
     extents(i).badness(sizeTo(items, extents, i, style), style).foreach(badness ->
-      val cost = badness + penaltyOf(items(i)) + extents(i).divisionCost
+      val cost = placeCost(badness, penaltyOf(items(i))) + extents(i).divisionCost
       if least.forall(l -> cost < l)
         least = Some(cost)
         best = Some(i)
@@ -285,6 +291,12 @@ pageBreak(items: Vector[Box], style: PageStyle) -> Option[int]
         and extents(i).divided(style).exists(extent ->
           endedAt(extent, items, i).size(style) + cutPadding(items, i) <= style.height + hair)))
     .orElse(breaks.headOption)
+
+// What it costs to end a page so bad at a place with this penalty. On one that is as bad as can be a place is worth nothing,
+// as in TeX, so it does not end there where more fits: the page is no better for being shorter. What speaks against a place counts all
+// the same.
+private placeCost(badness: real, penalty: real) -> real =
+  if badness < worstBadness then badness + penalty else badness + math.max(penalty, 0.0)
 
 // The extent of what is above each of `items` on a page of `style`, and of all of them.
 private extentsOn(items: Vector[Box], style: PageStyle) -> Vector[Extent] =
@@ -386,6 +398,9 @@ private isRegion(box: Box) -> bool = box.content match
 // first there is where none does, which leaves it as little too tall as can be. A list that fits, or that may be cut nowhere,
 // is all in the first.
 //
+// The first piece is as tall as it reaches down with the figures at its margins. One that has a place above it where the list
+// may be cut goes to the second piece where it has no room; any other stands where it is, however far down it goes.
+//
 // No cut leaves fewer than `minLines` lines on either side, a line being any item with a height that is
 // not space. `mayHold` answers whether there is room for the footnotes of a first piece so high, with them in it; a cut
 // where there is not is made only where there is no other.
@@ -401,12 +416,23 @@ splitList(
   allowed(i: int) -> bool =
     (minLines <= 1 or minLines <= lines(i) <= lines.last - minLines) and isListBreak(items, i)
 
-  if heights.last <= target and mayHold(items, heights.last) then (items, [])
+  val begun = items.indexWhere(_.isMaterial)
+  // the figures that count, each with how far down the list it ends
+  val feet = items.indices.toVector.flatMap(k ->
+    items(k).figureFoot
+      .map(foot -> (k, heights(k) + foot))
+      .filter((_, foot) -> foot <= target or (begun + 1..k).exists(allowed)))
+
+  // How far down the first `count` items reach, with `more` that a cut adds below the text.
+  reach(count: int, more: real) -> real =
+    feet.filter(_.0 < count).map(_.1).foldLeft(heights(count) + more, (a, b) -> math.max(a, b))
+
+  val whole = reach(items.length, 0.0)
+  if whole <= target and mayHold(items, whole) then (items, [])
   else
     val breaks = (1..<items.length).reverse.filter(allowed)
-    val fitting = breaks.filter(i -> heights(i) + cutHeight(items, i) <= target)
-    val best =
-      fitting.find(i -> mayHold(items.take(i), heights(i) + cutHeight(items, i)))
+    val fitting = breaks.filter(i -> reach(i, cutHeight(items, i)) <= target)
+    val best = fitting.find(i -> mayHold(items.take(i), reach(i, cutHeight(items, i))))
     best.orElse(fitting.headOption).orElse(breaks.lastOption) match
       Some(i) -> cutAt(items, i)
       None -> (items, [])

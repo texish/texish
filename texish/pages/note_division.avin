@@ -1,14 +1,15 @@
 module texish.pages
 
 import avin.math
-import texish.layout.{Box, VBox, insert, lineStrut, vbox, zeroGlue}
+import texish.layout.{Box, Penalty, VBox, inhibitBreak, insert, lineStrut, vbox, zeroGlue}
 
 // What a page costs for each footnote whose mark is on it and that begins only on the next: more than any page costs that
 // is merely short, so it is ended so only where it can end nowhere else.
 private val floatingPenalty = 20000.0
 
-// A footnote cut in two: the piece that stands on this page, what goes over to the next, and what a break costs there.
-private data CutNote(part: Note, rest: Note, cost: real)
+// A footnote cut in two: the piece that stands on this page, what goes over to the next, and what a break costs there. It
+// `isForced` where the lines at the cut are to stay together.
+private data CutNote(part: Note, rest: Note, cost: real, isForced: bool)
 
 // Footnotes that are longer than their page has room for.
 //
@@ -16,6 +17,9 @@ private data CutNote(part: Note, rest: Note, cost: real)
 // up to its mark has as much of it set as there is room for, and the rest is the first of the notes of the next page. The
 // text may go on where the cut left room. Whether the page ends below such a line, or above it and takes the note over whole,
 // is weighed as every other end of a page is, with the penalty in the note where it is cut.
+//
+// Lines that are to stay together are parted only where no page has room for all of them, and then it costs nothing, since it
+// has to be somewhere.
 impl Extent
   // The extent of the run with `item` after it on a page of `style`, where a footnote that `item` brings is divided if it
   // does not fit whole. Where it cannot be, the run is too full.
@@ -50,17 +54,18 @@ impl Extent
         val later = called.drop(k + 1)
         if note.cutFor(sum, style) is Some(cut) then return sum.dividedAt(cut, later)
         elif not isAlone or k > 0 then return sum.holdingOver(note +: later)
-        elif note.cuts.nextOption() is Some(cut) then return sum.dividedAt(cut, later)
+        elif note.cutsOn(style).nextOption() is Some(cut) then return sum.dividedAt(cut, later)
         else return whole.holdingOver(later)
     sum
 
   private withoutNotes -> Extent =
-    self with {notes = [], notesHeight = 0.0, held = [], divisionCost = 0.0}
+    self with {notes = [], notesHeight = 0.0, held = [], divisionCost = 0.0, isForced = false}
 
   private dividedAt(cut: CutNote, later: Vector[Note]) -> Extent =
     withNote(cut.part).holdingOver(later) with {
       held = cut.rest +: later,
       divisionCost = cut.cost + floatingPenalty * real(later.length),
+      isForced = cut.isForced,
     }
 
   private holdingOver(later: Vector[Note]) -> Extent =
@@ -74,8 +79,8 @@ impl Extent
   private withRoomFor(item: Box, style: PageStyle) -> Extent
     val all = withNotesOf(called, item)
     val counted = all.drop(called.length).map(note ->
-      if Extent().withNote(note).holds(style) then note
-      else note.cuts.nextOption().fold(note, _.part))
+      if note.fitsPage(style) then note
+      else note.cutsOn(style).nextOption().fold(note, _.part))
     counted.foldLeft(self, (extent, note) -> extent withNote note) with {called = all}
 
 // The extent of `items` on a page of `style`, with the footnotes divided as [Extent.addOn] does.
@@ -100,27 +105,48 @@ impl Note
   // This as an item of a list.
   item -> Box = insert(box, leading, number)
 
-  // Each way to cut this, from the shortest first piece. It is cut where a page may end in a finished list.
-  private cuts -> Iterator[CutNote] = box.content match
+  // Whether a page with nothing else on it has room for this.
+  private fitsPage(style: PageStyle) -> bool = Extent().withNote(self).holds(style)
+
+  // Each way to cut this on pages of `style`, from the shortest first piece. It is cut where a page may end in a finished list.
+  // Where that leaves more together than any page has room for, it is cut where that is forbidden too, and only where nothing else
+  // helps between lines that are kept together for more than one reason, as the first two of a paragraph are.
+  private cutsOn(style: PageStyle) -> Iterator[CutNote] =
+    [isListBreak, isForbiddenBreak, isBelowLine]
+      .find(mayCut -> cuts(mayCut).nextOption().fold(self, _.part).fitsPage(style))
+      .fold(cuts(isListBreak), cuts)
+
+  // The same where `mayCut` answers whether it may be cut at an item of its list.
+  private cuts(mayCut: (Vector[Box], int) -> bool) -> Iterator[CutNote] = box.content match
     VBox(boxes) ->
-      (1..<boxes.length).iterator().filter(i -> isListBreak(boxes, i)).flatMap(i ->
+      (1..<boxes.length).iterator().filter(i -> mayCut(boxes, i)).flatMap(i ->
         val (above, below) = cutAt(boxes, i)
         if not above.exists(_.isMaterial) or not below.exists(_.isMaterial) then None
         else
+          val isForced = not isListBreak(boxes, i)
           Some(CutNote(
               self with {box = vbox(above)},
               self with {box = vbox(begunByStrut(below, leading))},
-              penaltyOf(boxes(i)),
+              if isForced then 0.0 else penaltyOf(boxes(i)),
+              isForced,
           )))
     _ -> Iterator.empty()
 
   // The cut that leaves the most of this on a page that has `above` on it already, if any piece fits.
   private cutFor(above: Extent, style: PageStyle) -> Option[CutNote]
     var last: Option[CutNote] = None
-    for cut in cuts
+    for cut in cutsOn(style)
       if not above.withNote(cut.part).holds(style) then return last
       last = Some(cut)
     last
+
+// Whether a finished list may be cut at item `i` or is just forbidden to be.
+private isForbiddenBreak(items: Vector[Box], i: int) -> bool = items(i).content match
+  Penalty(value) -> value <= inhibitBreak
+  _ -> isListBreak(items, i)
+
+// Whether something is set right above item `i` of a list.
+private isBelowLine(items: Vector[Box], i: int) -> bool = items(i - 1).isMaterial
 
 // `boxes`, which go on with a note after a cut, with the first line at least as high as a strut for lines `leading` apart,
 // as that of a whole note is, so that it is as far below what is above it.

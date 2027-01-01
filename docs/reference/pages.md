@@ -101,7 +101,8 @@ The same as settings, which a macro may read:
 
 A page ends where this costs least: how badly it is filled, and the penalty of the place. With `\flushbottom` a page is filled badly where its
 spaces would have to stretch far. With `\raggedbottom` it is how much is left empty at its foot, 100 for 60pt and an eighth of that for
-half as much. So a `\penalty{-50}` ends a page that is nearly full, and does nothing near the top of one.
+half as much. So a `\penalty{-50}` ends a page that is nearly full, and does nothing near the top of one. With `\flushbottom`, on a page whose spaces cannot
+stretch, a penalty below 0 does nothing: every such page that is not full is as bad as can be, and the fullest is taken. One of -10000 ends any page.
 
 ## Head and foot
 
@@ -162,7 +163,8 @@ The notes stand at the foot of the text block, also on a page that has little te
 A note that does not fit is divided. What there is room for stands on the page of its number, and the rest at the foot of the next page, above the
 notes of that, and so on over as many pages as it takes. No single line of a paragraph is parted from the others, as in the text. Where the page would
 be only a little short without the line that has the number, the line goes to the next page with its whole note instead: `interfootnotelinepenalty`
-says how much is to be left empty for that, and with 10000 no note is divided. `\clearpage` and the end of the document set the rest of a note
+says how much is to be left empty for that, and with 10000 no note is divided that a page has room for. One that is higher than a page is
+divided all the same, between any two lines, and a warning says so. `\clearpage` and the end of the document set the rest of a note
 on pages of its own.
 
 The number of the last note is the counter `footnote`, and `\setcounter{footnote}{0}` begins again.

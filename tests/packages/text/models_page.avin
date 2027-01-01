@@ -1,0 +1,131 @@
+module tests.packages.text
+
+// docs/for-ai-models.md, by which language models write texish: what it tells them to write is there and does what it
+// says.
+import avin.fs
+import avin.regex.Regex
+import avin.time.date
+import texish.testing.attempt
+import texish.typeset.{DocumentOptions, knownVariables, typesetDocument}
+
+private modelsPage() -> string = fs.readText("docs/for-ai-models.md").ok.get
+
+// The cells of each row of the table that comes first after `heading`, without its head.
+private tableAfter(heading: string) -> Vector[Vector[string]] =
+  val (_, rest) = modelsPage().splitOnce(heading).get
+  rest.lines
+    .dropWhile(line -> not (line startsWith "|"))
+    .takeWhile(_ startsWith "|")
+    .drop(2)
+    .map(cellsOf)
+    .toVector
+
+private cellsOf(row: string) -> Vector[string] =
+  row.replace(raw"\|", bar).split('|').drop(1).dropRight(1).map(_.replace(bar, "|")).toVector
+
+// What stands for a `|` that is no end of a cell.
+private val bar: string = "\u{1}"
+
+// The pieces of code in a sentence or a cell.
+private codeIn(text: string) -> Vector[string] =
+  text.split('`').zipWithIndex.filter((_, i) -> i rem 2 == 1).map((code, _) -> code).toVector
+
+@test("the example of each package on the page for language models sets without a word")
+packageExamples()
+  val files =
+    fs.listDir("docs/reference/files").ok.get
+      .map(name -> (name, fs.readText(s"docs/reference/files/$name").ok.get))
+      .toMap
+  val rows = tableAfter("## The packages")
+  assert(rows.length > 20, s"${rows.length}")
+  var wrong: Vector[(string, string)] = []
+  for row in rows
+    val name = codeIn(row(0)).head
+    val before =
+      if ["bibliography", "glossary"].contains(name) then "\\usepackage{document}\n" else ""
+    typesetDocument(
+      s"$before\\usepackage{$name}\n${codeIn(row(2)).head}\n",
+      () -> ChosenFonts(figureDepth = 0.0),
+      DocumentOptions(assets = Beside(files), day = Some(date(2026, 12, 26))),
+    ) match
+      Ok(document) -> wrong = wrong ++ document.warnings.map(w -> (name, w.message))
+      Err(failure) -> wrong = wrong :+ (name, failure.error.message)
+  assertEq(wrong, [])
+
+// What makes a whole of a mistake that the page shows only the heart of.
+private asMistaken(code: string) -> string = code match
+  "7 mod 2" -> raw"\the{7 mod 2}"
+  "\\if {style = bold}" -> raw"\set style {bold}\if {style = bold}a\fi"
+  _ -> code.replace("}{…}", raw"}{\x}")
+
+@test("each mistake on the page for language models is answered as it says")
+mistakeMessages()
+  val rows = tableAfter("These stop the run:")
+  assert(rows.length >= 25, s"${rows.length}")
+  var wrong: Vector[(string, string)] = []
+  for row in rows
+    val isBare = row(0) contains " without "
+    val codes = if isBare then codeIn(row(0)).take(1) else codeIn(row(0))
+    for code in codes
+      val done =
+        attempt((if isBare then "" else "\\usepackage{document}\n") + asMistaken(code) + "\n\n")
+      val said = (done.error.map(_.message).toVector ++ done.warnings).mkString("\n")
+      val expected =
+        if row(1) contains "a warning, and one turn" then ["Warning", "{1"]
+        elif codes.length > 1 then ["Unknown command: \\"]
+        else codeIn(row(1)).head.split('…').map(_.trim).toVector
+      if not expected.filter(_ != "Warning").forall(said.contains(_)) then
+        wrong = wrong :+ (code, said)
+  assertEq(wrong, [])
+
+// The code of the page that is to be written, and not that which it speaks against or a package's example.
+private val told = () ->
+  val out = Buffer[string]()
+  var isFenced = false
+  for line in modelsPage().lines
+    if line startsWith "```" then isFenced = not isFenced
+    elif isFenced then out += line.split(" //").head
+    elif line startsWith "|"
+      val cells = cellsOf(line)
+      if cells.length == 2 then out ++= codeIn(cells(1))
+    else out ++= codeIn(line)
+  out.mkString("\n")
+
+@test("every command that the page for language models names is there")
+commandsThere()
+  val code = told()
+  found(pattern: string) -> Vector[string] =
+    Regex(pattern).findAllMatchIn(code).flatMap(_.group(1)).toVector.distinct
+  // what the examples define themselves, and the parameters of the macros in them
+  val own = (found(raw"\\(?:set |for)\\?([A-Za-z]+)")
+    ++ found(raw"\\(?:re)?newcommand\{\\([A-Za-z]+)")
+    ++ ["who", "whom", "name", "color"]).toSet
+  says(source: string, packageName: string) -> string =
+    attempt(s"\\usepackage{document}\\usepackage{$packageName}\n$source\n\n").error
+      .fold("", _.message)
+  isMissing(source: string, message: string) -> bool =
+    ["document", "book", "bibliography"].forall(name ->
+      val said = says(source, name)
+      // a length has its name only where one is read
+      said.startsWith(message) and not said.contains("it is a length only where"))
+  val names = found(raw"\\([A-Za-z]+)").filterNot(own.contains)
+  assert(names.length > 80, s"${names.length}")
+  // the page says that there is none
+  assertEq(
+    names.filter(name -> isMissing(s"\\$name", s"Unknown command: \\$name")),
+    ["documentclass"],
+  )
+  val places = found(raw"\\begin\{([a-z]+)\}")
+  assert(places.length > 8, s"${places.length}")
+  assertEq(
+    places.filter(name ->
+      isMissing(s"\\begin{$name}\\end{$name}", s"Unknown environment '$name'")),
+    ["document"],
+  )
+
+@test("every setting that the page for language models names is one")
+settingsThere()
+  val sentence = modelsPage().lines.find(_ startsWith "The usual settings").get
+  val names = codeIn(sentence).filterNot(_ startsWith "\\")
+  assert(names.length >= 5, s"$names")
+  assertEq(names.filterNot(knownVariables.contains), [])

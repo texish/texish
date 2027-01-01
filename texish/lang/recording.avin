@@ -6,8 +6,12 @@ module texish.lang
 //
 // `arguments` are what it reads, in order. What they are is settled where they are written, as it is in a formula.
 // `changes` says that the command sets nothing itself and changes how the rest of its group is set, as `\bfseries`
-// does.
-class Recording(val arguments: Vector[Part], val changes: bool = false)
+// does. `setsLanguage` says that it puts a language in force, for its content or for the rest of its group.
+class Recording(
+    val arguments: Vector[Part],
+    val changes: bool = false,
+    val setsLanguage: bool = false,
+)
 
 // An argument of a command that can be recorded, by how the command reads it.
 data Part
@@ -59,19 +63,29 @@ impl Processor
       arguments: Vector[Part],
       command: Command,
       effect: Effect = Sets,
+      setsLanguage: bool = false,
   ) = registerPrimitive(
     name,
-    Primitive(command, effect = effect, recording = Some(Recording(arguments))),
+    Primitive(
+      command,
+      effect = effect,
+      recording = Some(Recording(arguments, setsLanguage = setsLanguage)),
+    ),
   )
 
   // Binds a command that changes how the rest of its group is set, and is recorded where a value is collected.
-  registerChange(name: string, arguments: Vector[Part], command: Command) =
+  registerChange(
+      name: string,
+      arguments: Vector[Part],
+      command: Command,
+      setsLanguage: bool = false,
+  ) =
     registerPrimitive(
       name,
       Primitive(
         command,
         effect = Changes,
-        recording = Some(Recording(arguments, changes = true)),
+        recording = Some(Recording(arguments, changes = true, setsLanguage = setsLanguage)),
       ),
     )
 
@@ -113,7 +127,8 @@ impl Processor
     // it is carried out too, for what follows in the group and is not recorded: a table is made here
     if collector.isWhole then collector.rememberLook(handler.rememberLook())
     carryOut(primitive.run, arguments, place)?
-    collector.change(Recorded(ControlSeq(name, place) +: arguments, []))
+    val spoken = if recording.setsLanguage then Onwards(handler.language) else AsAround
+    collector.change(Recorded(ControlSeq(name, place) +: arguments, [], spoken = spoken))
     Ok(())
 
   // The record of a command whose name has been read. What a reader sees of it is its content, or where it has none,
@@ -126,7 +141,8 @@ impl Processor
   ) -> Result[Content, TexishError]
     val settled = settledArguments(name, recording, place)?
     val tokens = ControlSeq(name, place) +: settled.tokens
-    if settled.shown is Some(shown) then return Ok(Recorded(tokens, shown))
+    if settled.shown is Some(shown)
+      return Ok(Recorded(tokens, shown, spoken = settled.spoken))
     val made = carriedOutHere(primitive, settled.tokens, place)?
     Ok(Recorded(tokens, wordsOf(made.text), made.isFill))
 
@@ -173,11 +189,13 @@ impl Processor
   ) -> Result[SettledArguments, TexishError]
     var tokens: Vector[Token] = []
     var seen: Option[Vector[Content]] = None
+    var spoken: Spoken = AsAround
     for part in recording.arguments
       part match
         Body(boxed, shown, look, within) ->
           val written = readBareContentArgument(place)?
-          val content = collectBody(written, look, within, tokens, place)?
+          val (content, language) = collectBody(written, look, within, tokens, place)?
+          if recording.setsLanguage then spoken = Inside(language)
           val parts = if not shown then [] elif boxed then content.partsInBox else content.parts
           seen = Some(seen.getOrElse([]) ++ parts)
           val given = Token.Held(Variable(name, content), place)
@@ -187,25 +205,27 @@ impl Processor
           seen = Some(seen.getOrElse([]) ++ parts)
           tokens = tokens ++ box
         _ -> tokens = tokens ++ settledPart(name, part, place)?
-    Ok(SettledArguments(tokens, seen))
+    Ok(SettledArguments(tokens, seen, spoken))
 
-  // The content `body` as a value, collected in a group of its own with `look` in force, which reads `before`.
+  // The content `body` as a value, collected in a group of its own with `look` in force, which reads `before`, and the
+  // language that it begins in.
   private collectBody(
       body: Vector[Token],
       look: Option[Command],
       within: (() -> Outcome) -> Outcome,
       before: Vector[Token],
       place: Option[Position],
-  ) -> Result[Value, TexishError]
+  ) -> Result[(Value, Option[string]), TexishError]
     handler.enterScope()?
     val changed = look match
       Some(command) -> carryOut(command, before, place)
       None -> Ok(())
+    val language = handler.language
     val outcome = changed.flatMap(_ -> handler.collect(() -> within(() -> processWhole(body))))
     val closed = handler.exitScope()
     val collected = outcome?
     closed?
-    Ok(collected.value)
+    Ok((collected.value, language))
 
   // An argument that is no content, as tokens that the command reads as it would have read what was written.
   private settledPart(
@@ -376,7 +396,7 @@ impl Processor
     if peekToken() is ControlSeq(kind, at)
       if primitives.get(kind) is Some(primitive) and primitive.recording is Some(recording)
         nextToken()
-        if recorded(kind, primitive, recording, at)? is Recorded(tokens, shown, _)
+        if recorded(kind, primitive, recording, at)? is Recorded(tokens, shown, _, _)
           return Ok((tokens, shown))
     val box = build(place)?
     Ok((
@@ -393,5 +413,10 @@ private rootedIn(token: Token) -> Option[Rooted] = token match
     _ -> None
   _ -> None
 
-// The arguments of a command as they are recorded, and what a reader sees of its content where it has any.
-private data SettledArguments(tokens: Vector[Token], shown: Option[Vector[Content]])
+// The arguments of a command as they are recorded, what a reader sees of its content where it has any, and the language of that
+// where the command sets one.
+private data SettledArguments(
+    tokens: Vector[Token],
+    shown: Option[Vector[Content]],
+    spoken: Spoken,
+)
