@@ -757,7 +757,8 @@ The tide\index{tide} is highest at the full moon.\index{tide!spring}\index{moon|
 `\set indexranges {all}` makes them ranges always.
 
 The order and the letters over the groups are those of the language of the text, `\selectlanguage`. `\set sortlanguage {de-u-co-phonebk}` asks for
-another order by its language tag.
+another order by its language tag. A `see` may name its entry in capitals or small letters, as that language has them: in Turkish `see{ığdır}` leads to
+"Iğdır". One that leads to no entry is warned of.
 
 ## A list of references
 
