@@ -2,9 +2,10 @@ module texish.project
 
 import avin.compress.gunzip
 import avin.net.Url
-import avin.net.http.{Client, HttpError, Proxy, Request, Response}
+import avin.net.http.{Client, Proxy, Response}
 import avin.net.http.{Io as Interrupted, TooLarge}
 import avin.process
+import avin.time.{Duration, monotonic}
 import texish.version
 
 // Why a file is not to be had from the web.
@@ -14,6 +15,9 @@ private data NotSent
 
   // An answer could not be read to its end, or no safe connection made, for `reason`.
   CutOff(host: string, reason: string)
+
+  // It sends too slowly for the patience there is.
+  Slow(host: string)
 
   // It answers with this status and no file.
   Declined(host: string, status: int)
@@ -30,18 +34,20 @@ private data NotSent
 
 // Files from the web, which are asked for over `https` and by no other way, wherever a server leads. `prefix` stands before an address
 // to make it a URL. A request says the version of texish, and nothing of the user. Of the `environment` the way to a proxy is
-// taken.
+// taken. All that a file takes, with the addresses that a server leads on to, is in one time of the `patience`.
 class Downloads(
     prefix: string = "https://",
     environment: Map[string, string] = process.environment(),
+    patience: Patience = Patience(),
 )
   // The bytes at `address`, which is one that `webAddress` answers, for a file that is to be called `file`. Nobody has looked at
   // them yet, but that they are no page of HTML where the name does not say so.
   private fetch(address: string, file: string) -> Result[Array[byte], NotSent]
+    val end = monotonic() + patience.whole
     var here = address
     var led = 0
     loop
-      val answer = ask(here)?
+      val answer = ask(here, end)?
       answer.header("Location") match
         Some(to) if [301, 302, 303, 307, 308].contains(answer.status) ->
           if led == mostLeads then return Err(LedOn(hostOf(address)))
@@ -65,21 +71,16 @@ class Downloads(
       Faulty(reason) -> away(s"which $reason"))
 
   // The answer from `address` itself. The file is asked for as it is, so that its bytes are the same for all.
-  private ask(address: string) -> Result[Response, NotSent]
-    val client = Client(
-      maxRedirects = 0,
-      maxResponseBytes = largest,
-      keepAlive = false,
-      proxy = Proxy.fromEnvironment(environment.get),
-    )
+  private ask(address: string, end: Duration) -> Result[Response, NotSent]
+    val client =
+      Client(maxRedirects = 0, keepAlive = false, proxy = Proxy.fromEnvironment(environment.get))
     defer client.close()
     val headers = [("User-Agent", s"texish/$version"), ("Accept-Encoding", "identity")]
-    client
-      .send(Request("GET", prefix + address, headers))
-      .mapErr((e: HttpError) -> e match
-        Interrupted(_) -> Silent(hostOf(address))
-        TooLarge(_) -> Oversized
-        _ -> CutOff(hostOf(address), plain(e.message)))
+    answerOf(client, prefix + address, headers, largest, patience, end).mapErr(why -> why match
+      TooSlow -> Slow(hostOf(address))
+      Erred(Interrupted(_)) -> Silent(hostOf(address))
+      Erred(TooLarge(_)) -> Oversized
+      Erred(error) -> CutOff(hostOf(address), plain(error.message)))
 
 // How many times a server may lead on to another address.
 private val mostLeads = 5
@@ -117,6 +118,8 @@ private reasonOf(why: NotSent, entry: ResourceEntry, address: string) -> string
     Silent(host) -> s"${entry.name} is not on this machine, and $host cannot be reached"
     CutOff(host, reason) ->
       s"${entry.name} is not on this machine, and cannot be fetched from $host: $reason"
+    Slow(host) ->
+      s"${entry.name} is not on this machine, and $host sends it too slowly: do it again later"
     Declined(host, status) ->
       if isBusy(status)
         s"${entry.name} is not on this machine, and $host has no time for it now (its answer is $status): do it again later"
@@ -128,5 +131,5 @@ private reasonOf(why: NotSent, entry: ResourceEntry, address: string) -> string
     LedAway(host, to, reason) -> s"$title: $host leads on to '$to', $reason"
     LedOn(host) ->
       s"$title: $host leads on from one address to another, and no further than $mostLeads"
-    Oversized -> s"$title: the file at $asked has more than ${largest div (1024 * 1024)} megabytes"
+    Oversized -> s"$title: the file at $asked has more than ${megabytes(largest)}"
     PageOfHtml -> s"$title: $asked sends a page and no file: look at the address in a browser"

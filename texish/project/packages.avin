@@ -4,6 +4,7 @@ import avin.collections.mutable
 import avin.fs
 import texish.assets.{DiskStore, FileRoot}
 import texish.font.{BroughtTypeface, TypefaceFace}
+import texish.sections.withoutControls
 
 // A package that a project uses: where it is from, its files, and who names it at which state of it. `None` is the project
 // itself; of the packages only those are among them that are used, in the state that they are used in.
@@ -62,14 +63,26 @@ private data Fetched(about: string, mark: Shelfmark, kept: StoredPackage)
 private data Resolved(project: Project, fetched: Vector[Fetched])
 
 // `project` with its packages and the rest, as `withPackages` has it, those that are fetched from `store`. Each is held to its line in `sums`,
-// which notes them, and is not written here.
+// which notes them, and is not written here. `besides` are the names of what is updated already, for the messages.
 private resolvePackages(
     project: Project,
     engine: string,
     limit: Option[string],
     store: PackageStore,
     sums: PackageSums,
-) -> Result[Resolved, string] = Resolution(project, engine, limit, store, sums).whole()
+    besides: Vector[string] = [],
+) -> Result[Resolved, string] =
+  Resolution(project, engine, limit, store, sums, besides).whole()
+
+// The grammars, color themes and files that the manifests of the packages of `project` name, each with the name of its package. Of these only the
+// packages are fetched.
+private entriesOfPackages(
+    project: Project,
+    engine: string,
+    store: PackageStore,
+    sums: PackageSums,
+) -> Result[Vector[(string, ResourceEntry)], string] =
+  Resolution(project, engine, None, store, sums, []).entries()
 
 // One naming of a package, by the project or by the package `user`, which is in the state `state`.
 private data Ask(
@@ -94,6 +107,7 @@ private class Resolution(
     limit: Option[string],
     store: PackageStore,
     sums: PackageSums,
+    besides: Vector[string],
 )
   private val warnings = Buffer[string]()
   private val asks = Buffer[Ask]()
@@ -101,7 +115,13 @@ private class Resolution(
   private val fetched = Buffer[Fetched]()
   private val families = mutable.Map[string, StoredFamily]()
 
-  whole() -> Result[Resolved, string]
+  entries() -> Result[Vector[(string, ResourceEntry)], string]
+    readAll()?
+    Ok(usedPackages().flatMap(package ->
+      packages(package.source).manifest.resources.map(entry -> (package.name, entry))))
+
+  // Reads every package that the manifests lead to.
+  private readAll() -> Result[unit, string]
     for entry in project.packages do add(entry, project.root, None, None, false)?
     var next = 0
     while next < asks.length
@@ -120,9 +140,18 @@ private class Resolution(
             add(entry, read.root.folder, Some(ask.entry.name), Some(ask.source), read.isFetched)?
           read
       checkEntry(ask, found.manifest)?
-    val finder = ResourceFinder(project.root, limit, store, sums)
+    Ok(())
+
+  whole() -> Result[Resolved, string]
+    readAll()?
+    val finder = ResourceFinder(project.root, limit, store, sums, besides)
+    val packagesUsed = usedPackages()
+    finder.agree(
+      project.entries,
+      packagesUsed.flatMap(package -> packages(package.source).manifest.resources),
+    )?
     val resources = project.entries.traverse(finder.find(_, project.root, false))?
-    val used = usedPackages().traverse(package ->
+    val used = packagesUsed.traverse(package ->
       val ReadPackage(root, manifest, isFetched) = packages(package.source)
       manifest.resources
         .traverse(finder.find(_, root.folder, isFetched))
@@ -213,7 +242,7 @@ private class Resolution(
       place: string,
       top: Option[string],
   ) -> Result[string, string]
-    val path = entry.path.getOrElse("")
+    val path = withoutControls(entry.path.getOrElse(""))
     val at = s"${entry.place}: packages.${entry.name}.path"
     if top.exists(folder -> not fs.startsWith(fs.normalize(place), folder))
       return Err(s"$at: '$path' is outside the package, on the machine of its author: name ${entry.name} in packages of ${project.name}")
@@ -283,7 +312,7 @@ private class Resolution(
   private checkEntry(ask: Ask, manifest: PackageManifest) -> Result[unit, string]
     val entry = ask.entry
     if manifest.name.exists(_ != entry.name)
-      return Err(s"${entry.place}: packages.${entry.name}: the package there calls itself ${manifest.name.getOrElse("")}, and has to be named so")
+      return Err(s"${entry.place}: packages.${entry.name}: the package there calls itself ${withoutControls(manifest.name.getOrElse(""))}, and has to be named so")
     (ask.source, entry.version) match
       (InFolder(_), Some(wanted)) ->
         val isMet = manifest.version.exists(has -> has.major == wanted.major and has >= wanted)

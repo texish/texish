@@ -4,7 +4,10 @@ module tests.project
 import avin.compress.gzip
 import avin.crypto.{sha256, toHex}
 import avin.fs
-import texish.project.PackageCache
+import avin.net.TcpServer
+import avin.threads.sleep
+import avin.time.{Duration, millis, seconds}
+import texish.project.{Downloads, GoogleFonts, PackageCache, Patience}
 import texish.version
 
 private val stationsAt = "data.example.org/2026/stations.csv"
@@ -87,7 +90,7 @@ checkedFile()
     pinned(text: string) -> string = fromWeb(stationsAt, s", sha256 = \"${digits(text)}\"")
     assertEq(
       problemOf(shelf, pinned("two")),
-      s"files.stations.sha256 is not that of the file at data.example.org, which is ${digits("one")}: it was changed, or another is meant",
+      s"files.stations.sha256 is not that of the file at data.example.org, which is ${digits("one")}: it was changed, or another is meant; for the file that is there now: texish update file:stations, in the folder project",
     )
     assertEq(shelf.sums(), [])
     assertEq(textOfFirst(shelf, pinned("one")), "one")
@@ -207,6 +210,81 @@ namedFile()
     assertEq(found.map(one -> fs.fileName(one.location).get), ["a.csv", "b.csv"])
     assertEq(shelf.vendor().get.lines.length, 2))
 
+// A manifest with an entry for each of `entries`: its name, and the text whose checksum it says, which is none for an empty one.
+private entriesFor(entries: (string, string)*) -> string
+  val lines = entries.toVector.map((name, text) ->
+    val sum = if text.isEmpty then "" else s", sha256 = \"${digits(text)}\""
+    s"  $name { url = \"https://$stationsAt\"$sum }\n")
+  s"files {\n${lines.mkString("")}}"
+
+@test("a package that says another checksum of an address changes nothing of the project's file, and is told")
+twoFilesOfOneAddress()
+  withDepot((shelf, depot) ->
+    depot.put(stationsAt, "one")
+    assertEq(textOfFirst(shelf, stations), "one")
+    val sums = shelf.text("texish.sum")
+    for (version, text) in [("0.1.0", "two"), ("0.2.0", "one")]
+      _ = shelf.package("github.com/ann/signs", version, entriesFor(("data", text)))
+    depot.put(stationsAt, "two")
+    val both = stations + "\n" + naming(asking("signs", "0.1.0"))
+    for _ in 1..2
+      assertEq(
+        shelf.problem(both),
+        s"signs 0.1.0/texish.hocon:3: files.data.sha256 is ${digits("two")}, and texish.sum has ${digits("one")} for the same address, where files.stations in project/texish.hocon:2 has it from; for the file that is there now: texish update file:stations, in the folder project",
+      )
+    assertEq(textOfFirst(shelf, stations), "one")
+    assertEq(shelf.text("texish.sum"), sums)
+    // one that means the same file is no matter
+    assertEq(textOfFirst(shelf, stations + "\n" + naming(asking("signs", "0.2.0"))), "one")
+    // where the project says which one it means, the two are told
+    assertEq(
+      shelf.problem(entriesFor(("stations", "one")) + "\n" + naming(asking("signs", "0.1.0"))),
+      s"signs 0.1.0/texish.hocon:3: files.data.sha256 is ${digits("two")}, and files.stations in project/texish.hocon:2 has ${digits("one")} for the same address, which gives one file only; to have one for both: texish update file:stations, in the folder project",
+    ))
+
+@test("a package may mean a newer file than it did, where the project has none of its own there")
+newerFileOfPackage()
+  withDepot((shelf, depot) ->
+    for (version, text) in [("0.1.0", "one"), ("0.2.0", "two")]
+      _ = shelf.package("github.com/ann/signs", version, entriesFor(("data", text)))
+      depot.put(stationsAt, text)
+      val project = shelf.project(naming(asking("signs", version))).get
+      assertEq(fs.readText(project.used.head.resources.head.location).ok, Some(text))
+      assert(shelf.text("texish.sum") contains s"$stationsAt url sha256:${digits(text)}\n")
+    // who names it then without a checksum has that of the package, also where another was fetched later
+    val both = stations + "\n" + naming(asking("signs", "0.1.0"))
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    assertEq(textOfFirst(shelf, both), "one")
+    assert(shelf.text("texish.sum") contains s"$stationsAt url sha256:${digits("one")}\n"))
+
+@test("two entries of a manifest for one address mean one file, whichever comes first")
+twoEntriesOfOneAddress()
+  withDepot((shelf, depot) ->
+    depot.put(stationsAt, "one")
+    assertEq(
+      shelf.problem(entriesFor(("a", "one"), ("b", "two"))),
+      s"project/texish.hocon:3: files.b.sha256 is ${digits("two")}, and files.a in project/texish.hocon:2 has ${digits("one")} for the same address, which gives one file only; to have one for both: texish update file:a, in the folder project",
+    )
+    assertEq(shelf.sums(), [])
+    assertEq(textOfFirst(shelf, stations), "one")
+    val sums = shelf.text("texish.sum")
+    depot.put(stationsAt, "two")
+    for entries in [[("a", ""), ("b", "two")], [("b", "two"), ("a", "")]]
+      val said = shelf.problem(entriesFor(entries*))
+      assert(said contains s"files.b.sha256 is ${digits("two")}, and texish.sum has ", said)
+      assertEq(shelf.text("texish.sum"), sums)
+    // for the first time the one without a checksum is the other's
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    for entries in [[("a", ""), ("b", "two")], [("b", "two"), ("a", "")]]
+      val found = shelf.project(entriesFor(entries*)).get.resources
+      assertEq(found.map(one -> fs.readText(one.location).ok), [Some("two"), Some("two")])
+      assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    // and where neither is there, it is told of the one that says it
+    assertEq(
+      shelf.problem(entriesFor(("a", ""), ("b", "three"))),
+      s"project/texish.hocon:3: files.b.sha256 is not that of the file at data.example.org, which is ${digits("two")}: it was changed, or another is meant; for the file that is there now: texish update file:b, in the folder project",
+    ))
+
 @test("no answer, no network, and --offline")
 awayFromWeb()
   withShelf(shelf ->
@@ -224,6 +302,41 @@ awayFromWeb()
     )
     assert(not fs.exists(s"${shelf.root}/texish.sum")))
 
+@test("a server that sends next to nothing is given up, and so is one that does not come to an end")
+slowServer()
+  // a byte after each `pause`, for some seconds
+  withSlow(pause: Duration, body: string -> unit)
+    val server = TcpServer.start("127.0.0.1", 0, (stream, _) ->
+      _ = stream.readLine()
+      var isOpen = stream.writeText("HTTP/1.1 200 OK\r\nContent-Length: 900000\r\n\r\n").isOk
+      for _ in 1..(5000000 div pause.micros) if isOpen
+        isOpen = stream.writeText("x").isOk
+        sleep(pause)).ok.get
+    defer
+      _ = server.stop()
+    body(s"http://127.0.0.1:${server.port()}/")
+  for (pause, patience) in [
+    // it sends, and too little
+    (millis(10), Patience(pause = millis(200))),
+    // it sends nothing for a while
+    (seconds(2), Patience(pause = millis(200))),
+    // it sends, and there is an end to waiting
+    (millis(10), Patience(whole = millis(300))),
+  ]
+    withSlow(pause, prefix ->
+      withShelf(shelf ->
+        shelf.downloads = Downloads(prefix, {}, patience)
+        assertEq(
+          problemOf(shelf, stations),
+          "stations is not on this machine, and data.example.org sends it too slowly: do it again later",
+        )
+        shelf.googleFonts = GoogleFonts(prefix, {}, patience)
+        assertEq(
+          shelf.problem("packages { lato { google = Lato } }"),
+          "project/texish.hocon:1: lato is not on this machine, and cannot be fetched from fonts.google.com: it sends too slowly",
+        )
+        assertEq(shelf.sums(), [])))
+
 @test("a theme from the web comes alone, so one that builds on another is an error")
 themeFromWeb()
   withDepot((shelf, depot) ->
@@ -233,6 +346,17 @@ themeFromWeb()
       problemOf(shelf, fromWeb(address, kind = "codethemes")),
       "codethemes.stations: the theme builds on './base.json', which does not come with a url: name the repository of both with git",
     )
+    // it is read as the theme is later: with comments of every kind, without colors of its own, and with those in another file
+    for text in [
+      "/* dark */ { \"include\": \"./base.json\" }",
+      "{ \"tokenColors\": \"./base.json\" }",
+    ]
+      val other = s"data.example.org/${digits(text)}.json"
+      depot.put(other, text)
+      assertEq(
+        problemOf(shelf, fromWeb(other, kind = "codethemes")),
+        "codethemes.stations: the theme builds on './base.json', which does not come with a url: name the repository of both with git",
+      )
     // as a file it is only that
     assert(shelf.project(fromWeb(address)).isOk))
 
