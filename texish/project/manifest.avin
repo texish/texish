@@ -51,6 +51,9 @@ private data PackageManifest(
 
     // The typefaces that the package has. One without a name is called as whoever names the package calls that.
     typefaces: Vector[BroughtTypeface],
+
+    // The grammars, color themes and files that it names.
+    resources: Vector[ResourceEntry] = [],
 )
 
 // The fields of `document` that texish acts on. Any other is the author's own.
@@ -61,8 +64,13 @@ private val knownFields =
 private val severalSection = "typefaces"
 
 // The sections of a manifest. `package`, `typeface` and `typefaces` describe the package that the folder is itself.
-private val knownSections =
-  ["document", "defaults", "packages", "assets", "package", ownSection, severalSection]
+private val knownSections = [
+  "document", "defaults", "packages", "assets", "package", ownSection, severalSection, "grammars",
+  "codethemes", "files",
+]
+
+// The sections that count in the manifest of a package that a project uses.
+private val usedOfPackages = ["packages", "assets", "grammars", "codethemes", "files"]
 
 // The fields of `defaults`: those that are true or false, and those that are a text, each with an example.
 private val switchDefaults = ["protrusion", "hyphenation"]
@@ -92,6 +100,10 @@ private class ManifestReader(
   private val warnings = Buffer[string]()
   private val packages = Buffer[PackageEntry]()
   private val assets = Buffer[string]()
+  private val resources = Buffer[ResourceEntry]()
+
+  // What messages call the package that the manifest is of, where it is of one.
+  private var package: Option[string] = None
 
   override fileName -> string = name
 
@@ -107,9 +119,9 @@ private class ManifestReader(
     val version = fields.find(_.key == "version") match
       Some(field) -> Some(versionOf("package.version", field.value)?)
       None -> None
+    package = Some(calledItself.fold("the package", called -> s"the package $called"))
     // what else is there is for whoever works on the package
-    for section in sections if section.key == "packages" or section.key == "assets"
-      checkSection(section)?
+    for section in sections if usedOfPackages.contains(section.key) do checkSection(section)?
     val typefaces = typefacesOf(sections, _ -> Ok(calledItself))?
     Ok(PackageManifest(
       calledItself,
@@ -118,6 +130,7 @@ private class ManifestReader(
       packages.toVector,
       warnings.toVector,
       typefaces,
+      resources.toVector,
     ))
 
   read(whole: hocon.Value) -> Result[Project, string]
@@ -127,6 +140,10 @@ private class ManifestReader(
       None -> []
     // a manifest for a later engine may hold what this one does not know
     if fields.find(_.key == "texish") is Some(field) then checkEngine(field)?
+    if sections.find(_.key == "package") is Some(section)
+      val called =
+        fieldsOf("package", section.value)?.find(_.key == "name").flatMap(_.value.asWritten)
+      package = Some(called.fold("the package", name -> s"the package $name"))
     for section in sections do checkSection(section)?
     val typefaces = typefacesOf(sections, own -> packageName(sections, own).map(Some(_)))?
     val defaults = sections.find(_.key == "defaults") match
@@ -152,6 +169,7 @@ private class ManifestReader(
       assets.toVector,
       packages.toVector,
       typefaces = typefaces,
+      entries = resources.toVector,
     ))
 
   // What the section `defaults` says, each field as the command takes it that it stands for.
@@ -340,14 +358,22 @@ private class ManifestReader(
       "assets" ->
         for folder in textsOf("assets", value, "images")? do addAssets(folder, value.place)?
         Ok(())
+      "grammars" -> addResources(section, Grammars)
+      "codethemes" -> addResources(section, CodeThemes)
+      "files" -> addResources(section, Files)
       key ->
         val advice =
           if knownDefaults.contains(key) then "it goes in the section defaults"
+          elif ["themes", "theme"].contains(key) then "did you mean codethemes?"
           else
             nearestTo(key, knownSections)
               .fold("a field of the document goes in document", near -> s"did you mean $near?")
         warn(section.keyPlace, s"'$key' is no section texish knows; $advice")
         Ok(())
+
+  private addResources(section: hocon.Field, kind: ResourceKind) -> Result[unit, string]
+    resources addAll ResourceSection(self, name, kind, package).entries(section)?
+    Ok(())
 
   // Adds `folder` to those that a name without a folder is looked for in. One that is not there is warned of, since an empty
   // folder is easily lost where a project is copied.
@@ -387,18 +413,12 @@ private class ManifestReader(
         "git" ->
           val text = textOf(called, field.value, "github.com/ann/signs")?
           if not isAddress(text)
-            return wrong(
-              field.value.place,
-              s"$called is a repository, such as \"github.com/ann/signs\", which is read over https, and not '$text'",
-            )
+            return wrong(field.value.place, badRepository(called, text))
           address = Some(text)
         "commit" ->
           val text = textOf(called, field.value, "3f9a2c1…")?
           if not isCommit(text)
-            return wrong(
-              field.value.place,
-              s"$called is the whole id of a commit, 40 digits from 0 to 9 and a to f, and not '$text'",
-            )
+            return wrong(field.value.place, badCommit(called, text))
           commit = Some(text)
         _ ->
           val advice =
@@ -465,7 +485,7 @@ private class ManifestReader(
     val text = textOf(what, value, "1.0.3")?
     readVersion(text) match
       Some(version) -> Ok(version)
-      None -> wrong(value.place, s"$what is a version, such as \"1.0.3\", and not '$text'")
+      None -> wrong(value.place, badVersion(what, text))
 
   // Warns of each field of the author's own that is nearly one that texish knows. Where the manifest has that one too,
   // both are meant.

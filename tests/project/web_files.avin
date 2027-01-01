@@ -1,0 +1,266 @@
+module tests.project
+
+// Files from the web that a manifest names. What answers is a server on this machine.
+import avin.compress.gzip
+import avin.crypto.{sha256, toHex}
+import avin.fs
+import texish.project.PackageCache
+import texish.version
+
+private val stationsAt = "data.example.org/2026/stations.csv"
+
+private fromWeb(address: string, more: string = "", kind: string = "files") -> string =
+  s"$kind {\n  stations { url = \"https://$address\"$more }\n}"
+
+private val stations = fromWeb(stationsAt)
+
+private digits(text: string) -> string = toHex(sha256(text))
+
+private textOfFirst(shelf: Shelf, manifest: string) -> string =
+  fs.readText(shelf.project(manifest).get.resources.head.location).ok.get
+
+private problemOf(shelf: Shelf, manifest: string) -> string =
+  shelf.problem(manifest).stripPrefix("project/texish.hocon:2: ")
+
+@test(
+  "a file is fetched once, noted in texish.sum with its checksum, and then used without the network"
+)
+fetchedFile()
+  withDepot((shelf, depot) ->
+    depot.put(stationsAt, "Ash,1\n")
+    val project = shelf.project(stations).get
+    val location = project.resources.head.location
+    assertEq(fs.fileName(location), Some("stations.csv"))
+    assertEq(fs.readText(location).ok, Some("Ash,1\n"))
+    assert(location startsWith s"${shelf.cacheFolder}/data.example.org/@url.", location)
+    assertEq(shelf.text("texish.sum"), s"$stationsAt url sha256:${digits("Ash,1\n")}\n")
+    assertEq(shelf.said.toVector, ["fetching stations from data.example.org"])
+    assertEq(depot.asked(), [stationsAt])
+    // nothing of who asks goes out but the version of texish
+    assertEq(
+      depot.agent().sorted,
+      ["Accept-Encoding: identity", "Connection: close", s"User-Agent: texish/$version"],
+    )
+    // what is here is used, though there is another at the address
+    depot.put(stationsAt, "Ash,2\n")
+    depot.forget()
+    assertEq(shelf.project(stations).get.resources, project.resources)
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    assertEq(
+      shelf.project(stations, shelf.cache(mayFetch = false)).get.resources,
+      project.resources,
+    )
+    assertEq(depot.asked(), []))
+
+@test("another file at the address is not what texish.sum says, and is not kept")
+changedFile()
+  withDepot((shelf, depot) ->
+    depot.put(stationsAt, "one")
+    assert(shelf.project(stations).isOk)
+    val sums = shelf.text("texish.sum")
+    assert(fs.removeAll(shelf.cacheFolder).isOk)
+    depot.put(stationsAt, "two")
+    val message = "stations is not what texish.sum says: the file at data.example.org was changed; for the one that is there now: texish update file:stations, in the folder project"
+    for _ in 1..2 do assertEq(problemOf(shelf, stations), message)
+    assertEq(shelf.text("texish.sum"), sums)
+    // it is there again
+    depot.put(stationsAt, "one")
+    assertEq(textOfFirst(shelf, stations), "one")
+    // a project that has not seen it takes what is there now, and the first keeps its own
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    assert(fs.rename(shelf.cacheFolder, shelf.cacheFolder + ".old").isOk)
+    depot.put(stationsAt, "two")
+    assertEq(textOfFirst(shelf, stations), "two")
+    val host = "data.example.org"
+    for name in fs.listDir(s"${shelf.cacheFolder}.old/$host").ok.get if name.startsWith("@")
+      assert(fs
+        .rename(s"${shelf.cacheFolder}.old/$host/$name", s"${shelf.cacheFolder}/$host/$name")
+        .isOk)
+    assertEq(textOfFirst(shelf, stations), "two")
+    shelf.write("texish.sum", sums)
+    assertEq(textOfFirst(shelf, stations), "one"))
+
+@test("a checksum in the manifest holds for the first time too, and goes before texish.sum")
+checkedFile()
+  withDepot((shelf, depot) ->
+    depot.put(stationsAt, "one")
+    pinned(text: string) -> string = fromWeb(stationsAt, s", sha256 = \"${digits(text)}\"")
+    assertEq(
+      problemOf(shelf, pinned("two")),
+      s"files.stations.sha256 is not that of the file at data.example.org, which is ${digits("one")}: it was changed, or another is meant",
+    )
+    assertEq(shelf.sums(), [])
+    assertEq(textOfFirst(shelf, pinned("one")), "one")
+    depot.put(stationsAt, "two")
+    assertEq(textOfFirst(shelf, pinned("two")), "two")
+    assertEq(shelf.text("texish.sum"), s"$stationsAt url sha256:${digits("two")}\n"))
+
+@test("a server may lead on to another address, up to five times, and only by the rules for one")
+redirections()
+  withDepot((shelf, depot) ->
+    depot.lead(stationsAt, "https://files.example.net/a?key=1", 301)
+    depot.lead("files.example.net/a?key=1", "/b", 307)
+    depot.lead("files.example.net/b", "c/d#part", 308)
+    depot.lead("files.example.net/c/d", "//Data.example.com/e", 303)
+    depot.lead("data.example.com/e", "https://data.example.com/f")
+    depot.put("data.example.com/f", "found")
+    assertEq(textOfFirst(shelf, stations), "found")
+    assertEq(shelf.sums(), [s"$stationsAt url"])
+    val round = "data.example.org/round.csv"
+    depot.lead(round, s"https://$round")
+    depot.forget()
+    assertEq(
+      problemOf(shelf, fromWeb(round)),
+      "files.stations: data.example.org leads on from one address to another, and no further than 5",
+    )
+    assertEq(depot.asked().length, 6)
+    val away = "data.example.org/away.csv"
+    for (to, reason) in [
+      ("http://data.example.org/a.csv", "and only https is asked"),
+      ("file:///etc/passwd", "and only https is asked"),
+      ("https://127.0.0.1/a.csv", "which has no host with a name, such as data.example.org"),
+      ("https://[::1]/a.csv", "which has no host with a name, such as data.example.org"),
+      ("https://localhost/a.csv", "which has no host with a name, such as data.example.org"),
+      ("https://data.example.org:22/", "which has a port, and only that of https is asked"),
+    ]
+      depot.lead(away, to)
+      depot.forget()
+      assertEq(
+        problemOf(shelf, fromWeb(away)),
+        s"files.stations: data.example.org leads on to '$to', $reason",
+      )
+      assertEq(depot.asked(), [away], to)
+    depot.lead(away, "https://ann:secret@data.example.org/a.csv")
+    val said = problemOf(shelf, fromWeb(away))
+    assert(said contains "which has a user or a password in it, and none is sent", said)
+    assert(not said.contains("secret"), said))
+
+@test("what a server sends in place of the file")
+noFile()
+  withDepot((shelf, depot) ->
+    val address = "data.example.org/a.csv"
+    says(status: int, body: string = "", headers: Vector[(string, string)] = []) -> string
+      depot.put(address, body.utf8, status, headers)
+      problemOf(shelf, fromWeb(address))
+    assertEq(
+      says(404),
+      "files.stations: data.example.org has no such file (its answer is 404): look at the address in a browser",
+    )
+    assertEq(
+      says(403),
+      "files.stations: data.example.org does not give the file to everybody (its answer is 403), and no password is sent",
+    )
+    assertEq(
+      says(503),
+      "stations is not on this machine, and data.example.org has no time for it now (its answer is 503): do it again later",
+    )
+    assertEq(
+      says(206, "part"),
+      "files.stations: data.example.org sends no file (its answer is 206): look at the address in a browser",
+    )
+    // one that leads on to nowhere
+    assertEq(
+      says(302),
+      "files.stations: data.example.org sends no file (its answer is 302): look at the address in a browser",
+    )
+    val page = "files.stations: data.example.org sends a page and no file: look at the address in a browser"
+    assertEq(says(200, "\uFEFF \n<!DOCTYPE HTML><title>Gone</title>"), page)
+    assertEq(says(200, "<html lang=en>"), page)
+    assertEq(says(200, "<div>gone</div>", [("Content-Type", "text/html; charset=utf-8")]), page)
+    assertEq(
+      says(200, "x", [("Content-Encoding", "br")]),
+      "stations is not on this machine, and cannot be fetched from data.example.org: it sends the file as 'br', which nobody asked for",
+    )
+    assert(not fs.exists(s"${shelf.cacheFolder}/data.example.org"))
+    assertEq(shelf.sums(), [])
+    // data that is called a page by mistake, other markup, and a page that is wanted
+    depot.put(address, "a,b".utf8, 200, [("Content-Type", "text/html")])
+    assertEq(textOfFirst(shelf, fromWeb(address)), "a,b")
+    depot.put("data.example.org/a.svg", "<svg/>")
+    assertEq(textOfFirst(shelf, fromWeb("data.example.org/a.svg")), "<svg/>")
+    depot.put("data.example.org/a.html", "<html>")
+    assertEq(textOfFirst(shelf, fromWeb("data.example.org/a.html")), "<html>"))
+
+@test("a file is as the host has it, though that sends it compressed, and a file that is compressed stays so")
+compressedFile()
+  withDepot((shelf, depot) ->
+    val packed = gzip("a,b".utf8)
+    for (name, coding) in [("a.csv", "gzip"), ("b.csv", "X-GZIP")]
+      depot.put(s"data.example.org/$name", packed, 200, [("Content-Encoding", coding)])
+      assertEq(textOfFirst(shelf, fromWeb(s"data.example.org/$name")), "a,b")
+    depot.put("data.example.org/a.csv.gz", packed, 200, [("Content-Encoding", "x-gzip")])
+    val kept = shelf.project(fromWeb("data.example.org/a.csv.gz")).get.resources.head.location
+    assertEq(fs.readBytes(kept).ok.get.toVector, packed.toVector)
+    depot.put("data.example.org/c.csv", "a,b".utf8, 200, [("Content-Encoding", "gzip")])
+    assert(problemOf(shelf, fromWeb("data.example.org/c.csv")) contains "cannot be fetched from data.example.org: "))
+
+@test("an address that ends in no name, and two entries of one address")
+namedFile()
+  withDepot((shelf, depot) ->
+    val export = "data.example.org/export?format=csv&to=%2Fa"
+    depot.put(export, "x")
+    val first = shelf.project(fromWeb(export, ", name = \"all stations.csv\"")).get.resources.head
+    assertEq(fs.fileName(first.location), Some("all stations.csv"))
+    assertEq(shelf.sums(), [s"$export url"])
+    val both = s"files { a { url = \"https://$export\", name = a.csv }, b { url = \"https://$export\", name = b.csv } }"
+    val found = shelf.project(both).get.resources
+    assertEq(found.map(one -> fs.fileName(one.location).get), ["a.csv", "b.csv"])
+    assertEq(shelf.vendor().get.lines.length, 2))
+
+@test("no answer, no network, and --offline")
+awayFromWeb()
+  withShelf(shelf ->
+    assertEq(
+      problemOf(shelf, stations),
+      "stations is not on this machine, and data.example.org cannot be reached",
+    )
+    assertEq(
+      shelf.problem(stations, shelf.cache(mayFetch = false)),
+      "project/texish.hocon:2: stations is not on this machine, and --offline fetches nothing",
+    )
+    assertEq(
+      shelf.problem(stations, PackageCache(None)),
+      "project/texish.hocon:2: stations cannot be kept: this machine names no folder for caches",
+    )
+    assert(not fs.exists(s"${shelf.root}/texish.sum")))
+
+@test("a theme from the web comes alone, so one that builds on another is an error")
+themeFromWeb()
+  withDepot((shelf, depot) ->
+    val address = "data.example.org/harbor.json"
+    depot.put(address, "{ \"include\": \"./base.json\", \"tokenColors\": [] }")
+    assertEq(
+      problemOf(shelf, fromWeb(address, kind = "codethemes")),
+      "codethemes.stations: the theme builds on './base.json', which does not come with a url: name the repository of both with git",
+    )
+    // as a file it is only that
+    assert(shelf.project(fromWeb(address)).isOk))
+
+@test("vendor/ has the file, and what was changed in it is refused")
+vendoredFile()
+  withDepot((shelf, depot) ->
+    depot.put(stationsAt, "one")
+    shelf.write("texish.hocon", stations)
+    val lines = shelf.vendor().get.lines
+    assertEq(lines.length, 1)
+    assert(lines(0) startsWith "copied stations to vendor/data.example.org/@url.", lines(0))
+    assert(fs.removeAll(shelf.cacheFolder).isOk)
+    val kept = shelf.project(stations, PackageCache(None)).get.resources.head.location
+    assertEq(fs.readText(kept).ok, Some("one"))
+    assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+    assertEq(shelf.project(stations, PackageCache(None)).get.resources.head.location, kept)
+    assert(fs.writeText(kept, "two").isOk)
+    for isNoted in [true, false]
+      if not isNoted then assert(fs.remove(s"${shelf.root}/texish.sum").isOk)
+      assertEq(
+        problemOf(shelf, stations),
+        "stations in vendor/ is not what texish.sum says: copy it again with texish vendor, in the folder project",
+      )
+    assertEq(
+      problemOf(shelf, fromWeb("data.example.org/b.csv")),
+      "stations is not in vendor/, and a project that has that folder fetches nothing: add it with texish vendor, in the folder project",
+    )
+    // a copy is made again
+    shelf.write("texish.hocon", stations)
+    assert(shelf.vendor().isOk)
+    assertEq(fs.readText(kept).ok, Some("one")))

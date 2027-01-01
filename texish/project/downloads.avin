@@ -1,0 +1,132 @@
+module texish.project
+
+import avin.compress.gunzip
+import avin.net.Url
+import avin.net.http.{Client, HttpError, Proxy, Request, Response}
+import avin.net.http.{Io as Interrupted, TooLarge}
+import avin.process
+import texish.version
+
+// Why a file is not to be had from the web.
+private data NotSent
+  // The host does not answer, or breaks off.
+  Silent(host: string)
+
+  // An answer could not be read to its end, or no safe connection made, for `reason`.
+  CutOff(host: string, reason: string)
+
+  // It answers with this status and no file.
+  Declined(host: string, status: int)
+
+  // It leads on to the address `to`, which is none that is asked, for `reason`; or further and further.
+  LedAway(host: string, to: string, reason: string)
+  LedOn(host: string)
+
+  // The file is larger than anything that is taken.
+  Oversized
+
+  // What came is a page to be read in a browser.
+  PageOfHtml
+
+// Files from the web, which are asked for over `https` and by no other way, wherever a server leads. `prefix` stands before an address
+// to make it a URL. A request says the version of texish, and nothing of the user. Of the `environment` the way to a proxy is
+// taken.
+class Downloads(
+    prefix: string = "https://",
+    environment: Map[string, string] = process.environment(),
+)
+  // The bytes at `address`, which is one that `webAddress` answers, for a file that is to be called `file`. Nobody has looked at
+  // them yet, but that they are no page of HTML where the name does not say so.
+  private fetch(address: string, file: string) -> Result[Array[byte], NotSent]
+    var here = address
+    var led = 0
+    loop
+      val answer = ask(here)?
+      answer.header("Location") match
+        Some(to) if [301, 302, 303, 307, 308].contains(answer.status) ->
+          if led == mostLeads then return Err(LedOn(hostOf(address)))
+          led += 1
+          here = next(here, to)?
+        _ ->
+          if answer.status != 200 then return Err(Declined(hostOf(here), answer.status))
+          val bytes = plainBytes(answer, here, file)?
+          if isPage(file, answer.header("Content-Type").getOrElse(""), bytes)
+            return Err(PageOfHtml)
+          return Ok(bytes)
+    Err(LedOn(hostOf(address)))
+
+  // The address that the one at `here` leads on to, `to` as it is written there.
+  private next(here: string, to: string) -> Result[string, NotSent]
+    away(reason: string) -> NotSent = LedAway(hostOf(here), plain(Url.redact(to)), reason)
+    val whole =
+      Url.parse("https://" + here).flatMap(_.resolve(to)).mapErr(_ -> away("which is no address"))?
+    webAddress(whole.withFragment(None).href).mapErr(why -> why match
+      NotHttps -> away("and only https is asked")
+      Faulty(reason) -> away(s"which $reason"))
+
+  // The answer from `address` itself. The file is asked for as it is, so that its bytes are the same for all.
+  private ask(address: string) -> Result[Response, NotSent]
+    val client = Client(
+      maxRedirects = 0,
+      maxResponseBytes = largest,
+      keepAlive = false,
+      proxy = Proxy.fromEnvironment(environment.get),
+    )
+    defer client.close()
+    val headers = [("User-Agent", s"texish/$version"), ("Accept-Encoding", "identity")]
+    client
+      .send(Request("GET", prefix + address, headers))
+      .mapErr((e: HttpError) -> e match
+        Interrupted(_) -> Silent(hostOf(address))
+        TooLarge(_) -> Oversized
+        _ -> CutOff(hostOf(address), plain(e.message)))
+
+// How many times a server may lead on to another address.
+private val mostLeads = 5
+
+// The bytes of the file that `answer` has. A server may send it compressed though nobody asked for that; what is compressed itself,
+// as its name `file` says, is left so.
+private plainBytes(answer: Response, address: string, file: string) -> Result[Array[byte], NotSent]
+  val coding = answer.header("Content-Encoding").getOrElse("identity").trim.toLower
+  coding match
+    "identity" | "" -> Ok(answer.body)
+    "gzip" | "x-gzip" ->
+      if [".gz", ".tgz", ".svgz"].exists(file.toLower.endsWith) then Ok(answer.body)
+      else
+        gunzip(answer.body, largest)
+          .mapErr(e -> CutOff(hostOf(address), plain(e.message)))
+    _ -> Err(CutOff(
+      hostOf(address),
+      s"it sends the file as '${plain(coding)}', which nobody asked for",
+    ))
+
+// Whether what came for `file` is a page to be read in a browser, as a portal sends where a file is gone. Many send data as text/html
+// by mistake, so the beginning of the text counts with it.
+private isPage(file: string, kind: string, bytes: Array[byte]) -> bool
+  if [".html", ".htm", ".xhtml"].exists(file.toLower.endsWith) then return false
+  val start =
+    string.fromUtf8Lossy(bytes.slice(0, bytes.length.min(1024))).stripPrefix("\uFEFF").trim.toLower
+  ["<!doctype html", "<html"].exists(start.startsWith)
+    or kind.toLower.startsWith("text/html") and start.startsWith("<")
+
+// Why the file of `entry`, at `address`, is not to be had.
+private reasonOf(why: NotSent, entry: ResourceEntry, address: string) -> string
+  val title = entry.title
+  val asked = hostOf(address)
+  why match
+    Silent(host) -> s"${entry.name} is not on this machine, and $host cannot be reached"
+    CutOff(host, reason) ->
+      s"${entry.name} is not on this machine, and cannot be fetched from $host: $reason"
+    Declined(host, status) ->
+      if isBusy(status)
+        s"${entry.name} is not on this machine, and $host has no time for it now (its answer is $status): do it again later"
+      elif status == 404 or status == 410
+        s"$title: $host has no such file (its answer is $status): look at the address in a browser"
+      elif status == 401 or status == 403
+        s"$title: $host does not give the file to everybody (its answer is $status), and no password is sent"
+      else s"$title: $host sends no file (its answer is $status): look at the address in a browser"
+    LedAway(host, to, reason) -> s"$title: $host leads on to '$to', $reason"
+    LedOn(host) ->
+      s"$title: $host leads on from one address to another, and no further than $mostLeads"
+    Oversized -> s"$title: the file at $asked has more than ${largest div (1024 * 1024)} megabytes"
+    PageOfHtml -> s"$title: $asked sends a page and no file: look at the address in a browser"
