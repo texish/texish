@@ -50,6 +50,9 @@ Where the folder has a `texish.hocon`, [the manifest of a project](reference/pro
 hyphenation and marks in the margin for all its documents: `defaults { paper = "a5", margin = "18mm", mainfont = "EB Garamond", hyphenation = false }`. It acts as
 the commands do on a line before the first, so look there before you say these again. What the document says holds over it.
 
+What the document needs from elsewhere is named in the manifest and never fetched by a command: packages in `packages`, and in `grammars`, `codethemes` and `files` the rest, each with one of
+`git` (with `version` or `commit`, and `file`, or in `files` a `folder`), `path`, or `url` with `https://`: `files { stations { url = "https://data.example.org/stations.csv" } }`.
+
 ## What differs from LaTeX
 
 | Not this | but this |

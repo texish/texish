@@ -239,6 +239,60 @@ signs/
 
 All this holds for a package that is fetched too: its repository is such a folder.
 
+## Grammars, color themes and files
+
+Three more sections name what a document needs from elsewhere: the **grammar** of a language for its listings, a **color theme** for them,
+and **files** such as data, a bibliography or pictures. Any repository will do: it needs no `texish.hocon`.
+
+```hocon
+grammars {
+  klingon { git = "github.com/ann/klingon-syntax", version = "1.2.0", file = "syntaxes/klingon.tmLanguage.json" }
+  perl { path = "perl.tmLanguage.json", extensions = ["pl", "pm"] }
+}
+codethemes {
+  harbor { path = "../house/harbor-color-theme.json" }
+}
+files {
+  stations { url = "https://data.example.org/2026/stations.csv" }
+  maps { git = "github.com/ann/harbor-maps", commit = "3f9a2c1d5e8b4a6f7c0d1e2f3a4b5c6d7e8f9a0b", folder = "png" }
+}
+```
+
+| Written | Is | In |
+|---|---|---|
+| `git` with `version`, and `file` | a file of a release of that repository, by its path there | all three |
+| `git` with `commit`, and `file` | a file of one commit, by its whole id | all three |
+| `git` with one of these, and `folder` | a folder of it with all that is below; `"."` is the whole | `files` |
+| `path` | a file on this machine, from the folder of the manifest; in `files` a folder too | all three |
+| `url` | the one file at that address | all three |
+| `name` beside `url` | what the file is called, where the address does not end in a name such as `stations.csv` | all three |
+| `sha256` beside `url` | the checksum of the file | all three |
+| `extensions` | the endings of files that the grammar is for, without the point, in place of those that it says itself | `grammars` |
+
+- The names on the left have letters, digits, `-` and `_`, as those of packages have.
+- **`version` is the tag `v1.2.0`, or `1.2.0` where there is none.** What has other tags is named by a `commit`.
+- **Of a repository only what is named is fetched**, and the files `LICENSE`, `COPYING` and `NOTICE` of its root with it. Whether you may use a thing is for you to
+  see. With a color theme come those that it builds on by `include`. Links are left out, and a file that Git LFS keeps elsewhere is an error.
+- **A `url` is `https` to a host by its name**, without a password or a port. A query is allowed. Where the server leads on to another address, texish
+  follows up to five times, by the same rules. A page of HTML in place of a file is an error.
+- Nothing is unpacked and nothing is run. An entry has at most 256 megabytes.
+- **A `path` may lead out of the project.** It is not fetched, has no checksum and is not copied by `texish vendor`. Beside a `git` the project uses the `path`,
+  and who fetches the manifest as that of a package uses the repository.
+
+**All is fetched once**, when the document is set, and [kept as packages are](#what-is-fetched-and-where-it-is-kept), with a line in `texish.sum` for each entry:
+
+```text
+data.example.org/2026/stations.csv url sha256:0b77…
+github.com/ann/harbor-maps//png r3f9a2c1d… sha256:91c4…
+github.com/ann/klingon-syntax//syntaxes/klingon.tmLanguage.json v1.2.0 sha256:6f1b…
+```
+
+The first file that is seen at a `url` is believed, and its line has the checksum of the file itself. Where another machine finds another file there, texish
+stops. With a `sha256` in the manifest the first one is checked too, and the manifest then goes before `texish.sum`.
+
+**A package may have the three sections in its manifest too**, each for itself: there is no highest version among them. There a `url` needs its `sha256`, or nobody would
+hear of a change of the file.
+
 ## Typefaces
 
 `\setmainfont{harbor}`, `\fontspec{harbor}` and [the others that choose a typeface](fonts.md#the-families-of-a-document) find, besides [those that are installed](fonts.md#the-typefaces), the typefaces of the project. None of
@@ -555,9 +609,10 @@ with the document, for an archive or a publisher.
 
 - Run it again after `add` or `update`. Those two fetch into the cache, and say what `vendor/` has not got:
   `vendor/ has not got seating 0.4.0, and nothing is fetched for a project with that folder: copy it with texish vendor`.
+- Grammars, color themes and files are copied too: `copied stations to vendor/data.example.org/@url.…`.
 - It copies what is missing or was changed, and removes what is used no more: `removed vendor/github.com/someone/seating/@v0.3.0`.
-  Where nothing is to do, it says `vendor/ has all packages that are fetched for this project`.
-- Where nothing is fetched it says `no package is fetched for this project, so there is none to copy`.
+  Where nothing is to do, it says `vendor/ has all that is fetched for this project`.
+- Where nothing is fetched it says `nothing is fetched for this project, so there is nothing to copy`.
 - `vendor/` holds such copies and nothing else. With anything else in it the command stops and touches nothing.
 
 ## Messages
@@ -650,9 +705,24 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `texish.hocon says of music what texish cannot take out without changing more: take it out yourself` | edit the manifest yourself |
 | `texish.hocon was changed meanwhile, and is left as it is: do it again` | run the command again |
 | `cannot write texish.sum: permission denied` | make the file or folder writable |
-| `…/vendor/notes.txt is no package, and texish vendor keeps nothing else in vendor/: move it somewhere else` | move the file |
+| `…/vendor/notes.txt was not fetched, and texish vendor keeps nothing else in vendor/: move it somewhere else` | move the file |
 | `…/vendor is a file, and has to be a folder` | rename the file |
 | `…/vendor is a link: the packages in it have to be in the project` | remove the link |
 | `music 1.0.3 is not in vendor/, and a project that has that folder fetches nothing: add it with texish vendor` | run `texish vendor` |
 | `music 1.0.3 in vendor/ is not what texish.sum says: copy it again with texish vendor` | run `texish vendor` |
+| `grammars.klingon needs a git with a file, a path or a url: texish has no grammars with releases of their own` | say where it is |
+| `grammars.klingon has a git and no file: …` | name the file by its path in the repository |
+| `grammars.klingon: github.com/ann/klingon-syntax 1.2.0 has no 'klingon.json'; there is syntaxes/klingon.tmLanguage.json` | correct the path |
+| `files.maps.file: 'png' is a folder: write folder = "png"` | do that |
+| `files.maps.file: 'png/a.png' is kept outside the repository, in Git LFS, …` | name its address with `url` |
+| `files.stations.url begins with https://, and nothing else is fetched` | write the address with `https://`, or download the file and name its `path` |
+| `files.stations.url does not end in the name of a file: …` | add `name = "stations.csv"` |
+| `files.stations of the package signs has a url and no sha256, …` | add the checksum: `shasum -a 256 stations.csv` says it |
+| `files.stations: data.example.org sends a page and no file: …` | the file is gone, or wants a login; find its new address |
+| `files.stations: data.example.org has no such file (its answer is 404): …` | the same |
+| `files.stations: data.example.org leads on to 'http://…', and only https is asked` | name the address it ends at, if that has `https`, or a `path` |
+| `stations is not what texish.sum says: the file at data.example.org was changed; …` | look at what changed, and take the new one if it is right |
+| `files.stations.sha256 is not that of the file at data.example.org, which is …` | correct the checksum if you trust the file |
+| `codethemes.harbor: the theme builds on './base.json', which does not come with a url: …` | name the repository with `git` |
+| `'themes' is no section texish knows; did you mean codethemes?` | correct the name |
 | `music 1.0.3 is not on this machine, and --offline fetches nothing` | leave `--offline` out once |
