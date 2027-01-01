@@ -158,7 +158,7 @@ themselves.
 | `codenumberstep` | `verbatimnumberstep` | as `step` | 1 |
 | `codenumbersep` | `verbatimnumbersep` | from the numbers to the code | 8pt |
 | `codenumberstyle` | `verbatimnumberstyle` | a macro with the look of the numbers | in `base`: small and gray |
-| `codenotes` | `verbatimnotes` | as `notes` | `read`; `shown` for a whole file or text in `verbatim` |
+| `codenotes` | `verbatimnotes` | as `notes` | `read` for code, `shown` for `verbatim` |
 | `codeminlines` | `verbatimminlines` | the fewest lines that the end of a page leaves on either side | 1 |
 | `codekeeplines` | `verbatimkeeplines` | a listing of so many lines or fewer is on one page | 0 |
 | `codelinepenalty` | `verbatimlinepenalty` | against ending a page between two lines | 0 |
