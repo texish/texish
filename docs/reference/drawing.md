@@ -230,7 +230,7 @@ In the text a point is printed, `(4, 6)`, and so is a number; a list is not:
 | Command | What it does |
 |---|---|
 | `\includegraphics[width=0.5\linewidth]{bell.png}` | an image, PNG or JPEG, in a width; also `height` and `scale` |
-| `\includegraphics{bell.png}` | one at its own size, a pixel being `imageScaling` points, 1 |
+| `\includegraphics{bell.png}` | one at its own size, a pixel being `imageScaling` points, 1. `files:bell` is one that [the manifest names](projects.md#files-in-the-document), as in `\readgeojson` too |
 | `\defbitmap{mark}{8}{8}{1}{…}` | a small black image written in the document: its name, width and height in pixels, bits for each, and those in base64 |
 | `\usebitmap[width=10pt]{mark}` | sets it, in a `width`, a `height` or both. `\imagessupported` is 0 where no image can be shown |
 

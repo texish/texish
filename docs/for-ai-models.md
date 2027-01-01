@@ -52,6 +52,7 @@ the commands do on a line before the first, so look there before you say these a
 
 What the document needs from elsewhere is named in the manifest and never fetched by a command: packages in `packages`, and in `grammars`, `codethemes` and `files` the rest, each with one of
 `git` (with `version` or `commit`, and `file`, or in `files` a `folder`), `path`, or `url` with `https://`: `files { stations { url = "https://data.example.org/stations.csv" } }`.
+The document calls such a file `files:stations`, and one in a folder `files:maps/harbor.png`, wherever a command reads data or a picture: `readdata("files:stations")`. Not in `\input`, `\usepackage` or `\setmainfont`.
 
 ## What differs from LaTeX
 

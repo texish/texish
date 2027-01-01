@@ -285,7 +285,7 @@ The language says where words are parted at the end of a line, how quotations ar
 | `\foreignlanguage{de}{Schadenfreude}` | a few words in another language |
 | `\languagename` | the language as it is now |
 | `\hyphenation{boat-swain texish}` | where these words are parted, in the language in force; one without a hyphen nowhere |
-| `\loadhyphenation{elvish}{elvish.tex}` | patterns from a file, for a language of that name |
+| `\loadhyphenation{elvish}{elvish.tex}` | patterns from a file, for a language of that name. The file may be one that [the manifest names](projects.md#files-in-the-document), `files:elvish` |
 | `\rtl` `\ltr` | the text is read from the right, or from the left. Before anything else in the document, `\rtl` is said of the pages too, which are then bound at the right |
 
 A word is parted between two letters that the font draws as one, too: `dif-ferent` with an ff, `dif-fi-cult` with an ffi. In the

@@ -230,6 +230,8 @@ Gives what a file of data holds, as a value to keep in a variable. The ending of
 - **`types`** says what the fields of some names have to be: `number`, `text`, `truth`, which is `true` or `false`, or `date`, a day such as
   `2027-05-04`. See below.
 
+`files:stations` is a file that [the manifest of a project names](projects.md#files-in-the-document), such as one from the web.
+
 `stations.csv` is the file of the examples after it. `\datarows{names}{fields}` makes such rows of what is written in the document.
 
 ```text
