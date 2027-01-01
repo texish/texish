@@ -59,12 +59,12 @@ the words leave it room. Chinese and Japanese characters take two columns each.
 
 ## Languages
 
-The languages are `algol`, `assembly`, `avin`, `b`, `bash`, `bib`, `bnf`, `c`, `clojure`, `cpp`, `csharp`, `css`, `dart`,
-`diff`, `dockerfile`, `elixir`, `emit`, `erlang`, `fish`, `fortran`, `fsharp`, `go`, `graphql`, `haskell`, `hocon`, `html`,
-`ini`, `java`, `javascript`, `json`, `jsonc`, `julia`, `kotlin`, `latex`, `less`, `lisp`, `lua`, `make`, `markdown`,
-`matlab`, `objective-c`, `ocaml`, `pascal`, `perl`, `php`, `powershell`, `prolog`, `python`, `r`, `ruby`, `rust`, `scala`,
-`scheme`, `scss`, `simula`, `smalltalk`, `sml`, `sql`, `swift`, `sysl`, `tex`, `texish`, `toml`, `tsx`, `typescript`, `usfm`,
-`xml`, `yaml` and `zig`.
+The languages are `algol`, `assembly`, `avin`, `b`, `bash`, `batch`, `bib`, `bnf`, `c`, `clojure`, `cpp`, `csharp`, `css`,
+`dart`, `diff`, `dockerfile`, `elixir`, `emit`, `erlang`, `fish`, `fortran`, `fsharp`, `go`, `graphql`, `groovy`, `haskell`,
+`hocon`, `html`, `ini`, `java`, `javascript`, `json`, `jsonc`, `julia`, `kotlin`, `latex`, `less`, `lisp`, `lua`, `make`,
+`markdown`, `matlab`, `objective-c`, `ocaml`, `pascal`, `perl`, `php`, `powershell`, `prolog`, `python`, `r`, `ruby`, `rust`,
+`scala`, `scheme`, `scss`, `simula`, `smalltalk`, `sml`, `sql`, `swift`, `sysl`, `terraform`, `tex`, `texish`, `toml`, `tsx`,
+`typescript`, `usfm`, `vb`, `xml`, `yaml` and `zig`.
 
 Most have a short name too, which may be written instead, and letters of either case do for all of them:
 
@@ -87,6 +87,7 @@ Most have a short name too, which may be written instead, and letters of either 
 | `graphql` | `gql` |
 | `haskell` | `hs` |
 | `html` | `htm`, `xhtml` |
+| `batch` | `bat`, `cmd` |
 | `ini` | `cfg` |
 | `javascript` | `js`, `jsx`, `mjs`, `cjs` |
 | `jsonc` | `json5` |
@@ -100,6 +101,7 @@ Most have a short name too, which may be written instead, and letters of either 
 | `ocaml` | `ml` |
 | `pascal` | `delphi` |
 | `powershell` | `ps1`, `pwsh` |
+| `groovy` | `gradle` |
 | `python` | `py` |
 | `ruby` | `rb` |
 | `rust` | `rs` |
@@ -108,7 +110,7 @@ Most have a short name too, which may be written instead, and letters of either 
 | `xml` | `svg`, `xsl`, `xslt` |
 | `yaml` | `yml` |
 
-`\codefile` knows the language by the ending of the file, `shop.rb`, or by the name of a `Makefile`, `Dockerfile`, `Gemfile` or `Rakefile`; `lang`
+`\codefile` knows the language by the ending of the file, `shop.rb`, or by the name of a `Makefile`, `Dockerfile`, `Gemfile`, `Rakefile` or `Jenkinsfile`; `lang`
 says it for others. Two endings are shared, and there what the file holds decides: `.pl` is Perl or Prolog, and `.m` is Matlab or Objective-C.
 
 What stands in one language within another has its own colors: the CSS and JavaScript in a page of HTML, HTML around PHP, the code between
@@ -119,7 +121,9 @@ the fences of Markdown, the assembly in C.
 <style>p { color: #336699; }</style>
 <p onclick="ring(4)">Four bells</p>
 \end{code}
+| `terraform` | `tf`, `hcl` |
 \begin{code}[C++]
+| `vb` | `visualbasic`, `vbnet`, `vb.net` |
 auto beats = std::vector<int>{1, 2, 3};
 \end{code}
 ```

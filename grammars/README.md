@@ -9,11 +9,12 @@ of them to update; its short names and the endings of its files are in `texish/c
 Each is the work of another project, under a licence that lets it be used, changed and passed on. Most were taken from
 [`sysl-lang/highlighter`](https://github.com/sysl-lang/highlighter) 0.4.2 (*H*), which carries them for its own users, or from Visual
 Studio Code 1.151.1 (*V*), which converts them from the projects named here; its files say so in their
-`information_for_contributors` and `version`. Where neither is named the file is the project's own; those of `matlab` and `pascal` were made JSON. The commit is the upstream project's.
+`information_for_contributors` and `version`. Where neither is named the file is the project's own; those of `matlab`, `pascal`, `terraform` and `vb` were made JSON. The commit is the upstream project's.
 
 | File | Upstream | Commit | By | Licence, copyright |
 |---|---|---|---|---|
 | `bash` | jeff-hykin/better-shell-syntax | `35020b0` | H | MIT, (c) 2019 Jeff Hykin |
+| `batch` | mmims/language-batchfile | `6154ae2` | V | MIT, (c) 2021 Michael Mims |
 | `c` | jeff-hykin/better-c-syntax | `34712a6` | H | MIT, (c) 2019 Jeff Hykin |
 | `cpp` | jeff-hykin/better-cpp-syntax | `f1d127a` | H | MIT, (c) 2019 Jeff Hykin |
 | `csharp` | dotnet/csharp-tmLanguage | `61acf50` | V | MIT, (c) 2016 .NET Foundation |
@@ -25,6 +26,7 @@ Studio Code 1.151.1 (*V*), which converts them from the projects named here; its
 | `fish` | bmalehorn/vscode-fish | its default branch | H | MIT, (c) 2019 Brian Malehorn, 2018 Aaron Sky, 2017 Sebastian Wiesner |
 | `fsharp` | ionide/ionide-fsgrammar | `0cb968a` | V | MIT, (c) 2015 Krzysztof Cieslak |
 | `graphql` | graphql/graphiql | its default branch | H | MIT, (c) GraphQL Contributors |
+| `groovy` | textmate/groovy.tmbundle | `85d8f7c` | V | TextMate |
 | `html`, `html-derivative` | textmate/html.tmbundle | `0c3d5ee`, `390c887` | H | TextMate |
 | `ini` | textmate/ini.tmbundle | `2af0cbb` | V | TextMate |
 | `java` | redhat-developer/vscode-java, from atom/language-java and textmate/java.tmbundle | `28e5962` | V | MIT, (c) 2014 GitHub Inc.; TextMate |
@@ -51,7 +53,9 @@ Studio Code 1.151.1 (*V*), which converts them from the projects named here; its
 | `ruby` | Shopify/ruby-lsp | `ba41f8b` | H | MIT, (c) 2022-present Shopify Inc. |
 | `scss` | atom/language-sass, from alexsancho/Sass.tmbundle | `f52ab12` | H | MIT, (c) 2014 GitHub Inc., 2012 Alex Sancho |
 | `swift` | jtbandes/swift-tmlanguage | `3fca2fa` | H | MIT, (c) 2023 Jacob Bandes-Storch |
+| `terraform` | SublimeText/Terraform, `Terraform.tmLanguage` | `e33855a` | | MIT, (c) 2016 Alex Louden |
 | `toml` | tamasfe/taplo | its default branch | H | MIT, (c) 2020 Ferenc Tamás |
+| `vb` | peters-ben-0007/VBDotNetSyntax | `efaa418` | | Apache 2.0, (c) 2012-2014 Ben Peters |
 | `xml` | atom/language-xml, from textmate/xml.tmbundle | `7bc75df` | H | MIT, (c) 2014 GitHub Inc.; TextMate |
 | `yaml` | textmate/yaml.tmbundle | `e54ceae` | H | TextMate |
 | `zig` | ziglang/vscode-zig | `38309f0` | | MIT, (c) 2017 Marc Tiehuis |
@@ -59,7 +63,8 @@ Studio Code 1.151.1 (*V*), which converts them from the projects named here; its
 Some are changed. `bash`, `c`, `cpp`, `graphql`, `kotlin`, `less` and `swift` asked for rules that they do not have, which `highlighter` mended or took out, so that in
 `bash` a `$((1 + 2))` is arithmetic; there a number in the list of a `for` loop is a number too. `markdown` has fences for more languages, those
 that `highlighter` and texish have grammars for. `php` takes a text that does not begin with a tag for PHP alone, as an excerpt from a program is. `julia`, `matlab` and `objective-c` asked for rules that are not there too, and are
-mended here, and `perl` has numbers.
+mended here, and `perl` has numbers. In `vb` a number is a number and a name is plain, and the constants, the names that a declaration gives,
+the types after `As` and `Of` and the strings with `{…}` in them are added.
 
 A grammar asks for the rules of another by its scope name: `html` for those of `css` and `javascript`, `php` for `html`, `markdown` for that of
 each fence, `c` for that of the assembly in it. It is found by the `scopeName` in its file, whatever that is called; `html-derivative`,
@@ -145,7 +150,7 @@ The licence called ISC, of `ocaml`:
 > ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 > OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-The licence Apache 2.0, of `dockerfile` and of what `elixir` was made from, is in `LICENSE-APACHE.txt`, with the notice of Docker before it.
+The licence Apache 2.0, of `dockerfile`, of `vb` and of what `elixir` was made from, is in `LICENSE-APACHE.txt`, with the notice of Docker before it.
 
 ## Written for texish
 
