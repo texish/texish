@@ -14,6 +14,7 @@ These take the words that they change:
 | `\emph{…}` | emphasis: italic, and upright in a text that is italic already |
 | `\textbf{…}` `\textit{…}` `\textsl{…}` | bold, italic, or upright letters that lean |
 | `\textsc{…}` `\allsmallcaps{…}` | small capitals: for the small letters, or for the capitals too |
+| `\textup{…}` `\textmd{…}` `\textnormal{…}` | upright, not bold, or the main family without any of these |
 | `\textsf{…}` `\textrm{…}` `\texttt{…}` | the sans-serif, the main or the monospaced [family of the document](#the-families-of-a-document) |
 
 These change all that comes after them in the group:
@@ -29,6 +30,12 @@ These change all that comes after them in the group:
 
 ```texish
 \emph{Ash} rings, \textbf{Birch} answers, and \textsc{Cedar} waits. {\itshape Nobody speaks, \emph{ever}.}
+```
+
+In a formula each of them sets text, with its spaces, as [`\text`](formulas.md#building-a-formula) does:
+
+```texish
+$p \gets \textbf{nil}$, and $n_{\textsc{max}}$ is set $\textbf{if $n > 0$}$.
 ```
 
 `\set shapebreaklimit {12}` keeps the words of a command of the first table on one line where they have 12 characters or

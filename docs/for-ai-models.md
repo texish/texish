@@ -85,7 +85,7 @@ The document calls such a file `files:stations`, and one in a folder `files:maps
 | `tikzpicture` | `\picture{…}`, or the packages `diagram`, `plot`, `circuit` |
 | `\bibliography{refs}` | `\usepackage{bibliography}`, `\addbibresource{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
-| `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
+| `\bm{x}`, `\DeclareMathOperator` | `\boldsymbol{x}`, `\operatorname{lcm}` |
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
 | `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | nothing: marks at the ends of lines hang in the margin by themselves, and `\microtypesetup{protrusion=false}` turns it off; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
