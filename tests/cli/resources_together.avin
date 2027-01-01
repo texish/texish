@@ -1,0 +1,148 @@
+module tests.cli
+
+// A project from the first `texish add` to an archive that needs nothing else, by the commands that the manual has for it. The repositories and
+// the web are on this machine.
+import avin.fs
+import tests.project.{Shelf, withDepot}
+
+private val page = raw"""
+\setfontfamily\codefont{Latin Modern Mono}
+\set codetheme {harbor}
+\begin{code}[klingon]
+zap zip
+\end{code}
+\codefile{greeting.kli}
+\set stations = {readdata("files:stations")}
+\for\station{\stations}{\station.name, }
+\includegraphics{files:maps/harbor.png}
+"""
+
+private val changedTable = "name,depth\nOak,9\n"
+
+@test("a project gets a grammar, a theme, a file and a folder by commands, is set with them, and later without the network, the cache or the address")
+wholeProject()
+  withDepot((shelf, depot) ->
+    _ = shelf.release(
+      "github.com/ann/klingon-syntax",
+      "1.2.0",
+      [
+        (
+          "syntaxes/klingon.tmLanguage.json",
+          zapGrammar.replace("[{\"match\"", "[{\"include\": \"source.nowhere\"}, {\"match\""),
+        ),
+        ("LICENSE", "l"),
+      ],
+    )
+    _ = shelf.release("github.com/ann/harbor-maps", "", [("LICENSE", "l")])
+    val maps = shelf.folderOf("github.com/ann/harbor-maps")
+    assert(fs.writeBytes(s"$maps/png/harbor.png", red, createParents = true).isOk)
+    shelf.git("github.com/ann/harbor-maps", "add", "--all")
+    val id = shelf.commit("github.com/ann/harbor-maps", "")
+    shelf.git("github.com/ann/harbor-maps", "branch", "-M", "main")
+    depot.put("data.example.org/2026/stations.csv", "name,depth\nAsh,3\n")
+    shelf.write("../house/harbor-color-theme.json", themeWith("#ff0000"))
+    shelf.write("main.texish", page)
+    shelf.write("greeting.kli", "zap\n")
+
+    command(arguments: string*) -> Ran
+      val ran = texish(arguments.toVector, directory = shelf.root, packages = shelf.cache)
+      ran with {err = ran.err.replace(shelf.root, "D"), out = ran.out.replace(shelf.root, "D")}
+    done(arguments: string*) -> Vector[string]
+      val ran = command(arguments*)
+      assertEq((ran.status, ran.err), (0, ""))
+      ran.out.lines
+
+    val added = done(
+      "add",
+      "grammar:https://github.com/ann/klingon-syntax/blob/v1.2.0/syntaxes/klingon.tmLanguage.json",
+      "codetheme:../house/harbor-color-theme.json",
+      "file:https://data.example.org/2026/stations.csv",
+      "file:https://github.com/ann/harbor-maps/tree/main/png",
+    )
+    assertEq(
+      added,
+      [
+        "made D/texish.hocon",
+        raw"added grammar:klingon 1.2.0 from github.com/ann/klingon-syntax: \begin{code}[klingon] uses it",
+        raw"added codetheme:harbor in ../house/harbor-color-theme.json: \set codetheme {harbor} chooses it",
+        "added file:stations from data.example.org: files:stations is its name in the document",
+        s"added file:png at commit ${id.take(7)} from github.com/ann/harbor-maps: files:png is its name in the document",
+        "klingon colors source.nowhere too, where a grammar for that is added",
+      ],
+    )
+    // the name is the author's to change, and the commands know the entry by where it is
+    shelf.write("texish.hocon", shelf.text("texish.hocon").replace("png {", "maps {"))
+    assertEq(
+      done("packages"),
+      [
+        "grammar:klingon 1.2.0 from github.com/ann/klingon-syntax: named in D/texish.hocon",
+        "codetheme:harbor in ../house/harbor-color-theme.json: named in D/texish.hocon",
+        "file:stations from data.example.org: named in D/texish.hocon",
+        s"file:maps at commit ${id.take(7)} from github.com/ann/harbor-maps: named in D/texish.hocon",
+      ],
+    )
+
+    set(options: string*) -> Vector[byte]
+      val ran = command(([s"${shelf.root}/main.texish", "-t", "png", "-o", s"${shelf.root}/p.png"]
+        ++ options)*)
+      assertEq((ran.status, mistakes(ran)), (0, []))
+      fs.readBytes(s"${shelf.root}/p.png").ok.get.toVector
+
+    val first = set()
+    assertEq(shelf.text("texish.sum").lines.length, 3)
+    // each of the four is on the page
+    for (one, other) in [
+      ("{harbor}\n", "{print}\n"),
+      ("[klingon]", "[python]"),
+      ("\\station.name", "\\station.depth"),
+      ("\\includegraphics{files:maps/harbor.png}", ""),
+    ]
+      shelf.write("main.texish", page.replace(one, other))
+      assert(set() != first, one)
+    shelf.write("main.texish", page)
+
+    // what is here is used with the option and without
+    depot.forget()
+    assert(set("--offline") == first)
+    assert(set() == first)
+    assertEq(depot.asked(), [])
+
+    // another machine fetches the same, and with --offline says what it has not got
+    val cache = shelf.cacheFolder
+    assert(fs.rename(cache, cache + ".first").isOk)
+    val none = command(s"${shelf.root}/main.texish", "--offline")
+    assertEq(none.status, 1)
+    assert(
+      none.err contains "klingon 1.2.0 is not on this machine, and --offline fetches nothing",
+      none.err,
+    )
+    assert(set() == first)
+
+    // with vendor/ it needs neither the cache nor the network
+    assertEq(
+      done("vendor").map(_.takeWhile(_ != ' ')),
+      ["copied", "copied", "copied", "codethemes.harbor"],
+    )
+    assertEq(done("vendor").head, "vendor/ has all that is fetched for this project")
+    assert(fs.removeAll(cache).isOk)
+    depot.put("data.example.org/2026/stations.csv", changedTable)
+    depot.forget()
+    assert(set() == first)
+    assert(set("--offline") == first)
+    assertEq(depot.asked(), [])
+
+    // without it the change at the address is told, and the command in the message takes the new file
+    assert(fs.removeAll(s"${shelf.root}/vendor").isOk)
+    val stopped = command(s"${shelf.root}/main.texish")
+    assertEq(stopped.status, 1)
+    assert(
+      stopped.err contains "for the one that is there now: texish update file:stations",
+      stopped.err,
+    )
+    assertEq(
+      done("update", "file:stations"),
+      ["stations: 17 bytes from data.example.org, was another file"],
+    )
+    assert(set() != first)
+    assertEq(done("remove", "file:maps", "grammar:klingon").length, 2)
+    assertEq(shelf.text("texish.sum").lines.length, 1))
