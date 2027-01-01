@@ -133,7 +133,7 @@ A document makes its table of contents with `\tableofcontents` and its index wit
 
 The language that the PDF says it is in is that of most of its text, by [`\selectlanguage`](fonts.md#languages).
 
-`outlinedepth` is the deepest level that is in the outline, 1, which are the sections.
+`outlinedepth` is the deepest level that is in the outline, 1, which are the sections. A heading with a star, as `\subsection*{…}`, is in the outline at its level, though it is not in the contents.
 
 ## Printing something twice
 
