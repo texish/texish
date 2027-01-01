@@ -5,8 +5,8 @@ import avin.math
 import texish.assets.Listing
 
 import texish.code.{
-  CodeRun, CodeStyle, CodeTheme, Excerpt, LineNote, LineSet, bodyLines, excerpt, languageNamed,
-  languageOf, lineNote, themeNamed
+  CodeRun, CodeStyle, Excerpt, LineNote, LineSet, bodyLines, excerpt, languageNamed, languageOf,
+  lineNote
 }
 
 import texish.engine.{
@@ -14,7 +14,7 @@ import texish.engine.{
 }
 
 import texish.font.{Cluster, cellColumns, glyphClusters, joinsNeighbours}
-import texish.highlight.{AssetGrammars, Grammar}
+import texish.highlight.{AssetGrammars, ColorTheme, Grammar}
 
 import texish.lang.{
   Delimited, Grouped, Macro, Outcome, Token, Position, Processor, TexishError, Value, failure,
@@ -22,8 +22,9 @@ import texish.lang.{
 }
 
 import texish.layout.{
-  BlockSkip, Box, Color, Finite, Glue, Glyphs, ListingStrip, aligned, StripDecoration, hbox, hspace,
-  inSurroundings, inhibitBreak, listingStrip, zeroGlue
+  BlockSkip, Box, Color, Finite, Glue, Glyphs, ListingStrip, Overline, StripDecoration, Underline,
+  aligned, hbox, hspace, inSurroundings, inhibitBreak, listingStrip, struckThrough, underline,
+  zeroGlue
 }
 
 import texish.shaping.needsBidi
@@ -121,10 +122,18 @@ private data ListingLook(
     numberSep: real,
     // `codemarkfill`: the tint of a line set apart.
     markFill: Color,
+    // The colour of what has none of its own, where the ground is that of a theme.
+    ink: Option[Color],
 )
+
+// What `codebackground` is called that takes the colour of the theme.
+private val ofTheme = "theme"
 
 // The tint of a line set apart, where the document names none: a pale yellow.
 private val defaultMarkFill = "#fff3c4"
+
+// On the ground of a theme, which may be dark, the tint is this far on the way from that to the colour of the code.
+private val markOnGround = 0.2
 
 impl ListingLook
   private isDecorated -> bool =
@@ -215,7 +224,11 @@ impl Typesetting
     )?
     Ok(ListingOptions(given.values.map((name, value) -> (name, value.toString.trim))))
 
-  private look(family: Family, options: ListingOptions) -> Result[ListingLook, TexishError]
+  private look(
+      family: Family,
+      options: ListingOptions,
+      place: Option[Position],
+  ) -> Result[ListingLook, TexishError]
     // what the option says, or else the setting
     chosen(option: string, name: string) -> string =
       options.get(option) getOrElse word(family.prefix + name)
@@ -240,7 +253,17 @@ impl Typesetting
       Ok(glueNamed(family.prefix + name)?.getOrElse(zeroGlue))
     count(name: string, unset: int) -> Result[int, TexishError] =
       Ok(setting(name)?.fold(unset, n -> int(math.round(n))))
-    val background = inkOf(family.prefix + "background")?
+    val onTheme = if isOnTheme(family) then Some(theme(place)?) else None
+    val background = onTheme match
+      Some(theme) ->
+        val ground = theme.background.okOrElse(() ->
+          TexishError(s"codebackground: the code theme '${word("codetheme")}' has no background"))
+        Some(ground?)
+      None -> inkOf(family.prefix + "background")?
+    val ink = onTheme.map(_.plain.color)
+    val usualMark = (background, ink) match
+      (Some(ground), Some(letters)) -> ground.mixed(letters, markOnGround)
+      _ -> Color.parse(defaultMarkFill).ok.get
     val frame = inkOf(family.prefix + "frame")?
     val bar = inkOf(family.prefix + "bar")?
     Ok(ListingLook(
@@ -264,8 +287,13 @@ impl Typesetting
       firstNumber = first,
       numberStep = step,
       numberSep = setting("numbersep")?.getOrElse(8.0),
-      markFill = inkOf(family.prefix + "markfill")?.getOrElse(Color.parse(defaultMarkFill).ok.get),
+      markFill = inkOf(family.prefix + "markfill")?.getOrElse(usualMark),
+      ink = ink,
     ))
+
+  // Whether a listing stands on the ground of the theme that its colours are of.
+  private isOnTheme(family: Family) -> bool =
+    family is Program and word(family.prefix + "background") == ofTheme
 
   // The colour a variable names; `None` where it is not set, or is `none`.
   private inkOf(name: string) -> Result[Option[Color], TexishError] = word(name) match
@@ -309,35 +337,70 @@ impl Typesetting
     val given = ListingLines(options, notes)
     if language.isEmpty then return placePlain(lines, Program, given, place)
     val grammar = grammarOf(language, from).mapErr(message -> TexishError(message, place))?
-    placeLines(grammar.styled(lines.mkString("\n"), theme(place)?), Program, given, place)
+    val code = lines.mkString("\n")
+    val styled = grammar.styled(code, theme(place)?)
+    warnOfMistakes(grammar, code, place)
+    placeLines(styled, Program, given, place)
 
   private placePlain(
       lines: Vector[string],
       family: Family,
       given: ListingLines,
       place: Option[Position],
-  ) -> Outcome =
-    placeLines(lines.map(line -> [CodeRun(line, CodeStyle(engine.color))]), family, given, place)
+  ) -> Outcome
+    if handler.outputSuppressed then return Ok(())
+    val style = if isOnTheme(family) then theme(place)?.plain else CodeStyle(engine.color)
+    placeLines(lines.map(line -> [CodeRun(line, style)]), family, given, place)
 
   private grammarOf(language: string, from: Vector[string]) -> Result[Grammar, string] =
     grammars.forLanguage(language, [AssetGrammars(processor.assets, from)])
 
   // The theme that `codetheme` names, or else the default one.
-  private theme(place: Option[Position]) -> Result[CodeTheme, TexishError] =
-    themeNamed(word("codetheme")).mapErr(message -> TexishError(s"codetheme: $message", place))
+  private theme(place: Option[Position]) -> Result[ColorTheme, TexishError]
+    val name = word("codetheme")
+    val from = processor.searchDirs
+    val found =
+      themes.named(name, from).mapErr(message -> TexishError(s"codetheme: $message", place))?
+    for remark in themes.remarks(name, from) do warnOfFault(s"codetheme: $remark", place)
+    Ok(found)
+
+  // Warns of what is wrong with a grammar or a theme, once for each.
+  private warnOfFault(message: string, place: Option[Position])
+    handler.variables.noteMember(faultsTold, message)
+    if faultsTold.add(message) then handler.warning(message, place)
+
+  // Warns of the patterns and rules of `grammar`, and of those it asks for, that do not work, where `code` has just come to them.
+  private warnOfMistakes(grammar: Grammar, code: string, place: Option[Position]) =
+    for mistake in grammars.mistakesIn(grammar, code)
+      warnOfFault(
+        s"the grammar ${mistake.scope} works without one of its rules: ${mistake.message}",
+        place,
+      )
 
   // `\codefile[lang=L, lines=A-B, region=R]{file}`, with the options of the lines as well: a listing of a file, or of a part of it with the
   // indentation common to its lines left out. The language is that of the file's name, or of the text where two have an
   // ending in common, if there is a grammar for it. A part is coloured as it stands in the file, unless `lang` names another language than
   // the file's own: the rest of the file is then not in that language.
   //
+  // The grammars of the document, of its project and of packages say first what the ending means; where two of them do, and neither
+  // goes before the other, the language has to be named.
+  //
   // Where the extension names a language with no grammar the listing is plain, and that is warned of, once for each: it
   // would else be seen only by one who looks at the page. `lang={}` says that it is to be plain.
   private codeFile(place: Option[Position]) -> Outcome
     val from = processor.searchDirs
-    val (options, name, guess, taken) =
+    val (options, name, guesses, taken) =
       readListing(Program, "codefile", "lang" +: fileOptions, place)?
     if handler.outputSuppressed then return Ok(())
+    val guess = guesses.headOption.getOrElse("")
+    if options.get("lang").isEmpty
+      for why in grammars.unread([AssetGrammars(processor.assets, from)])
+        warnOfFault(s"\\codefile: $why", place)
+      if guesses is [first, second, _*]
+        return failure(
+          s"\\codefile: '$name' has an ending of the grammar '$first' and of the grammar '$second': name the one you want with lang=…",
+          place,
+        )
     val grammar = options.get("lang") match
       Some("") -> None
       Some(language) ->
@@ -348,8 +411,12 @@ impl Typesetting
     val given = linesTaken(options, taken)
     grammar match
       Some(known) ->
-        val inContext = options.get("lang").forall(languageNamed(_) == languageNamed(guess))
-        placeLines(known.styledExcerpt(taken, theme(place)?, inContext), Program, given, place)
+        val inContext = options.get("lang").forall(language ->
+          guesses.exists(languageNamed(_) == languageNamed(language)))
+        val styled = known.styledExcerpt(taken, theme(place)?, inContext)
+        val read = if inContext then taken.context else taken.lines
+        warnOfMistakes(known, read.mkString("\n"), place)
+        placeLines(styled, Program, given, place)
       None ->
         handler.variables.noteMember(plainLanguages, guess)
         if guess.nonEmpty and options.get("lang").isEmpty and plainLanguages.add(guess)
@@ -384,15 +451,15 @@ impl Typesetting
     val isRead = noteUse(family, options, place)?.fold(family is Program, _ is NotesRead)
     Ok(written.map(line -> if isRead then lineNote(line, language) else LineNote(line)))
 
-  // Reads the options and the file of `\codefile` or `\verbatiminput`: what was given, the file's name, the language it is in, and the
-  // lines taken from it. The indent common to a part of a program is taken off. The marks in the file are read, but
+  // Reads the options and the file of `\codefile` or `\verbatiminput`: what was given, the file's name, the language it is in, or
+  // several where that is not clear, and the lines taken from it. The indent common to a part of a program is taken off. The marks in the file are read, but
   // `\verbatiminput` shows the whole of a file as it is; `notes=` has either do the other.
   private readListing(
       family: Family,
       command: string,
       allowed: Vector[string],
       place: Option[Position],
-  ) -> Result[(ListingOptions, string, string, Excerpt), TexishError]
+  ) -> Result[(ListingOptions, string, Vector[string], Excerpt), TexishError]
     val searched = processor.searchDirs
     val options = readListingOptions(allowed, command, place)?
     val (name, from) = readFileName(processor, searched, place)?
@@ -401,7 +468,8 @@ impl Typesetting
       .findFile(Listing, name, from)
       .flatMap(_.text())
       .mapErr(unreadableFile(command, name, _, place))?
-    val guess = languageOf(name, text)
+    val brought = grammars.languagesOfFile(name, [AssetGrammars(processor.assets, searched)])
+    val guesses = if brought.isEmpty then [languageOf(name, text)] else brought
     val (lines, region) = (options.get("lines"), options.get("region"))
     val isCode = family is Program
     val dedent = isCode and (lines.isDefined or region.isDefined)
@@ -414,10 +482,10 @@ impl Typesetting
       region,
       dedent,
       noted = use.fold(isCode, _ is NotesRead),
-      language = options.get("lang").getOrElse(guess),
+      language = options.get("lang").getOrElse(guesses.head),
       shown = shown,
     ).mapErr(message -> TexishError(s"\\$command{$name}: $message", place))?
-    Ok((options, name, guess, taken))
+    Ok((options, name, guesses, taken))
 
   // Adds a listing to the vertical list, a box for each of `lines`. It is part of the paragraph around it: text
   // straight after it goes on with that, and only after a blank line begins a new one.
@@ -432,7 +500,7 @@ impl Typesetting
       place: Option[Position],
   ) -> Outcome
     if handler.outputSuppressed then return Ok(())
-    val look = look(family, given.options).mapErr(_.at(place))?
+    val look = look(family, given.options, place).mapErr(_.at(place))?
     val marked = given.options.marks.mapErr(message -> TexishError(s"mark: $message", place))?
     val site = place orElse engine.position
     // one that a new paragraph begins with stands further from what is around it, as any block does
@@ -584,6 +652,7 @@ impl Typesetting
     if look.numbers is Unnumbered then return Ok(numbers.map(_ -> None))
     engine.enterGroup()
     defer engine.exitGroup()
+    if look.numbers is Inside then look.ink.foreach(engine.setColor)
     val style = family.prefix + "numberstyle"
     if handler.get(style) is Macro then setTokens([Token.ControlSeq(style, None)])?
     Ok(numbers.map(n ->
@@ -630,7 +699,10 @@ impl Typesetting
     val style = if run.style.italic then bold.incl("italic") else bold
     engine.selectText(text with {style = style})?
     engine.setColor(run.color)
-    Ok(engine.exactBox(run.text))
+    val plain = engine.exactBox(run.text)
+    val ruled = if run.style.underline then underline(plain, run.color) else plain
+    val middle = engine.font.xHeight / 2.0
+    Ok(if run.style.strikethrough then struckThrough(ruled, middle, run.color) else ruled)
 
   private reportOverfull(number: int, runs: Vector[CodeRun], excess: real)
     val text = runs.map(_.text).mkString("")
@@ -652,16 +724,22 @@ private reachOf(row: Vector[Box]) -> InkHeight =
       ),
   )
 
-private textClusters(box: Box) -> Vector[Cluster] = box.content match
+private textClusters(box: Box) -> Vector[Cluster] = unruled(box).content match
   Glyphs(run) -> glyphClusters(run, box.width).filter(_.text.nonEmpty)
   _ -> []
 
 // Whether `row` has letters that its own font lacks.
-private hasForeignLetters(row: Vector[Box]) -> bool = row.exists(box -> box.content match
+private hasForeignLetters(row: Vector[Box]) -> bool = row.exists(box -> unruled(box).content match
   Glyphs(run) ->
     run.glyphs.exists(_.font.isDefined)
       and run.byFont.exists(part -> part.font != run.font and part.text.exists(_.isLetter))
   _ -> false)
+
+// What is in `box` without a line under it or through it.
+private unruled(box: Box) -> Box = box.content match
+  Underline(inner, _, _) -> unruled(inner)
+  Overline(inner, _, _, _) -> unruled(inner)
+  _ -> box
 
 // How much more than `room` the text of `row` wants where it has letters of another font that reach further, as `side`
 // measures it: they are `clear` of the end of it then.

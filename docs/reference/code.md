@@ -127,7 +127,7 @@ Most have a short name too, which may be written instead, and letters of either 
 | `xml` | `svg`, `xsl`, `xslt` |
 | `yaml` | `yml` |
 
-`\codefile` knows the language by the ending of the file, `shop.rb`, or by the name of a `Makefile`, `Dockerfile`, `Gemfile`, `Rakefile` or `Jenkinsfile`; `lang`
+`\codefile` knows the language by the ending of the file, `shop.rb`, which may be that of [a grammar of your own](#a-grammar-of-your-own), or by the name of a `Makefile`, `Dockerfile`, `Gemfile`, `Rakefile` or `Jenkinsfile`; `lang`
 says it for others. Two endings are shared, and there what the file holds decides: `.pl` is Perl or Prolog, and `.m` is Matlab or Objective-C.
 
 What stands in one language within another has its own colors: the CSS and JavaScript in a page of HTML, HTML around PHP, the code between
@@ -143,10 +143,66 @@ auto beats = std::vector<int>{1, 2, 3};
 \end{code}
 ```
 
-A grammar for another language, `klingon.tmLanguage.json`, may stand beside the document, and so may a better one for a language of the list. It
-is a TextMate grammar, as most editors have them, and may ask for the rules of the others by their scope names.
+### A grammar of your own
+
+A grammar for another language, `klingon.tmLanguage.json`, may stand beside the document or in the folder `grammars/` there, and so may a
+better one for a language of the list. It is a TextMate grammar, as most editors have them, in JSON or in the older XML, `klingon.tmLanguage`;
+which it is, is seen in the file. YAML and CSON, from which some authors make the JSON, are not read. The name of the file is the name of
+the language: `\begin{code}[klingon]`.
+
+- **`\codefile` goes by the `fileTypes` that a grammar says**: with `"fileTypes": ["kli"]` in it, `\codefile{greeting.kli}` has its colors. The
+  grammars of the document are asked before the endings that texish knows. Where two have the same ending, `\codefile` is an error until `lang` says
+  which is meant.
+- **A grammar may ask for the rules of others** by their scope names, `source.python`, whatever their files are called. What nobody has a grammar
+  for is plain.
+- **Which grammar is meant**, in a [project](projects.md): for code in a file of a package that package's own; then the project's, beside the document, in
+  `grammars/` or in its manifest; then that of a package, in its `grammars/`; and last the one that texish brings. Two of one name in the project, or in two
+  packages, are an error where they differ. Without a project it is the nearest.
+- **A pattern that does not compile** is left out, and the rest of the grammar works. A warning names both at the listing that meets it.
 
 A listing with a number and a caption is `\begin{listing}` of [the package `document`](packages/document.md).
+
+## Color themes
+
+`\set codetheme {dracula}` chooses the colors. Texish has thirteen themes for a screen or a color printer, `onelight`, `onedark`, `monokai`, `dracula`,
+`solarized-light`, `solarized-dark`, `github-light`, `github-dark`, `gruvbox-light`, `gruvbox-dark`, `nord`, `tokyo-night` and
+`catppuccin-mocha`, and `print` for black ink. The background of a theme is not painted by itself; `codebackground` takes it, and a dark
+theme needs that:
+
+```texish
+\set codetheme {dracula}
+\set codebackground {theme}
+\begin{code}[python, numbers=inside, mark=2]
+def ring(beats):
+    return beats * 2  # twice
+\end{code}
+```
+
+Code without a language, the numbers inside the listing and the tint of a marked line then go by the theme too, unless a setting says otherwise.
+
+**A theme of your own** is a file in the form of Visual Studio Code, of which there are thousands: `harbor-color-theme.json`, beside the document or in the
+folder `codethemes/`, or in `codethemes/` of a package. They are looked for in the order that holds for grammars, those of texish last.
+
+```json
+{
+  "colors": { "editor.foreground": "#222222", "editor.background": "#f7f4ec" },
+  "tokenColors": [
+    { "scope": "comment", "settings": { "foreground": "#777777", "fontStyle": "italic" } },
+    { "scope": ["keyword", "storage"], "settings": { "foreground": "#7a1f3d", "fontStyle": "bold" } },
+    { "scope": "keyword.operator", "settings": { "foreground": "#222222", "fontStyle": "" } }
+  ]
+}
+```
+
+- **The scopes are those that the grammar gives**, and the rules hold as in the editor. The innermost scope of a token that a rule speaks of gives its color; of the
+  rules for it the one with the longest name goes first, `keyword.operator` before `keyword`, and of two for the same name the later. `string constant.character` is
+  such a scope within a string. Color and `fontStyle` count each by itself.
+- `fontStyle` has any of `bold`, `italic`, `underline` and `strikethrough`; an empty one turns them off. Where the font of the code has no bold or italic, the color is left.
+- Colors are `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`. Another one is passed over with a warning.
+- `"include": "./base.json"` builds on another theme, whose rules come first. Comments and a comma after the last item are allowed.
+- Without `editor.foreground` plain code has the color that VS Code gives for the `type` of the theme, `dark` or `light`, and black without that.
+- The older `.tmTheme` of TextMate, `harbor.tmTheme`, is read too.
+- `semanticTokenColors`, which need a compiler of the language, and the colors of the editor's windows are passed over.
 
 ## Settings
 
@@ -155,19 +211,19 @@ themselves.
 
 | Setting | | What it is | Default |
 |---|---|---|---|
-| `codetheme` | | the colors: `onelight`, `onedark`, `monokai`, `dracula`, `solarized-light`, `solarized-dark`, `github-light`, `github-dark`, `gruvbox-light`, `gruvbox-dark`, `nord`, `tokyo-night`, `catppuccin-mocha`, or `print` for black ink | `onelight` |
+| `codetheme` | | the [colors](#color-themes): a theme of texish, or one in a file | `onelight` |
 | `codelang` | | the language where a `code` names none | |
 | `codesize` | `verbatimsize` | the size | that of the text |
 | `codeleading` | `verbatimleading` | from line to line | 1.2 times the size |
 | `codeabove` | `verbatimabove` | the space above, which may stretch | 0pt; 8pt plus 2pt minus 4pt in `base` and `document` |
 | `codebelow` | `verbatimbelow` | the space below | the same |
-| `codebackground` | `verbatimbackground` | the color behind it | none |
+| `codebackground` | `verbatimbackground` | the color behind it; `codebackground` may be `theme`, for that of the theme | none |
 | `codeframe` | `verbatimframe` | the color of a frame | none |
 | `codeframewidth` | `verbatimframewidth` | how thick that is | 0.4pt |
 | `codebar` | `verbatimbar` | the color of a bar at the left | none |
 | `codebarwidth` | `verbatimbarwidth` | how thick that is | 2pt |
 | `codepadding` | `verbatimpadding` | the room inside, where there is a color, a frame or a bar | 4pt |
-| `codemarkfill` | `verbatimmarkfill` | the color behind a marked line | `#fff3c4` |
+| `codemarkfill` | `verbatimmarkfill` | the color behind a marked line | `#fff3c4`; on the background of a theme a tint of that |
 | `codenumbers` | `verbatimnumbers` | as the option `numbers` | `none` |
 | `codenumberfirst` | `verbatimnumberfirst` | as `first`; with `file`, a listing that is of no file begins with 1 | 1 |
 | `codenumberstep` | `verbatimnumberstep` | as `step` | 1 |

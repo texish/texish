@@ -150,6 +150,8 @@ assets = ["images", "data"]
 - **A name counts from where it was written.** In `\poster{./plan.png}` that is the chapter, though the macro `\poster` is from
   elsewhere, and in `\set plan {./plan.png}` it is where that line stands. A name that is put together, `\folder/plan.png`, counts from where its
   first part was written. A path in a data file counts from the root.
+- [Grammars and color themes](code.md#a-grammar-of-your-own) for listings may be in the folders `grammars/` and `codethemes/`, and those of a package serve the
+  document too.
 - Fonts, grammars, hyphenation patterns and lists of words are found where texish is installed too, as everywhere.
 - The files of a book that were set without a manifest may need `./` before some names. The message says where each was looked for.
 
@@ -230,7 +232,7 @@ signs/
 
 - **It has a root of its own**: `\includegraphics{marks/arrow.png}` in `signs.texish` is its own picture, by the same rules and with its own
   `assets`. It cannot name a file of the project. A name that the document gives to one of its macros is the document's.
-- `fonts/`, `grammars/`, `hyphenation/` and `words/` in it are looked in as those of the project are.
+- `fonts/`, `grammars/`, `codethemes/`, `hyphenation/` and `words/` in it are looked in as those of the project are.
 - It names the packages it needs in `packages` of its own manifest. What the manifest of the project says of a name holds for all.
 - `texish` in the section `package` is the least version of texish that it needs.
 - **With a `version` beside the `path`** the package in the folder has to be of that version or a higher one with the same first

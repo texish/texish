@@ -1,0 +1,203 @@
+module tests.assets
+
+// Which grammar or color theme is meant by a name, in a project and without one.
+import texish.assets.{
+  AssetKind, AssetSource, CodeTheme, FileRoot, Grammar, MemoryAssets, MemoryStore, NamedFile,
+  ProjectAssets, Resource, isRefusal
+}
+
+// A project in `/p` with the packages `signs`, `kl` and `kk`, in which the files are, each with its text.
+private inProject(files: Map[string, string], named: NamedFile*) -> AssetSource
+  entries(holder: string) -> Vector[NamedFile] =
+    named.filter(_.file.startsWith(s"/$holder-")).toVector
+  package(name: string) -> FileRoot = FileRoot(s"/$name", Some(name), named = entries(name))
+  ProjectAssets(
+    MemoryStore(files.map((path, text) -> (path, text.utf8))),
+    [
+      FileRoot("/p", None, ["syntax"], ["signs", "kl", "kk"], named = entries("p")),
+      package("signs"),
+      package("kl"),
+      package("kk"),
+    ],
+    ["/tree"],
+  )
+
+private ownNames(paths: string*) -> Map[string, string] = paths.map(path -> (path, path)).toMap
+
+// The text of the file that is meant, or what is wrong.
+private meant(
+    source: AssetSource,
+    name: string,
+    kind: AssetKind = Grammar,
+    from: string = "/p",
+) -> string
+  val clash = source.clash(kind, name, [from])
+  source.find(kind, name, [from, "/p"]) match
+    Ok(file) ->
+      assertEq(clash, None)
+      file.text().ok.get
+    Err(error) if clash is Some(several) ->
+      assert(isRefusal(error))
+      assertEq(error.kind.description, several)
+      several
+    Err(_) -> "none"
+
+@test("a grammar and a theme are the project's before a package's, and a package's before the one that ships")
+stepsOfProject()
+  for (kind, file) in [
+    (Grammar, "grammars/a.tmLanguage.json"),
+    (CodeTheme, "codethemes/a-color-theme.json"),
+  ]
+    val paths = [s"/p/$file", s"/kl/$file", s"/tree/$file"]
+    for i in 0..<paths.length
+      assertEq(meant(inProject(ownNames(paths.drop(i)*)), "a", kind), paths(i))
+    assertEq(meant(inProject(Map()), "a", kind), "none")
+
+@test("in the project it may be beside the document, in a folder of assets or in the folder for the kind, and have the older form")
+placesInProject()
+  for path in [
+    "/p/a.tmLanguage.json",
+    "/p/a.tmLanguage",
+    "/p/syntax/a.tmLanguage.json",
+    "/p/grammars/a.tmLanguage",
+    "/p/ch/a.tmLanguage.json",
+  ]
+    assertEq(meant(inProject(ownNames(path)), "a", from = "/p/ch"), path)
+  for path in ["/p/a-color-theme.json", "/p/a.tmTheme", "/p/codethemes/a.tmTheme"]
+    assertEq(meant(inProject(ownNames(path)), "a", CodeTheme), path)
+  assertEq(meant(inProject(ownNames("/p/other/a.tmLanguage.json")), "a"), "none")
+  // the files of a package that are in no such folder are its own
+  assertEq(meant(inProject(ownNames("/kl/a.tmLanguage.json")), "a"), "none")
+
+@test("code in a package has that package's own first")
+ownOfPackage()
+  val (own, project) = ("/kl/a.tmLanguage.json", "/p/a.tmLanguage.json")
+  val (first, second) = ("/kl/grammars/b.tmLanguage.json", "/kk/grammars/b.tmLanguage.json")
+  val source = inProject(ownNames(own, project, first, second))
+  assertEq(meant(source, "a", from = "/kl"), own)
+  assertEq(meant(source, "a", from = "/kk"), project)
+  assertEq(meant(source, "a"), project)
+  assertEq(meant(source, "b", from = "/kl"), first)
+  assertEq(meant(source, "b", from = "/kk"), second)
+
+@test("two of one name in the project that differ are an error, and two that are the same are none")
+twoInProject()
+  val (one, other) = ("/p/klingon.tmLanguage.json", "/p/grammars/klingon.tmLanguage.json")
+  assertEq(
+    meant(inProject(ownNames(one, other)), "klingon"),
+    "the grammar 'klingon' is in klingon.tmLanguage.json, and grammars/klingon.tmLanguage.json too: take one of them out",
+  )
+  assertEq(meant(inProject({(one): "x", (other): "x"}), "klingon"), "x")
+  assertEq(
+    meant(
+      inProject(ownNames("/p/codethemes/h-color-theme.json", "/p/codethemes/h.tmTheme")),
+      "h",
+      CodeTheme,
+    ),
+    "the code theme 'h' is in codethemes/h-color-theme.json, and codethemes/h.tmTheme too: take one of them out",
+  )
+
+@test("two of one name in packages that differ are an error, until the project has one")
+twoInPackages()
+  val (one, other) =
+    ("/kl/grammars/klingon.tmLanguage.json", "/kk/grammars/klingon.tmLanguage.json")
+  assertEq(
+    meant(inProject(ownNames(one, other)), "klingon"),
+    "the grammar 'klingon' is in the package kl and in the package kk, and they differ: name the one you want in grammars of texish.hocon",
+  )
+  assertEq(meant(inProject({(one): "x", (other): "x"}), "klingon"), "x")
+  val own = "/p/grammars/klingon.tmLanguage.json"
+  assertEq(meant(inProject(ownNames(one, other, own)), "klingon"), own)
+  assertEq(
+    meant(
+      inProject(ownNames("/kl/codethemes/h.tmTheme", "/kk/codethemes/h-color-theme.json")),
+      "h",
+      CodeTheme,
+    ),
+    "the code theme 'h' is in the package kl and in the package kk, and they differ: name the one you want in codethemes of texish.hocon",
+  )
+
+@test("one that a manifest names is the project's, or the package's, whatever its file is called and wherever it is")
+namedInManifest()
+  val files = ownNames(
+    "/p-house/k.json",
+    "/kl-house/k.json",
+    "/p/grammars/two.tmLanguage.json",
+    "/tree/grammars/klingon.tmLanguage.json",
+  )
+  val own = NamedFile(Grammar, "klingon", "/p-house/k.json", Some(["kli"]))
+  val packages = NamedFile(Grammar, "klingon", "/kl-house/k.json")
+  assertEq(meant(inProject(files, own, packages), "klingon"), "/p-house/k.json")
+  assertEq(meant(inProject(files, packages), "klingon"), "/kl-house/k.json")
+  assertEq(meant(inProject(files, own, packages), "klingon", from = "/kl"), "/kl-house/k.json")
+  assertEq(
+    meant(inProject(files, NamedFile(Grammar, "two", "/p-house/k.json")), "two"),
+    "the grammar 'two' is in texish.hocon, and grammars/two.tmLanguage.json too: take one of them out",
+  )
+  // a grammar is no theme
+  assertEq(meant(inProject(files, own), "klingon", CodeTheme), "none")
+  val met = inProject(files, own).resources(Grammar, ["/p"]).steps(0)
+  assertEq(met.map(one -> (one.name, one.extensions)), [("klingon", Some(["kli"])), ("two", None)])
+
+@test("all that can be asked for are listed in their order, and their names once")
+listedInOrder()
+  val source = inProject(ownNames(
+    "/tree/grammars/c.tmLanguage.json",
+    "/tree/grammars/a.tmLanguage.json",
+    "/kl/grammars/a.tmLanguage.json",
+    "/p/b.tmLanguage",
+    "/p/b.txt",
+  ))
+  assertEq(source.names(Grammar, ["/p"]), ["a", "b", "c"])
+  paths(ones: Vector[Resource]) -> Vector[string] = ones.map(_.asset.path)
+  val all = source.resources(Grammar, ["/p"])
+  assertEq(all.steps.map(paths), [["/p/b.tmLanguage"], ["/kl/grammars/a.tmLanguage.json"]])
+  assertEq(
+    paths(all.shipped),
+    ["/tree/grammars/a.tmLanguage.json", "/tree/grammars/c.tmLanguage.json"],
+  )
+  assertEq(all.all.length, 4)
+
+@test("without a project the nearest is meant, the newer form before the older")
+withoutProject()
+  val files = ownNames(
+    "doc/a.tmLanguage",
+    "doc/a.tmLanguage.json",
+    "doc/grammars/a.tmLanguage.json",
+    "b.tmTheme",
+    "home/codethemes/b.tmTheme",
+    "home/codethemes/c-color-theme.json",
+  )
+  val source = MemoryAssets(files, installed = ["home"])
+  val grammars = source.resources(Grammar, ["doc"])
+  assertEq(grammars.steps.flatten.map(_.asset.path), ["doc/a.tmLanguage.json"])
+  assertEq(meant(source, "a", from = "doc"), "doc/a.tmLanguage.json")
+  assertEq(meant(source, "b", CodeTheme, "doc"), "b.tmTheme")
+  assertEq(source.names(CodeTheme, ["doc"]), ["b", "c"])
+  assertEq(source.resources(CodeTheme, ["doc"]).shipped.map(_.name), ["b", "c"])
+
+@test("the files in memory of the directory that is worked in are listed, and none outside of it")
+entriesHere()
+  val store = MemoryStore(["a.x", "b/c.x", "b/d.x", "../e.x", "/f.x"].map(p -> (p, p.utf8)).toMap)
+  assertEq(store.entriesIn(".").sorted, ["a.x", "b"])
+  assertEq(store.entriesIn("b").sorted, ["c.x", "d.x"])
+  assertEq(store.entriesIn("/"), ["f.x"])
+
+@test("a file names others from its own directory, and none outside of its project or of the folder that is given")
+besideOne()
+  val files = ownNames("/p/codethemes/a-color-theme.json", "/p/base.json", "/p-house/in/t.json")
+  val source = inProject(
+    files,
+    NamedFile(CodeTheme, "named", "/p-house/in/t.json"),
+    NamedFile(CodeTheme, "wide", "/p-house/in/t.json", folder = Some("/p-house")),
+  )
+  from(theme: string, name: string) -> string =
+    source.find(CodeTheme, theme, ["/p"]).ok.get.beside(name) match
+      Ok(file) -> file.path
+      Err(error) -> error.kind.description
+  assertEq(from("a", "./b.json"), "/p/codethemes/b.json")
+  assertEq(from("a", "../base.json"), "/p/base.json")
+  assertEq(from("a", "../../etc/x"), "'../../etc/x' is outside /p")
+  assertEq(from("named", "u.json"), "/p-house/in/u.json")
+  assertEq(from("named", "../u.json"), "'../u.json' is outside /p-house/in")
+  assertEq(from("wide", "../u.json"), "/p-house/u.json")

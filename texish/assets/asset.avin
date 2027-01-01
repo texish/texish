@@ -22,6 +22,8 @@ data AssetKind
   Words
   // The grammar a language's listings are coloured by, by the name of the language.
   Grammar
+  // A color theme for listings, by its name.
+  CodeTheme
   // A font file, by its place in the tree fonts are installed in, `fonts/` first.
   Font
 
@@ -32,7 +34,14 @@ impl AssetKind
     Patterns -> if name.endsWith(".tex") then name else s"hyph-$name.tex"
     Words -> s"${name}dict.txt"
     Grammar -> s"$name.tmLanguage.json"
+    CodeTheme -> s"$name-color-theme.json"
     _ -> name
+
+  // The names that the file `name` asks for may have: the usual one, and then that of an older form of the same.
+  fileNames(name: string) -> Vector[string] = self match
+    Grammar -> [fileName(name), s"$name.tmLanguage"]
+    CodeTheme -> [fileName(name), s"$name.tmTheme"]
+    _ -> [fileName(name)]
 
   // The folder that files of the kind have to themselves in an installed tree, and in a project or package; empty for a kind
   // that has none, which is named with its folders.
@@ -41,6 +50,7 @@ impl AssetKind
     Patterns -> "hyphenation"
     Words -> "words"
     Grammar -> "grammars"
+    CodeTheme -> "codethemes"
     _ -> ""
 
   // The name that asks for the file called `file`, where it can be one of this kind.
@@ -48,7 +58,8 @@ impl AssetKind
     Package -> between(file, "", ".texish")
     Patterns -> between(file, "hyph-", ".tex")
     Words -> between(file, "", "dict.txt")
-    Grammar -> between(file, "", ".tmLanguage.json")
+    Grammar -> between(file, "", ".tmLanguage.json").orElse(between(file, "", ".tmLanguage"))
+    CodeTheme -> between(file, "", "-color-theme.json").orElse(between(file, "", ".tmTheme"))
     _ -> Some(file)
 
   // The directories a file is looked for in, first to last: those of the files that name it, and the working
@@ -79,6 +90,7 @@ impl AssetKind
       Patterns -> given("hyphenation")
       Words -> given("words")
       Grammar -> given("grammars")
+      CodeTheme -> given("codethemes")
 
 // What stands in `file` between `before` and `after`, if anything does.
 private between(file: string, before: string, after: string) -> Option[string] =
@@ -112,13 +124,21 @@ trait FileStore
   // For a file that is there and that the store does not show, what it is outside of, as a message says it.
   keptBack(path: string) -> Option[string] = None
 
-// A file that has been found, not yet read.
-class Asset(store: FileStore, val path: string)
+// A file that has been found, not yet read. The files that it names itself are in the folder `within`, where that is given.
+class Asset(store: FileStore, val path: string, within: Option[string] = None)
   // The one name of the file: two assets are the same file where these are equal.
   identity -> string = store.identity(path)
 
   // The directory it is in, from which it names other files.
   directory -> string = fs.parent(path).getOrElse(".")
+
+  // The file that this one names `name`, a path from its own directory, whether or not there is one.
+  beside(name: string) -> Result[Asset, IoError]
+    val there = fs.normalize(fs.join(directory, name))
+    within match
+      Some(folder) if not fs.startsWith(store.realPath(there), folder) ->
+        Err(refusal(s"'$name' is outside $folder"))
+      _ -> Ok(Asset(store, there, within))
 
   text() -> Result[string, IoError] = store.readText(path)
 
@@ -144,6 +164,18 @@ trait AssetSource
   // they cannot be listed.
   names(kind: AssetKind, from: Vector[string]) -> Vector[string] = []
 
+  // All the files of `kind`, grammars or color themes, that can be asked for from the directories `from`.
+  resources(kind: AssetKind, from: Vector[string]) -> Resources =
+    Resources(
+      [],
+      () -> names(kind, from).flatMap(name ->
+        find(kind, name, from).ok.map(file -> Resource(name, file, file.path))),
+    )
+
+  // Why it is not clear which file of `kind`, a grammar or a color theme, is meant by `name`, where there are several that
+  // differ and none of them goes before the others.
+  clash(kind: AssetKind, name: string, from: Vector[string]) -> Option[string] = None
+
   // Finds the folder called `name`, as [find] finds a font file. A folder without anything in it is none.
   folder(name: string, from: Vector[string]) -> Result[AssetFolder, IoError] =
     Err(IoError(NotFound, "read", name))
@@ -165,7 +197,8 @@ open class StoredAssets(
     val file = kind.fileName(name)
     val places = kind.places(from, working, installed, named = name contains "/")
     val paths = places.map(dir -> fs.join(dir, file)).distinct
-    paths.find(store.hasFile) match
+    val tried = places.flatMap(dir -> kind.fileNames(name).map(file -> fs.join(dir, file)))
+    tried.distinct.find(store.hasFile) match
       Some(found) -> Ok(Asset(store, found))
       None -> paths.flatMap(store.keptBack).headOption match
         Some(where) -> Err(refusal(s"'$name' is outside $where"))
@@ -178,6 +211,16 @@ open class StoredAssets(
       Some(found) -> Ok(AssetFolder(store, found))
       None ->
         Err(IoError(NotFound, "read", paths.distinctBy(store.identity).mkString(", ")))
+
+  // What a document brings is in the directories it is asked for from and in the one that is worked in. The first of a name is
+  // the one that [find] finds.
+  override resources(kind: AssetKind, from: Vector[string]) -> Resources
+    val own = kind.places(from, working, [])
+    val trees = installed.map(root -> fs.join(root, kind.folder))
+    Resources(
+      [own.distinct.flatMap(dir -> resourcesIn(store, kind, dir)).distinctBy(_.name)],
+      () -> trees.flatMap(dir -> resourcesIn(store, kind, dir)).distinctBy(_.name),
+    )
 
   override names(kind: AssetKind, from: Vector[string]) -> Vector[string]
     val files = kind.places(from, working, installed).distinct.flatMap(dir -> store.filesIn(dir))

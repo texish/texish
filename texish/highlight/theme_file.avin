@@ -1,0 +1,221 @@
+module texish.highlight
+
+import avin.collections.mutable
+import avin.encoding.fromHex
+import avin.fs
+
+import dev.avinlang.json
+import dev.avinlang.json.Json
+
+import texish.assets.{Asset, AssetSource, CodeTheme as ThemeKind, isRefusal}
+import texish.code.{CodeStyle, defaultTheme, themeGrounds, themeNamed, themes}
+import texish.layout.Color
+
+// Color themes in files of the form that VS Code has, `harbor-color-theme.json`, and in that of TextMate, `.tmTheme`.
+
+// The themes that a document may choose: those in files, which `assets` finds, and those that texish has. Each file is read once.
+class ThemeLibrary(assets: AssetSource)
+  private val loaded = mutable.Map[string, Result[ThemeFile, string]]()
+
+  // The theme called `name`, as asked for from the directories `from`; the usual one of texish for an empty name. An `Err` is
+  // the message for the document's author.
+  named(name: string, from: Vector[string]) -> Result[ColorTheme, string]
+    if name.isEmpty then return builtIn(name).okOr("")
+    if assets.clash(ThemeKind, name, from) is Some(several) then return Err(several)
+    assets.find(ThemeKind, name, from) match
+      Ok(file) -> fileAt(file).map(_.theme).mapErr(why -> s"the code theme '$name': $why")
+      Err(error) ->
+        builtIn(name).okOrElse(() ->
+          if isRefusal(error) then error.kind.description
+          else
+            val names = (themes.keys.toVector ++ assets.names(ThemeKind, from)).distinct.sorted
+            s"unknown code theme '$name' (there are: ${names.mkString(", ")})")
+
+  // What was passed over in the file of the theme `name`, if it is from one and can be read.
+  remarks(name: string, from: Vector[string]) -> Vector[string] =
+    if name.isEmpty then []
+    else
+      assets
+        .find(ThemeKind, name, from)
+        .ok
+        .flatMap(file -> fileAt(file).ok)
+        .fold([], _.remarks.map(remark -> s"the code theme '$name': $remark"))
+
+  private fileAt(file: Asset) -> Result[ThemeFile, string] =
+    loaded.getOrElseUpdate(file.identity, readTheme(file))
+
+// The theme of that name that texish has; the usual one for an empty name.
+private builtIn(name: string) -> Option[ColorTheme] =
+  themeNamed(name).ok.map(theme ->
+    ColorTheme.byCategory(theme, themeGrounds.get(if name.isEmpty then defaultTheme else name)))
+
+// A theme that has been read, and what in its file was passed over.
+data ThemeFile(theme: ColorTheme, remarks: Vector[string])
+
+// Reads the theme in `file`, and those that it builds on.
+readTheme(file: Asset) -> Result[ThemeFile, string]
+  val reader = ThemeReader()
+  reader.read(file, [])?
+  if not reader.hasRules then
+    return Err(s"${nameOf(file)} has no tokenColors, so it is no color theme")
+  Ok(ThemeFile(reader.theme, reader.remarks.toVector))
+
+// The color of the code that no rule speaks of, where a theme does not say it: that of VS Code for the `type` of the theme, and
+// black where that is not said either.
+private usualInk(kind: string) -> Color = kind match
+  "dark" -> themeColor("#bbbbbb").get
+  "light" -> themeColor("#333333").get
+  "hc" | "hc-black" -> Color.white
+  _ -> Color.black
+
+private val foreground = "editor.foreground"
+private val ground = "editor.background"
+
+// What a message calls `file`.
+private nameOf(file: Asset) -> string = fs.normalize(file.path)
+
+private class ThemeReader
+  var hasRules = false
+  val remarks = Buffer[string]()
+  private val rules = Buffer[ThemeRule]()
+  private val colors = mutable.Map[string, Color]()
+  // what a rule for no scope says, which holds where `colors` says nothing
+  private val general = mutable.Map[string, Color]()
+  private var kind = ""
+
+  theme -> ColorTheme
+    val ink = colors.get(foreground).orElse(general.get(foreground)).getOrElse(usualInk(kind))
+    val behind = colors.get(ground).orElse(general.get(ground))
+    ColorTheme.byScope(rules.toVector, CodeStyle(ink), behind)
+
+  // Reads `file`, which those at `open` build on, each on the one after it. What a theme builds on comes before its own.
+  read(file: Asset, open: Vector[string]) -> Result[unit, string]
+    if open contains file.identity then return Err(s"${nameOf(file)} builds on itself")
+    val text = file.text().mapErr(e -> s"cannot read ${nameOf(file)}: ${e.kind.description}")?
+    val said = contentOf(text).mapErr(why -> s"${nameOf(file)}: $why")?
+    if said is not Json.Obj then return Err(s"${nameOf(file)} is no color theme")
+    val inner = open :+ file.identity
+    if said.get("type") is Some(Json.Str(name)) then kind = name
+    if said.get("include") is Some(Json.Str(name))
+      readNamed(file, name, inner)?
+      if said.get("type") is Some(Json.Str(own)) then kind = own
+    if said.get("settings") is Some(Json.Arr(items))
+      hasRules = true
+      for item in items do addRule(item, colors)
+      return Ok(())
+    if said.get("colors") is Some(Json.Obj)
+      for key in [foreground, ground]
+        if said.get("colors").flatMap(_.get(key)) is Some(Json.Str(code))
+          colorAt(code, key).foreach(color -> colors(key) = color)
+    said.get("tokenColors") match
+      Some(Json.Arr(items)) ->
+        hasRules = true
+        for item in items do addRule(item, general)
+      Some(Json.Str(name)) -> readNamed(file, name, inner)?
+      _ -> ()
+    Ok(())
+
+  private readNamed(file: Asset, name: string, open: Vector[string]) -> Result[unit, string]
+    val other = file.beside(name).mapErr(e -> s"${nameOf(file)}: ${e.kind.description}")?
+    read(other, open)
+
+  // Takes one of the rules. What a rule for no scope says goes to `unscoped`.
+  private addRule(rule: Json, unscoped: mutable.Map[string, Color])
+    if rule.get("settings") is not Some(settings) then return ()
+    color(name: string) -> Option[Color] = settings.get(name) match
+      Some(Json.Str("transparent")) -> None
+      Some(Json.Str(code)) -> colorAt(code, name)
+      _ -> None
+    val scopes = rule.get("scope") match
+      Some(Json.Str(written)) -> written.split(",").map(_.trim).filter(_.nonEmpty).toVector
+      Some(Json.Arr(items)) -> items.flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+      _ -> []
+    if scopes.isEmpty
+      color("foreground").foreach(ink -> unscoped(foreground) = ink)
+      color("background").foreach(behind -> unscoped(ground) = behind)
+    else
+      val cuts = settings.get("fontStyle").flatMap(_.asString).map(cutsOf)
+      rules += ThemeRule(scopes, color("foreground"), cuts)
+
+  private colorAt(code: string, what: string) -> Option[Color]
+    val read = themeColor(code)
+    if read.isEmpty then
+      remarks += s"'$code' is no color, and $what has to be one such as #7a1f3d"
+    read
+
+private cutsOf(written: string) -> FontCuts
+  val words = written.words.toVector
+  FontCuts(
+    words contains "bold",
+    words contains "italic",
+    words contains "underline",
+    words contains "strikethrough",
+  )
+
+// The color that a theme writes as `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
+themeColor(code: string) -> Option[Color]
+  if not code.startsWith("#") then return None
+  val digits = code.stripPrefix("#").trim
+  val full =
+    if digits.byteLength <= 4 then digits.chars.map(c -> s"$c$c").mkString("") else digits
+  fromHex(full).ok match
+    Some([r, g, b]) -> Some(Color.fromBytes(int(r), int(g), int(b)))
+    Some([r, g, b, a]) -> Some(Color.fromBytes(int(r), int(g), int(b), int(a)))
+    _ -> None
+
+// The value in the text of a theme, which is JSON as VS Code takes it, or a property list in XML.
+private contentOf(text: string) -> Result[Json, string]
+  val from = text.stripPrefix("\u{feff}")
+  val plain = if from.trim.startsWith("<") then jsonOfPlist(from.trim)? else plainJson(from)
+  json.parse(plain).mapErr(_.toString)
+
+@sysl("sh.sysl.highlighter.json_of_plist")
+private jsonOfPlist(text: string) -> Result[string, string]
+
+// `text` without what JSON has not and VS Code allows in its files: comments, and a comma after the last of the items. Line ends stay,
+// so that a mistake is found at the line it is in.
+plainJson(text: string) -> string
+  val cs = text.chars.toVector
+  val out = Buffer[char]()
+  // The place past the comment that begins at `i`, if one does.
+  pastComment(i: int) -> Option[int]
+    if i + 1 >= cs.length or cs(i) != '/' then return None
+    var at = i + 2
+    cs(i + 1) match
+      '/' ->
+        while at < cs.length and cs(at) != '\n' do at += 1
+        Some(at)
+      '*' ->
+        while at < cs.length and not (cs(at) == '/' and cs(at - 1) == '*' and at > i + 2)
+          at += 1
+        Some((at + 1) min cs.length)
+      _ -> None
+  // The next that is neither white space nor in a comment.
+  nextFrom(start: int) -> Option[char]
+    var at = start
+    while at < cs.length
+      if pastComment(at) is Some(past) then at = past
+      elif cs(at).isWhitespace then at += 1
+      else return Some(cs(at))
+    None
+  var at = 0
+  var inText = false
+  while at < cs.length
+    val c = cs(at)
+    if inText
+      out += c
+      if c == '\\' and at + 1 < cs.length
+        at += 1
+        out += cs(at)
+      elif c == '"' then inText = false
+      at += 1
+    elif pastComment(at) is Some(past)
+      for i in at..<past do if cs(i) == '\n' then out += '\n'
+      out += ' '
+      at = past
+    else
+      val isLast = c == ',' and nextFrom(at + 1).exists(next -> next == '}' or next == ']')
+      if not isLast then out += c
+      if c == '"' then inText = true
+      at += 1
+  out.mkString("")

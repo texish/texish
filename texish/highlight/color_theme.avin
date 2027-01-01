@@ -1,0 +1,140 @@
+module texish.highlight
+
+import avin.collections.mutable
+
+import texish.code.{CodeStyle, CodeTheme, Plain}
+import texish.layout.Color
+
+// How the tokens of code look by their scopes, outermost first; `plain` is the look of what has no color of its own, and
+// `background` the color behind the code in an editor, where the theme has one.
+class ColorTheme(
+    look: Vector[string] -> CodeStyle,
+    val plain: CodeStyle,
+    val background: Option[Color] = None,
+)
+  styleOf(scopes: Vector[string]) -> CodeStyle = look(scopes)
+
+object ColorTheme
+  // One that gives a style to each category of token.
+  byCategory(theme: CodeTheme, background: Option[Color] = None) -> ColorTheme =
+    ColorTheme(scopes -> theme(categoryOf(scopes)), theme(Plain), background)
+
+  // One that gives styles to scopes, in the way of VS Code.
+  byScope(
+      rules: Vector[ThemeRule],
+      plain: CodeStyle,
+      background: Option[Color] = None,
+  ) -> ColorTheme
+    val styles = ScopeStyles(rules, plain)
+    ColorTheme(styles.styleOf, plain, background)
+
+// Which cuts and lines a rule of a theme asks for. What it does not name it turns off.
+data FontCuts(
+    bold: bool = false,
+    italic: bool = false,
+    underline: bool = false,
+    strikethrough: bool = false,
+)
+
+// A rule of a theme: the scopes that it speaks of, each as it is written, and what it gives them. A scope may have others before
+// it, with spaces between them, which have to stand around it, and `>` between two of them where the one is straight
+// within the other.
+data ThemeRule(scopes: Vector[string], ink: Option[Color], cuts: Option[FontCuts])
+
+// What one scope is given where it stands within `around`, the nearest of them first: by a rule for so many parts of its name as
+// `depth` says.
+private data ScopeStyle(
+    around: Vector[string],
+    depth: int,
+    ink: Option[Color],
+    cuts: Option[FontCuts],
+)
+
+impl ScopeStyle
+  // This one where a rule for the same scopes, or for more of the name, comes after it.
+  private under(rule: ScopeStyle) -> ScopeStyle =
+    self with {
+      depth = rule.depth,
+      ink = rule.ink.orElse(ink),
+      cuts = rule.cuts.orElse(cuts),
+    }
+
+  // This one with what it does not say taken from `general`.
+  private filledBy(general: ScopeStyle) -> ScopeStyle =
+    self with {ink = ink.orElse(general.ink), cuts = cuts.orElse(general.cuts)}
+
+// The styles of tokens by the rules of a theme, as VS Code finds them. Of the scopes of a token each is given its style in turn, the
+// outermost first, and one within another has its color, and its cut, where no rule speaks of it. Of the rules for one
+// scope the one for the longest part of its name holds, `keyword.operator` before `keyword`; where these are equal, the one
+// that names more closely what is around it; and of two for the same the later. A color or a cut that it does not give is that of
+// the next shorter one.
+private class ScopeStyles(rules: Vector[ThemeRule], plain: CodeStyle)
+  private val selectors: Vector[(string, ScopeStyle)] = rules.flatMap(rule ->
+    rule.scopes.map(_.words.toVector).filter(_.nonEmpty).map(names ->
+      val scope = names.last
+      val depth = scope.split(".").length
+      (scope, ScopeStyle(names.init.reverse, depth, rule.ink, rule.cuts))))
+
+  // the styles that a scope of the name may have, the first that fits holding
+  private val known = mutable.Map[string, Vector[ScopeStyle]]()
+
+  styleOf(scopes: Vector[string]) -> CodeStyle
+    var style = plain
+    for (scope, i) in scopes.zipWithIndex
+      val outer = scopes.take(i).reverse
+      if stylesOf(scope).find(found -> isWithin(outer, found.around)) is Some(found)
+        found.ink.foreach(ink -> style = style with {color = ink})
+        found.cuts.foreach(cuts ->
+          style = CodeStyle(
+            style.color,
+            cuts.bold,
+            cuts.italic,
+            cuts.underline,
+            cuts.strikethrough,
+          ))
+    style
+
+  private stylesOf(scope: string) -> Vector[ScopeStyle] =
+    known.getOrElseUpdate(scope, rankedFor(scope))
+
+  private rankedFor(scope: string) -> Vector[ScopeStyle]
+    val meant = selectors
+      .filter((name, _) -> isPartOf(name, scope))
+      .map(_.1)
+      .sortBy(style -> (style.depth, style.around.length, style.around.mkString(" ")))
+    var general = ScopeStyle([], 0, None, None)
+    val closer = Buffer[ScopeStyle]()
+    for style in meant
+      if style.around.isEmpty then general = general.under(style)
+      else
+        closer.indexWhere(_.around == style.around) match
+          -1 -> closer += style.filledBy(general)
+          i -> closer(i) = closer(i).under(style)
+    (closer.toVector :+ general).sortWith(compareCloseness)
+
+// Which of two styles for a scope goes first.
+private compareCloseness(one: ScopeStyle, other: ScopeStyle) -> int
+  if one.depth != other.depth then return other.depth.compare(one.depth)
+  val (names, others) = (one.around.filter(_ != ">"), other.around.filter(_ != ">"))
+  for (name, against) in names.zip(others)
+    if name.byteLength != against.byteLength then
+      return against.byteLength.compare(name.byteLength)
+  other.around.length.compare(one.around.length)
+
+// Whether `name` is `scope` or the first parts of it.
+private isPartOf(name: string, scope: string) -> bool =
+  scope == name or scope.startsWith(name + ".")
+
+// Whether the scopes `outer`, the nearest first, have those of `around` among them in that order.
+private isWithin(outer: Vector[string], around: Vector[string]) -> bool
+  var (at, isNext) = (0, false)
+  for (name, i) in around.zipWithIndex
+    if name == ">"
+      if i == around.length - 1 then return false
+      isNext = true
+    else
+      val met = outer.indexWhere(scope -> isPartOf(name, scope), at)
+      if met < 0 or isNext and met != at then return false
+      at = met + 1
+      isNext = false
+  true
