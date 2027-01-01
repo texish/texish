@@ -442,6 +442,9 @@ impl Processor
     if top.takeGroup() is Some(group)
       countTaken(top, false)
       return Ok(group)
+    takingWhole(() -> collectGroup())
+
+  private collectGroup() -> Result[Span, TexishError]
     val opened = peekToken().position
     val tokens = Vector.newBuilder[Token]()
     val openFormulas = OpenFormulas()
@@ -517,7 +520,7 @@ impl Processor
         s"\\begin{$name} without a matching \\end{$name} (a verbatim environment cannot come from a macro)",
         place,
       ))?
-    if openEntry is Some(open) then open.taken(ControlSeq("end", place))
+    openEntry.foreach(open -> open.nesting.depth -= 1)
     Ok(body)
 
   // Reads an optional verbatim `[…]`, like the language of `\code[scala]{…}`; None where none comes next.
@@ -565,8 +568,15 @@ impl Processor
 
   // Takes the body of an environment whose `\begin{name}` has been read, and its `\end{name}`. It works on
   // tokens, so the environment may be inside a macro or an argument. Environments inside it are part of
-  // the body, their names written again as groups, to be handled when the body is processed.
+  // the body, to be handled when the body is processed, and so is an `\end` or a `\begin` that no name comes after: it
+  // stands in a branch that is not taken, or is the name of something else.
   collectEnvBody(
+      name: string,
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError] =
+    takingWhole(() -> bodyOfEnvironment(name, place), added = -1)
+
+  private bodyOfEnvironment(
       name: string,
       place: Option[Position],
   ) -> Result[Vector[Token], TexishError]
@@ -576,10 +586,12 @@ impl Processor
       val token = take()
       token match
         ControlSeq("begin" | "end", at) ->
-          val inner = readEnvName(at)?
+          val written = nameAfter(name, at)?
+          val inner = nameIn(written)
           if inner == name then depth += (if token is ControlSeq("begin", _) then 1 else -1)
           if depth == 0 then return Ok(body.result())
-          body.addAll([token, BeginGroup(at), Text(inner, at), EndGroup(at)])
+          body.addOne(token)
+          body.addAll(written)
           if token is ControlSeq("begin", _) and readsLiterally(inner)
             body.addAll(top.keepRawUntilEnd(inner).toVector)
         _ ->
@@ -587,18 +599,43 @@ impl Processor
           body.addAll(keepLiteral(token)?)
     failure(s"\\begin{$name} without a matching \\end{$name}", place)
 
+  // Takes what comes after a `\begin` or an `\end` in the body of the environment `name`, if it is the name of an
+  // environment: a group, or the bare word `name`, which is answered as a group. Otherwise only white space is taken.
+  private nameAfter(
+      name: string,
+      place: Option[Position],
+  ) -> Result[Vector[Token], TexishError]
+    val blanks = Buffer[Token]()
+    while peekToken().isBlank do blanks += nextToken()
+    peekToken() match
+      BeginGroup(_) if blanks.count(_ is Newline(_)) < 2 -> Ok(readWholeGroup()?.tokens)
+      Text(s, _) if s.trim == name ->
+        nextToken()
+        Ok([BeginGroup(place), Text(name, place), EndGroup(place)])
+      _ -> Ok(blanks.toVector)
+
   // Reads the name of an environment, `{quote}` or a bare word.
   readEnvName(place: Option[Position]) -> Result[string, TexishError]
-    val tokens = readBareArgument(place)?
-    Ok(tokens.map(match
+    openEntry.foreach(_.nesting.nameComes())
+    Ok(nameIn(readBareArgument(place)?))
+
+  // The name of an environment that `tokens` are.
+  private nameIn(tokens: Vector[Token]) -> string =
+    tokens.map(match
       Text(s, _) -> s
       ControlSeq(name, _) -> name
-      _ -> "").mkString("").trim)
+      _ -> "").mkString("").trim
+
+  // Takes the next token for the name of something, which does nothing here.
+  private nextName() -> Token
+    val token = nextToken()
+    openEntry.foreach(_.nesting.isName())
+    token
 
   // Reads the name of a control sequence.
   readControlSeqName(place: Option[Position]) -> Result[string, TexishError]
     skipSpaces()
-    nextToken() match
+    nextName() match
       ControlSeq(name, _) -> Ok(name)
       Held(variable, _) -> Ok(handler.variables.nameOf(variable))
       other -> failure(s"Expected control sequence, got $other", place)
@@ -609,7 +646,7 @@ impl Processor
   // formula a `_` after it begins a subscript.
   readIdentifier(place: Option[Position]) -> Result[string, TexishError]
     partNameFrom(_ -> true, joins = not handler.readsFormula)
-    nextToken() match
+    nextName() match
       Text(s, _) if isName(s) -> Ok(s)
       ControlSeq(name, _) -> Ok(name)
       Held(variable, _) -> Ok(handler.variables.nameOf(variable))
