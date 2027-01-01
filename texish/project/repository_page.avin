@@ -1,0 +1,124 @@
+module texish.project
+
+import avin.net.Url
+
+// What a browser shows at the address of a file or a folder in a repository at GitHub, GitLab or Codeberg. `steps` are the name of a
+// branch, a tag or a commit, which may have a `/` in it, and after that the path in the repository. The first page of a repository has
+// none of them.
+data RepositoryPage(
+    address: string,
+    steps: Vector[string],
+
+    // What the name at the beginning of `steps` is of, and whether the path is that of a folder, where the address says so.
+    naming: Option[StateNaming] = None,
+    isFolder: Option[bool] = None,
+)
+
+// What a state of a repository is named by.
+data StateNaming
+  ByBranch
+  ByTag
+  ById
+
+// A name that a repository has for one of its commits, as git writes it: `HEAD`, `refs/heads/main`, `refs/tags/v1.2.0`.
+private data Reference(name: string, id: string)
+
+private val branches = "refs/heads/"
+
+impl RepositoryPage
+  // Which state of the repository is meant, and the path in it. Of what the repository has now `references` answers the commit that
+  // all may read, or else its branches and tags. A tag that is a version is that release; a branch is the commit that it is at, since
+  // it will be at another one tomorrow.
+  private place(
+      references: bool -> Result[Vector[Reference], string],
+  ) -> Result[(PackageState, string), string] = steps match
+    [] ->
+      val first = references(true)?.find(_.name == "HEAD")
+      first.map(found -> (Commit(found.id), "")).okOr(s"there is nothing in $address yet")
+    [id, path*] if isCommit(id) and naming.forall(_ == ById) ->
+      Ok((Commit(id), path.mkString("/")))
+    [id, _*] if naming == Some(ById) ->
+      Err(s"'${plain(id)}' is no whole id of a commit, which is 40 digits from 0 to 9 and a to f")
+    ["refs", "heads", named*] -> placeIn([branches], named.toVector, references(false)?)
+    ["refs", "tags", named*] -> placeIn([plainTag], named.toVector, references(false)?)
+    _ ->
+      val prefixes = naming match
+        Some(ByBranch) -> [branches]
+        Some(ByTag) -> [plainTag]
+        // where both have the name a page shows the branch
+        _ -> [branches, plainTag]
+      placeIn(prefixes, steps, references(false)?)
+
+  // The same for the steps `named` after one of the `prefixes` of a name.
+  private placeIn(
+      prefixes: Vector[string],
+      named: Vector[string],
+      references: Vector[Reference],
+  ) -> Result[(PackageState, string), string]
+    // no branch has a name that goes on after that of another
+    for length in 1..named.length
+      val name = named.take(length).mkString("/")
+      for prefix in prefixes
+        if references.find(_.name == prefix + name) is Some(found)
+          val path = named.drop(length).mkString("/")
+          val release = releaseOf(name, references).filter(_ -> prefix == plainTag)
+          return Ok((release.getOrElse(Commit(found.id)), path))
+    val what = prefixes match
+      [only] -> if only == branches then "no branch" else "no tag"
+      _ -> "no branch and no tag"
+    Err(s"$address has $what '${plain(named.headOption.getOrElse(""))}'")
+
+  // The release that the tag `name` is, if that is the tag which a manifest means by the version.
+  private releaseOf(name: string, references: Vector[Reference]) -> Option[PackageState]
+    val version = readVersion(name.stripPrefix("v"))?
+    val isMeant = name == s"v$version"
+      or name == version.toString and not references.exists(_.name == s"$releaseTag$version")
+    Option.when(isMeant, Release(version))
+
+// The page that `address`, one that `webAddress` answers, is of; `None` where it is none of these, and so that of a file.
+private repositoryPage(address: string) -> Result[Option[RepositoryPage], string]
+  val (place, query) = address.splitOnce("?").getOrElse((address, ""))
+  val steps = place
+    .stripSuffix("/")
+    .split('/')
+    .toVector
+    .traverse(step -> Url.decode(step).mapErr(e -> e.message))?
+  val host = steps.head.stripPrefix("www.")
+  made(
+      owners: Vector[string],
+      rest: Vector[string],
+      naming: Option[StateNaming] = None,
+      isFolder: Option[bool] = None,
+  ) -> Result[Option[RepositoryPage], string]
+    val repository = (host +: owners).mkString("/")
+    if isAddress(repository) then Ok(Some(RepositoryPage(repository, rest, naming, isFolder)))
+    else Err(s"is of no repository that texish can read: '${plain(repository)}'")
+  (host, steps.tail) match
+    ("github.com", [owner, name]) -> made([owner, name.stripSuffix(".git")], [])
+    ("github.com", [owner, name, "blob", rest*]) ->
+      made([owner, name], rest.toVector, None, Some(false))
+    ("github.com", [owner, name, "tree", rest*]) ->
+      made([owner, name], rest.toVector, None, Some(true))
+    ("gitlab.com", below) -> below.indexWhere(_ == "-") match
+      at if at >= 2 and ["blob", "tree"].contains(below.drop(at + 1).headOption.getOrElse("")) ->
+        // the query says what the name is of where there is a branch and a tag of it
+        val naming = query.split('&').toVector.flatMap(part -> part match
+          "ref_type=heads" -> Some(ByBranch)
+          "ref_type=tags" -> Some(ByTag)
+          _ -> None).headOption
+        made(
+          below.take(at),
+          below.drop(at + 2),
+          naming,
+          Some(below(at + 1) == "tree"),
+        )
+      _ ->
+        if below.length == 2 then made([below(0), below(1).stripSuffix(".git")], []) else Ok(None)
+    ("codeberg.org", [owner, name]) -> made([owner, name.stripSuffix(".git")], [])
+    ("codeberg.org", [owner, name, "src", "branch", rest*]) ->
+      made([owner, name], rest.toVector, Some(ByBranch))
+    ("codeberg.org", [owner, name, "src", "tag", rest*]) ->
+      made([owner, name], rest.toVector, Some(ByTag))
+    ("codeberg.org", [owner, name, "src", "commit", rest*]) ->
+      made([owner, name], rest.toVector, Some(ById))
+    _ -> Ok(None)

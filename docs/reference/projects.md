@@ -246,6 +246,7 @@ All this holds for a package that is fetched too: its repository is such a folde
 
 Three more sections name what a document needs from elsewhere: the **grammar** of a language for its listings, a **color theme** for them,
 and **files** such as data, a bibliography or pictures. Any repository will do: it needs no `texish.hocon`.
+[`texish add`](#grammars-color-themes-and-files-by-their-address) writes an entry from the address in the browser.
 
 ```hocon
 grammars {
@@ -486,16 +487,16 @@ have one name, short or full. texish knows this section since 0.0.7, so such a p
 
 ## The commands
 
-Five commands change and show which packages a project has. Each is typed where the file would stand, and works on the
+Five commands change and show which packages a project has, and which grammars, color themes and files. Each is typed where the file would stand, and works on the
 project of the working directory: the nearest `texish.hocon` in it or above.
 
 | Command | What it does |
 |---|---|
-| `texish add <package>...` | names packages in the manifest and fetches them |
-| `texish remove <name>...` | takes packages out of the manifest |
-| `texish update [<name>...]` | names newer releases of these packages, or of all |
-| `texish packages` | lists the packages that are used, and why each is there |
-| `texish vendor` | copies the fetched packages into the folder `vendor/` of the project |
+| `texish add <package>...` | names packages in the manifest and fetches them; [`grammar:`, `codetheme:` and `file:`](#grammars-color-themes-and-files-by-their-address) before an address name the rest |
+| `texish remove <name>...` | takes packages out of the manifest, or the rest by a name such as `grammar:klingon` |
+| `texish update [<name>...]` | names newer releases of these, or of all, and fetches files from the web anew |
+| `texish packages` | lists what is used, and why each is there |
+| `texish vendor` | copies what was fetched into the folder `vendor/` of the project |
 
 - **The only option they take is `--offline`.**
 - A file that has the name of a command is set with `./` before it, as in `texish ./add`, or after `--`.
@@ -556,6 +557,40 @@ added seating 0.4.0 from github.com/someone/seating
 - **A name alone means the repository that the manifest has for it.** To change the repository, give the address.
 - What the packages need is fetched too, and not named in your manifest.
 
+#### Grammars, color themes and files by their address
+
+A word before the address says what it is of, `grammar:`, `codetheme:` or `file:`, and these may stand in one command with packages:
+
+```sh
+texish add grammar:https://github.com/ann/klingon-syntax/blob/v1.2.0/syntaxes/klingon.tmLanguage.json
+texish add codetheme:../house/harbor-color-theme.json
+texish add file:https://data.example.org/2026/stations.csv
+```
+
+```text
+fetching klingon 1.2.0 from github.com/ann/klingon-syntax
+added grammar:klingon 1.2.0 from github.com/ann/klingon-syntax: \begin{code}[klingon] uses it
+added codetheme:harbor in ../house/harbor-color-theme.json: \set codetheme {harbor} chooses it
+fetching stations from data.example.org
+added file:stations from data.example.org: files:stations is its name in the document
+```
+
+| Written after the word | Is |
+|---|---|
+| the address of the page of a file at `github.com`, `gitlab.com` or `codeberg.org` | `git` and `file` |
+| the address of the page of a folder there, or the first page of a repository | `git` and `folder`, in `files` alone |
+| any other address with `https://` | `url` |
+| what has no `https://` | the `path` of a file, or for `file:` of a folder too, from the folder that you are in |
+
+- **Open the file in the browser and copy the address.** Where the page is of a tag that is a version, the entry has the `version`. Where it is of a branch, such as `main`, it has the
+  `commit` that the branch is at now, and stays there. Any other tag is its commit too.
+- **The name is that of the file without its endings**, and of a color theme without `-color-theme`; what cannot be in a name becomes a `-`. You may change it in the manifest: later
+  commands know the entry by where it is, and keep your name.
+- What is there already gets the state that you ask for: `grammar:klingon 1.3.0 from github.com/ann/klingon-syntax, was 1.2.0`. `extensions` and comments stay.
+- **Another thing of the same name is an error**, since it would take the place of the first.
+- Of a `url` the file is taken that is at the address now. In a manifest with a section `package` the entry gets its `sha256`.
+- Quote an address that has `?` or `&` in it, as the shell wants: `texish add "file:https://data.example.org/stations.csv?year=2026"`.
+
 ### remove
 
 A package is named by its name or its address:
@@ -571,6 +606,8 @@ removed signs in ../signs
 `remove` asks no network, and works also where another package cannot be read. Where a package that you take out is still
 needed by another, the command says so, as `theorem 1.0.0 is still fetched, for solutions`. An emptied `packages { }`
 stays.
+
+A grammar, a color theme or a file is named with the word before it: `texish remove grammar:klingon`.
 
 ### update
 
@@ -597,6 +634,10 @@ draft at commit 3f9a2c1 from github.com/someone/draft stays there
 - A commit and a folder stay as they are.
 - **Of a family of [Google Fonts](#google-fonts)** the fonts are taken that are there now: `lora 38 from Google Fonts, was 37`. Only `texish.sum`
   is changed by that.
+- **Grammars, color themes and files** go by the same rules: the newest release with the same first number, and a commit and a `path` stay. `texish update grammar:klingon`
+  does it for one.
+- **A `url` is fetched anew**, and you are told what changed: `stations: 41 kB from data.example.org, was 38 kB`, or `stations is as it was at data.example.org`. The
+  checksum in `texish.sum` is changed with it, and a `sha256` in the entry too.
 
 ### packages
 
@@ -609,12 +650,15 @@ exam 1.0.0: named in texish.hocon
 solutions 1.1.0: named in texish.hocon
 theorem 1.0.0: needed by solutions
 signs in ../signs: named in texish.hocon
+grammar:klingon 1.2.0 from github.com/ann/klingon-syntax: named in texish.hocon
+file:stations from data.example.org: named in texish.hocon
 ```
 
 Each line has the version that is used and who asks for it. The address follows the version where the package is not one
 of texish's own. Where one asks for another version than the one that is used, that version follows in parentheses, as
 `named in texish.hocon, needed by exam (1.0.0)`.
-A manifest without packages gives `texish.hocon names no packages; those that are part of texish need no entry`.
+Grammars, color themes and files follow after the packages, under the names that `remove` and `update` take, and then those that the manifests of packages name: `grammar:klingon: needed by signs`.
+A manifest that names nothing gives `texish.hocon names no packages; those that are part of texish need no entry`.
 
 ### vendor
 
@@ -685,6 +729,15 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `'ann signs' is no package: write its name, such as music, a family of Google Fonts, such as "google:Playfair Display", a repository, such as github.com/ann/signs, or a folder, such as ../signs` | do one of these |
 | `'1.0' is no version, such as 1.0.3, and no whole id of a commit, which is 40 digits from 0 to 9 and a to f` | write all three numbers, or all 40 digits |
 | `music is asked for twice` | name it once |
+| `file:stations is in texish.hocon already, and is another one, in ../a/stations.csv: …` | change its name in the manifest, or take it out |
+| `two that are asked for would be file:stations: …` | add one, change its name in the manifest, and add the other |
+| `'grammar:https://github.com/…': github.com/ann/klingon-syntax has no branch and no tag 'next'` | copy the address from the browser again |
+| `'codetheme:https://github.com/ann/house': this is the page of a whole repository: …` | open the file, and take the address of its page |
+| `'grammar:https://github.com/…': 'syntaxes' is a folder, and a grammar is one file` | the same |
+| `'file:https://…/export?format=csv': the address does not end in the name of a file: …` | write the entry yourself, with a `name` |
+| `'file:http://…': an address begins with https://, and nothing else is fetched` | write `https://`, or download the file and add its path |
+| `'files:stations': the word before the colon is file` | `files:` is for the document, and `file:` for the command line |
+| `'…': --offline asks github.com for nothing` | leave `--offline` out, or give the page of one commit that is on this machine |
 | `signs has no release: name a commit of it, texish add github.com/ann/signs@ and its whole id` | add one commit |
 | `signs 1.0.0 has no texish.hocon, so github.com/ann/signs is no package` | the repository is not a package of texish |
 | `signs 1.0.0 calls itself 'a b', and the name of a package has letters, digits, - and _` | its author has to correct the name |
@@ -729,6 +782,7 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `--offline asks for no releases of github.com/texish/music` | name a version that is on this machine, or leave `--offline` out |
 | `github.com cannot be reached` | connect, and do it again |
 | `texish.hocon names no package 'sings'; there is signs` | correct the name |
+| `texish.hocon names no package 'klingon'; the grammar of that name is grammar:klingon` | write it so |
 | `texish.hocon says of music what texish cannot change without changing more: write it there yourself, music = "1.0.3"` | write the entry yourself |
 | `texish.hocon says of music what texish cannot take out without changing more: take it out yourself` | edit the manifest yourself |
 | `texish.hocon was changed meanwhile, and is left as it is: do it again` | run the command again |
