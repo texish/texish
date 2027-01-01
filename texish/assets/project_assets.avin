@@ -22,11 +22,20 @@ data FileRoot(
 
     // The typeface that the package is, or where it has several, that of its name or the first.
     typeface: Option[string] = None,
+
+    // What the section `files` of its manifest names.
+    files: Vector[ManifestFile] = [],
+
+    // For a folder that such a section names, what a document calls it: `files:maps`.
+    entry: Option[string] = None,
 )
 
 impl FileRoot
   // What a message calls it.
-  private title -> string = name.fold("the project", package -> s"the package $package")
+  private title -> string =
+    entry
+      .map(called -> s"the folder $called")
+      .getOrElse(name.fold("the project", package -> s"the package $package"))
 
 // A path below a folder as it is there: the `names` on the way, and whether each is what was asked for, letter for letter.
 data FoundPath(names: Vector[string], isExact: bool)
@@ -67,6 +76,9 @@ pathBelow(store: FileStore, folder: string, names: Vector[string]) -> Option[Fou
 // are part of texish need not be named, and are the same for all, whoever asks. Those of the installed packages that are `released`
 // by themselves have to be named, and then are not the installed ones; only what is installed uses these unnamed.
 //
+// A name with `files:` is that of an entry in the section `files` of the manifest: that of the project or of the package that the name was
+// written in. In a folder that such an entry names and that is none of the project or package, names count from that folder.
+//
 // `elsewhere` is what a message adds to a command that it tells the user to type, where that is to be done in another folder.
 class ProjectAssets(
     store: FileStore,
@@ -77,23 +89,41 @@ class ProjectAssets(
 ): AssetSource
   private val project = roots.head
 
-  override rootOf(directory: string) -> Option[string] = Some(whereIs(directory).0.folder)
+  // The folders that the manifests name and that are none of the project or package.
+  private val folders: Vector[FileRoot] = roots
+    .flatMap(_.files)
+    .filter(file -> file.isFolder and file.isApart)
+    .map(rootOfEntry)
+
+  override rootOf(directory: string) -> Option[string] = Some(filesAt(directory).0.folder)
 
   override find(kind: AssetKind, name: string, from: Vector[string]) -> Result[Asset, IoError]
-    val (root, directory) = whereIs(from.headOption.getOrElse(project.folder))
+    val asking = from.headOption.getOrElse(project.folder)
+    val (root, directory) = whereIs(asking)
     kind match
+      Document | Listing | Bibliography | DataFile | Image | Package | Font if isManifestName(name) ->
+        notForFiles(kind).fold(findNamed(kind, name, root), why -> Err(refusal(why)))
       Document | Listing | Bibliography | DataFile | Image ->
-        val sought = seek(name, name, root, directory)?
+        val (within, place) = filesAt(asking)
+        val sought = seek(name, name, within, place)?
         sought.asset.okOr(sought.error(name))
       Package if not name.contains("/") ->
         findPackage(name, root, directory, from.headOption.exists(isInstalled))
       Package ->
         val sought = seek(name, Package.fileName(name), root, directory)?
         sought.asset.okOr(sought.error(name))
-      Font | Patterns | Words | Grammar -> findShipped(kind, name, root, directory)
+      Patterns ->
+        // a file of patterns in a folder of the manifest names others that are there
+        val (within, place) = filesAt(asking)
+        val beside =
+          if within.entry.isDefined then seek(name, kind.fileName(name), within, place)?.asset
+          else None
+        beside.fold(findShipped(kind, name, root, directory), Ok)
+      Font | Words | Grammar -> findShipped(kind, name, root, directory)
 
   // The rules are those for a file that is named with its folders.
   override folder(name: string, from: Vector[string]) -> Result[AssetFolder, IoError]
+    if isManifestName(name) and notForFiles(Font) is Some(why) then return Err(refusal(why))
     val (root, directory) = whereIs(from.headOption.getOrElse(project.folder))
     val written = namesTo(name, name, root, directory)?
     val path = fs.join(root.folder +: written)
@@ -121,6 +151,42 @@ class ProjectAssets(
     around.maxByOption(root -> fs.components(root.folder).length) match
       Some(root) -> (root, full)
       None -> (project, project.folder)
+
+  // As [whereIs], and where `directory` is in a folder that a manifest names, that one, unless a root is nearer.
+  private filesAt(directory: string) -> (FileRoot, string)
+    val (root, place) = whereIs(directory)
+    val full = fs.normalize(fs.join(project.folder, directory))
+    val around = folders.filter(folder -> fs.startsWith(full, folder.folder))
+    val nearest = around.maxByOption(folder -> fs.components(folder.folder).length)
+    val isInRoot = fs.startsWith(full, root.folder)
+    nearest match
+      Some(folder) if not isInRoot or not fs.startsWith(root.folder, folder.folder) ->
+        (folder, full)
+      _ -> (root, place)
+
+  // Finds the file that `name` means, which has `files:`, in a file of `root`.
+  private findNamed(kind: AssetKind, name: string, root: FileRoot) -> Result[Asset, IoError]
+    val (entry, path) = entryAndPath(name)
+    val file = root.files.find(_.name == entry).okOrElse(() -> refusal(noEntry(entry, root)))?
+    if not file.isFolder
+      if path.isDefined
+        return Err(
+          refusal(s"'$name': $filesPrefix$entry is a file and no folder, so nothing follows it")
+        )
+      _ = store.hasFile(file.location)
+      // one that is apart has no files beside it that it could name
+      return Ok(Asset(store, file.location, Option.when(file.isApart, root.folder)))
+    val folder = rootOfEntry(file)
+    val names = namesTo(name, s"./${path.getOrElse("")}", folder, folder.folder)?
+    val written = fs.join(folder.folder +: names)
+    _ = store.hasFile(written)
+    val found = pathBelow(store, folder.folder, names).okOr(IoError(NotFound, "read", written))?
+    val called = fs.join((filesPrefix + entry) +: found.names)
+    val there = fs.join(folder.folder +: found.names)
+    if not found.isExact then Err(refusal(s"there is no '$name'; there is $called"))
+    elif not fs.startsWith(store.realPath(there), folder.folder) then Err(outside(name, folder))
+    elif store.hasFile(there) then Ok(Asset(store, there))
+    else Err(refusal(folderForFile(store, kind, called, there)))
 
   // Whether `directory` is one of an installed tree.
   private isInstalled(directory: string) -> bool =
@@ -314,6 +380,10 @@ class ProjectAssets(
       Some(added) -> s"add $it with texish add $added$elsewhere"
       None -> s"name $it in packages of texish.hocon"
     s"'$name' is here only because $what: $cure"
+
+// The folder of a manifest `folder` as one whose files name one another from it.
+private rootOfEntry(folder: ManifestFile) -> FileRoot =
+  FileRoot(folder.location, entry = Some(filesPrefix + folder.name))
 
 // What came of looking for a file: the file, or else the places looked at and `near`, the name of one that differs only in
 // the case of its letters.

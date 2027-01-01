@@ -20,7 +20,7 @@ clear
 |---|---|
 | `\begin{code}[python]…\end{code}` | a listing in the colors of a language |
 | `\code[python]{…}` | the same as a command, for a line or two |
-| `\codefile{bell.py}` | a listing of a file; its ending says the language |
+| `\codefile{bell.py}` | a listing of a file; its ending says the language. `files:bell` is one that [the manifest names](projects.md#files-in-the-document), as in `\verbatiminput` too |
 | `\codefile[lines=3-9]{bell.py}` | some of its lines |
 | `\codefile[region=loop]{bell.py}` | the part between the comments `tag::loop[]` and `end::loop[]` in it, `# tag::loop[]` in Python |
 | `\begin{verbatim}…\end{verbatim}` | text as it is, without colors, as what a program prints |

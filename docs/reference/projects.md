@@ -137,6 +137,7 @@ and [`\setmainfont` and its kin](fonts.md#files-and-features) where they name a 
 | `images/harbor.jpg` | from the folder of the manifest, the root |
 | `./plan.png`, `../plan.png` | from the file that says it |
 | `harbor.jpg` | in the root, or in a folder of `assets`, not below them |
+| `files:stations`, `files:maps/harbor.png` | what the manifest names so in its section [`files`](#grammars-color-themes-and-files) |
 | `/Users/ann/harbor.jpg`, `~/harbor.jpg` | an error |
 
 ```hocon
@@ -149,7 +150,7 @@ assets = ["images", "data"]
 - **The case of letters must be right.** `Harbor.jpg` for `harbor.jpg` would work on one machine and not on another.
 - **A name counts from where it was written.** In `\poster{./plan.png}` that is the chapter, though the macro `\poster` is from
   elsewhere, and in `\set plan {./plan.png}` it is where that line stands. A name that is put together, `\folder/plan.png`, counts from where its
-  first part was written. A path in a data file counts from the root.
+  first part was written. A path in a data file counts from the root, or [from the folder](#files-in-the-document) of `files` that the data is in.
 - Fonts, grammars, hyphenation patterns and lists of words are found where texish is installed too, as everywhere.
 - The files of a book that were set without a manifest may need `./` before some names. The message says where each was looked for.
 
@@ -292,6 +293,26 @@ stops. With a `sha256` in the manifest the first one is checked too, and the man
 
 **A package may have the three sections in its manifest too**, each for itself: there is no highest version among them. There a `url` needs its `sha256`, or nobody would
 hear of a change of the file.
+
+### Files in the document
+
+A document names a file of the section `files` with `files:` before its name. In a folder a `/` and the path follow:
+
+```text
+\set stations = {readdata("files:stations")}
+\includegraphics[width=3in]{files:maps/harbor.png}
+```
+
+- **Each command that reads data or a picture takes such a name**: `\includegraphics`, `\readdata`, `\readbibtex`, `\readgeojson`, `\codefile`,
+  `\verbatiminput`, `\usfm` and `\loadhyphenation`, and the functions of these names in an expression.
+- **`\input`, `\usepackage` and the commands that choose a font do not.** Commands and typefaces from elsewhere are packages.
+- **What kind of file it is, its own name says**: `stations.csv` at the end of the `url` is CSV, whatever stands on the left in the manifest.
+- **In a folder the rules of a project hold**: the case of letters must be right, and nothing outside the folder is read. `assets` has no part in it.
+- **In a file of a package `files:logo` is that of the package**, also in a macro that the document calls. In the document it is the document's, also in
+  what it gives to such a macro.
+- A name that stands in a file of such a folder, as that of a figure in a book of Scripture or a path in a table, counts from that folder. In a file that is an entry by itself it counts
+  from the folder of the manifest.
+- `files:` at the beginning of a name always means the manifest. A file that is really called `files:stations` is written `./files:stations`.
 
 ## Typefaces
 
@@ -637,6 +658,11 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `\input: '../../notes.texish' is outside the project, which is …` | move or copy the file into the project |
 | `\includegraphics: '/Users/ann/a.png' is an absolute path, …` | write the path from the root |
 | `\includegraphics: cannot read file 'plan.png' (looked for …)` | write `./plan.png` for a file beside the chapter |
+| `\readdata: files of texish.hocon has no 'statoins'; did you mean stations?` | correct the name, or add an entry to `files` |
+| `\readdata: 'files:stations' is a name from texish.hocon, and there is none here; …` | give the folder a manifest with the section `files` |
+| `\includegraphics: 'files:maps' is a folder: name a file in it, such as files:maps/harbor.png` | do that |
+| `\includegraphics: 'files:logo/a.png': files:logo is a file and no folder, so nothing follows it` | write `files:logo` |
+| `\input: files: is for data and pictures; commands from elsewhere are a package, which packages of texish.hocon names` | name the repository in `packages`, and write `\usepackage` |
 | `\usepackage: the package 'music' is not in texish.hocon: …` | name it in `packages`, or correct the name |
 | `\usepackage: 'theorem' is here only because solutions needs it: …` | name `theorem` in `packages` too |
 | `music has no release 1.0.9; the latest is 1.0.3` | name a version that there is |
