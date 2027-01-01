@@ -1593,7 +1593,7 @@ ewtheorem*` has the same | new |
 | 2026-12-31 | The first page of a repository is its folder `.`, and only for `file:` | it is the page of that folder | new |
 | 2026-12-31 | `texish add` with another thing of the same name is an error, and does not replace the entry, as it does with a package | a package is its name; two files called `stations` are two files | new |
 | 2026-12-31 | An entry that is there is known by where it is, and keeps the name, `extensions` and comments that its author gave it | the name may be changed in the manifest | new |
-| 2026-12-31 | `texish add` takes the file that is at a `url` now, though another is in the cache; with `--offline` the newest that is here. In a manifest with a section `package` it writes the `sha256` | who adds a file means the one in the browser; such a manifest must have it | new |
+| 2026-12-31 | `texish add` takes the file that the project or a package already has from a `url`, and says whose, or else the one that is there now, though another is in the cache; with `--offline` the newest that is here. In a manifest with a section `package` it writes the `sha256` | one address gives one file, and that section asks for the checksum | new |
 | 2026-12-31 | `texish update` tells of a release with another first number by the field to change, `write version = "2.0.0"` | the page of that release is not known to have the file | new |
 | 2026-12-31 | `mark` warns of a line that the listing has not got, and names those it has; a range that ends before it begins is an error | the mark was missing in silence | such listings |
 | 2026-12-31 | `first=file` is an error in `code`, `\code` and `verbatim`, which have no file. The setting `codenumberfirst {file}` is allowed, and such a listing begins with 1 | it counted from 1 in silence; a setting is for all listings of a document | an error |
@@ -1603,3 +1603,6 @@ ewtheorem*` has the same | new |
 | 2026-12-31 | A footnote that is higher than a page is divided whatever its penalties say, with one warning | it ran off the paper, and text is never lost | such notes |
 | 2026-12-31 | `\vsplit` counts a figure at the margin as far down as it reaches | the piece was higher than what was asked for | such pieces |
 | 2026-12-31 | `\set language {…}` is warned of and names `\selectlanguage` | it did nothing in silence | a warning |
+| 2026-12-31 | One address gives one file in a project and its packages: two checksums for it are an error that names both places. The checksum that a package gives goes before the project's file, in `texish update` too, which renews every entry with that address | a package could change a pinned file in silence | new |
+| 2026-12-31 | What is fetched is bounded: 1 GB for git, 64 MB for a list of files, 50000 files, 4 MB for a color theme and 16 files for one, and an hour or 30 s below 1000 bytes a second | a hostile server could fill the disk or hold texish for ever | such repositories, packages too |
+| 2026-12-31 | In one `texish add` packages are added before the rest | what they bring decides whether a grammar lacks another | the order of sections in a new manifest |
