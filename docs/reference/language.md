@@ -649,6 +649,11 @@ package runs with `\inplace`: `\inplace\name` runs a macro as if its body were w
 | `\value{figre}`, `\stepcounter{figre}` | `there is no counter 'figre'; did you mean figure?` |
 | `\the{10 ^ 21}` | `this number is too large: whole numbers are exact up to 9007199254740991` |
 | `\newcommand{\a}{\hbox{\a}}\a` | `\a: values are computed more than 500 deep inside one another — the macro calls itself and never comes to an end` |
+| `\newcommand{\a}{x\par\a}\a` | `\a: stopped after 500000 lines — the macro never comes to an end` |
+| `\while {n < 3}{x\par}`, and `n` stays | `\while: stopped after 500000 lines — the condition never became false` |
+| `\while {true}{x}` | `\while: stopped after 1000 iterations — the condition is always true` |
+
+The limits are in [What never ends](values.md#what-never-ends).
 
 A macro of your own says what is wrong with `\error{…}`. One that reads a text [as it is written](#text-as-it-is-written) can show the
 place in it: `\errorat{\text}{5}{…}` is an error at its fifth character. For an ordinary argument the number counts

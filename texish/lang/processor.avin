@@ -4,9 +4,6 @@ import avin.collections.mutable
 import avin.io.IoError
 import texish.assets.{Asset, AssetKind, AssetSource, DirectoryAssets, unreadable}
 
-// How deep sources of tokens may be stacked, a macro's expansion upon its caller's rest.
-val stackLimit: int = 1_000_000
-
 // How deep values may be computed inside one another. Each takes some of the program's own stack: 1,000 of
 // them fit even in a build that is not optimized, and half of that is left to what a handler adds.
 val nestingLimit: int = 500
@@ -17,15 +14,14 @@ val nestingLimit: int = 500
 // document answers it as an error, and leaves the handler's captures and suppression, and the sources of
 // tokens, as it found them.
 //
-// `expansionLimit` is how many macros may expand out of one another, from one call in a document or a body,
-// before it is taken for one that calls itself without end. No honest document comes near it.
+// `limits` is what is taken for a macro or a loop that never comes to an end.
 //
 // `assets` is where the files a document names are found: by default on disk, beside it or in the working
 // directory. A host that runs documents it does not trust gives a source of its own.
 class Processor(
     val handler: Handler,
     val assets: AssetSource = DirectoryAssets(),
-    expansionLimit: int = 5_000_000,
+    limits: Limits = Limits(),
 )
   // What is being read, the innermost last.
   private val sources = Buffer[TokenSource]()
@@ -84,6 +80,18 @@ class Processor(
   // How many macros have expanded since a token was last read from the run being processed itself, and not
   // from an expansion.
   private var expansions = 0
+
+  // The outermost macro call or loop that goes on.
+  private var outermostCall: Option[OpenCall] = None
+
+  // How many words, spaces, signs and commands have been set, how many lines there were when they were last looked at, and
+  // how many words had been set by then.
+  private var thingsSet = 0
+  private var linesSeen = 0
+  private var thingsAtLine = 0
+
+  // How many had been set when it was last looked at whether they are too many.
+  private var thingsChecked = 0
 
   private val primitives = mutable.Map[string, Primitive]()
   private val actives = mutable.Map[char, Active]()
@@ -401,6 +409,7 @@ class Processor(
     defer
       floor = outerFloor
       expansions = outerExpansions
+      endCall(nesting)
       nesting -= 1
       // one that has failed may have left some open
       if conditionals.length > conditionalsBelow
@@ -422,7 +431,9 @@ class Processor(
       closeEnded()
       if top is turns: TurnSource then takeTurn(turns)?
       else
-        if top === source then expansions = 0
+        if top === source or isBackInText
+          expansions = 0
+          endCall(nesting)
         val token = take()
         command = tokensTaken
         if top.authorText.isDefined
@@ -430,6 +441,7 @@ class Processor(
         else
           lines.locate(token, top.home, top.origin)
         dispatch(token)?
+        checkText()?
     checkConditionalsEnded()
 
   // Closes the scope of the macro that ended with the last command.
@@ -583,6 +595,7 @@ class Processor(
   // Says that something has been set, after which white space is a space.
   hasPrinted()
     printed += 1
+    countThing()
     before = Printed
 
   // Says that what is read next begins a text of its own, whatever is set before it.
@@ -600,6 +613,7 @@ class Processor(
   private space() -> Outcome
     if isTaken or before is LineEnd then return Ok(())
     before = Blank(false)
+    countThing()
     handler.space()
 
   // As [space], for the end of a line. A blank line that follows ends the paragraph all the same.
@@ -814,20 +828,27 @@ class Processor(
       hasScope: bool,
   ) -> Outcome
     expansions += 1
-    if expansions > expansionLimit
+    if expansions > limits.expansions
       return failure(
-        s"\\$name: stopped after $expansionLimit expansions — the macro never comes to an end",
+        s"\\$name: stopped after ${limits.expansions} expansions — $endlessMacro",
+        place,
+      )
+    if body.depth > limits.growth
+      return failure(
+        s"\\$name: its argument has grown ${limits.growth} times — $endlessMacro",
         place,
       )
     while sources.length > floor and top.spent do dropSource()
     // The macro may have looked for an option past the end of the run that it is called in, and what had nothing left there is
     // dropped. Its body is a part of the run all the same.
     while sources.length < floor do pushSource(ListSource([]))
-    if sources.length >= stackLimit
+    if sources.length >= limits.depth
       return failure(
-        s"\\$name: macros are nested more than $stackLimit deep — one calls itself without end",
+        s"\\$name: macros are nested more than ${limits.depth} deep — one calls itself without end",
         place,
       )
+    beginCall(name, place, endlessMacro)
+    checkOutput(name)?
     val source = SpanSource(body)
     if not hasScope then source.placedSince = handler.variables.nextMacro
     if not takeOver(source) and hasScope then beginMacro(source)
