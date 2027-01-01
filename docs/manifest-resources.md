@@ -84,7 +84,8 @@ Tried with texish 0.0.5 and read in the source of 0.0.6:
 - **A redirection is followed, up to five**, each by the same rules. GitHub's own downloads need one. The address in the manifest is the one that counts.
 - **A page of HTML in place of a file is an error**, unless the name ends in `.html`: it is what a portal sends when the file is gone.
 - **Nothing is unpacked.** A `.zip` is a file. A folder comes from a repository or a `path`.
-- **An entry has at most 256 megabytes**, as a package has. One number to know, and enough for the pictures of a book.
+- **An entry has at most 256 megabytes**, as a package has. One number to know, and enough for the pictures of a book. What a hostile server could do beside that has bounds
+  that nobody else meets: 50000 files, 64 megabytes for the list of them, 1 gigabyte for what git fetches, 4 megabytes and 16 files for a color theme, and an hour for the whole.
 - Links in a repository, and repositories within it, are left out. A `file` that is a link is an error.
 
 ### Checksums, the cache and `vendor/`

@@ -274,10 +274,11 @@ files {
 - The names on the left have letters, digits, `-` and `_`, as those of packages have.
 - **`version` is the tag `v1.2.0`, or `1.2.0` where there is none.** What has other tags is named by a `commit`.
 - **Of a repository only what is named is fetched**, and the files `LICENSE`, `COPYING` and `NOTICE` of its root with it. Whether you may use a thing is for you to
-  see. With a color theme come those that it builds on by `include`. Links are left out, and a file that Git LFS keeps elsewhere is an error.
+  see. With a color theme come the files that it builds on, by `include` or by a path in `tokenColors`, 15 at the most. Links are left out, and a file that Git LFS keeps elsewhere is an error.
 - **A `url` is `https` to a host by its name**, without a password or a port. A query is allowed. Where the server leads on to another address, texish
   follows up to five times, by the same rules. A page of HTML in place of a file is an error.
-- Nothing is unpacked and nothing is run. An entry has at most 256 megabytes.
+- Nothing is unpacked and nothing is run. An entry has at most 256 megabytes and 50000 files, as a package has, and a color theme 4 megabytes.
+- **A server that sends next to nothing for half a minute is given up**, and so is one that has not sent the whole in an hour.
 - **A `path` may lead out of the project.** It is not fetched, has no checksum and is not copied by `texish vendor`. Beside a `git` the project uses the `path`,
   and who fetches the manifest as that of a package uses the repository.
 
@@ -728,6 +729,12 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `files.stations: data.example.org leads on to 'http://…', and only https is asked` | name the address it ends at, if that has `https`, or a `path` |
 | `stations is not what texish.sum says: the file at data.example.org was changed; …` | look at what changed, and take the new one if it is right |
 | `files.stations.sha256 is not that of the file at data.example.org, which is …` | correct the checksum if you trust the file |
+| `files.data.sha256 is …, and texish.sum has … for the same address, where files.stations in texish.hocon:5 has it from; …` | a package means another file than you have: run the command that it names if the newer one is right for you |
+| `files.data.sha256 is …, and files.stations in texish.hocon:5 has … for the same address, which gives one file only` | correct the one that is old, or ask the author of the package to |
+| `stations is not on this machine, and data.example.org sends it too slowly: do it again later` | do that, or download the file and name its `path` |
+| `cannot fetch maps 1.0.0 from github.com/ann/harbor-maps: it holds more than 50000 files` | name a smaller `folder` of it |
+| `cannot fetch maps 1.0.0 from github.com/ann/harbor-maps: the list of its files has more than 64 megabytes` | the repository is too large for texish: download the file and name its `path` |
+| `codethemes.harbor: the file has more than 4 megabytes, which is no color theme` | name another file |
 | `codethemes.harbor: the theme builds on './base.json', which does not come with a url: …` | name the repository with `git` |
 | `'themes' is no section texish knows; did you mean codethemes?` | correct the name |
 | `music 1.0.3 is not on this machine, and --offline fetches nothing` | leave `--offline` out once |
