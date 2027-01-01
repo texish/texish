@@ -563,7 +563,7 @@ packages {
 - **No file that is there is written over.** In a folder with a `texish.hocon` the command stops. A `main.texish` that is there is kept, and gets a manifest and a
   `.gitignore`; then answer the question of the kind by the package that it uses.
 - **`main.texish`** is short and can be set at once. It takes the title and the author from the manifest. In a language that [`\today`](fonts.md#languages)
-  is not written out in, a line `\date{…}` has the day in numbers. A book has its first chapter in a file of its own, in
+  is not written out in, or needs a typeface of its own for, as Japanese does, a line `\date{…}` has the day in numbers. A book has its first chapter in a file of its own, in
   `chapters/`. Write over all of it.
 - **`.gitignore`** names the PDF. No repository of git is made.
 - **Nothing is fetched** by this command. The manifest names the package of the kind in the version that comes with your texish, and it is fetched when the project is first set.
