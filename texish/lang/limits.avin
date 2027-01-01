@@ -13,6 +13,9 @@ data Limits(
     // How deep sources of tokens may be stacked, a macro's expansion upon its caller's rest.
     depth: int = 1_000_000,
 
+    // How often an argument may be passed on with more around it, as by a macro that calls itself with `#1#1`.
+    growth: int = 1_000_000,
+
     // How many times a `\while` may run; and one whose condition names nothing that could ever change, as that of
     // `\while{true}`, which only a mistake ends.
     turns: int = 1_000_000,
@@ -22,20 +25,28 @@ data Limits(
     lines: int = 500_000,
 
     // How many words, spaces, signs and commands may be set with no line among them: in one paragraph, one box without
-    // lines, one formula or one value.
+    // lines, or one value. A sign of a formula takes the room of many, and counts for as many as [thingsOfSign] says.
     unbroken: int = 3_000_000,
 )
 
-// How many lines a page is counted for that is ended before it is full.
+// How many words a sign of a formula is counted for.
+val thingsOfSign: int = 20
+
+// After how many things it is looked at whether there are too many, where no macro is called and no loop begins another turn.
+private val thingsBetweenChecks: int = 1_000
+
+// How many lines each page is counted for besides those that are on it: it takes as much room as they do, though it has one.
 val linesOfPage: int = 20
 
 // The outermost macro call or loop that has not come to its end. `mistake` is what is wrong if it never does. `nesting` is how
-// many runs of tokens there were inside one another where it began, and `lines` and `things` how much had been set.
+// many runs of tokens there were inside one another where it began, `depth` how many sources there were in them, and `lines`
+// and `things` how much had been set.
 private data OpenCall(
     name: string,
     place: Option[Position],
     mistake: string,
     nesting: int,
+    depth: int,
     lines: int,
     things: int,
 )
@@ -46,7 +57,15 @@ impl Processor
   // Takes note that the macro or the loop `name` begins, if it is in no other.
   private beginCall(name: string, place: Option[Position], mistake: string)
     if outermostCall.isEmpty
-      outermostCall = Some(OpenCall(name, place, mistake, nesting, handler.linesSet, thingsSet))
+      outermostCall = Some(OpenCall(
+        name,
+        place,
+        mistake,
+        nesting,
+        sources.length,
+        handler.linesSet,
+        thingsSet,
+      ))
       linesSeen = handler.linesSet
       thingsAtLine = thingsSet
 
@@ -55,8 +74,15 @@ impl Processor
   private endCall(runs: int) =
     if outermostCall is Some(open) and open.nesting >= runs then outermostCall = None
 
+  // Whether what is read next is text of the author's that no macro or loop has asked for: a call before it is over. Where a
+  // macro reads a file, that is on top of what is left of the macro.
+  private isBackInText -> bool =
+    top.authorText.isDefined
+      and outermostCall.exists(open -> open.nesting == nesting and sources.length <= open.depth)
+
   // Fails where the outermost call or loop has set more than any that ends. `name` is the one that goes on now.
   private checkOutput(name: string) -> Outcome
+    thingsChecked = thingsSet
     if outermostCall is not Some(open) then return Ok(())
     val lines = handler.linesSet
     if lines != linesSeen
@@ -65,7 +91,17 @@ impl Processor
     val much =
       if lines - open.lines > limits.lines then s"${limits.lines} lines"
       elif thingsSet - thingsAtLine > limits.unbroken then
-        s"${limits.unbroken} words and spaces in one piece"
+        if handler.inFormula then s"${limits.unbroken / thingsOfSign} signs in one formula"
+        else s"${limits.unbroken} words and spaces in one piece"
       else return Ok(())
     val inner = if name == open.name then "" else s", now in \\$name"
     failure(s"\\${open.name}: stopped after $much$inner — ${open.mistake}", open.place)
+
+  // As [Processor.checkOutput], now and then, for an argument that says ever more though nothing is called in it.
+  private checkText() -> Outcome =
+    if thingsSet - thingsChecked < thingsBetweenChecks then Ok(())
+    else checkOutput(outermostCall.fold("", open -> open.name))
+
+  // Counts what has been read as one thing that is set.
+  private countThing() =
+    thingsSet += if handler.inFormula then thingsOfSign else 1

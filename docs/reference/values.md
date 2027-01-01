@@ -42,6 +42,27 @@ loop holds is whole.
 
 `\done` does nothing, and may close a loop for the eye.
 
+### What never ends
+
+A macro that calls itself may do so as often as it likes, and a loop may be long. What goes on without end is stopped with an error
+that names the macro or the loop and its place, before the memory is used up. These are the limits, which are counted
+from where the outermost macro or loop began that is still going on, and not over the whole document:
+
+| What | At most |
+|---|---|
+| lines set by one macro or loop, with the rows of tables and the lines in boxes; each page counts for 20 more | 500,000 |
+| words and spaces with no line among them, in one paragraph, one `\hbox` or one value | 3,000,000 |
+| signs in one formula | 150,000 |
+| turns of a `\while` | 1,000,000 |
+| turns of a `\while` whose condition names nothing, `\while {true}`, and so never changes | 1,000 |
+| macros called out of one another | 5,000,000 |
+| macros called out of one another with something left to do after each call, `\newcommand{\a}{\a x}` | 1,000,000 |
+| an argument that a macro passes to itself with more around it each time, `\a{#1#1}` | 1,000,000 times |
+| macros that build a box or a value inside that of one another, `\hbox{\a}` | 500 |
+
+A loop may print a hundred thousand paragraphs of three lines each, or as many rows of a table. Longer work is parted into several
+loops, one after another: each is counted by itself. A file that the document includes is no macro, and has no limit.
+
 ## Numbers
 
 | Command | What it gives |
