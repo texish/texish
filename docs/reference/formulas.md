@@ -29,7 +29,8 @@ text is `\$`.
 | `\cfrac{1}{2 + \cfrac{1}{3}}` | a continued fraction; `[l]` or `[r]` puts the numerator to a side |
 | `\binom{n}{k}` | a binomial; `\dbinom` and `\tbinom` as above |
 | `\sqrt{x}` `\sqrt[3]{x}` | roots |
-| `\text{…}` | words, with their spaces |
+| `\text{…}` | words, with their spaces; outside a formula it is `\mbox` |
+| `\textbf{nil}` `\textsc{max}` | the same in another [font of the text](fonts.md#shapes), and so with `\emph` and the others. In it `$x$` is a formula |
 | `\operatorname{rank}` | a word that is an operator, as `\sin` is; `\operatorname*{argmax}` has its limits below |
 | `\overbrace{…}^{…}` `\underbrace{…}_{…}` | a brace with a label |
 | `\overset{a}{=}` `\underset{a}{=}` `\overunderset{a}{b}{=}` | something small over a sign, under it, or both. `\stackrel{a}{=}` makes it a relation |

@@ -9,6 +9,7 @@ import texish.layout.{
 
 import texish.layout.{Layer, LinkTarget, Matrix, Paint, Pen, Segment, Stop, miterLimit}
 import texish.layout.{Close, CurveTo, Hatched, LineTo, Linear, MoveTo, NonZero, Radial, Solid}
+import texish.layout.pathOf
 
 // A canvas drawing on a Cairo surface: an image, a page of a PDF, a window. It draws only runs set in
 // a [CairoFont], and only images that are each a [CairoImage]. `marks` has the links and the outline of a PDF; on
@@ -23,6 +24,12 @@ class CairoCanvas private (
 
   // Whether what is drawn is no part of the text.
   private var isUnread = false
+
+  // Whether the letters of what is no part of it are drawn as their outlines.
+  private var hasShapes = false
+
+  // How far to the left of where it is drawn the next text is read as beginning.
+  private var earlier = 0.0
 
   // The layer that each state kept began, if it began one.
   private val layers = Buffer[Option[Layer]]()
@@ -125,14 +132,25 @@ class CairoCanvas private (
   override drawGlyphs(run: GlyphRun, x: real, y: real) -> unit =
     for part in run.asSeen.byFont do drawInFont(part, x, y)
 
-  override unread(draw: () -> unit) -> unit
-    val outer = isUnread
+  override unread(draw: () -> unit, asShapes: bool) -> unit
+    val (wasUnread, hadShapes) = (isUnread, hasShapes)
     isUnread = true
+    hasShapes = hadShapes or asShapes
     draw()
-    isUnread = outer
+    isUnread = wasUnread
+    hasShapes = hadShapes
+
+  override beginEarlier(distance: real) -> unit
+    earlier = distance
 
   // Draws a run whose glyphs are all of its own font.
   private drawInFont(run: GlyphRun, x: real, y: real) = run.font match
+    // an image keeps no text, and its letters are drawn as all others are
+    _: CairoFont if hasShapes
+        and marks.isDefined
+        and not hasColoredGlyphs(run)
+        and pathOf(run, x, y) is Some(shape) ->
+      if shape.nonEmpty then fillPath(shape, FillRule.NonZero, Solid(run.color))
     font: CairoFont ->
       context.setFontFace(font.face.cairoFace)
       context.setFontSize(font.size)
@@ -328,8 +346,30 @@ class CairoCanvas private (
 
   private showWithText(run: GlyphRun, glyphs: Array[cairo.Glyph]) = forC(run.text) match
     Some(kept) if not kept.isEmpty ->
-      context.showTextGlyphs(spelled(kept), glyphs, clusters(run))
+      val parts = clusters(run)
+      blankBefore(run, glyphs) match
+        Some(blank) ->
+          val first = cairo.TextCluster(parts(0).numBytes, parts(0).numGlyphs + 1)
+          context.showTextGlyphs(
+            spelled(kept),
+            (blank +: glyphs.toVector).toArray(),
+            (first +: parts.toVector.tail).toArray(),
+          )
+        None -> context.showTextGlyphs(spelled(kept), glyphs, parts)
     _ -> context.showGlyphs(glyphs)
+
+  // The space of the font of `run`, which draws nothing, where its text is to be read as beginning: what reads the first
+  // character as made of the two takes it to be as wide as both. None where it begins where it is drawn, or the font has
+  // no such glyph.
+  private blankBefore(run: GlyphRun, glyphs: Array[cairo.Glyph]) -> Option[cairo.Glyph]
+    if earlier == 0.0 or glyphs.length == 0 then return None
+    val blank = run.font glyphIndex ' '
+    val distance = earlier
+    earlier = 0.0
+    Option.when(
+      blank != 0 and not run.font.glyphExtents(blank).hasInk,
+      cairo.Glyph(long(blank), glyphs(0).x - distance, glyphs(0).y),
+    )
 
   // The glyphs filled, and a line `width` wide drawn round each, its corners round so that they
   // thicken evenly.

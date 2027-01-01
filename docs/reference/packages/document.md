@@ -491,8 +491,18 @@ of its own. The **places** say where it may go, in the order you want them:
 | `b` | the foot of a page |
 | `p` | a page without text, once the figures and tables that wait fill half of one |
 | `!` | no place of its own: this one goes past the [limits](../pages.md#figures-that-float) on how many a page has and how much of it they take |
+| `H` | it does not float: it stands exactly where it is written. It is alone in the brackets |
 
 Without them it is `tbp`, and `[!]` alone is `!tbp`.
+
+`[h]` is a wish and `[H]` is none. Where the page has no room for a figure with `[h]`, or has its number of them, the figure goes to
+the top of a later page, and the text after it fills this one. One with `[H]` is set as any box is, with `intextsep` above and below:
+it ends the paragraph, and where it has no room it goes to the next page and the text after it goes with it, which may leave this page
+short. In columns it stands in its column. The limits do not count it.
+
+The figures keep their order. One that still waits for a page when a figure with `[H]` comes, or that is at the foot of the page, is set in
+the text right above that, if the one with `[H]` stays on the page; else it goes to the next page before it. So it is with tables, which
+are ordered by themselves.
 
 What is inside begins at the left margin; `\centering` centers it. A caption of one line is centered always. The **short text** is
 for the list of figures.
@@ -620,7 +630,7 @@ words are `\continuedname` and `\tobecontinuedname`. An empty one leaves its lin
 ```
 
 Gives a listing a number and a caption. It stands where it is written, and a long one goes on to the next page. With **places**, as of a figure, it
-floats and is not divided.
+floats and is not divided. `[H]` is as no places.
 
 ```texish
 \begin{listing}
