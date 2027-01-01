@@ -1610,3 +1610,4 @@ ewtheorem*` has the same | new |
 | 2027-01-01 | `\set` of a counter's name, and a setting given before the `\usepackage` that makes it, are warned of | both did nothing in silence | a warning |
 | 2027-01-01 | What a macro or a loop prints without end is stopped with an error that names it and its place. It is counted from the outermost one that is still going on, not over the document: 500,000 lines, 3,000,000 words with no line among them, 1,000,000 turns | it used up the memory of the machine; a count over the document would have limited long books | one loop that prints more than 500,000 lines |
 | 2027-01-01 | A `\while` whose condition names nothing stops after 1,000 turns | nothing can ever end it | such loops |
+| 2027-01-01 | What comes after a macro with arguments in a value is part of the value: `\set a {\m{c} and more}` | it was lost in silence, though it was kept after a macro without arguments | values that had lost it |
