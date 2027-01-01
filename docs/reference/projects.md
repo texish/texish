@@ -246,6 +246,7 @@ All this holds for a package that is fetched too: its repository is such a folde
 
 Three more sections name what a document needs from elsewhere: the **grammar** of a language for its listings, a **color theme** for them,
 and **files** such as data, a bibliography or pictures. Any repository will do: it needs no `texish.hocon`.
+Write `texish = "0.0.8"` in `document` with them: an older texish only warns that it does not know these sections.
 [`texish add`](#grammars-color-themes-and-files-by-their-address) writes an entry from the address in the browser.
 
 ```hocon
