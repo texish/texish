@@ -100,6 +100,8 @@ Tried with texish 0.0.5 and read in the source of 0.0.6:
   No address of a package has `//`, so the same repository can be both. A space in a name is written `%20`.
 - **A `url` needs no checksum in the manifest.** The first that is seen is believed and written into `texish.sum`, as with a family of Google Fonts. Whoever has one from the publisher
   can add `sha256 = "…"`, which then holds for the first time too.
+- **One address gives one file.** Two entries with another `sha256` for one address are an error that names both, and so is a package's that differs from the line by which an entry of the project is held.
+  The lines do not stand side by side, since the address gives only one of the files, and the document would then depend on the cache of the machine.
 - **In the manifest of a package a `url` must have its `sha256`.** Otherwise each user would believe what is there on the day, and the author would never hear that it changed.
 - **What is in the cache is used without asking.** So a document does not notice a change at the address on the machine where it was fetched; another machine does, and stops. `texish update` asks.
 - **The cache and `vendor/` are those of packages**, with the same rules for one program at a time, for what was changed on the machine, and for what is no copy. An entry is beside the versions

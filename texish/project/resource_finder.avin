@@ -1,5 +1,6 @@
 module texish.project
 
+import avin.collections.mutable
 import avin.fs
 import texish.assets.{DiskStore, pathBelow}
 import texish.sections.withoutControls
@@ -13,9 +14,32 @@ private class ResourceFinder(
     sums: PackageSums,
 )
   private var read: SeqMap[Shelfmark, Fetched] = {}
+  // the entries that say the checksum of what is at an address, the first for each, with that
+  private val said = mutable.Map[string, (ResourceEntry, string)]()
 
   // What was read from the store, each once.
   fetched -> Vector[Fetched] = read.values.toVector
+
+  // Checks that those of `entries` that have one address mean one file, which is then the one that `texish.sum` has for the address
+  // where one of them is held to that. They are all that `find` is asked for, and nothing is fetched or noted before.
+  agree(entries: Vector[ResourceEntry]) -> Result[unit, string]
+    for entry in entries if entry.source is Some(OnWeb(address, _, Some(sum)))
+      said.get(address) match
+        Some((first, other)) if other != sum ->
+          return Err(s"${checksumIn(entry, sum)}, and ${first.title} in ${first.place} has ${shownSum(other)} for the same address, which gives one file only")
+        Some(_) -> ()
+        None -> said(address) = (entry, sum)
+    for entry in entries if entry.source is Some(OnWeb(address, _, None))
+      (said.get(address), sums.known(sumKeyOf(address))) match
+        (Some((other, sum)), Some(known)) if sum != known ->
+          return Err(s"${checksumIn(other, sum)}, and texish.sum has ${shownSum(known)} for the same address, where ${entry.title} in ${entry.place} has it from; for the file that is there now: ${entry.renewal}${elsewhere(root)}")
+        _ -> ()
+    Ok(())
+
+  private checksumIn(entry: ResourceEntry, sum: string) -> string =
+    s"${entry.place}: ${entry.title}.sha256 is ${shownSum(sum)}"
+
+  private shownSum(sum: string) -> string = sum.stripPrefix(sumPrefix)
 
   // What `entry` names, in the manifest in `folder`. A path goes before a source: it is what is being worked on. In a package that
   // `isFetched` it is the other way round, since what is beside it is on its author's machine.
@@ -92,7 +116,8 @@ private class ResourceFinder(
       _ ->
         Err(s"${entry.place}: $about was changed on this machine after it was fetched: remove ${kept.folder}")
 
-  // What the manifest says of the checksum goes before what `texish.sum` does, which follows it.
+  // What the manifest says of the checksum goes before what `texish.sum` does, which follows it. Where neither says anything of
+  // this entry, it is the file of the other that says it for the address.
   private fromWeb(
       entry: ResourceEntry,
       address: string,
@@ -100,10 +125,13 @@ private class ResourceFinder(
       checksum: Option[string],
   ) -> Result[string, string]
     val key = sumKeyOf(address)
+    val (asker, wanted) = said.get(address) match
+      Some((other, sum)) if checksum.isEmpty and sums.known(key).isEmpty -> (other, Some(sum))
+      _ -> (entry, checksum)
     val found = store
-      .download(entry, address, file, checksum, sums.known(key))
+      .download(asker, address, file, wanted, sums.known(key))
       .mapErr(why ->
-        s"${entry.place}: $why${if why.endsWith(entry.renewal) then elsewhere(root) else ""}")?
+        s"${asker.place}: $why${if why.endsWith(entry.renewal) then elsewhere(root) else ""}")?
     sums.hold(key, found.sum)
     val mark = markOf(address, file, found.sum)
     read = read.updated(mark, Fetched(entry.name, mark, found.kept))

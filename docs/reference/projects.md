@@ -289,6 +289,9 @@ github.com/ann/harbor-maps//png r3f9a2c1d… sha256:91c4…
 github.com/ann/klingon-syntax//syntaxes/klingon.tmLanguage.json v1.2.0 sha256:6f1b…
 ```
 
+**One address gives one file.** Where two entries, of the project or of its packages, say another `sha256` for the same `url`, or a package says another than `texish.sum` has for
+the project, texish stops and names both.
+
 The first file that is seen at a `url` is believed, and its line has the checksum of the file itself. Where another machine finds another file there, texish
 stops. With a `sha256` in the manifest the first one is checked too, and the manifest then goes before `texish.sum`.
 
