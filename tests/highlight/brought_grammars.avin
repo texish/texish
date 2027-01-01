@@ -1,0 +1,126 @@
+module tests.highlight
+
+// The grammars that a document brings: what files they are for, in which form they are, and what is wrong with them.
+import texish.assets.{FileRoot, Grammar as GrammarKind, MemoryStore, NamedFile, ProjectAssets}
+import texish.code.Category
+import texish.highlight.{AssetGrammars, Grammar, GrammarLibrary}
+
+private toy(scope: string, types: string, rules: string = "") -> string =
+  s"{\"scopeName\": \"$scope\", \"fileTypes\": [$types], \"patterns\": [$rules]}"
+
+private zaps(scope: string) -> string = s"{\"match\": \"zap\", \"name\": \"keyword.$scope\"}"
+
+// The grammars of a project in `/p` with the packages `kl` and `kk`.
+private broughtBy(files: Map[string, string], named: Vector[NamedFile] = []) -> AssetGrammars =
+  AssetGrammars(
+    ProjectAssets(
+      MemoryStore(files.map((path, text) -> (path, text.utf8))),
+      [
+        FileRoot("/p", named = named),
+        FileRoot("/kl", Some("kl")),
+        FileRoot("/kk", Some("kk")),
+      ],
+    ),
+    ["/p"],
+  )
+
+private languages(name: string, source: AssetGrammars) -> Vector[string] =
+  bundledGrammars().languagesOfFile(name, [source])
+
+@test("a grammar says by the ends of names, or by whole names, which files it is for")
+fileEndings()
+  val source =
+    broughtBy({
+      "/p/grammars/klingon.tmLanguage.json": toy("s.k", "\"kli\", \"Klingfile\", \".kl.x\""),
+    })
+  for name in ["a.kli", "ch/a.KLI", "Klingfile", "sub/klingfile", "a.b.kl.x", "old.klingfile"]
+    assertEq(languages(name, source), ["klingon"], name)
+  for name in ["akli", "a.kli.txt", "a.x", "kli.py", ""]
+    assertEq(languages(name, source), Vector[string](), name)
+
+@test("the project's grammars are asked first, then those of packages, and a longer end goes before a shorter one")
+endingSteps()
+  val both = {
+    "/p/a.tmLanguage.json": toy("s.a", "\"x\""),
+    "/kl/grammars/b.tmLanguage.json": toy("s.b", "\"x\", \"y\""),
+    "/kk/grammars/c.tmLanguage.json": toy("s.c", "\"y\", \"z.y\""),
+  }
+  val source = broughtBy(both)
+  assertEq(languages("f.x", source), ["a"])
+  assertEq(languages("f.y", source), ["b", "c"])
+  assertEq(languages("f.z.y", source), ["c"])
+
+@test("what a manifest says of the endings stands in the place of what the grammar says")
+endingsOfManifest()
+  val files = {"/h/perl.json": toy("s.perl", "\"kli\""), "/p/b.tmLanguage": "no grammar"}
+  val source =
+    broughtBy(files, [NamedFile(GrammarKind, "perl", "/h/perl.json", Some(["pl", ".pm"]))])
+  assertEq(languages("a.pl", source), ["perl"])
+  assertEq(languages("a.pm", source), ["perl"])
+  assertEq(languages("a.kli", source), Vector[string]())
+  val unread = bundledGrammars().unread([source])
+  assertEq(unread.length, 1)
+  assert(unread(0).startsWith("grammar file '/p/b.tmLanguage': "), unread(0))
+
+@test("a grammar in the older form, in XML, is read, whatever its file is called")
+xmlGrammar()
+  val rule =
+    "<dict><key>match</key><string>zap</string><key>name</key><string>keyword.k</string></dict>"
+  val text = s"<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict><key>scopeName</key><string>source.k</string><key>fileTypes</key><array><string>kli</string></array><key>patterns</key><array>$rule</array></dict></plist>"
+  for path in ["/p/k.tmLanguage", "/p/grammars/k.tmLanguage.json"]
+    val source = broughtBy({(path): text})
+    val grammar = bundledGrammars().forLanguage("k", [source]).ok.get
+    assertEq(wordCategories(grammar.tokens("a zap").flatten, "zap"), [Category.Keyword])
+    assertEq(languages("x.kli", source), ["k"])
+  assertEq(Grammar.scopeName(text), Some("source.k"))
+  assertEq(Grammar.head(text).ok.map(_.fileTypes), Some(["kli"]))
+
+@test("a grammar in YAML or CSON is an error that says so")
+otherForms()
+  for text in ["scopeName: source.k\n", "'scopeName': 'source.k'\n"]
+    val said = bundledGrammars().forLanguage("k", [broughtBy({"/p/k.tmLanguage": text})]).err.get
+    assert(said contains "YAML or CSON", said)
+
+@test("one grammar asks for another of the project or of a package, which goes before the shipped one of that scope")
+includedOnes()
+  words(files: Map[string, string], code: string) -> Vector[string]
+    val outer = toy("s.out", "", "{\"include\": \"s.in\"}, {\"include\": \"source.css\"}")
+    val source = broughtBy(files.updated("/p/out.tmLanguage.json", outer))
+    val library = bundledGrammars()
+    val grammar = library.forLanguage("out", [source]).ok.get
+    grammar.tokens(code).flatten.filter(_.category == Category.Keyword).map(_.text)
+  val inner = {"/kl/grammars/any.tmLanguage.json": toy("s.in", "", zaps("in"))}
+  assertEq(words(inner, "zap"), ["zap"])
+  val css = {"/kk/grammars/mine.tmLanguage.json": toy("source.css", "", zaps("mine"))}
+  assertEq(words(css, "a zap"), ["zap"])
+  assertEq(words({}, "a zap"), Vector[string]())
+
+@test("two packages with different grammars of a name are an error where it is used")
+clashing()
+  val source = broughtBy({
+    "/kl/grammars/k.tmLanguage.json": toy("s.a", "\"kli\""),
+    "/kk/grammars/k.tmLanguage.json": toy("s.b", "\"kli\""),
+  })
+  val library = bundledGrammars()
+  assert(library
+    .forLanguage("k", [source])
+    .err
+    .get
+    .startsWith("the grammar 'k' is in the package kl"))
+  assert(library.knows("k", [source]))
+  // the ending is of the one name
+  assertEq(library.languagesOfFile("a.kli", [source]), ["k"])
+  // and what has another name is found
+  assert(library.forLanguage("python", [source]).isOk)
+
+@test("what is wrong with a grammar is told for the text that came to it first")
+mistakesByText()
+  val rules =
+    "{\"begin\": \"go\", \"end\": \"$\", \"name\": \"meta.in\", \"patterns\": [{\"match\": \"(\"}]}"
+  val source = broughtBy({"/p/k.tmLanguage.json": toy("s.k", "", rules)})
+  val library = bundledGrammars()
+  val grammar = library.forLanguage("k", [source]).ok.get
+  for text in ["a", "go on", "go again", "go on", "a"]
+    _ = grammar.tokens(text)
+    val met = library.mistakesIn(grammar, text)
+    assertEq(met.map(_.scope), if text == "go on" then ["s.k"] else [], text)

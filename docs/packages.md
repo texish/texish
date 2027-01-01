@@ -62,8 +62,8 @@ A package that uses others names them in `packages`, as a document does.
 - **Each `.texish` file at the root is a name for `\usepackage`.** A package `weaving` that holds `weaving.texish` and
   `knitting.texish` lets a document `\usepackage` both. Files in directories are
   the package's own.
-- **`fonts/`, `grammars/`, `hyphenation/` and `words/`** in it are looked in as those of the installation are, so a package can
-  bring a typeface or the colours of a language.
+- **`fonts/`, `grammars/`, `codethemes/`, `hyphenation/` and `words/`** in it are looked in as those of the installation are, so a package can
+  bring a typeface, the colours of a language or a color theme.
 - **One name comes from one package.** Two packages in a document that both hold `chart.texish` are refused, naming
   both. A file beside the document that has the name of a package is asked for as `\usepackage{./chart}`, and may itself begin
   with `\usepackage{chart}` to change a part of it.

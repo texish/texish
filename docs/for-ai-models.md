@@ -70,6 +70,8 @@ the commands do on a line before the first, so look there before you say these a
 | `\foreach \x in {1,2,3} {…}` | `\for\x{1 2 3}{…}`: spaces, no commas |
 | `\thetask` for a counter of your own | `\arabic{task}` |
 | `\lstlisting` `minted` | `\begin{code}[python]…\end{code}` |
+| a style of `minted`, `\lstset` | `\set codetheme {dracula}`, with `\set codebackground {theme}` for its background; a theme file of VS Code, `harbor-color-theme.json`, beside the document or in `codethemes/` is `harbor` |
+| `\lstdefinelanguage` | a TextMate grammar, `klingon.tmLanguage.json`, beside the document or in `grammars/`; its `fileTypes` serve `\codefile` |
 | `tikzpicture` | `\picture{…}`, or the packages `diagram`, `plot`, `circuit` |
 | `\bibliography{refs}` | `\usepackage{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |

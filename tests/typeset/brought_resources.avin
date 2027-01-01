@@ -1,0 +1,175 @@
+module tests.typeset
+
+// Grammars and color themes of the document's own in listings.
+import tests.pages.stripsIn
+
+import texish.assets.{FileRoot, MemoryStore, ProjectAssets}
+import texish.layout.{Box, Color, Content}
+
+private klingon(types: string, scope: string = "source.kli") -> string =
+  s"{\"scopeName\": \"$scope\", \"fileTypes\": [$types], \"patterns\": [{\"match\": \"zap\", \"name\": \"keyword.control.k\"}, {\"match\": \"note.*\", \"name\": \"comment.line.k\"}]}"
+
+private val harbor = raw"""
+  { "colors": { "editor.foreground": "#222222", "editor.background": "#f7f4ec" },
+    "tokenColors": [
+      { "scope": "comment", "settings": { "foreground": "#777777", "fontStyle": "italic underline" } },
+      { "scope": "keyword", "settings": { "foreground": "#7a1f3d", "fontStyle": "bold strikethrough" } }, ] }
+  """
+
+private val broughtFiles = {
+  "grammars/klingon.tmLanguage.json": klingon("\"kli\""),
+  "greeting.kli": "a zap note\n",
+  "codethemes/harbor-color-theme.json": harbor,
+}
+
+@test("\\codefile finds the grammar of the document by the ending that it says")
+endingOfGrammar()
+  val done = runWith(broughtFiles, raw"\codefile{greeting.kli}")
+  assertEq((done.ink("zap"), done.warnings), (keywordInk, Vector[string]()))
+  // an ending that texish has for another language is the document's
+  val pl = {"k.tmLanguage.json": klingon("\"pl\""), "a.pl": "zap\n"}
+  assertEq(runWith(pl, raw"\codefile{a.pl}").ink("zap"), keywordInk)
+
+@test("an ending that two grammars of the document have is an error, unless lang says which")
+endingOfTwo()
+  val two = {
+    "a.tmLanguage.json": klingon("\"kli\""),
+    "b.tmLanguage.json": klingon("\"kli\"", "source.b"),
+    "x.kli": "a zap\n",
+  }
+  assertEq(
+    attemptWith(two, raw"\codefile{x.kli}").failure.0,
+    raw"\codefile: 'x.kli' has an ending of the grammar 'a' and of the grammar 'b': name the one you want with lang=…",
+  )
+  assertEq(runWith(two, raw"\codefile[lang=b]{x.kli}").ink("zap"), keywordInk)
+  assertEq(runWith(two, raw"\codefile[lang={}]{x.kli}").listedText, ["a zap"])
+  assertEq(runWith(two, raw"\verbatiminput{x.kli}").listedText, ["a zap"])
+
+@test("a grammar that cannot be read is warned of, once, where its ending might have been meant")
+unreadGrammar()
+  val done =
+    runWith({"a.tmLanguage.json": "{", "x.txt": "a\n"}, raw"\codefile{x.txt}\codefile{x.txt}")
+  assertEq(done.warnings.length, 1)
+  assert(
+    done.warnings(0) contains raw"\codefile: grammar file 'a.tmLanguage.json': ",
+    done.warnings(0),
+  )
+
+@test(
+  "a pattern that does not compile is warned of once, where a listing meets it, and the rest works"
+)
+brokenPattern()
+  val broken = "{\"scopeName\": \"source.k\", \"patterns\": [{\"match\": \"(oops\"}, {\"match\": \"zap\", \"name\": \"keyword.k\"}]}"
+  val done = runWith({"k.tmLanguage.json": broken}, "a\n\n\\code[k]{a zap}\\code[k]{zap too}")
+  assertEq(done.ink("zap"), keywordInk)
+  assertEq(done.warnings.length, 1)
+  assert(
+    done.warnings(0) contains "the grammar source.k works without one of its rules: regex compile failed: (oops",
+    done.warnings(0),
+  )
+
+@test("a theme in a file gives its colors, cuts and lines")
+themeOfFile()
+  val done = runWith(broughtFiles, raw"\set codetheme {harbor}\codefile{greeting.kli}")
+  assertEq(
+    ["a", "zap", "note"].map(word -> done.ink(word).hex),
+    ["#222222", "#7a1f3d", "#777777"],
+  )
+  font(word: string) = done.listedRuns(0).find(_.text.trim == word).get.font
+  assert(font("zap") == done.chosen("lmmono", 10.0, "bold"))
+  assert(font("note") == done.chosen("lmmono", 10.0, "italic"))
+  val ruled = allIn(done.items).flatMap(box -> box.content match
+    Content.Underline(_, _, color) -> Some(("under", color.hex))
+    Content.Overline(_, _, gap, color) ->
+      assert(gap < 0.0)
+      Some(("through", color.hex))
+    _ -> None)
+  assertEq(ruled, [("through", "#7a1f3d"), ("under", "#777777")])
+  // the lines take no room
+  val plain = runWith(broughtFiles, raw"\codefile{greeting.kli}")
+  assertEq(
+    done.listed.map(line -> (line.ascent, line.descent)),
+    plain.listed.map(line -> (line.ascent, line.descent)),
+  )
+
+private allIn(boxes: Vector[Box]) -> Vector[Box] = boxes.flatMap(box -> box +: (box.content match
+  Content.HBox(inner) -> allIn(inner)
+  Content.Strip(strip) -> allIn([strip.line])
+  _ -> []))
+
+@test("the background of a theme is taken where it is asked for, and then plain code and its numbers have the theme's color")
+groundOfTheme()
+  val (wanted, off) = (raw"\set codebackground {theme}", raw"\set codetheme {harbor}")
+  val done = runWith(broughtFiles, off + wanted + raw"\codefile{greeting.kli}\code{plain}")
+  assertEq(done.strips.map(_.decoration.background), [Some(hex("#f7f4ec")), Some(hex("#f7f4ec"))])
+  assertEq(done.ink("plain"), hex("#222222"))
+  // without being asked for it is not there
+  assertEq(runWith(broughtFiles, off + raw"\codefile{greeting.kli}").strips.length, 0)
+  val dark = run(wanted
+    + raw"\set codetheme {dracula}\begin{code}[numbers=inside, mark=1]"
+    + "\nplain\n\\end{code}\n{\\set codetheme {}\\code{b}}")
+  assertEq(dark.strips.map(_.decoration.background), [Some(hex("#282a36")), Some(hex("#fafafa"))])
+  assertEq(dark.ink("plain"), hex("#f8f8f2"))
+  assertEq(runsIn(dark.strips(0).number.get).map(_.color), [hex("#f8f8f2")])
+  // the tint of a marked line is near the ground, so that the code on it can be read
+  val tint = dark.strips(0).mark.get
+  assert(tint.red < 0.5 and tint != hex("#282a36"), tint.hex)
+  // what a program prints has colors of its own
+  assertEq(run(wanted + "\\begin{verbatim}\nx\n\\end{verbatim}").ink("x"), Color.black)
+
+@test("a theme without a background, or that there is not, is an error")
+wrongThemes()
+  assertEq(
+    errorOf(raw"\set codebackground {theme}\set codetheme {print}\code{x}").0,
+    "codebackground: the code theme 'print' has no background",
+  )
+  val said = attemptWith(broughtFiles, raw"\set codetheme {harbour}").failure.0
+  assert(said.startsWith("codetheme: unknown code theme 'harbour' (there are: "), said)
+  assert(said contains ", harbor, ", said)
+  assert(errorOf(raw"\set verbatimbackground {theme}").0
+    .startsWith("verbatimbackground: color code"))
+
+@test("a wrong color in a theme is warned of once")
+wrongColor()
+  val theme =
+    "{\"tokenColors\": [{\"scope\": \"keyword\", \"settings\": {\"foreground\": \"#12\"}}]}"
+  val done = runWith(
+    {"t.tmTheme": theme, "k.tmLanguage.json": klingon("")},
+    raw"\set codetheme {t}\code[k]{zap}\code[k]{zap}",
+  )
+  assertEq(done.warnings.length, 1)
+  assert(
+    done.warnings(0) contains "codetheme: the code theme 't': '#12' is no color",
+    done.warnings(0),
+  )
+
+@test("in a project the grammar and the theme of a package are the document's, and two that differ are an error")
+fromPackages()
+  val held = {
+    "/p/x.kli": "a zap\n",
+    "/kl/grammars/klingon.tmLanguage.json": klingon("\"kli\""),
+    "/kl/codethemes/harbor-color-theme.json": harbor,
+  }
+  setIn(files: Map[string, string], source: string) -> Run
+    val roots = [
+      FileRoot("/p", packages = ["kl", "kk"]),
+      FileRoot("/kl", Some("kl")),
+      FileRoot("/kk", Some("kk")),
+    ]
+    val run = start(ProjectAssets(MemoryStore(files.map((path, text) -> (path, text.utf8))), roots))
+    run.read(source)
+    if run.error.isEmpty then run.error = run.typesetting.engine.endParagraph().err
+    run
+  val source = raw"\set codetheme {harbor}\codefile{x.kli}"
+  assertEq(setIn(held, source).sound.ink("zap"), hex("#7a1f3d"))
+  val two = held
+    .updated("/kk/grammars/klingon.tmLanguage.json", klingon("\"kli\"", "source.kk"))
+    .updated("/kk/codethemes/harbor-color-theme.json", "{\"tokenColors\": []}")
+  assertEq(
+    setIn(two, raw"\codefile{x.kli}").failure.0,
+    "the grammar 'klingon' is in the package kl and in the package kk, and they differ: name the one you want in grammars of texish.hocon",
+  )
+  assertEq(
+    setIn(two, raw"\set codetheme {harbor}").failure.0,
+    "codetheme: the code theme 'harbor' is in the package kl and in the package kk, and they differ: name the one you want in codethemes of texish.hocon",
+  )

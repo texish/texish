@@ -1,6 +1,6 @@
 module texish.highlight
 
-import avin.collections.mutable.{Map as MutableMap}
+import avin.collections.mutable.{Map as MutableMap, Set as MutableSet}
 
 import texish.code.languageNamed
 
@@ -14,6 +14,11 @@ class GrammarLibrary(val bundled: GrammarSource)
   private val loaded = MutableMap[string, Result[Grammar, string]]()
   // the scope name in the file at each place that was read for it, which is what other grammars ask by
   private val scopes = MutableMap[string, Option[string]]()
+  // what the grammar at each place says are the ends of the names of its files, or what is wrong with it
+  private val fileTypes = MutableMap[string, Result[Vector[string], string]]()
+  // what is wrong with the grammars that the texts so far have met, and by which text each was met first
+  private val told = MutableSet[Mistake]()
+  private val metBy = MutableMap[string, Vector[Mistake]]()
 
   // The languages texish carries grammars for, sorted; none where they cannot be listed.
   languages() -> Vector[string] = bundled.languages().getOrElse([])
@@ -21,25 +26,76 @@ class GrammarLibrary(val bundled: GrammarSource)
   // The grammar of `language`, from the first of `first` that has one, or else from the bundled
   // grammars. A language may be called by a short name, `js`, and in letters of any case; a grammar whose file has
   // the very name that is asked for comes before that. The grammars of the languages that stand within this one, as CSS
-  // does within HTML, are looked for in the same places. An `Err` is the message for the document's author.
+  // does within HTML, are looked for in the same places. An `Err` is the message for the document's author, also where the
+  // document has several grammars of the name that differ.
   forLanguage(language: string, first: Vector[GrammarSource] = []) -> Result[Grammar, string]
-    if found(language, first) is Some((source, place))
+    if found(language, first)? is Some((source, place))
       return loaded.getOrElseUpdate(place, load(source, place, first))
     val have = languages().mkString(", ")
     val missing = s"no grammar bundled for code language '$language' (have: $have)"
     val file = grammarFileName(language)
     Err(s"$missing; a grammar file '$file' beside the document supplies one")
 
-  // Whether there is a grammar of `language`, readable or not, in `first` or among the bundled ones.
+  // Whether there is a grammar of `language`, readable or not, in `first` or among the bundled ones, or several.
   knows(language: string, first: Vector[GrammarSource] = []) -> bool =
-    found(language, first).isDefined
+    found(language, first).map(_.isDefined).getOrElse(true)
 
   // Where the grammar of `language` is, and what reads it.
-  private found(language: string, first: Vector[GrammarSource]) -> Option[(GrammarSource, string)]
+  private found(
+      language: string,
+      first: Vector[GrammarSource],
+  ) -> Result[Option[(GrammarSource, string)], string]
     for name in [language, languageNamed(language)].distinct
       for source in first :+ bundled
-        if source.find(name) is Some(place) then return Some((source, place))
-    None
+        if source.clash(name) is Some(several) then return Err(several)
+        if source.find(name) is Some(place) then return Ok(Some((source, place)))
+    Ok(None)
+
+  // The languages that a file called `name` may be in by the grammars that a document brings, which say the ends of the names
+  // of their files. They are those of the first of their steps that has any, so there is more than one only where nothing
+  // decides between them. A longer end goes before a shorter one.
+  languagesOfFile(name: string, first: Vector[GrammarSource]) -> Vector[string]
+    val file = name.afterLast("/").getOrElse(name).toLower
+    for source in first
+      for step in source.brought()
+        val met = step.flatMap(grammar ->
+          endings(source, grammar)
+            .filter(end -> file == end or file.endsWith("." + end))
+            .map(_.byteLength)
+            .maxOption
+            .map(length -> (length, grammar.language)))
+        if met.map(_.0).maxOption is Some(longest)
+          return met.filter((length, _) -> length == longest).map(_.1).distinct
+    []
+
+  // What is wrong with the files of `first` that are to be grammars and are none, so that it is not known what they are for.
+  unread(first: Vector[GrammarSource]) -> Vector[string] =
+    first.flatMap(source ->
+      source.brought().flatten.filter(_.extensions.isEmpty).flatMap(grammar ->
+        typesAt(source, grammar.place)
+          .err
+          .map(why -> s"grammar file '${grammar.place}': $why")))
+
+  // The ends of the names of the files that `grammar` is for, in lower case and without the dot.
+  private endings(source: GrammarSource, grammar: GrammarFile) -> Vector[string] =
+    grammar
+      .extensions
+      .getOrElse(typesAt(source, grammar.place).getOrElse([]))
+      .map(_.toLower.stripPrefix("."))
+      .filter(_.nonEmpty)
+
+  private typesAt(source: GrammarSource, place: string) -> Result[Vector[string], string] =
+    fileTypes.getOrElseUpdate(
+      place,
+      source.read(place).mapErr(_.kind.description).flatMap(Grammar.head).map(_.fileTypes),
+    )
+
+  // What is wrong with `grammar`, or with one that it asks for, that `text`, which it has just been used on, was the first to
+  // come to. The same text is answered the same each time.
+  mistakesIn(grammar: Grammar, text: string) -> Vector[Mistake]
+    val fresh = grammar.mistakesMet().filter(told.add)
+    if fresh.nonEmpty then metBy(text) = metBy.get(text).getOrElse([]) ++ fresh
+    metBy.get(text).getOrElse([])
 
   // Gives back every grammar loaded. One asked for after this is loaded anew.
   close()
@@ -55,22 +111,14 @@ class GrammarLibrary(val bundled: GrammarSource)
       source.read(place).mapErr(e -> s"cannot read grammar file '$place': ${e.kind.description}")?
     Grammar.parse(text, scope -> textOf(scope, first)).mapErr(e -> s"grammar file '$place': $e")
 
-  // The text of the grammar whose scope name is `scope`. One that a document brings comes before a bundled one, whatever
-  // their files are called.
+  // The text of the grammar whose scope name is `scope`, whatever its file is called. They are looked for in the order that
+  // holds for their names.
   private textOf(scope: string, first: Vector[GrammarSource]) -> Option[string]
-    val own = placesOf(bundled)
-    val carried = own.map((_, place) -> place).toSet
-    val brought = first.flatMap(placesOf).filter((_, place) -> not carried.contains(place))
-    for (source, place) in brought ++ own
-      if scopeAt(source, place) == Some(scope) then return source.read(place).ok
+    for source in first :+ bundled
+      for grammar in source.files()
+        if scopeAt(source, grammar.place) == Some(scope) then
+          return source.read(grammar.place).ok
     None
-
-  // Where all the grammars of a source are, by the names of their languages.
-  private placesOf(source: GrammarSource) -> Vector[(GrammarSource, string)] =
-    source
-      .languages()
-      .getOrElse([])
-      .flatMap(language -> source.find(language).map(place -> (source, place)))
 
   private scopeAt(source: GrammarSource, place: string) -> Option[string] =
     scopes.getOrElseUpdate(place, source.read(place).ok.flatMap(Grammar.scopeName))

@@ -22,6 +22,9 @@ data FileRoot(
 
     // The typeface that the package is, or where it has several, that of its name or the first.
     typeface: Option[string] = None,
+
+    // The grammars and color themes that its manifest names.
+    named: Vector[NamedFile] = [],
 )
 
 impl FileRoot
@@ -67,6 +70,10 @@ pathBelow(store: FileStore, folder: string, names: Vector[string]) -> Option[Fou
 // are part of texish need not be named, and are the same for all, whoever asks. Those of the installed packages that are `released`
 // by themselves have to be named, and then are not the installed ones; only what is installed uses these unnamed.
 //
+// A grammar or a color theme, for a file in a package, is first that package's own; then that of the project: beside the document, in
+// the folder for its kind or named in the manifest; then that of a package; and last the one that comes with texish.
+// Two in the project, or in the packages, that have one name and differ are an error.
+//
 // `elsewhere` is what a message adds to a command that it tells the user to type, where that is to be done in another folder.
 class ProjectAssets(
     store: FileStore,
@@ -90,7 +97,71 @@ class ProjectAssets(
       Package ->
         val sought = seek(name, Package.fileName(name), root, directory)?
         sought.asset.okOr(sought.error(name))
-      Font | Patterns | Words | Grammar -> findShipped(kind, name, root, directory)
+      Font | Patterns | Words -> findShipped(kind, name, root, directory)
+      Grammar | CodeTheme ->
+        // places where there is no file are asked for too, so that whoever watches the files hears of them
+        for dir in foldersFor(kind, project, from)
+          for file in kind.fileNames(name) do _ = store.hasFile(fs.join(dir, file))
+        resources(kind, from).named(kind, name) match
+          Ok(Some(found)) -> Ok(found.asset)
+          Ok(None) -> findShipped(kind, name, root, directory)
+          Err(several) -> Err(refusal(several))
+
+  override clash(kind: AssetKind, name: string, from: Vector[string]) -> Option[string] =
+    resources(kind, from).named(kind, name).err
+
+  override resources(kind: AssetKind, from: Vector[string]) -> Resources
+    val (root, _) = whereIs(from.headOption.getOrElse(project.folder))
+    val own = if root.name.isDefined then [resourcesOf(kind, root, from)] else []
+    val others = roots.tail.filter(_.folder != root.folder)
+    val brought = others.flatMap(other ->
+      namedBy(other, kind) ++ resourcesAt(kind, other, [fs.join(other.folder, kind.folder)]))
+    Resources(
+      own ++ [resourcesOf(kind, project, from), brought],
+      () ->
+        installed
+          .flatMap(tree -> resourcesIn(store, kind, fs.join(tree, kind.folder)))
+          .distinctBy(_.name),
+    )
+
+  // The grammars or color themes of `root` itself, for a file that looks for one from the directories `from`.
+  private resourcesOf(kind: AssetKind, root: FileRoot, from: Vector[string]) -> Vector[Resource] =
+    namedBy(root, kind) ++ resourcesAt(kind, root, foldersFor(kind, root, from))
+
+  // Where those of `root` are: in those of the directories `from` that are in it, where any file without a folder is, and in
+  // the folder for their kind.
+  private foldersFor(kind: AssetKind, root: FileRoot, from: Vector[string]) -> Vector[string]
+    val beside = from.map(whereIs).filter((holder, _) -> holder.folder == root.folder).map(_.1)
+    val inner = (root.assets :+ kind.folder).map(folder -> fs.join(root.folder, folder))
+    (beside ++ (root.folder +: inner)).map(fs.normalize).distinct
+
+  // Those in the folders `dirs` of `root`, to which no link leads from outside.
+  private resourcesAt(
+      kind: AssetKind,
+      root: FileRoot,
+      dirs: Vector[string],
+  ) -> Vector[Resource] =
+    dirs
+      .flatMap(dir -> resourcesIn(store, kind, dir))
+      .filter(met -> fs.startsWith(store.realPath(met.asset.path), root.folder))
+      .map(met ->
+        met with {
+          asset = Asset(store, met.asset.path, Some(root.folder)),
+          place = fs.relativeTo(met.asset.path, root.folder).getOrElse(met.place),
+          package = root.name,
+        })
+
+  // Those that the manifest of `root` names.
+  private namedBy(root: FileRoot, kind: AssetKind) -> Vector[Resource] =
+    root.named.filter(_.kind == kind).map(entry ->
+      val folder = entry.folder.orElse(fs.parent(entry.file)).map(store.realPath)
+      Resource(
+        entry.name.normalize(Nfc),
+        Asset(store, entry.file, folder),
+        "texish.hocon",
+        root.name,
+        entry.extensions,
+      ))
 
   // The rules are those for a file that is named with its folders.
   override folder(name: string, from: Vector[string]) -> Result[AssetFolder, IoError]
@@ -106,6 +177,8 @@ class ProjectAssets(
       _ -> Err(IoError(NotFound, "read", path))
 
   override names(kind: AssetKind, from: Vector[string]) -> Vector[string]
+    if kind == Grammar or kind == CodeTheme
+      return resources(kind, from).all.map(_.name).distinct.sorted
     val (root, directory) = whereIs(from.headOption.getOrElse(project.folder))
     val own = directory +: root.folder +: root.assets.map(folder -> fs.join(root.folder, folder))
     val shipped = (root.folder +: installed) ++ roots.tail.map(_.folder)
