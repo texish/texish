@@ -26,6 +26,21 @@ In an address `%`, `#`, `~` and `//` are themselves. That of `\href` and `\nolin
 A command there that gives no text is an error. A backslash of the address itself is [written as in a text](text.md). `\url` prints
 its address as it is typed, so nothing in it is carried out, and a macro in it is warned of.
 
+An address says what it is at its start: `https://`, `mailto:`. Without that a viewer looks for a file beside the document, so `\url` warns:
+
+```texish error
+The times are at \url{example.com/tides}.
+```
+
+```text
+Warning: harbor.texish: \url: 'example.com/tides' has no scheme such as https:, so a viewer takes it for a file beside the document; write https://example.com/tides (line 1, column 18):
+The times are at \url{example.com/tides}.
+                 ^
+```
+
+`\href{tables.pdf}{the tables}` is such a file, and right. What can be none is warned of there too: `www.example.com`, `example.com/tides`,
+`//example.com`, `example.com:8080`, `ann@example.com` and `#tides`.
+
 `\hyperref` takes the name of a label, and its words stay words where the label is nowhere, with a warning as from `\ref`, or is [in another document](#labels-in-another-document):
 
 ```texish
