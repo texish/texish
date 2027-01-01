@@ -10,6 +10,7 @@ a reader of PDF shows. The headings, captions and citations that use these are i
 |---|---|
 | `\url{https://example.com/a_b}` | an address, printed and a link; it may go on on the next line |
 | `\href{https://example.com}{the site}` | words that are a link. A command in the address gives its text |
+| `\hyperref[beats]{this section}` | words that are a link to the place of a [`\label`](#labels), before it or after it |
 | `\hypertarget{bell}{…}` | content that a link can lead to |
 | `\hyperlink{bell}{…}` | a link to it. Where nothing in the document has the name, texish warns; `\hyperlink[optional]{bell}{…}` says nothing |
 | `\nolinkurl{…}` | an address in the font of the text, broken into lines as one, and no link |
@@ -24,6 +25,17 @@ In an address `%`, `#`, `~` and `//` are themselves. That of `\href` and `\nolin
 
 A command there that gives no text is an error. A backslash of the address itself is [written as in a text](text.md). `\url` prints
 its address as it is typed, so nothing in it is carried out, and a macro in it is warned of.
+
+`\hyperref` takes the name of a label, and its words stay words where the label is nowhere, with a warning as from `\ref`, or is [in another document](#labels-in-another-document):
+
+```texish
+\usepackage{document}
+\section{Beats}\label{beats}
+The bell is struck twice.
+
+\section{Tides}
+As \hyperref[beats]{the section on the \emph{beats}} says, it is struck twice.
+```
 
 `urlcolor` is the color of addresses, a blue where it is not set, and `linkcolor` that of links in the document, the color of the text.
 
