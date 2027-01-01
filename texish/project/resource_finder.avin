@@ -6,41 +6,59 @@ import texish.assets.{DiskStore, pathBelow}
 import texish.highlight.themeBases
 import texish.sections.withoutControls
 
+// An entry that says the checksum of the file at its address, with that. It `isOwn` where it stands in the manifest of the project, and not
+// in that of a package.
+private data SaidSum(entry: ResourceEntry, sum: string, isOwn: bool)
+
 // Finds the grammars, color themes and files of the project in the folder `root` and of its packages: those with a path on this
 // machine, and the others in `store`, each held to its line in `sums`. With `limit`, a path outside that folder is an error.
+// `besides` are the names that are updated already, which a message keeps in the command that it advises.
 private class ResourceFinder(
     root: string,
     limit: Option[string],
     store: PackageStore,
     sums: PackageSums,
+    besides: Vector[string] = [],
 )
   private var read: SeqMap[Shelfmark, Fetched] = {}
-  // the entries that say the checksum of what is at an address, the first for each, with that
-  private val said = mutable.Map[string, (ResourceEntry, string)]()
+  // for each address the entry that settles which file is meant; that of a package, which the project cannot change, before one of its own
+  private val said = mutable.Map[string, SaidSum]()
 
   // What was read from the store, each once.
   fetched -> Vector[Fetched] = read.values.toVector
 
-  // Checks that those of `entries` that have one address mean one file, which is then the one that `texish.sum` has for the address
-  // where one of them is held to that. They are all that `find` is asked for, and nothing is fetched or noted before.
-  agree(entries: Vector[ResourceEntry]) -> Result[unit, string]
-    for entry in entries if entry.source is Some(OnWeb(address, _, Some(sum)))
-      said.get(address) match
-        Some((first, other)) if other != sum ->
-          return Err(s"${checksumIn(entry, sum)}, and ${first.title} in ${first.place} has ${shownSum(other)} for the same address, which gives one file only")
-        Some(_) -> ()
-        None -> said(address) = (entry, sum)
-    for entry in entries if entry.source is Some(OnWeb(address, _, None))
+  // Checks that those of the project's `own` entries and of the ones that its packages `brought` that have one address mean one
+  // file, which is then the one that `texish.sum` has for the address where one of them is held to that. They are all that `find` is asked for, and nothing is fetched or noted before.
+  agree(own: Vector[ResourceEntry], brought: Vector[ResourceEntry]) -> Result[unit, string]
+    for (entries, isOwn) in [(brought, false), (own, true)]
+      for entry in entries if entry.source is Some(OnWeb(address, _, Some(sum)))
+        val here = SaidSum(entry, sum, isOwn)
+        said.get(address) match
+          Some(first) if first.sum != sum ->
+            // what the project can change is named last
+            return Err(if first.isOwn then clash(here, first) else clash(first, here))
+          Some(_) -> ()
+          None -> said(address) = here
+    for entry in own if entry.source is Some(OnWeb(address, _, None))
       (said.get(address), sums.known(sumKeyOf(address))) match
-        (Some((other, sum)), Some(known)) if sum != known ->
-          return Err(s"${checksumIn(other, sum)}, and texish.sum has ${shownSum(known)} for the same address, where ${entry.title} in ${entry.place} has it from; for the file that is there now: ${entry.renewal}${elsewhere(root)}")
+        (Some(other), Some(known)) if other.sum != known ->
+          return Err(s"${checksumIn(other)}, and texish.sum has ${shownSum(known)} for the same address, where ${entry.title} in ${entry.place} has it from; for the file that is there now: ${adviceFor(entry)}")
         _ -> ()
     Ok(())
 
-  private checksumIn(entry: ResourceEntry, sum: string) -> string =
-    s"${entry.place}: ${entry.title}.sha256 is ${shownSum(sum)}"
+  // What is wrong where the two say that the file at one address is another.
+  private clash(one: SaidSum, other: SaidSum) -> string
+    val advice =
+      if other.isOwn then s"; to have one for both: ${adviceFor(other.entry)}" else ""
+    s"${checksumIn(one)}, and ${other.entry.title} in ${other.entry.place} has ${shownSum(other.sum)} for the same address, which gives one file only$advice"
+
+  private checksumIn(one: SaidSum) -> string =
+    s"${one.entry.place}: ${one.entry.title}.sha256 is ${shownSum(one.sum)}"
 
   private shownSum(sum: string) -> string = sum.stripPrefix(sumPrefix)
+
+  private adviceFor(entry: ResourceEntry) -> string =
+    s"${renewalOf(besides.filter(_ != entry.handle) :+ entry.handle)}${elsewhere(root)}"
 
   // What `entry` names, in the manifest in `folder`. A path goes before a source: it is what is being worked on. In a package that
   // `isFetched` it is the other way round, since what is beside it is on its author's machine.
@@ -132,8 +150,8 @@ private class ResourceFinder(
       _ ->
         Err(s"${entry.place}: $about was changed on this machine after it was fetched: remove ${kept.folder}")
 
-  // What the manifest says of the checksum goes before what `texish.sum` does, which follows it. Where neither says anything of
-  // this entry, it is the file of the other that says it for the address.
+  // What a manifest says of the checksum goes before what `texish.sum` does, which follows it. It is that of the entry that settles it
+  // for the address, which a message is then about.
   private fromWeb(
       entry: ResourceEntry,
       address: string,
@@ -141,13 +159,12 @@ private class ResourceFinder(
       checksum: Option[string],
   ) -> Result[string, string]
     val key = sumKeyOf(address)
-    val (asker, wanted) = said.get(address) match
-      Some((other, sum)) if checksum.isEmpty and sums.known(key).isEmpty -> (other, Some(sum))
-      _ -> (entry, checksum)
+    val settling = said.get(address)
+    val asker = settling.fold(entry, _.entry)
     val found = store
-      .download(asker, address, file, wanted, sums.known(key))
+      .download(asker, address, file, settling.map(_.sum).orElse(checksum), sums.known(key))
       .mapErr(why ->
-        s"${asker.place}: $why${if why.endsWith(entry.renewal) then elsewhere(root) else ""}")?
+        s"${asker.place}: ${advised(why, asker, settling.exists(_.isOwn), root)}")?
     sums.hold(key, found.sum)
     val mark = markOf(address, file, found.sum)
     read = read.updated(mark, Fetched(entry.name, mark, found.kept))
@@ -160,3 +177,11 @@ private class ResourceFinder(
 // What messages call what `entry` names in this state of the repository at `address`.
 private aboutOf(entry: ResourceEntry, address: string, state: PackageState) -> string =
   s"${entry.name} ${state.in(address).shown}"
+
+// `why` the file from the web that `entry` names is not to be had, with what to type about it in the project in `root`, where that
+// helps: an entry that `isOwn`, which stands in its manifest, it can change.
+private advised(why: string, entry: ResourceEntry, isOwn: bool, root: string) -> string =
+  if why.endsWith(entry.renewal) then why + elsewhere(root)
+  elif isOwn and why.endsWith(isAnother) then
+    s"$why; for the file that is there now: ${entry.renewal}${elsewhere(root)}"
+  else why

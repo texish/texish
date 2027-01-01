@@ -293,7 +293,7 @@ github.com/ann/klingon-syntax//syntaxes/klingon.tmLanguage.json v1.2.0 sha256:6f
 ```
 
 **One address gives one file.** Where two entries, of the project or of its packages, say another `sha256` for the same `url`, or a package says another than `texish.sum` has for
-the project, texish stops and names both.
+the project, texish stops and names both. [`texish update`](#update) brings those of the project together, or to what the package says.
 
 The first file that is seen at a `url` is believed, and its line has the checksum of the file itself. Where another machine finds another file there, texish
 stops. With a `sha256` in the manifest the first one is checked too, and the manifest then goes before `texish.sum`.
@@ -592,7 +592,10 @@ added file:stations from data.example.org: files:stations is its name in the doc
   commands know the entry by where it is, and keep your name.
 - What is there already gets the state that you ask for: `grammar:klingon 1.3.0 from github.com/ann/klingon-syntax, was 1.2.0`. `extensions` and comments stay.
 - **Another thing of the same name is an error**, since it would take the place of the first.
-- Of a `url` the file is taken that is at the address now. In a manifest with a section `package` the entry gets its `sha256`.
+- Of a `url` the file is taken that is at the address now. Where the project or a package has one from that address already, it is that one, and the line says so:
+  `added file:stations from data.example.org, the file that the package signs has`. In a manifest with a section `package` the entry gets its `sha256`.
+- **A grammar may color parts in other languages by the grammars of these**, as one for web pages does with CSS. What neither texish nor the project nor its packages have of them is named once, when the grammar is
+  added: `klingon colors source.css too, where a grammar for that is added`. Those parts are plain until then, and nothing else is amiss.
 - Quote an address that has `?` or `&` in it, as the shell wants: `texish add "file:https://data.example.org/stations.csv?year=2026"`.
 
 ### remove
@@ -641,7 +644,9 @@ draft at commit 3f9a2c1 from github.com/someone/draft stays there
 - **Grammars, color themes and files** go by the same rules: the newest release with the same first number, and a commit and a `path` stay. `texish update grammar:klingon`
   does it for one.
 - **A `url` is fetched anew**, and you are told what changed: `stations: 41 kB from data.example.org, was 38 kB`, or `stations is as it was at data.example.org`. The
-  checksum in `texish.sum` is changed with it, and a `sha256` in the entry too.
+  checksum in `texish.sum` is changed with it, and a `sha256` in the entry too. All entries of the project with that address get the new file.
+- **Where a package names the same address, its `sha256` says which file it is**, and the project gets no other: `stations stays as it was: the package signs says by a checksum which file it is, and at data.example.org is another now`.
+  `texish update` takes the packages first, so a release that means the newer file brings it.
 
 ### packages
 
@@ -808,9 +813,9 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `files.stations: data.example.org has no such file (its answer is 404): …` | the same |
 | `files.stations: data.example.org leads on to 'http://…', and only https is asked` | name the address it ends at, if that has `https`, or a `path` |
 | `stations is not what texish.sum says: the file at data.example.org was changed; …` | look at what changed, and take the new one if it is right |
-| `files.stations.sha256 is not that of the file at data.example.org, which is …` | correct the checksum if you trust the file |
-| `files.data.sha256 is …, and texish.sum has … for the same address, where files.stations in texish.hocon:5 has it from; …` | a package means another file than you have: run the command that it names if the newer one is right for you |
-| `files.data.sha256 is …, and files.stations in texish.hocon:5 has … for the same address, which gives one file only` | correct the one that is old, or ask the author of the package to |
+| `files.stations.sha256 is not that of the file at data.example.org, which is …` | look at what changed, and run the command that it names if you trust the file. In a package, which the message then names, only its author can correct it |
+| `files.data.sha256 is …, and texish.sum has … for the same address, where files.stations in texish.hocon:5 has it from; …` | a package means another file than you have: run the command that it names if the newer one is right for you, and then the one that was stopped. Where you have the newer one already, the author of the package has to correct it |
+| `files.data.sha256 is …, and files.stations in texish.hocon:5 has … for the same address, which gives one file only; …` | the same. Without a command in the message the two are of two packages: update these, or ask the authors |
 | `stations is not on this machine, and data.example.org sends it too slowly: do it again later` | do that, or download the file and name its `path` |
 | `cannot fetch maps 1.0.0 from github.com/ann/harbor-maps: it holds more than 50000 files` | name a smaller `folder` of it |
 | `cannot fetch maps 1.0.0 from github.com/ann/harbor-maps: the list of its files has more than 64 megabytes` | the repository is too large for texish: download the file and name its `path` |

@@ -15,9 +15,17 @@ private class ResourceEditor(
   // The entries that were asked for, as the command line calls them.
   private val added = Buffer[string]()
 
-  // What was asked of repositories and hosts already, or read from `sums` before that was changed.
+  // The names of the grammars that were added, or are there in another state.
+  private val grammars = Buffer[string]()
+
+  // What was asked of repositories already, and the addresses whose files were taken anew.
   private val releases = mutable.Map[string, Vector[Version]]()
-  private val known = mutable.Map[string, Option[string]]()
+  private val renewed = mutable.Set[string]()
+
+  // The first entry of a package for each address, once that was asked for.
+  private var brought: Option[Map[string, Holder]] = None
+
+  newGrammars -> Vector[string] = grammars.toVector
 
   // The text `text` of the manifest with what is asked for, and a line that says what came of it. What is named there already gets the
   // state that is asked for, and keeps its name.
@@ -39,21 +47,24 @@ private class ResourceEditor(
     val about = s"${entry.handle} ${whereIs(entry)}"
     if before is Some(old) and isSame(old, entry)
       return Ok((text, s"$about is in ${manifest.name} already"))
-    val next = manifest.changed(text, checked(entry, asked)?, before, engine)?
+    val (whole, holder) = checked(entry, asked, text)?
+    val next = manifest.changed(text, whole, before, engine)?
+    if entry.kind == Grammars then grammars += entry.name
+    val shared = holder.fold("", one -> s", the file that ${one.title} has")
     Ok((
-      next,
-      before.fold(s"added $about: ${useOf(entry)}", old -> s"$about, was ${stateOf(old)}"),
+        next,
+        before.fold(s"added $about$shared: ${useOf(entry)}", old ->
+          s"$about, was ${stateOf(old)}"),
     ))
 
-  // The text `text` with the newest release that `entry` may have, or the checksum of the file that is at its address now, where the
-  // manifest has one; and what there is to say of it.
+  // The text `text`, in which the packages are in the state that they are to have, with the newest release that `entry` may have, or the
+  // checksum of the file that is at its address now, where the manifest has one; and what there is to say of it.
   update(entry: ResourceEntry, text: string) -> Result[(string, Vector[string]), string] =
     (entry.path, entry.source) match
       (Some(path), _) -> Ok((text, [s"${entry.name} is in $path, and stays as it is there"]))
       (None, Some(InRepository(address, Release(version), part))) ->
         updateRelease(entry, text, address, version, part)
-      (None, Some(OnWeb(address, file, checksum))) ->
-        updateFile(entry, text, address, file, checksum)
+      (None, Some(OnWeb(address, file, _))) -> updateFile(entry, text, address, file)
       _ -> Ok((text, [s"${entry.name} ${whereIs(entry)} stays there"]))
 
   private updateRelease(
@@ -80,48 +91,95 @@ private class ResourceEditor(
       if next > version then manifest.changed(text, newer, Some(entry), engine)? else text
     Ok((changed, line +: others))
 
+  // One address gives one file, so all entries of the project that have that of `entry` get it. Where a package says which file it is, they
+  // get that one.
   private updateFile(
       entry: ResourceEntry,
       text: string,
       address: string,
       file: string,
-      checksum: Option[string],
   ) -> Result[(string, Vector[string]), string]
+    if not renewed.add(address) then return Ok((text, []))
     val key = sumKeyOf(address)
-    val before = checksum.orElse(known.getOrElseUpdate(address, sums.known(key)))
-    val sum = cache.latest(entry, address, file)?.sum
+    val known = sums.known(key)
+    val there = cache.latest(entry, address, file)?.sum
+    val holder = holderIn(address, text)?
+    val sum = holder.flatMap(_.checksum).getOrElse(there)
     sums.hold(key, sum)
     val host = hostOf(address)
-    if before == Some(sum) then return Ok((text, [s"${entry.name} is as it was at $host"]))
-    val size = cache.sizeOf(address, file, sum).fold("", sizeShown)
-    val was = before.map(old ->
-      cache.sizeOf(address, file, old).map(sizeShown) match
-        None -> ", was another file"
-        Some(other) -> if other == size then ", was another file of that size" else s", was $other")
-    val changed =
-      if checksum.isEmpty then text
-      else
-        val newer = entry with {source = Some(OnWeb(address, file, Some(sum)))}
-        manifest.changed(text, newer, Some(entry), engine)?
-    Ok((changed, [s"${entry.name}: $size from $host${was.getOrElse("")}"]))
+    sizeOf(sum: string) -> Option[string] = cache.sizeOf(address, file, sum).map(sizeShown)
+    told(name: string, before: Option[string]) -> string = holder match
+      Some(one) if sum != there ->
+        val start = if before == Some(sum) then s"$name stays as it was" else s"$name was changed"
+        s"$start: ${one.title} says by a checksum which file it is, and at $host is another now"
+      _ if before == Some(sum) -> s"$name is as it was at $host"
+      _ ->
+        val size = sizeOf(sum).getOrElse("")
+        val was = before.map(old -> sizeOf(old) match
+          None -> ", was another file"
+          Some(other) ->
+            if other == size then ", was another file of that size" else s", was $other")
+        s"$name: $size from $host${was.getOrElse("")}"
+    var next = text
+    val lines = Buffer[string]()
+    for other in manifest.entries(text, engine)?
+      if other.source is Some(OnWeb(place, called, checksum)) and place == address
+        lines += told(other.name, checksum.orElse(known))
+        if checksum.exists(_ != sum)
+          val newer = other with {source = Some(OnWeb(address, called, Some(sum)))}
+          next = manifest.changed(next, newer, Some(other), engine)?
+    Ok((next, lines.toVector))
 
-  // `entry` once all that it names is here and is what it is to be. A manifest that others may use says the checksum of a file from the
-  // web. The file is the one that is at the address now.
-  private checked(entry: ResourceEntry, asked: ResourceRequest) -> Result[ResourceEntry, string]
-    val whole = entry.source match
+  // `entry` once all that it names is here and is what it is to be; and for a file from the web what settles which one it is in the
+  // project that `text` describes, if anything does. Otherwise it is the one that is at the address now. A manifest that others
+  // may use says its checksum.
+  private checked(
+      entry: ResourceEntry,
+      asked: ResourceRequest,
+      text: string,
+  ) -> Result[(ResourceEntry, Option[Holder]), string]
+    val (whole, holder) = entry.source match
       Some(OnWeb(address, file, _)) ->
-        val sum = cache
-          .latest(entry, address, file, mayBeOld = true)
-          .mapErr(why -> s"'${asked.written}': $why")?
-          .sum
-        sums.hold(sumKeyOf(address), sum)
-        val said = Option.when(manifest.isOfPackage(manifest.written), sum)
-        entry with {source = Some(OnWeb(address, file, said))}
-      _ -> entry
+        val key = sumKeyOf(address)
+        val holder = holderOf(address, text)?
+        val found = holder match
+          Some(one) ->
+            cache.download(one.entry, address, file, one.checksum, sums.known(key)).mapErr(why ->
+              s"${one.entry.place}: ${advised(why, one.entry, one.package.isEmpty, manifest.folder)}")?
+          None ->
+            cache
+              .latest(entry, address, file, mayBeOld = true)
+              .mapErr(why -> s"'${asked.written}': $why")?
+        sums.hold(key, found.sum)
+        val said = Option.when(manifest.isOfPackage(manifest.written), found.sum)
+        (entry with {source = Some(OnWeb(address, file, said))}, holder)
+      _ -> (entry, None)
     // the entry stands nowhere yet, so a message names what was typed
     _ = ResourceFinder(manifest.folder, None, cache, sums)
       .find(whole with {place = s"'${asked.written}'"}, manifest.folder, false)?
-    Ok(whole)
+    Ok((whole, holder))
+
+  // What settles which file is meant by `address` in the project that `text` describes: an entry of a package, or else one of the
+  // project, where it is known which file that has.
+  private holderOf(address: string, text: string) -> Result[Option[Holder], string]
+    if holderIn(address, text)? is Some(one) then return Ok(Some(one))
+    val own = manifest.entries(text, engine)?.flatMap(entry -> entry.source match
+      Some(OnWeb(place, _, checksum)) if place == address -> Some(Holder(entry, None, checksum))
+      _ -> None)
+    Ok(own
+      .find(_.checksum.isDefined)
+      .orElse(own.headOption.filter(_ -> sums.known(sumKeyOf(address)).isDefined)))
+
+  // The first entry of a package for `address`, which says a checksum, as all of them do.
+  private holderIn(address: string, text: string) -> Result[Option[Holder], string]
+    if brought.isEmpty
+      val entries = entriesOfPackages(manifest.read(text, engine)?, engine, cache, sums)?
+      var first: Map[string, Holder] = {}
+      for (package, entry) in entries if entry.source is Some(OnWeb(place, _, checksum))
+        if not first.contains(place)
+          first = first.updated(place, Holder(entry, Some(package), checksum))
+      brought = Some(first)
+    Ok(brought.flatMap(_.get(address)))
 
   private entryFor(asked: ResourceRequest) -> Result[ResourceEntry, string]
     val kind = asked.kind
@@ -194,6 +252,13 @@ private class ResourceEditor(
       Err(s"'${plain(file)}' gives no name of letters and digits for it: write the entry into the section ${kind.section} of ${manifest.name} yourself")
 
 private val themeEnding = "-color-theme"
+
+// An entry for an address of the web, of the package `package` or of the project, and what it says of the checksum.
+private data Holder(entry: ResourceEntry, package: Option[string], checksum: Option[string])
+
+impl Holder
+  // What a line calls it.
+  title -> string = package.fold(entry.handle, name -> s"the package $name")
 
 // Whether `old` of a manifest and `new`, which was typed, are one thing, if in another state.
 private isOfOne(old: ResourceEntry, new: ResourceEntry) -> bool =

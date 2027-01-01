@@ -2,7 +2,9 @@ module texish.project
 
 import avin.fs
 import avin.process
+import texish.assets.DiskStore
 import texish.font.staticFolder
+import texish.highlight.{AssetGrammars, GrammarLibrary}
 import texish.sections.withoutControls
 
 // What a command did: a line for each thing, and what is to be warned of in the manifest.
@@ -10,7 +12,7 @@ data Done(lines: Vector[string], warnings: Vector[string] = [])
 
 // Changes which packages the project of the folder `directory` has, and which grammars, color themes and files. `engine` is the version of texish, and `cache` has the
 // packages, and fetches them. `whyNone` says of the name of a package that has no repository, or no release, what it is instead,
-// where that is known.
+// where that is known. In the trees that are `installed` are the grammars that come with texish.
 //
 // The manifest is its author's: what is not changed stays as it is written, character for character. A change is made whole
 // or not at all: the packages are fetched and read as for a document first, and only then are the manifest and
@@ -20,6 +22,7 @@ class ProjectEditor(
     engine: string,
     cache: PackageCache,
     whyNone: string -> Option[string] = _ -> None,
+    installed: Vector[string] = [],
 )
   // Names the packages in the manifest, and what else is asked for, each in the state that is asked for or in its newest release. One that is named there
   // already gets that state, and a name alone means the repository that the manifest has for it. Without a manifest one is
@@ -31,27 +34,23 @@ class ProjectEditor(
         val folder = fs.canonicalize(directory).mapErr(_.toString)?
         OpenManifest(fs.join(folder, manifestName), folder, None)
     val listed = manifest.packages(manifest.written, engine)?
-    val lines = Buffer[string]()
-    if manifest.text.isEmpty then lines += s"made ${manifest.name}"
+    // what is said of each request, in the order that they were typed in
+    val said = Buffer[(int, string)]()
     val sums = readSums(manifest.folder)?
     var text = manifest.written
     var added: Vector[string] = []
     val resources = ResourceEditor(manifest, directory, engine, cache, sums)
-    for request in requests
-      if request is ForResource(asked)
-        val (next, line) = resources.add(asked, text)?
-        text = next
-        lines += line
-        continue
+    for (request, at) in requests.zipWithIndex if request is not ForResource(_)
       val (entry, family) = entryOf(request, listed, manifest.folder)?
       if added contains entry.name then return Err(s"${entry.name} is asked for twice")
       added = added :+ entry.name
       val about = family.fold(described(entry), found -> describedFamily(entry.name, found))
       listed.find(_.name == entry.name) match
         Some(before) if isSame(before, entry) ->
-          lines += family
+          val line = family
             .flatMap(found -> versionBefore(found, sums))
             .fold(s"$about is in ${manifest.name} already", old -> s"$about, was $old")
+          said += (at, line)
         before ->
           text = manifest.changed(text, entry, before, engine)?
           // what others call it is not always what a document does
@@ -59,12 +58,18 @@ class ProjectEditor(
             if family.isDefined or isPlainFolder(entry, manifest.folder) then
               raw": \setmainfont{${entry.name}} chooses it"
             else ""
-          lines += before.fold(
-            s"added $about$use",
-            old -> s"$about, was ${described(old, entry)}$use",
-          )
+          val line =
+            before.fold(s"added $about$use", old -> s"$about, was ${described(old, entry)}$use")
+          said += (at, line)
       family.foreach(sums.hold)
-    finish(manifest, text, lines, sums)
+    // after the packages, which may say which file is meant by an address
+    for (request, at) in requests.zipWithIndex if request is ForResource(asked)
+      val (next, line) = resources.add(asked, text)?
+      text = next
+      said += (at, line)
+    val made = if manifest.text.isEmpty then [s"made ${manifest.name}"] else []
+    val lines = (made ++ said.toVector.sortBy(_.0).map(_.1)).toBuffer()
+    finish(manifest, text, lines, sums, resources.newGrammars)
 
   // Takes the packages, by their names or addresses, out of the manifest, and others by a name such as `grammar:klingon`. It asks no
   // network.
@@ -139,7 +144,9 @@ class ProjectEditor(
       text = next
       lines addAll said
     if text == manifest.written and sums.isAsRead then return Ok(Done(lines.toVector))
-    finish(manifest, text, lines, sums)
+    val updated =
+      if names.isEmpty then [] else chosen.map(_.name) ++ resources.map(_.handle)
+    finish(manifest, text, lines, sums, besides = updated)
 
   // Says which packages the project uses, in which version, and why each is there; and then the same of the rest that is named.
   list() -> Result[Done, string]
@@ -181,20 +188,46 @@ class ProjectEditor(
     sums.family(family.name).ok.flatten.map(_.version).filter(_ != family.version)
 
   // Fetches what the manifest with this text names, and writes that. `sums` are those of the project, with the versions that the
-  // families of Google Fonts are to have.
+  // families of Google Fonts are to have. Of the `grammars` it is said what these lack, and `besides` are the names of what was
+  // updated.
   private finish(
       manifest: OpenManifest,
       text: string,
       lines: Buffer[string],
       sums: PackageSums,
+      grammars: Vector[string] = [],
+      besides: Vector[string] = [],
   ) -> Result[Done, string]
-    val resolved = manifest.resolve(text, engine, cache, sums)?
+    val resolved = manifest.resolve(text, engine, cache, sums, besides)?
     manifest.write(text, Some(sums))?
+    lines addAll lackedBy(grammars, resolved.project)
     val vendor = fs.join(manifest.folder, vendorName)
     if fs.isDir(vendor)
       for thing in resolved.fetched if not fs.isDir(placeIn(vendor, thing.mark))
         lines += s"$vendorName/ has not got ${thing.about}, and nothing is fetched for a project with that folder: copy it with texish vendor"
     Ok(Done(lines.toVector, resolved.project.warnings))
+
+  // For each of the `grammars` of `project` that colors parts of a text by other grammars that neither the project nor a package
+  // nor texish has, a line that names these.
+  private lackedBy(grammars: Vector[string], project: Project) -> Vector[string]
+    if grammars.isEmpty then return []
+    val folder = project.mainFile.ok.flatMap(fs.parent).getOrElse(project.root)
+    val library =
+      GrammarLibrary(AssetGrammars(project.files(DiskStore(), installed), [folder]))
+    defer
+      library.close()
+    grammars.flatMap(name ->
+      val lacked = project
+        .resourcesOf(Grammars)
+        .find(_.name == name)
+        .flatMap(found -> fs.readText(found.location).ok)
+        .fold([], text -> library.scopesLackedBy(text))
+        .map(plain)
+      lacked match
+        [] -> None
+        [one] -> Some(s"$name colors $one too, where a grammar for that is added")
+        _ ->
+          Some(s"$name colors ${lacked.init.mkString(", ")} and ${lacked.last} too, where grammars for these are added"))
 
   private missing -> string =
     s"there is no $manifestName in ${fs.canonicalize(directory).getOrElse(directory)} or above: texish add makes one"
