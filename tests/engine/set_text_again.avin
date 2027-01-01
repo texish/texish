@@ -1,12 +1,15 @@
 module tests.engine
 
-import texish.engine.{Engine, FontLibrary, FontChoice}
-import texish.lang.TexishError
+import texish.engine.{Engine, FontLibrary, FontChoice, HorizontalMode}
+import texish.lang.{Outcome, TexishError}
 import texish.layout.{Box, Color, Font, Glyphs, Surroundings, textRun}
 
 // Fonts that write `fi` as one letter where a document sets it.
 private class LigatureFonts: FontLibrary
   private val plain = FixedFonts()
+
+  // How many characters have been set again, each as often as it was.
+  var setAgain = 0
 
   override font(choice: FontChoice) -> Result[Font, TexishError] = plain.font(choice)
 
@@ -25,7 +28,9 @@ private class LigatureFonts: FontLibrary
       color: Color,
       surroundings: Surroundings,
       language: Option[string],
-  ) -> Box = textRun(font, text, color)
+  ) -> Box
+    setAgain += text.charCount
+    textRun(font, text, color)
 
 @test(
   "text joined to the text before it is set as it stands, and forms no ligature across the join"
@@ -39,3 +44,77 @@ joinedText()
     engine.text("f")?
     engine.text("ish")).ok.get
   assertEq(texts(box), ["ﬁsh", "selfish"])
+
+// How many characters are set again for a word of `length` letters that is added letter by letter to what `within`
+// builds, with `beside` done after each.
+private workFor(
+    length: int,
+    within: (Engine, () -> Outcome) -> Outcome,
+    beside: Engine -> Outcome = _ -> Ok(()),
+) -> int
+  val fonts = LigatureFonts()
+  val engine = Engine.start(fonts, Fixture().page).ok.get
+  val outcome = within(engine, () ->
+    for _ in 1..length
+      engine.text("x")?
+      beside(engine)?
+    Ok(()))
+  assert(outcome.isOk)
+  fonts.setAgain
+
+private asParagraph(engine: Engine, body: () -> Outcome) -> Outcome
+  body()?
+  engine.endParagraph()
+
+private asBox(engine: Engine, body: () -> Outcome) -> Outcome
+  _ = engine.hbox(body = body)?
+  Ok(())
+
+@test("a word that comes letter by letter is not set again as a whole for each of them")
+workOfLetters()
+  for within in [asParagraph, asBox]
+    val (few, many) = (workFor(100, within), workFor(1000, within))
+    assert(many <= 11 * few, s"$few and $many characters")
+
+@test("nor is it where the space factor is set back after each")
+workOfResets()
+  val reset: Engine -> Outcome = engine ->
+    if engine.mode is line: HorizontalMode then line.resetSpaceFactor()
+    Ok(())
+  val (few, many) = (workFor(100, asBox, reset), workFor(1000, asBox, reset))
+  assert(many <= 11 * few, s"$few and $many characters")
+
+@test("a list that is read between two letters has all that was added, and the word goes on")
+readBetweenLetters()
+  val engine = Engine.start(LigatureFonts(), Fixture().page).ok.get
+  val box = engine.hbox(body = () ->
+    for (letter, n) in "self".chars.zipWithIndex
+      engine.text(letter.toString)?
+      engine.mode match
+        line: HorizontalMode -> assertEq(line.items.flatMap(texts).toVector, ["self".take(n + 1)])
+        _ -> fail("not in a line")
+    Ok(())).ok.get
+  assertEq(texts(box), ["self"])
+
+@test("the space after a word in pieces is that of its last character")
+spaceAfterPieces()
+  // how far the space after the pieces stretches, the space factor set back after the first `backAfter` of them
+  spaceAfter(pieces: Vector[string], backAfter: int = 0) -> real
+    val fonts = LigatureFonts()
+    val engine = Engine.start(fonts, Fixture().page).ok.get
+    var found = 0.0
+    val outcome = engine.hbox(body = () ->
+      for (piece, n) in pieces.zipWithIndex
+        engine.text(piece)?
+        if n + 1 == backAfter and engine.mode is line: HorizontalMode then line.resetSpaceFactor()
+      engine.space()?
+      if engine.mode is line: HorizontalMode then found = glueOf(line.items.last).get.stretch
+      Ok(()))
+    assert(outcome.isOk)
+    found
+  val (sentence, word) = (spaceAfter(["end."]), spaceAfter(["end"]))
+  assert(sentence > word)
+  assertEq(spaceAfter(["e", "n", "d", "."]), sentence)
+  // after a capital a stop ends no sentence, unless the factor is set back between them
+  assertEq(spaceAfter(["U", "S", "A", "."]), word)
+  assertEq(spaceAfter(["U", "S", "A", "."], backAfter = 3), sentence)
