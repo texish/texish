@@ -1,0 +1,199 @@
+module texish.project
+
+import avin.fs
+import avin.io.IoError
+import dev.avinlang.hocon
+
+// A manifest that is to be changed: its path, the folder it is in, and its text, or `None` where it is still to be made.
+private data OpenManifest(file: string, folder: string, text: Option[string])
+
+impl OpenManifest
+  private written -> string = text.getOrElse("")
+
+  private name -> string = calledFrom(file, folder)
+
+  // The packages that it names with the text `now`.
+  private packages(now: string, engine: string) -> Result[Vector[PackageEntry], string] =
+    read(now, engine).map(_.packages)
+
+  private read(now: string, engine: string) -> Result[Project, string] =
+    if now.trim.isEmpty then Ok(Project(folder, name))
+    else readManifest(now.utf8, name, folder, engine)
+
+  private resolve(
+      now: string,
+      engine: string,
+      store: PackageStore,
+      sums: PackageSums,
+  ) -> Result[Resolved, string] = resolvePackages(read(now, engine)?, engine, None, store, sums)
+
+  // The text `now` with `entry` in place of what it says of that package, which is `before`.
+  private changed(
+      now: string,
+      entry: PackageEntry,
+      before: Option[PackageEntry],
+      engine: string,
+  ) -> Result[string, string]
+    val versionAlone = entry.version.filter(version ->
+      before.exists(old ->
+        old.version.isDefined and isSame(old with {version = Some(version)}, entry)))
+    val value = valueOf(entry)
+    val next = versionAlone
+      .flatMap(version -> ManifestText(now).putVersion(entry.name, version))
+      .getOrElse(ManifestText(now).put(entry.name, value))
+    if packages(next, engine).ok.flatMap(_.find(_.name == entry.name)).exists(isSame(_, entry))
+        and othersIn(next, packagesSection, entry.name)
+          == othersIn(now, packagesSection, entry.name)
+    then Ok(next)
+    else
+      Err(s"$name says of ${entry.name} what texish cannot change without changing more: write it there yourself, ${entryText(entry.name, value)}")
+
+  private without(now: string, entry: PackageEntry, engine: string) -> Result[string, string]
+    val next = ManifestText(now).remove(entry.name)
+    val others = othersIn(now, packagesSection, entry.name)
+    if packages(next, engine).ok.exists(not _.exists(_.name == entry.name))
+        and othersIn(next, packagesSection, entry.name) == others
+    then Ok(next)
+    else
+      Err(s"$name says of ${entry.name} what texish cannot take out without changing more: take it out yourself")
+
+  // The grammars, color themes and files that it names with the text `now`.
+  private entries(now: string, engine: string) -> Result[Vector[ResourceEntry], string] =
+    read(now, engine).map(_.entries)
+
+  // Whether the text `now` has a section `package`, so that others may use the project as a package.
+  private isOfPackage(now: string) -> bool =
+    hocon.parse(now, manifestName).ok.exists(_.get("package").isDefined)
+
+  // The text `now` with `entry` in place of what it says of that, which is `before`. Where one field is another, only that is changed.
+  private changed(
+      now: string,
+      entry: ResourceEntry,
+      before: Option[ResourceEntry],
+      engine: string,
+  ) -> Result[string, string]
+    val section = entry.kind.section
+    val text = ManifestText(now, section)
+    isRight(next: string) -> bool =
+      entries(next, engine).ok.exists(_.exists(isSame(_, entry)))
+        and othersIn(next, section, entry.name) == othersIn(now, section, entry.name)
+    val value = valueOf(entry)
+    before
+      .flatMap(changedField(_, entry))
+      .flatMap((key, new) -> text.putField(entry.name, key, new))
+      .filter(isRight)
+      .orElse(Some(text.put(entry.name, value)).filter(isRight))
+      .okOr(s"$name says of ${entry.title} what texish cannot change without changing more: write it there yourself, in the section $section, ${entryText(entry.name, value)}")
+
+  private without(now: string, entry: ResourceEntry, engine: string) -> Result[string, string]
+    val section = entry.kind.section
+    val next = ManifestText(now, section).remove(entry.name)
+    val left = entries(next, engine).ok
+    if left.exists(not _.exists(other -> other.kind == entry.kind and other.name == entry.name))
+        and othersIn(next, section, entry.name) == othersIn(now, section, entry.name)
+    then Ok(next)
+    else
+      Err(s"$name says of ${entry.title} what texish cannot take out without changing more: take it out yourself")
+
+  // Writes the text `now`, with the checksums of `sums` that were read, and does `last`. Where any of it fails, all is left as it
+  // was.
+  private write(
+      now: string,
+      sums: Option[PackageSums],
+      last: () -> Result[unit, string] = () -> Ok(()),
+  ) -> Result[unit, string]
+    // packages may have taken a while to come
+    if fs.readText(file).ok != text
+      return Err(s"$name was changed meanwhile, and is left as it is: do it again")
+    val sumsFile = fs.join(folder, sumsName)
+    val sumsBefore = fs.readText(sumsFile).ok
+    val sumsNow = sums.fold(sumsBefore, known -> if known.isTidy then sumsBefore else known.tidied)
+    // a manifest that is reached by a link stays one
+    val place = fs.canonicalize(file).getOrElse(file)
+    keep(sumsFile, sumsBefore, sumsNow)?
+    val done = keep(place, text, if text.isEmpty or now != written then Some(now) else text).flatMap(_ ->
+      val ended = last()
+      if ended.isErr then _ = keep(place, Some(now), text)
+      ended)
+    if done.isErr then _ = keep(sumsFile, sumsNow, sumsBefore)
+    done
+
+// Makes the file, which has the text `before`, have `now`; `None` is no file.
+private keep(file: string, before: Option[string], now: Option[string]) -> Result[unit, string]
+  if before == now then return Ok(())
+  val done = now match
+    Some(text) -> fs.writeTextAtomic(file, text)
+    None -> fs.removeIfExists(file).map(_ -> ())
+  done.mapErr((e: IoError) -> s"cannot write $file: ${e.kind.description}")
+
+// What the entry says, as HOCON.
+private valueOf(entry: PackageEntry) -> string
+  if entry.path is Some(path) then return s"{ path = ${quoted(path)} }"
+  if entry.google is Some(family) then return s"{ google = ${quoted(family)} }"
+  val state = entry.commit
+    .map(id -> s"commit = ${quoted(id)}")
+    .orElse(entry.version.map(version -> s"version = ${quoted(version.toString)}"))
+    .getOrElse("")
+  if entry.address != ownAddress(entry.name) then s"{ git = ${quoted(entry.address)}, $state }"
+  elif entry.version is Some(version) then quoted(version.toString)
+  else s"{ $state }"
+
+// The same for a grammar, a color theme or a file: all that it says, each in its field.
+private valueOf(entry: ResourceEntry) -> string
+  val fields = Buffer[string]()
+  say(key: string, text: string) = fields += s"$key = ${quoted(text)}"
+  if entry.path is Some(path) then say("path", path)
+  entry.source match
+    Some(InRepository(address, state, part)) ->
+      say("git", address)
+      state match
+        Release(version) -> say("version", version.toString)
+        Commit(id) -> say("commit", id)
+      say(if part is FileOf(_) then "file" else "folder", part.path)
+    Some(OnWeb(address, file, checksum)) ->
+      say("url", s"https://$address")
+      if file != fileNameAt(address) then say("name", file)
+      if checksum is Some(sum) then say("sha256", sum.stripPrefix(sumPrefix))
+    None -> ()
+  if entry.extensions is Some(endings)
+    fields += s"extensions = [${endings.map(quoted).mkString(", ")}]"
+  s"{ ${fields.mkString(", ")} }"
+
+// The one field that `old` has to have with another text to be `new`, and that text; `None` where it is not one field.
+private changedField(old: ResourceEntry, new: ResourceEntry) -> Option[(string, string)]
+  val (field, source) = (old.source?, new.source?) match
+    (InRepository(address, Release(_), part), InRepository(_, Release(version), _)) ->
+      (("version", version.toString), InRepository(address, Release(version), part))
+    (InRepository(address, Commit(_), part), InRepository(_, Commit(id), _)) ->
+      (("commit", id), InRepository(address, Commit(id), part))
+    (OnWeb(address, file, Some(_)), OnWeb(_, _, Some(sum))) ->
+      (("sha256", sum.stripPrefix(sumPrefix)), OnWeb(address, file, Some(sum)))
+    _ -> return None
+  Option.when(isSame(old with {source = Some(source)}, new), field)
+
+// Whether the two entries say the same, wherever they stand.
+private isSame(one: ResourceEntry, other: ResourceEntry) -> bool =
+  one with {place = ""} == other with {place = ""}
+
+// All that the text of a manifest says, but of the entry `name` of its section `called`; an error is the same as nothing else.
+private othersIn(text: string, called: string, name: string) -> Option[Vector[(string, string)]]
+  if text.trim.isEmpty then return Some([])
+  val sections = hocon.parse(text, manifestName).ok?.asFields?
+  Some(sections.flatMap(section ->
+    if section.key == called
+      section.value.asFields.getOrElse([]).filter(_.key != name).map(entry ->
+        (s"$called.${entry.key}", shown(entry.value)))
+    else [(section.key, shown(section.value))]).sorted)
+
+// A value as one text, whatever way it was written in.
+private shown(value: hocon.Value) -> string = value.node match
+  hocon.Obj(fields) ->
+    fields
+      .map(field -> s"${quoted(field.key)}:${shown(field.value)}")
+      .sorted
+      .mkString("{", ",", "}")
+  hocon.Arr(items) -> items.map(shown).mkString("[", ",", "]")
+  hocon.Str(text) -> quoted(text)
+  hocon.Num(digits) -> digits
+  hocon.Bool(holds) -> holds.toString
+  hocon.Null -> "null"

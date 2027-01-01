@@ -1,0 +1,239 @@
+module texish.project
+
+import avin.collections.mutable
+import avin.fs
+
+// Changes the grammars, color themes and files that `manifest` names, for an editor of its project, which writes the texts that come of it.
+// A path that is typed counts from the folder `directory`. What is fetched for that is kept in `cache`, and its checksums go into `sums`.
+private class ResourceEditor(
+    manifest: OpenManifest,
+    directory: string,
+    engine: string,
+    cache: PackageCache,
+    sums: PackageSums,
+)
+  // The entries that were asked for, as the command line calls them.
+  private val added = Buffer[string]()
+
+  // What was asked of repositories and hosts already, or read from `sums` before that was changed.
+  private val releases = mutable.Map[string, Vector[Version]]()
+  private val known = mutable.Map[string, Option[string]]()
+
+  // The text `text` of the manifest with what is asked for, and a line that says what came of it. What is named there already gets the
+  // state that is asked for, and keeps its name.
+  add(asked: ResourceRequest, text: string) -> Result[(string, string), string]
+    val listed = manifest.entries(text, engine)?.filter(_.kind == asked.kind)
+    val found = entryFor(asked).mapErr(why -> s"'${asked.written}': $why")?
+    val before = listed.find(isOfOne(_, found))
+    val entry = before.fold(found, old -> asNamed(found, old))
+    val isAdded = added.contains(entry.handle)
+    if isAdded and before.isDefined then return Err(s"${entry.handle} is asked for twice")
+    if before.isEmpty and listed.find(_.name == entry.name) is Some(other)
+      return Err(
+        if isAdded then
+        s"two that are asked for would be ${entry.handle}: add one, change its name in ${manifest.name}, and add the other then"
+        else
+          s"${entry.handle} is in ${manifest.name} already, and is another one, ${whereIs(other)}: change its name there, or take it out with texish remove ${entry.handle}"
+      )
+    added += entry.handle
+    val about = s"${entry.handle} ${whereIs(entry)}"
+    if before is Some(old) and isSame(old, entry)
+      return Ok((text, s"$about is in ${manifest.name} already"))
+    val next = manifest.changed(text, checked(entry, asked)?, before, engine)?
+    Ok((
+      next,
+      before.fold(s"added $about: ${useOf(entry)}", old -> s"$about, was ${stateOf(old)}"),
+    ))
+
+  // The text `text` with the newest release that `entry` may have, or the checksum of the file that is at its address now, where the
+  // manifest has one; and what there is to say of it.
+  update(entry: ResourceEntry, text: string) -> Result[(string, Vector[string]), string] =
+    (entry.path, entry.source) match
+      (Some(path), _) -> Ok((text, [s"${entry.name} is in $path, and stays as it is there"]))
+      (None, Some(InRepository(address, Release(version), part))) ->
+        updateRelease(entry, text, address, version, part)
+      (None, Some(OnWeb(address, file, checksum))) ->
+        updateFile(entry, text, address, file, checksum)
+      _ -> Ok((text, [s"${entry.name} ${whereIs(entry)} stays there"]))
+
+  private updateRelease(
+      entry: ResourceEntry,
+      text: string,
+      address: string,
+      version: Version,
+      part: RepositoryPart,
+  ) -> Result[(string, Vector[string]), string]
+    val there = releases.get(address) match
+      Some(there) -> there
+      None ->
+        val there =
+          cache.releases(address, isOfPart = true).mapErr(why -> s"${entry.name}: $why")?
+        releases(address) = there
+        there
+    val next = there.filter(_.major == version.major).lastOption.getOrElse(version).max(version)
+    val newer = entry with {source = Some(InRepository(address, Release(next), part))}
+    val about = s"${entry.name} ${whereIs(newer)}"
+    val line = if next > version then s"$about, was $version" else s"$about is the newest"
+    val others = there.lastOption.filter(_.major > version.major).toVector.map(last ->
+      s"${entry.name} $last is there too, and is not taken by itself, since its first number is another: to have it write version = \"$last\" in ${manifest.name}")
+    val changed =
+      if next > version then manifest.changed(text, newer, Some(entry), engine)? else text
+    Ok((changed, line +: others))
+
+  private updateFile(
+      entry: ResourceEntry,
+      text: string,
+      address: string,
+      file: string,
+      checksum: Option[string],
+  ) -> Result[(string, Vector[string]), string]
+    val key = sumKeyOf(address)
+    val before = checksum.orElse(known.getOrElseUpdate(address, sums.known(key)))
+    val sum = cache.latest(entry, address, file)?.sum
+    sums.hold(key, sum)
+    val host = hostOf(address)
+    if before == Some(sum) then return Ok((text, [s"${entry.name} is as it was at $host"]))
+    val size = cache.sizeOf(address, file, sum).fold("", sizeShown)
+    val was = before.map(old ->
+      cache.sizeOf(address, file, old).map(sizeShown) match
+        None -> ", was another file"
+        Some(other) -> if other == size then ", was another file of that size" else s", was $other")
+    val changed =
+      if checksum.isEmpty then text
+      else
+        val newer = entry with {source = Some(OnWeb(address, file, Some(sum)))}
+        manifest.changed(text, newer, Some(entry), engine)?
+    Ok((changed, [s"${entry.name}: $size from $host${was.getOrElse("")}"]))
+
+  // `entry` once all that it names is here and is what it is to be. A manifest that others may use says the checksum of a file from the
+  // web. The file is the one that is at the address now.
+  private checked(entry: ResourceEntry, asked: ResourceRequest) -> Result[ResourceEntry, string]
+    val whole = entry.source match
+      Some(OnWeb(address, file, _)) ->
+        val sum = cache
+          .latest(entry, address, file, mayBeOld = true)
+          .mapErr(why -> s"'${asked.written}': $why")?
+          .sum
+        sums.hold(sumKeyOf(address), sum)
+        val said = Option.when(manifest.isOfPackage(manifest.written), sum)
+        entry with {source = Some(OnWeb(address, file, said))}
+      _ -> entry
+    // the entry stands nowhere yet, so a message names what was typed
+    _ = ResourceFinder(manifest.folder, None, cache, sums)
+      .find(whole with {place = s"'${asked.written}'"}, manifest.folder, false)?
+    Ok(whole)
+
+  private entryFor(asked: ResourceRequest) -> Result[ResourceEntry, string]
+    val kind = asked.kind
+    asked.place match
+      OnMachine(written) -> entryOn(kind, written)
+      OnPage(page) ->
+        val (state, part) = cache.shownAt(page)?
+        if part is FolderOf(folder) and kind != Files
+          return Err(if folder
+              == "."
+              then s"this is the page of a whole repository: open the ${kind.noun} in it, and take the address of that page"
+            else s"'$folder' is a folder, and a ${kind.noun} is one file")
+        val called = if part.path == "." then page.address else part.path
+        val name = nameFor(kind, called.split('/').last, part is FolderOf(_))?
+        Ok(ResourceEntry(
+          kind,
+          name,
+          "",
+          source = Some(InRepository(page.address, state, part)),
+        ))
+      AtAddress(address) ->
+        val file = fileNameAt(address)
+        if not isDownloadName(file)
+          return Err(s"the address does not end in the name of a file: write the entry into the section ${kind.section} of ${manifest.name} yourself, with name = \"stations.csv\", or what it is, beside the url")
+        val name = nameFor(kind, file, false)?
+        Ok(ResourceEntry(kind, name, "", source = Some(OnWeb(address, file, None))))
+
+  // The entry of a file on this machine, or of a folder. Links in the path of the folder that it is in are followed, and it keeps its own
+  // name, though that be a link.
+  private entryOn(kind: ResourceKind, written: string) -> Result[ResourceEntry, string]
+    val what = if kind == Files then "file or folder" else "file"
+    val here = fs.canonicalize(directory).getOrElse(directory)
+    val full = fs.normalize(fs.join(here, fromHome(written)))
+    val above = fs.parent(full).flatMap(folder -> fs.canonicalize(folder).ok)
+    val place = (above, fs.fileName(full)) match
+      (Some(folder), Some(file)) -> fs.join(folder, file)
+      _ -> full
+    if not fs.exists(place)
+      val advice =
+        if written.contains("/") and isHost(written.split('/').head) then
+          "; an address begins with https://"
+        else ""
+      return Err(s"there is no such $what$advice")
+    val isFolder = fs.isDir(place)
+    if isFolder and kind != Files
+      return Err(s"that is a folder, and a ${kind.noun} is one file")
+    if fs.isSameFile(place, manifest.folder).getOrElse(false)
+      return Err("that is the folder of the project itself")
+    val name = nameFor(kind, fs.fileName(place).getOrElse(""), isFolder)?
+    val path = fs.relativeTo(place, manifest.folder).getOrElse(place)
+    if path.exists(_.isControl)
+      return Err("its path has a character in it that is none to write")
+    Ok(ResourceEntry(kind, name, "", path = Some(path)))
+
+  // The name for what is called `file`: that without its endings, and without what every color theme has in its name.
+  private nameFor(kind: ResourceKind, file: string, isFolder: bool) -> Result[string, string]
+    val stem = if isFolder then file else file.takeWhile(_ != '.')
+    val own = stem
+      .map(c -> if c.isLetterOrDigit or c == '_' then c else ' ')
+      .split(' ')
+      .filter(_.nonEmpty)
+      .mkString("-")
+      .dropWhile(c -> not c.isLetterOrDigit)
+    val name =
+      if kind == CodeThemes and own.toLower.endsWith(themeEnding) then
+        own.dropRight(themeEnding.charCount)
+      else own
+    if isPackageName(name) then Ok(name)
+    else
+      Err(s"'${plain(file)}' gives no name of letters and digits for it: write the entry into the section ${kind.section} of ${manifest.name} yourself")
+
+private val themeEnding = "-color-theme"
+
+// Whether `old` of a manifest and `new`, which was typed, are one thing, if in another state.
+private isOfOne(old: ResourceEntry, new: ResourceEntry) -> bool =
+  (old.path, new.path) match
+    (Some(one), Some(other)) -> fs.normalize(one) == fs.normalize(other)
+    (_, Some(_)) -> false
+    _ -> (old.source, new.source) match
+      (Some(InRepository(one, _, part)), Some(InRepository(other, _, asked))) ->
+        one == other and part == asked
+      (Some(OnWeb(one, _, _)), Some(OnWeb(other, _, _))) -> one == other
+      _ -> false
+
+// `new` with what its author has said of it in `old`.
+private asNamed(new: ResourceEntry, old: ResourceEntry) -> ResourceEntry = new.source match
+  Some(InRepository(_, _, _)) -> new with {name = old.name, extensions = old.extensions}
+  _ -> old
+
+private stateOf(entry: ResourceEntry) -> string = (entry.path, entry.source) match
+  (Some(path), _) -> s"in $path"
+  (_, Some(InRepository(address, state, _))) -> state.in(address).shown
+  (_, Some(OnWeb(address, _, _))) -> s"from ${hostOf(address)}"
+  _ -> ""
+
+// What `entry` is in, and where that is.
+private whereIs(entry: ResourceEntry) -> string =
+  stateOf(entry) + (entry.source match
+    Some(InRepository(address, _, _)) if entry.path.isEmpty -> s" from $address"
+    _ -> "")
+
+// How a document uses what `entry` names.
+private useOf(entry: ResourceEntry) -> string = entry.kind match
+  Grammars -> raw"\begin{code}[${entry.name}] uses it"
+  CodeThemes -> raw"\set codetheme {${entry.name}} chooses it"
+  Files -> s"files:${entry.name} is its name in the document"
+
+// A size as a reader of files is told of it.
+private sizeShown(bytes: long) -> string =
+  if bytes == 1 then "1 byte"
+  elif bytes < 1000 then s"$bytes bytes"
+  elif bytes < 999500 then s"${(bytes + 500) div 1000} kB"
+  else
+    val tenths = (bytes + 50000) div 100000
+    s"${tenths div 10}.${tenths rem 10} MB"

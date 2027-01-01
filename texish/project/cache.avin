@@ -4,6 +4,7 @@ import avin.crypto.{Sha256, sha256, toHex}
 import avin.fs
 import avin.io.IoError
 import avin.process
+import avin.time.now
 import texish.font.styleOfFile
 
 // A fetched package on this machine: its folder, an absolute path without links, and the checksum of its files.
@@ -110,18 +111,79 @@ class PackageCache(
       return stored(base, markOf(address, file, sum), name).map(kept -> StoredFile(kept, sum))
     if not mayFetch then return Err(s"$name is not on this machine, and --offline fetches nothing")
     val host = hostOf(address)
-    say(s"fetching $name from $host")
-    val bytes = downloads.fetch(address, file).mapErr(why -> reasonOf(why, entry, address))?
-    val sum = checksumOf(bytes)
+    val (bytes, sum) = fromWeb(entry, address, file)?
     if wanted.exists(_ != sum)
       return Err(s"${entry.title}.sha256 is not that of the file at $host, which is ${sum.stripPrefix(sumPrefix)}: it was changed, or another is meant")
     if known.exists(_ != sum) and wanted.isEmpty
       return Err(s"$name is not what texish.sum says: the file at $host was changed; for the one that is there now: ${entry.renewal}")
-    // what was just fetched is the newest, though the same file was here before
-    keep(made, markOf(address, file, sum), name, None, (_, files) ->
+    keepFile(made, name, address, file, bytes, sum)
+
+  // The file that is at `address` now, which `entry` names, under the name `file`, whatever is here. Where that may not be
+  // asked for, and it `mayBeOld`, the newest that is here.
+  private latest(
+      entry: ResourceEntry,
+      address: string,
+      file: string,
+      mayBeOld: bool = false,
+  ) -> Result[StoredFile, string]
+    if not mayFetch
+      return if mayBeOld then download(entry, address, file, None, None)
+        else Err(s"${entry.name}: --offline asks ${hostOf(address)} for nothing")
+    val made = folderFor(entry.name)?
+    val (bytes, sum) = fromWeb(entry, address, file)?
+    keepFile(made, entry.name, address, file, bytes, sum)
+
+  // The size of the file with the checksum `sum` that was at `address`, where that is here.
+  private sizeOf(address: string, file: string, sum: string) -> Option[long] =
+    folder.flatMap(base -> fs.size(fs.join(placeIn(base, markOf(address, file, sum)), file)).ok)
+
+  private fromWeb(
+      entry: ResourceEntry,
+      address: string,
+      file: string,
+  ) -> Result[(Array[byte], string), string]
+    say(s"fetching ${entry.name} from ${hostOf(address)}")
+    val bytes = downloads.fetch(address, file).mapErr(why -> reasonOf(why, entry, address))?
+    Ok((bytes, checksumOf(bytes)))
+
+  private keepFile(
+      made: string,
+      name: string,
+      address: string,
+      file: string,
+      bytes: Array[byte],
+      sum: string,
+  ) -> Result[StoredFile, string]
+    val kept = keep(made, markOf(address, file, sum), name, None, (_, files) ->
       fs.writeBytes(fs.join(files, file), bytes, createParents = true)
-        .mapErr(e -> s"$name cannot be kept: $e"))
-      .map(kept -> StoredFile(kept, sum))
+        .mapErr(e -> s"$name cannot be kept: $e"))?
+    // what was just fetched is the newest, though the same file was here before
+    _ = fs.setModified(kept.folder, now())
+    Ok(StoredFile(kept, sum))
+
+  // What the page `page` shows: a file or a folder in a state of its repository that stays as it is.
+  private shownAt(page: RepositoryPage) -> Result[(PackageState, RepositoryPart), string]
+    val address = page.address
+    val (state, path) = page.place(isFirst ->
+      if not mayFetch then Err(s"--offline asks ${hostOf(address)} for nothing")
+      else repositories.references(address, isFirst).mapErr(why -> reasonOf(why, address, "branches")))?
+    if path.isEmpty and page.isFolder == Some(false)
+      return Err("the address ends before the path of the file")
+    if path.nonEmpty and not isPartPath(path)
+      return Err(s"'${plain(path)}' is no path in a repository")
+    val part = page.isFolder match
+      _ if path.isEmpty -> FolderOf(".")
+      Some(isFolder) -> if isFolder then FolderOf(path) else FileOf(path)
+      None ->
+        if not mayFetch then return Err(s"--offline asks ${hostOf(address)} for nothing")
+        repositories.partAt(state.in(address), path).mapErr(why -> why match
+          NoSuchPart(near) ->
+            s"$address ${state.in(address).shown} has no '$path'"
+              + near.fold("", there -> s"; there is $there")
+          OtherPart(reason) -> reason
+          NoCommit -> s"$address has no commit ${keyOf(state.in(address)).drop(1)}"
+          _ -> reasonOf(why, address, "files"))?
+    Ok((state, part))
 
   override family(
       name: string,
@@ -267,10 +329,7 @@ class PackageCache(
   releases(address: string, isOfPart: bool = false) -> Result[Vector[Version], string] =
     if not mayFetch then Err(s"--offline asks for no releases of $address")
     else
-      repositories.releases(address, isOfPart).mapErr(why -> why match
-        Unreachable -> s"${hostOf(address)} cannot be reached"
-        Failed(reason) -> s"cannot read the releases of $address: $reason"
-        _ -> s"there is no repository $address, or none that all may read")
+      repositories.releases(address, isOfPart).mapErr(reasonOf(_, address, "releases"))
 
   // Whether it is known that `address` has no release: there is no such repository, or none of its tags is one.
   hasNoRelease(address: string) -> bool =
@@ -509,6 +568,12 @@ private reasonOf(why: Unfetched, name: string, source: PackageSource) -> string
     NoSuchPart(_) -> s"$about has not got all its files"
     OtherPart(reason) -> s"$about: $reason"
     Failed(reason) -> s"cannot fetch $about from $address: $reason"
+
+// Why the repository at `address` does not say what its `things` are, such as its releases.
+private reasonOf(why: Unfetched, address: string, things: string) -> string = why match
+  Unreachable -> s"${hostOf(address)} cannot be reached"
+  Failed(reason) -> s"cannot read the $things of $address: $reason"
+  _ -> s"there is no repository $address, or none that all may read"
 
 // Why what `entry` names, the part `part` of `source`, was not fetched.
 private reasonOf(

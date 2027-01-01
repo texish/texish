@@ -1,15 +1,13 @@
 module texish.project
 
 import avin.fs
-import avin.io.IoError
 import avin.process
-import dev.avinlang.hocon
 import texish.font.staticFolder
 
 // What a command did: a line for each thing, and what is to be warned of in the manifest.
 data Done(lines: Vector[string], warnings: Vector[string] = [])
 
-// Changes which packages the project of the folder `directory` has. `engine` is the version of texish, and `cache` has the
+// Changes which packages the project of the folder `directory` has, and which grammars, color themes and files. `engine` is the version of texish, and `cache` has the
 // packages, and fetches them. `whyNone` says of the name of a package that has no repository, or no release, what it is instead,
 // where that is known.
 //
@@ -22,7 +20,7 @@ class ProjectEditor(
     cache: PackageCache,
     whyNone: string -> Option[string] = _ -> None,
 )
-  // Names the packages in the manifest, each in the state that is asked for or in its newest release. One that is named there
+  // Names the packages in the manifest, and what else is asked for, each in the state that is asked for or in its newest release. One that is named there
   // already gets that state, and a name alone means the repository that the manifest has for it. Without a manifest one is
   // made in the folder.
   add(requests: Vector[PackageRequest]) -> Result[Done, string]
@@ -37,7 +35,13 @@ class ProjectEditor(
     val sums = readSums(manifest.folder)?
     var text = manifest.written
     var added: Vector[string] = []
+    val resources = ResourceEditor(manifest, directory, engine, cache, sums)
     for request in requests
+      if request is ForResource(asked)
+        val (next, line) = resources.add(asked, text)?
+        text = next
+        lines += line
+        continue
       val (entry, family) = entryOf(request, listed, manifest.folder)?
       if added contains entry.name then return Err(s"${entry.name} is asked for twice")
       added = added :+ entry.name
@@ -61,14 +65,17 @@ class ProjectEditor(
       family.foreach(sums.hold)
     finish(manifest, text, lines, sums)
 
-  // Takes the packages, by their names or addresses, out of the manifest. It asks no network.
+  // Takes the packages, by their names or addresses, out of the manifest, and others by a name such as `grammar:klingon`. It asks no
+  // network.
   remove(names: Vector[string]) -> Result[Done, string]
     val manifest = opened()?
-    val listed = manifest.packages(manifest.written, engine)?
-    val removed = entriesOf(names, listed, manifest)?
+    val project = manifest.read(manifest.written, engine)?
+    val (removed, resources) = chosenBy(names, project, manifest)?
     var text = manifest.written
     for entry in removed do text = manifest.without(text, entry, engine)?
-    val lines = removed.map(entry -> s"removed ${described(entry)}").toBuffer()
+    for entry in resources do text = manifest.without(text, entry, engine)?
+    val lines = (removed.map(entry -> s"removed ${described(entry)}")
+      ++ resources.map(entry -> s"removed ${entry.handle} ${whereIs(entry)}")).toBuffer()
     val store = storeOf(manifest.folder, cache)?
     // where they cannot all be read now, that is no reason to keep one
     val sums = readSums(manifest.folder)?
@@ -84,15 +91,17 @@ class ProjectEditor(
         []
     Ok(Done(lines.toVector, warnings))
 
-  // Names the newest release of the packages, or of all, whose first number is that of the version named now. Of a newer one with
-  // another first number it says that it is there.
+  // Names the newest release of the packages and the rest that `names` are of, or of all, whose first number is that of the version named now. Of a newer one with
+  // another first number it says that it is there. A file from the web is fetched anew.
   update(names: Vector[string]) -> Result[Done, string]
     val manifest = opened()?
-    val listed = manifest.packages(manifest.written, engine)?
-    val chosen = if names.isEmpty then listed else entriesOf(names, listed, manifest)?
+    val project = manifest.read(manifest.written, engine)?
+    val (chosen, resources) =
+      if names.isEmpty then (project.packages, project.entries)
+      else chosenBy(names, project, manifest)?
     val lines = Buffer[string]()
     val sums = readSums(manifest.folder)?
-    if chosen.isEmpty then lines += s"${manifest.name} names no packages"
+    if chosen.isEmpty and resources.isEmpty then lines += s"${manifest.name} names no packages"
     var text = manifest.written
     for entry in chosen
       (entry.path, entry.version) match
@@ -123,11 +132,15 @@ class ProjectEditor(
           if releases.lastOption is Some(last) and last.major > version.major
             val other = addedAs(entry.name, Released(entry.address, last)).getOrElse("")
             lines += s"${entry.name} $last is there too, and is not taken by itself, since its first number is another and its macros may mean something else: texish add $other"
-    val hasNewFamily = chosen.exists(_.google.isDefined) and not sums.isAsRead
-    if text == manifest.written and not hasNewFamily then return Ok(Done(lines.toVector))
+    val editor = ResourceEditor(manifest, directory, engine, cache, sums)
+    for entry in resources
+      val (next, said) = editor.update(entry, text)?
+      text = next
+      lines addAll said
+    if text == manifest.written and sums.isAsRead then return Ok(Done(lines.toVector))
     finish(manifest, text, lines, sums)
 
-  // Says which packages the project uses, in which version, and why each is there.
+  // Says which packages the project uses, in which version, and why each is there; and then the same of the rest that is named.
   list() -> Result[Done, string]
     val manifest = opened()?
     val project = findProject(directory, engine, cache = cache)?.okOr(missing)?
@@ -137,7 +150,13 @@ class ProjectEditor(
         user.fold(s"named in ${manifest.name}", name -> s"needed by $name") + other)
       s"${described(used, project)}: ${reasons.mkString(", ")}")
     val none = s"${manifest.name} names no packages; those that are part of texish need no entry"
-    Ok(Done(if lines.isEmpty then [none] else lines, project.warnings))
+    val own = project.entries.map(entry ->
+      s"${entry.handle} ${whereIs(entry)}: named in ${manifest.name}")
+    val brought = project.used.flatMap(package ->
+      package.resources.map(thing ->
+        s"${thing.kind.word}:${thing.name}: needed by ${package.name}"))
+    val all = lines ++ own ++ brought
+    Ok(Done(if all.isEmpty then [none] else all, project.warnings))
 
   // Copies all that is fetched for the project into its folder `vendor`, and takes out of that what it uses no more.
   vendor() -> Result[Done, string]
@@ -189,6 +208,28 @@ class ProjectEditor(
 
   private opened() -> Result[OpenManifest, string] = open()?.okOr(missing)
 
+  // The packages, and the grammars, color themes and files, that `names` are of, each once.
+  private chosenBy(
+      names: Vector[string],
+      project: Project,
+      manifest: OpenManifest,
+  ) -> Result[(Vector[PackageEntry], Vector[ResourceEntry]), string]
+    val packages = Buffer[string]()
+    val resources = Buffer[ResourceEntry]()
+    for name in names
+      kindIn(name)? match
+        None -> packages += name
+        Some((kind, called)) ->
+          val there = project.entries.filter(_.kind == kind)
+          resources += there
+            .find(_.name == called)
+            .okOr(s"${manifest.name} names no ${kind.noun} '${plain(called)}'"
+              + (if there.isEmpty then "" else s"; there is ${there.map(_.name).mkString(", ")}"))?
+    for name in packages if not project.packages.exists(_.name == name)
+      if project.entries.find(_.name == name) is Some(entry)
+        return Err(s"${manifest.name} names no package '$name'; the ${entry.kind.noun} of that name is ${entry.handle}")
+    Ok((entriesOf(packages.toVector, project.packages, manifest)?, resources.toVector.distinct))
+
   // The entries that `names` are the names or the addresses of, each once.
   private entriesOf(
       names: Vector[string],
@@ -221,6 +262,7 @@ class ProjectEditor(
       val name = listed.find(_.address == address).fold(fs.fileName(address).getOrElse(""), _.name)
       fetchedEntry(name, address, state).map(entry -> (entry, None))
     FamilyOfGoogle(family) -> familyEntry(family, listed)
+    ForResource(asked) -> Err(s"'${asked.written}' is no package")
 
   // The entry of the family that Google Fonts has as `family`, or by that name with capitals. It keeps the name that the
   // manifest has for it.
@@ -355,123 +397,3 @@ private stateOf(entry: PackageEntry) -> string = (entry.path, entry.google) matc
 private from(entry: PackageEntry) -> string =
   if entry.path.isDefined or entry.address == ownAddress(entry.name) then ""
   else s" from ${entry.address}"
-
-// A manifest that is to be changed: its path, the folder it is in, and its text, or `None` where it is still to be made.
-private data OpenManifest(file: string, folder: string, text: Option[string])
-
-impl OpenManifest
-  private written -> string = text.getOrElse("")
-
-  private name -> string = calledFrom(file, folder)
-
-  // The packages that it names with the text `now`.
-  private packages(now: string, engine: string) -> Result[Vector[PackageEntry], string] =
-    read(now, engine).map(_.packages)
-
-  private read(now: string, engine: string) -> Result[Project, string] =
-    if now.trim.isEmpty then Ok(Project(folder, name))
-    else readManifest(now.utf8, name, folder, engine)
-
-  private resolve(
-      now: string,
-      engine: string,
-      store: PackageStore,
-      sums: PackageSums,
-  ) -> Result[Resolved, string] = resolvePackages(read(now, engine)?, engine, None, store, sums)
-
-  // The text `now` with `entry` in place of what it says of that package, which is `before`.
-  private changed(
-      now: string,
-      entry: PackageEntry,
-      before: Option[PackageEntry],
-      engine: string,
-  ) -> Result[string, string]
-    val versionAlone = entry.version.filter(version ->
-      before.exists(old ->
-        old.version.isDefined and isSame(old with {version = Some(version)}, entry)))
-    val value = valueOf(entry)
-    val next = versionAlone
-      .flatMap(version -> ManifestText(now).putVersion(entry.name, version))
-      .getOrElse(ManifestText(now).put(entry.name, value))
-    if packages(next, engine).ok.flatMap(_.find(_.name == entry.name)).exists(isSame(_, entry))
-        and othersIn(next, entry.name) == othersIn(now, entry.name)
-    then Ok(next)
-    else
-      Err(s"$name says of ${entry.name} what texish cannot change without changing more: write it there yourself, ${entryText(entry.name, value)}")
-
-  private without(now: string, entry: PackageEntry, engine: string) -> Result[string, string]
-    val next = ManifestText(now).remove(entry.name)
-    val others = othersIn(next, entry.name)
-    if packages(next, engine).ok.exists(not _.exists(_.name == entry.name)) and others == othersIn(
-      now,
-      entry.name,
-    )
-    then Ok(next)
-    else
-      Err(s"$name says of ${entry.name} what texish cannot take out without changing more: take it out yourself")
-
-  // Writes the text `now`, with the checksums of `sums` that were read, and does `last`. Where any of it fails, all is left as it
-  // was.
-  private write(
-      now: string,
-      sums: Option[PackageSums],
-      last: () -> Result[unit, string] = () -> Ok(()),
-  ) -> Result[unit, string]
-    // packages may have taken a while to come
-    if fs.readText(file).ok != text
-      return Err(s"$name was changed meanwhile, and is left as it is: do it again")
-    val sumsFile = fs.join(folder, sumsName)
-    val sumsBefore = fs.readText(sumsFile).ok
-    val sumsNow = sums.fold(sumsBefore, known -> if known.isTidy then sumsBefore else known.tidied)
-    // a manifest that is reached by a link stays one
-    val place = fs.canonicalize(file).getOrElse(file)
-    keep(sumsFile, sumsBefore, sumsNow)?
-    val done = keep(place, text, if text.isEmpty or now != written then Some(now) else text).flatMap(_ ->
-      val ended = last()
-      if ended.isErr then _ = keep(place, Some(now), text)
-      ended)
-    if done.isErr then _ = keep(sumsFile, sumsNow, sumsBefore)
-    done
-
-// Makes the file, which has the text `before`, have `now`; `None` is no file.
-private keep(file: string, before: Option[string], now: Option[string]) -> Result[unit, string]
-  if before == now then return Ok(())
-  val done = now match
-    Some(text) -> fs.writeTextAtomic(file, text)
-    None -> fs.removeIfExists(file).map(_ -> ())
-  done.mapErr((e: IoError) -> s"cannot write $file: ${e.kind.description}")
-
-// What the entry says, as HOCON.
-private valueOf(entry: PackageEntry) -> string
-  if entry.path is Some(path) then return s"{ path = ${quoted(path)} }"
-  if entry.google is Some(family) then return s"{ google = ${quoted(family)} }"
-  val state = entry.commit
-    .map(id -> s"commit = ${quoted(id)}")
-    .orElse(entry.version.map(version -> s"version = ${quoted(version.toString)}"))
-    .getOrElse("")
-  if entry.address != ownAddress(entry.name) then s"{ git = ${quoted(entry.address)}, $state }"
-  elif entry.version is Some(version) then quoted(version.toString)
-  else s"{ $state }"
-
-// All that the text of a manifest says, but of the package `name`; an error is the same as nothing else.
-private othersIn(text: string, name: string) -> Option[Vector[(string, string)]]
-  if text.trim.isEmpty then return Some([])
-  val sections = hocon.parse(text, manifestName).ok?.asFields?
-  Some(sections.flatMap(section ->
-    if section.key == packagesSection
-      section.value.asFields.getOrElse([]).filter(_.key != name).map(entry ->
-        (s"$packagesSection.${entry.key}", shown(entry.value)))
-    else [(section.key, shown(section.value))]).sorted)
-
-// A value as one text, whatever way it was written in.
-private shown(value: hocon.Value) -> string = value.node match
-  hocon.Obj(fields) ->
-    fields
-      .map(field -> s"${quoted(field.key)}:${shown(field.value)}")
-      .sorted
-      .mkString("{", ",", "}")
-  hocon.Arr(items) -> items.map(shown).mkString("[", ",", "]")
-  hocon.Str(text) -> quoted(text)
-  hocon.Num(digits) -> digits
-  hocon.Bool(holds) -> holds.toString
-  hocon.Null -> "null"
