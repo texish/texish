@@ -186,7 +186,8 @@ Ash & 4.25 & Text in a column of this width goes on in further lines. \\
 An image is `\includegraphics[width=0.5\linewidth]{bell.png}`. Data from a file: `\set rows = {readdata("bells.csv")}`, then
 `\datatable{rows}`, or a loop with `\r.name` for a column of the name `name`.
 
-The usual settings, each `\set name {…}`: `parindent`, `parskip`, `baselineskip`, `language`, `linkcolor`, `codebackground`.
+The usual settings, each `\set name {…}`: `parindent`, `parskip`, `baselineskip`, `linkcolor`, `codebackground`. The language
+is chosen with `\selectlanguage{fr}`.
 In a drawing or a table a color is a name of the web, `navy`, or a code, `#14213d`.
 
 ## The packages
