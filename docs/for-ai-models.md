@@ -83,6 +83,8 @@ The document calls such a file `files:stations`, and one in a folder `files:maps
 | a style of `minted`, `\lstset` | `\set codetheme {dracula}`, with `\set codebackground {theme}` for its background; a theme file of VS Code, `harbor-color-theme.json`, beside the document or in `codethemes/` is `harbor` |
 | `\lstdefinelanguage` | a TextMate grammar, `klingon.tmLanguage.json`, beside the document or in `grammars/`; its `fileTypes` serve `\codefile` |
 | `tikzpicture` | `\picture{…}`, or the packages `diagram`, `plot`, `circuit` |
+| `\usepackage{algorithm}` `\usepackage{algpseudocode}` | `\usepackage{algorithm}` alone has both, and the commands of `algpseudocode` |
+| `algorithm2e`, `\STATE` `\IF` | the package `algorithm`, which has the commands of `algpseudocode`; a word is set anew with `\renewcommand` |
 | `\bibliography{refs}` | `\usepackage{bibliography}`, `\addbibresource{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
 | `\bm{x}`, `\DeclareMathOperator` | `\boldsymbol{x}`, `\operatorname{lcm}` |
@@ -215,6 +217,7 @@ other.
 | `letter` | letters | `\address{Ann Lee \\ 4 Harbor Street} \begin{letter}[date={May 4, 2027}, greeting={Dear Mr. Hale,}, closing={Yours sincerely,}]{The Harbor Office \\ Quay 2} The gate does not close. \end{letter}`; without `date` it has the date of `\date`, or else that of the day |
 | `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry}[Engineer, place=Harbor Office, dates=2021–2027] Rebuilt the bells. \end{entry}` |
 | `slides` | a talk | `\title{Bells} \author{Ann Lee} \titlepage \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
+| `algorithm` | pseudocode, as with `algpseudocode` | `\begin{algorithm} \caption{Countdown} \begin{algorithmic}[1] \While{$n > 0$} \State $n \gets n - 1$ \Comment{one less} \EndWhile \State \Return $n$ \end{algorithmic} \end{algorithm}`; without `[t]` it stands where it is written. Blocks of your own are `\newalgorithmblock{Name}{EndName}[c]{first line}{last line}` |
 | `bibliography` | citations from BibTeX, | `\addbibresource{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
 | `box` | framed boxes over pages | `\begin{framed}[For the night shift] Words. \end{framed}` |
 | `math` | theorems, proofs | `\begin{theorem}[Euclid]\label{e} There are infinitely many primes. \end{theorem} \begin{proof} Multiply, and add 1. \end{proof}` |

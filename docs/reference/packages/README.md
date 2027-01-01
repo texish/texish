@@ -17,7 +17,8 @@ The links are set by `tools/docs-commands.zsh --write`; the words are written he
 | | [`resume`](https://github.com/texish/resume/blob/v1.1.0/README.md) | what someone has done, on a page or two |
 | | [`slides`](https://github.com/texish/slides/blob/v1.1.0/README.md) | a talk |
 | | [`usfm`](https://github.com/texish/usfm/blob/v1.1.0/README.md) | Scripture from a USFM file |
-| Parts of a document | [`bibliography`](https://github.com/texish/bibliography/blob/v1.1.0/README.md) | citations and lists of works, from BibTeX |
+| Parts of a document | [`algorithm`](https://github.com/texish/algorithm/blob/v1.0.0/README.md) | algorithms in pseudocode, with a float and a list of them |
+| | [`bibliography`](https://github.com/texish/bibliography/blob/v1.1.0/README.md) | citations and lists of works, from BibTeX |
 | | [`box`](https://github.com/texish/box/blob/v1.1.0/README.md) | framed and tinted boxes that go over pages |
 | | [`exercises`](https://github.com/texish/exercises/blob/v1.1.0/README.md) | exercises, with the solutions at the back |
 | | [`glossary`](https://github.com/texish/glossary/blob/v1.1.0/README.md) | terms and abbreviations |
