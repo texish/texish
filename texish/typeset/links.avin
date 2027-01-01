@@ -2,9 +2,9 @@ module texish.typeset
 
 import avin.regex.Regex
 import texish.engine.AsRead
-import texish.lang.{Body, Options, Setting}
+import texish.lang.{Body, Bracket, Options, Setting}
 import texish.lang.{Outcome, Position, TexishError, Token, Value, failure, meantBy}
-import texish.layout.{Color, LinkTarget, textOf}
+import texish.layout.{Box, Color, LinkTarget, textOf}
 
 // Links in a document, the outline that is shown beside it, and what it says of itself.
 private registerLinks(t: Typesetting)
@@ -14,12 +14,13 @@ private registerLinks(t: Typesetting)
     [Options(["optional"], ["optional"]), Setting, Body()],
     (_, place) -> setLink(t, place),
   )
+  p.registerInLine("hyperref", [Bracket, Body()], (_, place) -> setLabelLink(t, place))
 
   // `\hypertarget{name}{…}`: content that a `\hyperlink` leads to.
   p.register("hypertarget", (_, place) ->
-    val name = t.textArgument(place)?
+    val target = targetHere(t, place)?
     val body = t.contentArgument(place, braces = true)?
-    t.addPoint(t.navigation.mark(LinkPoint(name)))?
+    t.addPoint(target)?
     p.processClosed(body))
 
   // `\pdfbookmark[level]{title}{name}`: an item of the outline that is in no list of contents. The name, which may be left
@@ -34,7 +35,7 @@ private registerLinks(t: Typesetting)
     val level = t.amountOption("pdfbookmark", given, "level", place, "a number")?.fold(0, _.toInt)
     val title = t.titleArgument(place)?.plain
     if p.peekToken() is Token.BeginGroup(_)
-      t.addPoint(t.navigation.mark(LinkPoint(t.textArgument(place)?)))?
+      t.addPoint(targetHere(t, place)?)?
     if inOutline(t, level)? then t.addPoint(t.navigation.mark(OutlinePoint(level, title)))
     else Ok(()))
 
@@ -48,6 +49,15 @@ private registerLinks(t: Typesetting)
       else recordInfo(t, name.stripPrefix("pdf"), value, place)
     Ok(()))
 
+// Reads the name of a place that links lead to, and answers its landmark. One name for two places is reported, as with
+// labels: the later has it. What is only measured or printed again names nothing.
+private targetHere(t: Typesetting, place: Option[Position]) -> Result[Box, TexishError]
+  val (name, site) = readName(t, place)?
+  if not t.isRepeated and not t.handler.isRehearsal and t.navigation.namedElsewhere(name, site)
+    val warn = t.engine.reporter(None)
+    warn(s"target '$name' is defined more than once; every link to it leads to the last")
+  Ok(t.navigation.mark(LinkPoint(name)))
+
 // `\hyperlink{destination}{…}`: content that is a link to a place in this document. As a value it is its text, taken
 // as it is written: `6-2` is a page and no subtraction.
 //
@@ -58,15 +68,49 @@ private setLink(t: Typesetting, place: Option[Position]) -> Outcome
     .isOn("optional")
   val destination = t.textArgument(place)?
   val body = t.contentArgument(place, braces = true)?
-  if not t.handler.outputSuppressed and not t.handler.capturing
-    if not isOptional
-      t.warnIfNowhere(place, () ->
-        val there = t.navigation.destinations
-        Option.when(
-          not there.contains(destination) and not t.references.isEntryDest(destination),
-          s"\\hyperlink: there is no target '$destination'${meantBy(destination, there.keys.toVector)}",
-        ))
-    return t.link(LinkTarget.Within(destination), () -> t.processor.processClosed(body))
+  if t.handler.outputSuppressed or t.handler.capturing then return setWords(t, body)
+  if not isOptional
+    t.warnIfNowhere(place, () ->
+      val there = t.navigation.destinations
+      val advice =
+        if t.references.isLocal(destination)
+          s"; \\hyperref[$destination]{…} links to the label '$destination'"
+        else meantBy(destination, there.keys.toVector)
+      Option.when(
+        not there.contains(destination) and not t.references.isEntryDest(destination),
+        s"\\hyperlink: there is no target '$destination'$advice",
+      ))
+  t.link(LinkTarget.Within(destination), () -> t.processor.processClosed(body))
+
+// `\hyperref[label]{…}`: content that is a link to the place of a `\label`, and its text as a value. The words are no link
+// where the label is in another document, or is nowhere, which is warned of.
+private setLabelLink(t: Typesetting, place: Option[Position]) -> Outcome
+  val name = t.processor.readOptionalValue()? match
+    Some(tokens) -> t.processor.evalTokensExpr(tokens, place)?.toString.trim
+    None -> ""
+  if name.isEmpty
+    return failure(
+      raw"\hyperref has a label in brackets, \hyperref[label]{words}; a link to an address is \href{https://…}{words}",
+      place,
+    )
+  val body = t.contentArgument(place, braces = true)?
+  if t.handler.outputSuppressed or t.handler.capturing then return setWords(t, body)
+  val command = t.speaking("hyperref")
+  t.warnIfNowhere(place, () ->
+    val there = t.navigation.destinations
+    if there contains labelDestination(name) then None
+    elif t.references.isLocal(name) then
+      Some(s"\\$command: the label '$name' is on no page that is known")
+    elif t.references.isKnown(name) then None
+    elif there contains name then
+      Some(
+        s"\\$command: there is no label '$name'; \\hyperlink{$name}{…} links to the target '$name'"
+      )
+    else Some(s"\\$command: there is no label '$name'"))
+  linkToLabel(t, name, () -> t.processor.processClosed(body))
+
+// The content of a link where it is collected as a value: its text as it is written, if it is only text.
+private setWords(t: Typesetting, body: Vector[Token]) -> Outcome
   val plain = body.forall(match
     Token.Text(_, _) | Token.Space(_, _) | Token.BeginGroup(_) | Token.EndGroup(_) -> true
     _ -> false

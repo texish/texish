@@ -57,6 +57,7 @@ the commands do on a line before the first, so look there before you say these a
 | `\documentclass{article}` | `\usepackage{document}`; `\usepackage{book}` has `\chapter` |
 | `\usepackage{graphicx}` | nothing: images, colors, links, tables, formulas and code are in the engine. `\usepackage{name}` loads one of [the packages below](#the-packages), and there are no others |
 | `\begin{document}` `\end{document}` | nothing |
+| `\usepackage{hyperref}` | nothing. `\href{https://…}{words}`, `\url{https://…}`, `\hyperref[label]{words}`, `\hypertarget` and `\hyperlink` are there. An address begins with its scheme, `https://` or `mailto:`, or it is taken for a file beside the PDF |
 | `% a comment` | `// a comment`. A `%` is printed. In an address use `\url{…}` |
 | `\newcommand{\greet}[2][Ann]{#1 greets #2}` | it works; with names it is clearer, and takes more than one option: `\newcommand{\greet}[who=Ann, whom]{\who{} greets \whom}`, called `\greet{Eve}` or `\greet[who=Bob]{Eve}` |
 | `\newcommand*{\greet}{…}` | `\newcommand{\greet}{…}` |
