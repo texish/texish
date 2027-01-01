@@ -166,7 +166,9 @@ In LaTeX it floats by itself, and people write `[H]` to stop that. Here it is th
 
 `algorithmic` also stands alone, without a number and a caption, between two paragraphs, in an item of a list, in a box.
 
-**Over several pages.** Each statement is a box, and the page may end between two. It does not end after the first line of a block, nor before its last, nor between the caption and the first line. A
+**Over several pages.** Each statement is a box, and the page may end between two. It does not end after the first line of a block, nor before its last.
+The caption, the `\Require`, `\Ensure`, `\Input` and `\Output` at the beginning and the first two numbered lines stay together; where fewer than two lines are numbered, any two count. The last two lines stay together too, with the rule
+below them. With `algorithmends` false the last statement of a block stays with the line before it, as its end would. An algorithm that is too short for all this stays whole. Only lines that stand together and are higher than a page are divided all the same. A
 single statement is never divided. The rules are at the beginning and at the end only, and the cut is open, as that of a `framed` box. `algorithmkeeplines`, like `codekeeplines`, keeps short ones on one page.
 
 ## The look
@@ -281,7 +283,7 @@ An `\Endif` is `Unknown command: \Endif`, from texish itself; it would do well t
 - **`\begin{algorithmic}`** sets the state: the step, the line, the blocks that are open (a list of names with their lines), and whether a line is open. It is a `\newenvironment[endinpar]`. The lines
   are collected in a box and set out with `\unvbox` at the end, for by then their number is known, by which `algorithmkeeplines` goes.
 - **Each command that begins a line** closes the one before it and opens a box with `\beginvbox`. The text after it is read straight into the box, so it is no argument: `\verb`, footnotes, labels and formulas work.
-- **Closing a line** puts the box beside its number and its guides, top line to top line. The guides are rules as high and as deep as the box, and the boxes touch, so the guides have no gaps.
+- **Closing a line** puts the box beside its number and its guides, top line to top line. The guides are rules as high and as deep as the box, and the boxes touch, so the guides have no gaps. The line then waits until the next one is closed or the algorithm ends, for only then it is known whether it is the last and the page may end above it.
 - **Blocks** are a stack. An opening command puts its name on it *before* the box is opened, since what is set in a box ends with it. All the built-in blocks are made with the code of `\newalgorithmblock`.
 - **The caption** is `document`'s, with a `\captionlayout` of its own that keeps it in a box. The body of the float is collected too, and the rules, the caption and the body are set out at the end.
 - **The float** is made as `listing` is, with the code that both share: `\begincaptioned[places]{counter}{word}{list}{above}` and `\endcaptioned{below}` of `document`.
