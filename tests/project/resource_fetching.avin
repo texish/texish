@@ -3,7 +3,11 @@ module tests.project
 // Parts of repositories that a manifest names: grammars, color themes and files. No test reaches the network.
 import avin.fs
 import avin.process.Command
-import texish.project.{CodeThemes, Files, Grammars, PackageCache, Project, Repositories}
+import avin.time.millis
+
+import texish.project.{
+  CodeThemes, Files, Grammars, PackageCache, Patience, Project, Repositories
+}
 
 private val syntaxAt = "github.com/ann/klingon-syntax"
 private val mapsAt = "github.com/ann/harbor-maps"
@@ -263,7 +267,15 @@ includedThemes()
         ("themes/dark_vs.json", "{ \"include\": \"../base/base.json\", \"colors\": {} }"),
         ("base/base.json", "{ \"include\": \"../themes/dark_plus.json\", \"colors\": {} }"),
         ("themes/away.json", "{ \"include\": \"../../../etc/passwd\", \"colors\": {} }"),
-        ("themes/data.json", "{ \"include\": \"./dark_vs.json\" }"),
+        ("themes/plain.json", "/* the same */ { \"include\": \"./own.json\" }"),
+        ("themes/own.json", "{ \"tokenColors\": \"./rules.json\", \"colors\": {} }"),
+        ("themes/rules.json", "{ \"tokenColors\": [] }"),
+        (
+          "themes/both.json",
+          "{ \"include\": \"./rules.json\", \"tokenColors\": \"../base/rules.tmTheme\" }",
+        ),
+        ("base/rules.tmTheme", "<plist><dict/></plist>"),
+        ("themes/none.json", "{ \"include\": \"\", \"tokenColors\": [] }"),
       ],
     )
     shelf.git(mapsAt, "config", "uploadpack.allowFilter", "true")
@@ -283,7 +295,124 @@ includedThemes()
       ["base/base.json", "themes/dark_plus.json", "themes/dark_vs.json"],
     )
     assertEq(kept("away.json"), ["themes/away.json"])
-    assertEq(kept("data.json"), ["themes/data.json"]))
+    assertEq(
+      kept("plain.json"),
+      ["themes/own.json", "themes/plain.json", "themes/rules.json"],
+    )
+    assertEq(
+      kept("both.json"),
+      ["base/rules.tmTheme", "themes/both.json", "themes/rules.json"],
+    )
+    assertEq(kept("none.json"), ["themes/none.json"]))
+
+// Runs git in the repository at `address` with `input`, and answers what it writes.
+private gitWith(shelf: Shelf, address: string, input: string, arguments: string*) -> string
+  val about = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"]
+  Command("git", (about ++ arguments)*)
+    .inDir(shelf.folderOf(address))
+    .withEnv("GIT_CONFIG_NOSYSTEM", "1")
+    .withEnv("GIT_CONFIG_GLOBAL", "/dev/null")
+    .withInput(input)
+    .output()
+    .get
+    .strip
+
+// Releases 1.0.0 of the repository at `address` with a folder that has ten of itself in it, `depth` deep, and at the end `last`. It
+// has as many folders as that is deep, and the list of it ten times as many lines with each.
+private releaseNested(shelf: Shelf, address: string, depth: int, last: string)
+  _ = shelf.release(address, "", [("a.txt", "a")])
+  var tree = gitWith(shelf, address, last, "mktree")
+  for _ in 1..depth
+    val lines = (0..9).map(i -> s"040000 tree $tree\t$i\n").mkString("")
+    tree = gitWith(shelf, address, lines, "mktree")
+  val blob = shelf.git(address, "rev-parse", "HEAD:a.txt").strip
+  val root = gitWith(
+    shelf,
+    address,
+    s"100644 blob $blob\ta.txt\n100644 blob $blob\ttexish.hocon\n040000 tree $tree\tdeep\n",
+    "mktree",
+  )
+  val commit = gitWith(shelf, address, "", "commit-tree", root, "-m", "x")
+  shelf.git(address, "tag", "--force", "v1.0.0", commit)
+
+@test("a repository of few bytes with files or folders without end is given up")
+endlessLists()
+  withShelf(shelf ->
+    val signsAt = "github.com/ann/signs"
+    // the empty file, which git knows without having it
+    _ = shelf.release(mapsAt, "", [("none", "")])
+    val none = shelf.git(mapsAt, "rev-parse", "HEAD:none").strip
+    _ = shelf.release(signsAt, "", [("none", "")])
+    for last in [s"100644 blob $none\tnone\n", ""]
+      for address in [mapsAt, signsAt] do releaseNested(shelf, address, 12, last)
+      for what in ["folder = \".\"", "file = a.txt"]
+        assertEq(
+          shelf.problem(maps(what)),
+          s"project/texish.hocon:2: cannot fetch maps 1.0.0 from $mapsAt: the list of its files has more than 64 megabytes",
+        )
+      assertEq(
+        shelf.problem(naming(asking("signs", "1.0.0"))),
+        s"project/texish.hocon:2: cannot fetch signs 1.0.0 from $signsAt: the list of its files has more than 64 megabytes",
+      )
+    assertEq(shelf.sums(), [])
+    // where there are only many, one file of them can still be had, and not all
+    releaseNested(shelf, mapsAt, 5, s"100644 blob $none\tnone\n")
+    assert(shelf.project(maps("file = \"deep/0/1/2/3/4/none\"")).isOk)
+    assertEq(
+      shelf.problem(maps("folder = deep")),
+      s"project/texish.hocon:2: cannot fetch maps 1.0.0 from $mapsAt: it holds more than 50000 files",
+    ))
+
+@test("there is a bound to the bytes that a fetch brings, and to its time")
+boundedFetch()
+  withShelf(shelf ->
+    // numbers that do not pack well
+    var last: long = 7
+    val noise = (1..60000).toVector.map(_ ->
+      last = (last * 48271) rem 65537
+      last.toString).mkString("")
+    _ = shelf.release(mapsAt, "1.0.0", [("a.txt", "a"), ("noise.txt", noise)])
+    bounded(patience: Patience, mostSent: long) -> PackageCache = PackageCache(
+      Some(shelf.cacheFolder),
+      Repositories(
+        shelf.prefix,
+        "file",
+        {"PATH": "/usr/bin:/bin"},
+        patience = patience,
+        mostSent = mostSent,
+      ),
+    )
+    assertEq(
+      shelf.problem(maps("file = noise.txt"), bounded(Patience(), 20000)),
+      s"project/texish.hocon:2: cannot fetch maps 1.0.0 from $mapsAt: it sends more than 0 megabytes",
+    )
+    assertEq(
+      shelf.problem(maps("file = a.txt"), bounded(Patience(whole = millis(-1)), 20000000)),
+      s"project/texish.hocon:2: cannot fetch maps 1.0.0 from $mapsAt: it sends too slowly",
+    )
+    assert(shelf.project(maps("file = noise.txt"), bounded(Patience(), 20000000)).isOk))
+
+@test("a theme builds on a few others, and a file too large for one is none")
+boundedThemes()
+  withShelf(shelf ->
+    val chain = (1..20).toVector.map(i ->
+      (s"t$i.json", if i == 20 then "{}" else s"{ \"include\": \"t${i + 1}.json\" }"))
+    val large = s"{ \"include\": \"t20.json\", \"name\": \"${"x".repeat(4 * 1024 * 1024)}\" }"
+    _ = shelf.release(mapsAt, "1.0.0", chain :+ ("large.json", large))
+    themed(file: string) -> string =
+      entryIn("codethemes", s"t { git = \"$mapsAt\", version = 1.0.0, file = $file }")
+    assert(shelf.project(themed("t5.json")).isOk)
+    assertEq(
+      shelf.problem(themed("t4.json")),
+      "project/texish.hocon:2: codethemes.t.file: 't4.json' builds on more than 15 other files",
+    )
+    assertEq(
+      shelf.problem(themed("large.json")),
+      "project/texish.hocon:2: codethemes.t: the file has more than 4 megabytes, which is no color theme",
+    )
+    // data may be as large, and nothing is looked for in it
+    val found = shelf.project(maps("file = large.json")).get.resources.head.location
+    assertEq(filesIn(fs.parent(found).get), ["large.json"]))
 
 @test("the note that Git LFS leaves in the place of a file is no file, and hostile names are refused where they are wanted")
 oddRepositories()
@@ -338,6 +467,7 @@ pathsOfResources()
         .stripPrefix(s"project/texish.hocon:2: $kind.a.path: ")
     assertEq(says("files", "path = none"), "there is no file or folder 'none'")
     assertEq(says("grammars", "path = none"), "there is no file 'none'")
+    assertEq(says("grammars", "path = \"n\\u001bone\""), "there is no file 'none'")
     assertEq(says("files", "path = \"data/trips.csv\"").contains("rips.csv'"), true)
     assertEq(
       says("codethemes", "path = \"../house\""),

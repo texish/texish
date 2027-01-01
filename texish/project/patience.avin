@@ -1,0 +1,71 @@
+module texish.project
+
+import avin.io.{IoError, TimedOut}
+import avin.net.http.{Client, HttpError, Io, Request, Response, StreamedResponse, TooLarge}
+import avin.time.{Duration, hours, monotonic, seconds}
+
+// How long a host is waited for that has something to send. One that sends less than 1000 bytes in a second for as long as `pause` is given
+// up, and so is one that has not sent the whole in the time `whole`.
+data Patience(pause: Duration = seconds(30), whole: Duration = hours(1))
+
+// The least that a host is to send in a second, in bytes.
+private val slowest: long = 1000
+
+// Why a host has given no answer.
+private data NoAnswer
+  // It sends too slowly.
+  TooSlow
+
+  Erred(error: HttpError)
+
+// What the host answers to a question for `url` with these `headers`, of at most `most` bytes. It has to be here by `end`, a time as
+// `monotonic` counts it, and is given up before where the host tries the `patience`.
+private answerOf(
+    client: Client,
+    url: string,
+    headers: Vector[(string, string)],
+    most: long,
+    patience: Patience,
+    end: Duration,
+) -> Result[Response, NoAnswer]
+  val left = end - monotonic()
+  if left <= Duration.Zero then return Err(TooSlow)
+  val request =
+    Request("GET", url, headers, timeout = Some(patience.pause), totalTimeout = left)
+  val answered = client.stream(request, answer ->
+    bodyOf(answer, most, patience).map(body ->
+      Response(answer.status, answer.reason, answer.headers, body)))
+  answered match
+    Ok(answer) -> answer
+    Err(Io(IoError(TimedOut, _, _))) if monotonic() >= end -> Err(TooSlow)
+    Err(error) -> Err(Erred(error))
+
+private bodyOf(
+    answer: StreamedResponse,
+    most: long,
+    patience: Patience,
+) -> Result[Array[byte], NoAnswer]
+  val tooLarge = Erred(TooLarge(s"more than ${megabytes(most)}"))
+  if answer.header("Content-Length").flatMap(_.trim.toLongOption).exists(_ > most)
+    return Err(tooLarge)
+  val bytes = Buffer[byte]()
+  var since = monotonic()
+  var before = 0
+  loop
+    val part = answer.body.read(65536) match
+      Ok(part) -> part
+      Err(IoError(TimedOut, _, _)) -> return Err(TooSlow)
+      // asked again it says the same, and more of it
+      Err(error) -> return Err(Erred(answer.body.readAll(most).err.getOrElse(Io(error))))
+    if part.isEmpty then return Ok(bytes.toArray())
+    bytes addAll part
+    if long(bytes.length) > most then return Err(tooLarge)
+    val passed = monotonic() - since
+    if passed >= patience.pause
+      if long(bytes.length - before) * 1000000 < slowest * passed.micros then return Err(TooSlow)
+      since = monotonic()
+      before = bytes.length
+  Err(TooSlow)
+
+// `bytes` as a message says it.
+private megabytes(bytes: long) -> string = s"${bytes div (1024 * 1024)} megabytes"
