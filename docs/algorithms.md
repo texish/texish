@@ -161,7 +161,7 @@ It does as `listing` of `document` does:
 - `\caption*` and `\caption[Short]{…}` are those of `document`, and so are `\nameref` and `\autoref`.
 
 In LaTeX it floats by itself, and people write `[H]` to stop that. Here it is the other way round, as with listings: an algorithm belongs to the text that explains it, and a float cannot be divided.
-`[H]` is an error that says to leave it out.
+`[H]`, LaTeX's way to say so, is taken for every float of `document`, and here it says what is so without it.
 
 `algorithmic` also stands alone, without a number and a caption, between two paragraphs, in an item of a list, in a box.
 
@@ -239,7 +239,7 @@ The two words of the float are `\algorithmname` and `\listalgorithmname`, as `\f
 The words are plain and `\algorithmkeywordstyle` is around them. `\textbf{Input:}`, as LaTeX users write it, gives the same.
 
 **`document` does not choose its words by the language.** After `\selectlanguage{de}` a figure is still a "Figure", and the document redefines `\figurename`. So this package does not do it alone. If texish gets
-words by language, it has to be in one place, for all packages, and these words are then entries there. That is a piece of work of its own; see the open choices.
+words by language, it has to be in one place, for all packages, and these words are then entries there. That is a piece of work of its own.
 
 ## Messages
 
@@ -254,7 +254,6 @@ Every message has the place in the source. In the trial the first, second and fo
 | `\State` outside | `\State stands in \begin{algorithmic} … \end{algorithmic}` |
 | text before the first command | `\begin{algorithmic}: a line begins with a command, as \State` |
 | `\EndIf \Return $x$` | a warning: `\Return stands in the line of \EndIf; a line of its own is \State \Return` |
-| `\begin{algorithm}[H]` | `\begin{algorithm}: without [H] it stands where it is written` |
 | a second `\begin{algorithmic}` in one | `\begin{algorithmic} stands in another one; \State and the blocks go on in the same` |
 | `\newalgorithmblock{If}…` | that of `\newcommand`: there is a command already |
 
@@ -291,9 +290,9 @@ About 350 lines with their comments, near `box` and `glossary` in size.
 3. **A place that is kept.** `\errorat` finds the place of an argument of the macro that is running. Once the argument is put in a variable, the place is that of the macro. So "the `\While` opened here" cannot point
    to the `\While`. Wanted: a place as a value, and an error that shows two.
 4. **Words by the language**, as said above.
-5. **`[H]`** for figures and tables: `'H' is no place for a float (h is here, …)`. Pasted documents have it often. `document` should say what to do, or do it; not for this package alone.
+5. **`[H]`** for figures and tables: `'H' is no place for a float (h is here, …)`. Pasted documents have it often. `document` takes it for all floats: the figure stands where it is written, and does not float.
 
-Only 1 and 2 are wanted before the package is released. Nothing keeps it from being begun.
+1, 2 and 5 are made first. 3 and 4 are work of their own, and the package does not wait for them.
 
 ## What is left out
 
@@ -304,13 +303,15 @@ Only 1 and 2 are wanted before the package is released. Nothing keeps it from be
 - **Algorithms beside one another**: two `minipage`s do it.
 - **Two-sided notes and boxes around lines.** `framed` of `box` goes around the whole.
 
-## Open choices
+## Settled
 
-| | Choice | Recommendation |
+All of these are decided as the right column says.
+
+| | Choice | Decision |
 |---|---|---|
 | 1 | Name: `algorithm`, `algorithms` or `algpseudocode` | `algorithm`: LaTeX's own for the float, and one line to load all |
 | 2 | Without places: floats as in LaTeX, or stands where it is written as `listing` does | as `listing` does. It is the better behaviour, and the same in the whole of texish |
-| 3 | `[H]`: an error with the cure, or taken | an error, until `document` decides it for figures too |
+| 3 | `[H]`: an error with the cure, or taken | taken, for every float: documents from LaTeX are full of it, and it harms nothing |
 | 4 | Names of the words: LaTeX's `\algorithmicif`, or `\algorithmifname` after texish's rule | LaTeX's: they are pasted with algorithms. The settings have texish's pattern |
 | 5 | Guide lines by default | off, as in LaTeX, as long as the lines "end if" are on |
 | 6 | Words by the language | not here; a design of its own, for `document` and all packages |
@@ -321,7 +322,7 @@ Only 1 and 2 are wanted before the package is released. Nothing keeps it from be
 | | Piece | Size |
 |---|---|---|
 | 1 | In texish: `\textbf`, `\textit`, `\textsc`, `\emph` in a formula | small, with tests in `tests/math` |
-| 2 | In texish: a command for text that is not copied | small |
+| 2 | In texish: a command for text that is not copied; `[H]` for every float | small |
 | 3 | The lines: `algorithmic`, statements, all blocks, the stack and its messages, numbers, labels | 200 lines, half of the work |
 | 4 | The look: comments, hanging lines, guides, ends, all settings and styles | 70 lines |
 | 5 | The float, its list, pages and where they may end; the part shared with `listing` | 50 lines, and a small change in `document` |
