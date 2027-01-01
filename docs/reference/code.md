@@ -26,22 +26,37 @@ clear
 | `\begin{verbatim}…\end{verbatim}` | text as it is, without colors, as what a program prints |
 | `\verbatiminput{log.txt}` | the same from a file; it takes `lines` and `region` too |
 
-The options stand in brackets after the name, on the line of the `\begin`:
+The options stand in brackets after the name, on the line of the `\begin`. All of these commands take them, `\begin{verbatim}` and
+`\verbatiminput` too, but for `lang`, which is for code:
 
 | Option | What it is | Default |
 |---|---|---|
 | `lang=python` | the language; as the first of the options it needs no name, `[python]` | that of the file, or `codelang` |
 | `numbers` | the numbers of the lines: `none`, `inside` or `outside` the listing | `none` |
-| `first` | the number of the first line, or `file` for those the lines have in their file | 1 |
+| `first` | the number of the first line, or `file` for those the lines have in their file, with `\codefile` and `\verbatiminput` | 1 |
 | `step` | only every so many numbers are printed | 1 |
-| `mark={3, 5-7}` | lines that are set apart by a color, by their numbers | |
-| `notes` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code; for `\verbatiminput` where it is given |
+| `mark={3, 5-7}` | lines that are set apart by a color, by the numbers they have; `5-` is all from there on, and a line that is not there is warned of | |
+| `notes` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code, `shown` for `verbatim` |
 
 The numbers of the lines are drawn, and are no text of the PDF: who copies the listing has the code alone.
 
 `# mark::[]` and `# label::name[]` at the end of a line are not printed. To show how they are written, put a backslash before the
 first of them in the comment, and it is printed without the backslash; or have a whole listing show its marks with `notes=shown`. A
 backslash works before the `tag::loop[]` of a file too.
+
+In a `verbatim` or `\verbatiminput` they are text, since output is shown as it came, until `notes=read` or `\set verbatimnotes {read}`
+says that they are to be read.
+
+```texish
+\begin{verbatim}[numbers=inside, first=7, mark=8]
+$ ring 4
+four bells
+\end{verbatim}
+\begin{verbatim}[notes=read]
+$ ring 5
+no such bell  # mark::[]
+\end{verbatim}
+```
 
 ```texish
 \begin{code}[python]
@@ -59,12 +74,12 @@ the words leave it room. Chinese and Japanese characters take two columns each.
 
 ## Languages
 
-The languages are `algol`, `assembly`, `avin`, `b`, `bash`, `bib`, `bnf`, `c`, `clojure`, `cpp`, `csharp`, `css`, `dart`,
-`diff`, `dockerfile`, `elixir`, `emit`, `erlang`, `fish`, `fortran`, `fsharp`, `go`, `graphql`, `haskell`, `hocon`, `html`,
-`ini`, `java`, `javascript`, `json`, `jsonc`, `julia`, `kotlin`, `latex`, `less`, `lisp`, `lua`, `make`, `markdown`,
-`matlab`, `objective-c`, `ocaml`, `pascal`, `perl`, `php`, `powershell`, `prolog`, `python`, `r`, `ruby`, `rust`, `scala`,
-`scheme`, `scss`, `simula`, `smalltalk`, `sml`, `sql`, `swift`, `sysl`, `tex`, `texish`, `toml`, `tsx`, `typescript`, `usfm`,
-`xml`, `yaml` and `zig`.
+The languages are `algol`, `assembly`, `avin`, `b`, `bash`, `batch`, `bib`, `bnf`, `c`, `clojure`, `cpp`, `csharp`, `css`,
+`dart`, `diff`, `dockerfile`, `elixir`, `emit`, `erlang`, `fish`, `fortran`, `fsharp`, `go`, `graphql`, `groovy`, `haskell`,
+`hocon`, `html`, `ini`, `java`, `javascript`, `json`, `jsonc`, `julia`, `kotlin`, `latex`, `less`, `lisp`, `lua`, `make`,
+`markdown`, `matlab`, `objective-c`, `ocaml`, `pascal`, `perl`, `php`, `powershell`, `prolog`, `python`, `r`, `ruby`, `rust`,
+`scala`, `scheme`, `scss`, `simula`, `smalltalk`, `sml`, `sql`, `swift`, `sysl`, `terraform`, `tex`, `texish`, `toml`, `tsx`,
+`typescript`, `usfm`, `vb`, `xml`, `yaml` and `zig`.
 
 Most have a short name too, which may be written instead, and letters of either case do for all of them:
 
@@ -72,6 +87,7 @@ Most have a short name too, which may be written instead, and letters of either 
 |---|---|
 | `assembly` | `asm`, `nasm`, `gas` |
 | `bash` | `sh`, `shell`, `zsh`, `console` |
+| `batch` | `bat`, `cmd` |
 | `bib` | `bibtex` |
 | `c` | `h` |
 | `clojure` | `clj` |
@@ -85,6 +101,7 @@ Most have a short name too, which may be written instead, and letters of either 
 | `fsharp` | `f#`, `fs` |
 | `go` | `golang` |
 | `graphql` | `gql` |
+| `groovy` | `gradle` |
 | `haskell` | `hs` |
 | `html` | `htm`, `xhtml` |
 | `ini` | `cfg` |
@@ -104,11 +121,13 @@ Most have a short name too, which may be written instead, and letters of either 
 | `ruby` | `rb` |
 | `rust` | `rs` |
 | `sql` | `postgresql`, `mysql`, `sqlite` |
+| `terraform` | `tf`, `hcl` |
 | `typescript` | `ts` |
+| `vb` | `visualbasic`, `vbnet`, `vb.net` |
 | `xml` | `svg`, `xsl`, `xslt` |
 | `yaml` | `yml` |
 
-`\codefile` knows the language by the ending of the file, `shop.rb`, or by the name of a `Makefile`, `Dockerfile`, `Gemfile` or `Rakefile`; `lang`
+`\codefile` knows the language by the ending of the file, `shop.rb`, or by the name of a `Makefile`, `Dockerfile`, `Gemfile`, `Rakefile` or `Jenkinsfile`; `lang`
 says it for others. Two endings are shared, and there what the file holds decides: `.pl` is Perl or Prolog, and `.m` is Matlab or Objective-C.
 
 What stands in one language within another has its own colors: the CSS and JavaScript in a page of HTML, HTML around PHP, the code between
@@ -150,11 +169,11 @@ themselves.
 | `codepadding` | `verbatimpadding` | the room inside, where there is a color, a frame or a bar | 4pt |
 | `codemarkfill` | `verbatimmarkfill` | the color behind a marked line | `#fff3c4` |
 | `codenumbers` | `verbatimnumbers` | as the option `numbers` | `none` |
-| `codenumberfirst` | `verbatimnumberfirst` | as `first` | 1 |
+| `codenumberfirst` | `verbatimnumberfirst` | as `first`; with `file`, a listing that is of no file begins with 1 | 1 |
 | `codenumberstep` | `verbatimnumberstep` | as `step` | 1 |
 | `codenumbersep` | `verbatimnumbersep` | from the numbers to the code | 8pt |
 | `codenumberstyle` | `verbatimnumberstyle` | a macro with the look of the numbers | in `base`: small and gray |
-| `codenotes` | `verbatimnotes` | as `notes` | `read`; `shown` for a whole file or text in `verbatim` |
+| `codenotes` | `verbatimnotes` | as `notes` | `read` for code, `shown` for `verbatim` |
 | `codeminlines` | `verbatimminlines` | the fewest lines that the end of a page leaves on either side | 1 |
 | `codekeeplines` | `verbatimkeeplines` | a listing of so many lines or fewer is on one page | 0 |
 | `codelinepenalty` | `verbatimlinepenalty` | against ending a page between two lines | 0 |

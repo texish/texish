@@ -32,6 +32,8 @@ private notedBy(opener: string) -> Regex =
 private val notedLine = notedBy(commentOpener)
 private val quotedNote = notedBy(quoteOpener)
 private val bracedNote = notedBy("(?:" + commentOpener + "|" + braceOpener + ")")
+private val basicNote = notedBy(basicOpener)
+private val batchNote = notedBy(batchOpener)
 private val wordedNote = notedBy("(?:" + commentOpener + "|" + wordOpener + ")")
 
 // A line of a file in `language` without the notes at its end, and what they say.
@@ -41,6 +43,8 @@ lineNote(line: string, language: string = "") -> LineNote
     "smalltalk" -> quotedNote
     "algol" | "simula" -> wordedNote
     "pascal" -> bracedNote
+    "vb" -> basicNote
+    "batch" -> batchNote
     _ -> notedLine
   line match
     noted(_, notes) if notes.startsWith("\\") ->
@@ -53,18 +57,67 @@ lineNote(line: string, language: string = "") -> LineNote
       LineNote(text, all contains "mark::[]", labels.toVector)
     _ -> LineNote(line)
 
+// The lines from `first` to `last`, both among them. Without one of the two the range is open at that end, and reaches as far
+// as there are lines.
+data LineRange(first: Option[int], last: Option[int])
+
+impl LineRange
+  contains(number: int) -> bool = first.forall(_ <= number) and last.forall(number <= _)
+
+  private inWords -> string = (first, last) match
+    (Some(a), Some(b)) -> if a == b then a.toString else s"$a to $b"
+    (Some(a), None) -> s"from $a on"
+    (None, Some(b)) -> s"up to $b"
+    (None, None) -> "of any number"
+
+  // What of the range is outside a listing whose lines have `numbers`, in order: all of it where it has none of the lines,
+  // and else what a named end is beyond the first line or the last. Numbers left out between two lines are not told of.
+  private beyond(numbers: Vector[int]) -> Vector[LineRange]
+    if not numbers.exists(contains) then return [self]
+    val before = first.filter(_ < numbers.head).map(a -> LineRange(Some(a), Some(numbers.head - 1)))
+    val after = last.filter(_ > numbers.last).map(b -> LineRange(Some(numbers.last + 1), Some(b)))
+    before.toVector ++ after.toVector
+
 // Lines by their numbers.
-data LineSet(ranges: Vector[(int, Option[int])])
+data LineSet(ranges: Vector[LineRange])
 
 impl LineSet
-  contains(number: int) -> bool =
-    ranges.exists((first, last) -> number >= first and last.forall(number <= _))
+  contains(number: int) -> bool = ranges.exists(_.contains(number))
+
+  // What the set names that a listing has not, whose lines have `numbers`, in order; None where it has all of it.
+  lacking(numbers: Vector[int]) -> Option[string]
+    val absent = ranges.flatMap(_.beyond(numbers))
+    val there = runsOf(numbers)
+    if absent.isEmpty then None
+    else
+      Some(s"${linesNamed(absent, "is", "are")} not there; ${linesNamed(there, "is", "are")} all that the listing has")
+
+// The ranges in words with their verb, `one` where they are a single line and else `several`.
+private linesNamed(ranges: Vector[LineRange], one: string, several: string) -> string
+  val isOne = ranges.length == 1
+    and ranges.head.first.isDefined
+    and ranges.head.first == ranges.head.last
+  val (noun, verb) = if isOne then ("line", one) else ("lines", several)
+  s"$noun ${ranges.map(_.inWords).mkString(", ")} $verb"
+
+// `numbers`, which are in order, as the fewest ranges.
+private runsOf(numbers: Vector[int]) -> Vector[LineRange]
+  val runs = Buffer[LineRange]()
+  for n in numbers
+    if runs.lastOption is Some(run) and run.last == Some(n - 1) then
+      runs(runs.length - 1) = run with {last = Some(n)}
+    else runs += LineRange(Some(n), Some(n))
+  runs.toVector
 
 object LineSet
   val none = LineSet([])
 
-  // Reads numbers and ranges with commas between them, as `3,5-7`.
+  // Reads numbers and ranges with commas between them, as `3,5-7`. A listing may begin with line 0.
   parse(spec: string) -> Result[LineSet, string]
-    val ranges = Buffer[(int, Option[int])]()
-    for piece in spec.split(",") do ranges += parseRange(piece)?
+    val ranges = Buffer[LineRange]()
+    for piece in spec.split(",")
+      val (first, last) = parseRange(piece, least = 0)?
+      if last.exists(_ < first)
+        return Err(s"empty line range '${piece.trim}': it ends before it starts")
+      ranges += LineRange(Option.when(not piece.trim.startsWith("-"), first), last)
     Ok(LineSet(ranges.toVector))
