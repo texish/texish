@@ -101,7 +101,8 @@ The same as settings, which a macro may read:
 
 A page ends where this costs least: how badly it is filled, and the penalty of the place. With `\flushbottom` a page is filled badly where its
 spaces would have to stretch far. With `\raggedbottom` it is how much is left empty at its foot, 100 for 60pt and an eighth of that for
-half as much. So a `\penalty{-50}` ends a page that is nearly full, and does nothing near the top of one.
+half as much. So a `\penalty{-50}` ends a page that is nearly full, and does nothing near the top of one. With `\flushbottom`, on a page whose spaces cannot
+stretch, a penalty below 0 does nothing: every such page that is not full is as bad as can be, and the fullest is taken. One of -10000 ends any page.
 
 ## Head and foot
 
