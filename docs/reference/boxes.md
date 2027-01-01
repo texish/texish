@@ -52,6 +52,19 @@ its depth too, so that two of one height are as high as each other.
 | `\phantom{…}` | the room of the content, and nothing in it; `\hphantom{…}` its width alone, `\vphantom{…}` its height |
 | `\smash{…}` | the content, and no height; `\smash[t]{…}` without what is above the line, `\smash[b]{…}` without what is below it |
 
+## Content that is seen and not copied
+
+`\nocopy{…}` sets content, in one piece as `\mbox` does, that is not in the text of the PDF: who copies the text, searches it or has
+it read aloud does not meet it. It is for marks that are beside the text and no part of it, as the numbers of verses or of the lines
+of a program. What is on both sides is read as if it were not there, so that a word with a mark in it is found as one word. Between the signs of a formula a reader may see a space there.
+
+```texish
+\nocopy{\textsuperscript{16}}The light turns\nocopy{\textsuperscript{17}} twice in the syl\nocopy{·}la\nocopy{·}ble of a wave.
+```
+
+It stands wherever a box does, in an `\hbox`, a table and a note in the margin. In a title it is set, and is not in the outline of the PDF. Its letters are
+drawn as shapes, some 600 bytes for each, since some readers copy whatever is a letter in the file.
+
 ## Frames and colored boxes
 
 | Command | What it does |

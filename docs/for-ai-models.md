@@ -85,11 +85,12 @@ The document calls such a file `files:stations`, and one in a folder `files:maps
 | `tikzpicture` | `\picture{…}`, or the packages `diagram`, `plot`, `circuit` |
 | `\bibliography{refs}` | `\usepackage{bibliography}`, `\addbibresource{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
-| `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
+| `\bm{x}`, `\DeclareMathOperator` | `\boldsymbol{x}`, `\operatorname{lcm}` |
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
 | `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | nothing: marks at the ends of lines hang in the margin by themselves, and `\microtypesetup{protrusion=false}` turns it off; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
-| `\begin{figure}[H]` | `\begin{figure}[h]`, which is here if the page has room. `[htbp]` and `[!t]` are as in LaTeX, and without places it is `tbp` |
+| `\begin{figure}[H]`, `\usepackage{float}` | `[H]` is there without a package, and `[htbp]` and `[!t]` are as in LaTeX; without places it is `tbp` |
+| `\BeginAccSupp{ActualText={}}…\EndAccSupp{}` | `\nocopy{…}`, content that is seen and not copied |
 | `\renewcommand{\topfraction}{0.9}` | `\set topfraction {0.9}`, and so for `textfraction`, `floatpagefraction` and the like |
 | `\setlength{\leftmargini}{12pt}`, `\usepackage{enumitem}` | `\set leftmargini {12pt}`; `\begin{itemize}[noitemsep]` and `[nosep]`, `[label=(\alph*)]`, `[start=3]` are there. Close lists everywhere: `\set itemsep {0pt}` and `\set parsep {0pt}` |
 | `\titlespacing`, `\titleformat` | `\set sectionabove {12pt}`, `\renewcommand{\sectionstyle}{\normalfont\large\bfseries}` |
@@ -262,7 +263,7 @@ These stop the run:
 | `\fbox[60pt]{x}` | `\fbox takes no option in brackets; a frame of a width is \framebox[60pt]{…}` |
 | `\fbox \begin{center}…` | `\fbox takes an environment only in braces` |
 | `7 mod 2` | `write '%', not 'mod'` |
-| `\begin{table}[H]` | `'H' is no place for a float`; the places are `h`, `t`, `b`, `p` and `!` |
+| `\begin{table}[Ht]` | `H stands alone`; the other places are `h`, `t`, `b`, `p` and `!` |
 | `\renewcommand{\topfraction}{0.9}` | `topfraction is a setting, and no macro is read there; write \set topfraction {…}` |
 | `it costs $5` | `a formula cannot have a blank line in it`; a dollar sign is `\$` |
 | `\textcolor{reddish}{x}` | `color code not recognized: reddish` |
