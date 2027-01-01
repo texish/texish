@@ -71,7 +71,7 @@ the commands do on a line before the first, so look there before you say these a
 | `\thetask` for a counter of your own | `\arabic{task}` |
 | `\lstlisting` `minted` | `\begin{code}[python]…\end{code}` |
 | `tikzpicture` | `\picture{…}`, or the packages `diagram`, `plot`, `circuit` |
-| `\bibliography{refs}` | `\usepackage{bibliography}`, `\bibliographydata{refs.bib}`, `\cite{key}`, `\printbibliography` |
+| `\bibliography{refs}` | `\usepackage{bibliography}`, `\addbibresource{refs.bib}`, `\cite{key}`, `\printbibliography` |
 | `\[ … \]` `\( … \)` `eqnarray` | `$$ … $$`, `$ … $`, `align`; `equation`, `align`, `gather` and their forms with a star are there |
 | `\bm{x}` `\textbf{x}` in a formula, `\DeclareMathOperator` | `\boldsymbol{x}` `\mathbf{x}`, `\operatorname{lcm}` |
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
@@ -201,11 +201,11 @@ other.
 | `letter` | letters | `\address{Ann Lee \\ 4 Harbor Street} \begin{letter}[date={May 4, 2027}, greeting={Dear Mr. Hale,}, closing={Yours sincerely,}]{The Harbor Office \\ Quay 2} The gate does not close. \end{letter}`; without `date` it has the date of `\date`, or else that of the day |
 | `resume` | a résumé | `\name{Ann Lee} \contact{Portland, Maine} \section{Work} \begin{entry}[Engineer, place=Harbor Office, dates=2021–2027] Rebuilt the bells. \end{entry}` |
 | `slides` | a talk | `\title{Bells} \author{Ann Lee} \titlepage \begin{slide}[Four beats] Ash rings, \pause and Birch answers. \end{slide}`; in a list `\pause` stands before the `\item`, and a line is 380pt wide |
-| `bibliography` | citations from BibTeX, | `\bibliographydata{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
+| `bibliography` | citations from BibTeX, | `\addbibresource{refs.bib} Worms are deaf \cite[27]{darwin1881}. \printbibliography` |
 | `box` | framed boxes over pages | `\begin{framed}[For the night shift] Words. \end{framed}` |
 | `math` | theorems, proofs | `\begin{theorem}[Euclid]\label{e} There are infinitely many primes. \end{theorem} \begin{proof} Multiply, and add 1. \end{proof}` |
 | `exercises` | exercises and solutions | `\begin{exercise} Reverse a list. \end{exercise} \begin{solution} Fold it. \end{solution} \printsolutions` |
-| `glossary` | terms and abbreviations | `\newacronym{doi}{DOI}{digital object identifier} A \term{doi}. \printacronyms` |
+| `glossary` | terms and abbreviations | `\newacronym{doi}{DOI}{digital object identifier} A \gls{doi}. \printacronyms` |
 | `units` | quantities | `\qty{1.5}{V} and \qty{-10..50}{°C}` |
 | `calendar` | months | `\calendar[mark=3 10, weekstart=monday]{2027}{6}` |
 | `barcode` | codes to scan | `\qrcode[width=1in]{https://example.com}` |
