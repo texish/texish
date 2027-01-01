@@ -293,7 +293,8 @@ languages of India at least two letters stay on either side of the hyphen, a let
 
 Capitals, small letters and small capitals are those of the language. In Turkish and Azeri i and İ are one letter, and ı and I another:
 `\MakeUppercase{ilik}` gives İLİK there, and `\textsc{ilik}` has the dots too, in typefaces without rules for Turkish as well. Lithuanian
-keeps the dot of a small i under an accent, and has none in the capital.
+keeps the dot of a small i under an accent, and has none in the capital. A few words in another language have the letters of that, also in a value
+and in the outline of the PDF: `\MakeUppercase{\foreignlanguage{tr}{iki} iki}` is İKİ IKI.
 
 ```texish
 \MakeUppercase{ilik} \selectlanguage{tr} \MakeUppercase{ilik ılık} \textsc{ilik ılık}
