@@ -34,8 +34,8 @@ The options stand in brackets after the name, on the line of the `\begin`:
 | `numbers` | the numbers of the lines: `none`, `inside` or `outside` the listing | `none` |
 | `first` | the number of the first line, or `file` for those the lines have in their file | 1 |
 | `step` | only every so many numbers are printed | 1 |
-| `mark={3, 5-7}` | lines that are set apart by a color, by their numbers | |
-| `notes` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code; for `\verbatiminput` where it is given |
+| `mark={3, 5-7}` | lines that are set apart by a color, by the numbers they have; `5-` is all from there on, and a line that is not there is warned of | |
+| `notes` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code, `shown` for `verbatim` |
 
 The numbers of the lines are drawn, and are no text of the PDF: who copies the listing has the code alone.
 
