@@ -90,6 +90,7 @@ The document calls such a file `files:stations`, and one in a folder `files:maps
 | `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | nothing: marks at the ends of lines hang in the margin by themselves, and `\microtypesetup{protrusion=false}` turns it off; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
 | `\begin{figure}[H]` | `\begin{figure}[h]`, which is here if the page has room. `[htbp]` and `[!t]` are as in LaTeX, and without places it is `tbp` |
+| `\BeginAccSupp{ActualText={}}…\EndAccSupp{}` | `\nocopy{…}`, content that is seen and not copied |
 | `\renewcommand{\topfraction}{0.9}` | `\set topfraction {0.9}`, and so for `textfraction`, `floatpagefraction` and the like |
 | `\setlength{\leftmargini}{12pt}`, `\usepackage{enumitem}` | `\set leftmargini {12pt}`; `\begin{itemize}[noitemsep]` and `[nosep]`, `[label=(\alph*)]`, `[start=3]` are there. Close lists everywhere: `\set itemsep {0pt}` and `\set parsep {0pt}` |
 | `\titlespacing`, `\titleformat` | `\set sectionabove {12pt}`, `\renewcommand{\sectionstyle}{\normalfont\large\bfseries}` |
