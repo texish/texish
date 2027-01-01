@@ -1,7 +1,7 @@
 # Algorithms
 
-A design for the package `algorithm`, which sets algorithms in pseudocode. Nothing of it is built. A rough trial with texish 0.0.9 set the three algorithms of the
-examples below, and what is said here to work was seen there, unless it says "not tried".
+The design of the package `algorithm`, which sets algorithms in pseudocode. It is built, in the repository `texish/algorithm`, whose README.md is its page. Where building it showed a better way than was first
+planned, this page has that, and "What building changed" lists those places. The trial that it speaks of was a rough one with texish 0.0.9, before the package.
 
 It is for what LaTeX users do with `algpseudocode` and the float `algorithm`, or with `algorithm2e`. Only what those packages document is taken from them, and none of their code or text.
 
@@ -78,7 +78,7 @@ that meets an open `\If` is the place of the mistake, and is said there at once.
 
 The braces have one advantage: a block cannot be closed by a wrong name. And they are shorter by a line. For shorter pages there is the setting `algorithmends`.
 
-**A line begins with a command.** The end of a line in the source is a space, as everywhere in texish, so a statement may be written over several. Blank lines between statements change nothing.
+**A line begins with a command**, and braces hold a part of one line: `{\small \State a}` is an error, for the box of the line would end in the wrong group. The end of a line in the source is a space, as everywhere in texish, so a statement may be written over several. Blank lines between statements change nothing.
 
 ## The commands
 
@@ -96,7 +96,7 @@ All of them stand in `\begin{algorithmic}` … `\end{algorithmic}`.
 | `\Loop` `\EndLoop` | **loop**, **end loop** |
 | `\Function{Name}{args}` `\EndFunction` | **function** NAME(args), the name in small capitals |
 | `\Procedure{Name}{args}` `\EndProcedure` | the same with **procedure** |
-| `\Call{Name}{args}` | NAME(args), in a statement or in a formula |
+| `\Call{Name}{args}` | NAME(args), in a statement or in a formula. The parentheses are there with no `args` too, since a call without them reads as a name |
 | `\Return` | the word **return**, in a statement: `\State \Return $a$` |
 | `\Require` `\Ensure` | a line without a number that begins with **Require:** or **Ensure:** |
 | `\Input` `\Output` | the same with **Input:** and **Output:** |
@@ -138,7 +138,8 @@ whose number is not seen gives the number all the same. A `\label` in a line of 
 gives "**for** v ∈ V **on** 8 **cores**", the lines set in, "**end for**". The form is that of `\newenvironment`: the parameters in brackets, then the code for the first line and for the last. Both names
 are given, so nobody has to guess how the end is called. The messages name them as they name `\If`.
 
-`\newalgorithmbranch{Catch}{Try}[e]{…}` makes a command that ends the part of a `\Try` before it and begins another, as `\Else` does in an `\If`.
+`\newalgorithmbranch{Catch}{Try}[e]{…}` makes a command that ends the part of a `\Try` before it and begins another, as `\ElsIf` does in an `\If`. With `\newalgorithmbranch[last]` no part may come after it, as after `\Else`.
+A block whose last code is empty has no last line. Two blocks may have one end, as `\For` and `\ForAll` have.
 
 LaTeX's `\algblock` and `\algblockdefx` are not taken: they have five forms for it, and their code is written in the package's own notation.
 
@@ -171,13 +172,13 @@ single statement is never divided. The rules are at the beginning and at the end
 ## The look
 
 - **Rules.** Three, over the width of the text: 0.8pt above the caption and at the foot, 0.4pt below the caption. So LaTeX's float has it. `algorithmic` by itself has none.
-- **Caption.** At the left, the word and number in bold and no colon, above the algorithm wherever `\caption` is written first.
+- **Caption.** At the left, the word and number in bold and no colon, above the algorithm wherever `\caption` is written: the three rules want it there, and many write it at the end.
 - **Indentation.** 1.5em for each block.
 - **Guide lines** down the blocks, thin and gray, where `algorithmguides` is `true`. They go through long statements without a gap. They are off by default: "end if" says the same.
 - **Ends.** `algorithmends` is `false` for algorithms without the lines "end if", "end while". Then the guides are worth having. Most textbooks set them in one of the two ways.
-- **Numbers** in `\footnotesize` with a colon, flush right, in a column as wide as the longest number of the algorithm.
+- **Numbers** in `\footnotesize` with a colon, flush right, in a column with room for two digits, so that all algorithms of a document begin at the same place. One that goes past line 99 has a column as wide as its last number.
 - **Keywords** in bold; names of functions in small capitals.
-- **A comment** ends at the right edge, with ▷ before it. If it has no room beside the statement it goes to the next line, also at the right edge. `\set algorithmcommentplace {text}` has it follow the text.
+- **A comment** ends at the right edge, with ▷ before it. If it has no room beside the statement it goes to the next line, also at the right edge. One that is wider than a line is a paragraph, which begins on a line of its own. `\set algorithmcommentplace {text}` has it follow the text.
 - **A long statement** goes on in the next line, 1em further in than it began, and ragged at the right: between a few words and formulas the spaces of a justified line are too wide. It was plain to see in the trial.
 - **Formulas** in a statement are those of text. A `$$…$$` in a statement is set in the lines of that statement. The guides go past it.
 
@@ -196,7 +197,7 @@ the trial the numbers stayed at the left and the lines were not set in, so the p
 | `\algorithmhang` | how far the further lines of a statement are | 1em |
 | `algorithmguides` | `true`: lines down the blocks | `false` |
 | `algorithmguiderule`, `algorithmguidecolor` | their thickness and color | 0.4pt, `silver` |
-| `algorithmends` | `false`: no lines "end if" | `true` |
+| `algorithmends` | `false`: no lines "end if". `\Until` stays, and an end with a comment after it | `true` |
 | `algorithmstep` | every how many lines have a number; 0 is none | 0 |
 | `\algorithmnumbersep` | between the number and the line | 0.5em |
 | `algorithmcommentplace` | `right` or `text` | `right` |
@@ -255,6 +256,12 @@ Every message has the place in the source. In the trial the first, second and fo
 | text before the first command | `\begin{algorithmic}: a line begins with a command, as \State` |
 | `\EndIf \Return $x$` | a warning: `\Return stands in the line of \EndIf; a line of its own is \State \Return` |
 | a second `\begin{algorithmic}` in one | `\begin{algorithmic} stands in another one; \State and the blocks go on in the same` |
+| `{\State a}` | `\begin{algorithmic}: braces hold a part of one line, and here they hold \State or another command that begins a line` |
+| `\ElsIf` after an `\Else` | `\ElsIf: this \If has its \Else already, and after that only \EndIf comes` |
+| `\Return` where no line is open | `\Return stands in a line: \State \Return` |
+| a `\label` in a line of `\Require` | a warning: `\label{a} comes before the \State it is to refer to, so \ref{a} prints nothing; put it after the \State` |
+| `\algrenewcommand`, `\algblock`, `\algnotext` and their like | each says what to write here: `\algrenewcommand: write \renewcommand{\algorithmicrequire}{…}` |
+| `\renewcommand{\algorithmicindent}{…}`, `\alglinenumber`, `\algorithmiccomment` | the same, at the next `\begin{algorithmic}`, since it would do nothing |
 | `\newalgorithmblock{If}…` | that of `\newcommand`: there is a command already |
 
 "Line 4" is the line of the algorithm, which the package counts anyhow. Better is the line of the file, and a second place shown under the first; see what texish lacks.
@@ -263,7 +270,7 @@ An `\Endif` is `Unknown command: \Endif`, from texish itself; it would do well t
 ## Copying, and accessibility
 
 - **The text of the PDF is in the order of the source**: `if d[u] + w(u, v) < d[v] then`. Words, signs and spaces came out right in the trial.
-- **The line numbers are to be drawn and not be text**, as those of `code` are, so that who copies an algorithm has the algorithm alone. A package cannot do that today: in the trial the numbers were copied. See below.
+- **The line numbers are to be drawn and not be text**, as those of `code` are, so that who copies an algorithm has the algorithm alone. They are set with `\nocopy`.
 - **The guide lines** are drawn rules and no text.
 - **Indentation** is lost in copying, as that of any text. With the lines "end if" the meaning is not; it is one more reason why they are there by default.
 - **Blocks are not told by color alone**, and the gray of the guides bears no meaning that the indentation has not.
@@ -271,15 +278,28 @@ An `\Endif` is `Unknown command: \Endif`, from texish itself; it would do well t
 
 ## How it is built
 
-- **`\begin{algorithmic}`** sets the state: the step, the line, the blocks that are open (a list of names with their lines), and whether a line is open. It is a `\newenvironment[endinpar]`.
+- **`\begin{algorithmic}`** sets the state: the step, the line, the blocks that are open (a list of names with their lines), and whether a line is open. It is a `\newenvironment[endinpar]`. The lines
+  are collected in a box and set out with `\unvbox` at the end, for by then their number is known, by which `algorithmkeeplines` goes.
 - **Each command that begins a line** closes the one before it and opens a box with `\beginvbox`. The text after it is read straight into the box, so it is no argument: `\verb`, footnotes, labels and formulas work.
 - **Closing a line** puts the box beside its number and its guides, top line to top line. The guides are rules as high and as deep as the box, and the boxes touch, so the guides have no gaps.
 - **Blocks** are a stack. An opening command puts its name on it *before* the box is opened, since what is set in a box ends with it. All the built-in blocks are made with the code of `\newalgorithmblock`.
-- **The caption** is `document`'s, with a `\captionlayout` of its own, and the float is made as `listing` is. Where the two are the same code, it goes from `listing` into a macro of `document` that both use.
+- **The caption** is `document`'s, with a `\captionlayout` of its own that keeps it in a box. The body of the float is collected too, and the rules, the caption and the body are set out at the end.
+- **The float** is made as `listing` is, with the code that both share: `\begincaptioned[places]{counter}{word}{list}{above}` and `\endcaptioned{below}` of `document`.
 - **In a formula** `\Call` asks `\ifmath`, and sets its name with `\text`.
 - It needs `document`, and loads `currentlabel` and `blocks`.
 
-About 350 lines with their comments, near `box` and `glossary` in size.
+About 620 lines, a third of them comments and messages.
+
+## What building changed
+
+- **The column of the numbers** has room for two digits and not for the longest number of each algorithm. The lines are set as they are read, before the last number is known, and a page with an algorithm
+  of 8 lines and one of 12 looks better when both begin at one place.
+- **The caption** goes above also where it is written last.
+- **A long comment**, wider than a line, is a paragraph of its own.
+- **Braces around `\State`** are an error. Without it the lines after them were set in the wrong group, and nothing was said.
+- **`\ElsIf` after `\Else`** is an error, and a document's own branches have `[last]` for the same.
+- **With `algorithmends` `false`** an end with a comment keeps its line, so that the comment is not lost.
+- **The list** is set with `\contentslist`, for `\listentries` knows only the lists of `document`.
 
 ## What texish lacks
 
@@ -292,7 +312,12 @@ About 350 lines with their comments, near `box` and `glossary` in size.
 4. **Words by the language**, as said above.
 5. **`[H]`** for figures and tables: `'H' is no place for a float (h is here, …)`. Pasted documents have it often. `document` takes it for all floats: the figure stands where it is written, and does not float.
 
-1, 2 and 5 are made first. 3 and 4 are work of their own, and the package does not wait for them.
+1, 2 and 5 are made. 3 and 4 are work of their own, and the package did not wait for them. Building it showed three more:
+
+6. **`\unhbox` in a paragraph gives words between which no line ends**: `\hsize=100pt \setbox ww \hbox{one two three four five six seven eight}\noindent\unhbox ww` is one line that is too wide. In TeX the spaces are places
+   to end a line. The package measures a comment with `\widthof` and sets it once, as `styling.md` says.
+7. **`\endvbox` inside braces that were opened after `\beginvbox`** ends the group of the braces and not that of the box, and nothing is said. The package looks for it itself.
+8. **The brackets of a `\newcommand` take no macro**, `\newcommand{\name}[\parameters]{…}`, so `\newalgorithmblock` puts the definition together as source, for `\scantokens`.
 
 ## What is left out
 
