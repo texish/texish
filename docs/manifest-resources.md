@@ -1,10 +1,10 @@
 # Grammars, color themes and files in the manifest
 
-A manifest names the packages of a project. It is to name three more things that a document may need from elsewhere: the **grammar** of
+A manifest names the packages of a project. It names three more things that a document may need from elsewhere: the **grammar** of
 a language for its listings, a **color theme** for them, and **files** such as data, a bibliography or pictures.
 
 ```hocon
-document { main = "main.texish", texish = "0.0.7" }
+document { main = "main.texish", texish = "0.0.8" }
 
 grammars {
   klingon { git = "github.com/ann/klingon-syntax", version = "1.2.0", file = "syntaxes/klingon.tmLanguage.json" }
@@ -37,10 +37,10 @@ files {
 - **What was fetched stays the same.** Where another machine finds something else at the address, texish stops, until `texish update` takes the new one.
 - **Without a manifest** a grammar or a theme works too, as a file beside the document. For grammars that is so today.
 
-Three choices are left to you, [at the end](#8-the-choices-that-are-yours): the form `files:stations`, where the checksum of a `url` stands, and
-how finely a theme colors. The page goes by what is recommended there.
+Three choices were the user's, [at the end](#8-the-choices): the form `files:stations`, where the checksum of a `url` stands, and
+how finely a theme colors. What was recommended there was taken. How it is used is in the manual: [projects](reference/projects.md#grammars-color-themes-and-files) and [code](reference/code.md).
 
-## 1. What is so today
+## 1. What was so before
 
 Tried with texish 0.0.5 and read in the source of 0.0.6:
 
@@ -51,7 +51,7 @@ Tried with texish 0.0.5 and read in the source of 0.0.6:
 - A grammar that includes another, `source.python`, has nothing from it, and nothing is said.
 - A grammar in the older form of XML is an error that speaks of JSON.
 - `codetheme` knows its thirteen themes and `print`. A theme is ten colors, one for each kind of token.
-- `grammars`, `files` and `codethemes` in a manifest are only warned of, so an older texish sets the document without them. `texish = "0.0.7"` stops it.
+- `grammars`, `files` and `codethemes` in a manifest are only warned of, so an older texish sets the document without them. `texish = "0.0.8"` stops it.
 
 ## 2. What the three have in common
 
@@ -82,11 +82,11 @@ Tried with texish 0.0.5 and read in the source of 0.0.6:
 - **A `url` is `https` and nothing else.** `http://`, a password in the address, a port and a number for a host are errors of the manifest. No password is asked for or sent. A query is allowed, since many
   portals of data need one.
 - **A redirection is followed, up to five**, each by the same rules. GitHub's own downloads need one. The address in the manifest is the one that counts.
-- **A page of HTML in place of a file is an error**, unless the name ends in `.html`: it is what a portal sends when the file is gone.
+- **A page of HTML in place of a file is an error**, unless the name ends in `.html`, `.htm` or `.xhtml`: it is what a portal sends when the file is gone.
 - **Nothing is unpacked.** A `.zip` is a file. A folder comes from a repository or a `path`.
 - **An entry has at most 256 megabytes**, as a package has. One number to know, and enough for the pictures of a book. What a hostile server could do beside that has bounds
   that nobody else meets: 50000 files, 64 megabytes for the list of them, 1 gigabyte for what git fetches, 4 megabytes and 16 files for a color theme, and an hour for the whole.
-- Links in a repository, and repositories within it, are left out. A `file` that is a link is an error.
+- Links in a repository, and repositories within it, are left out. A `file` that is a link is an error, and so is one that Git LFS keeps elsewhere.
 
 ### Checksums, the cache and `vendor/`
 
@@ -98,12 +98,14 @@ Tried with texish 0.0.5 and read in the source of 0.0.6:
   github.com/ann/klingon-syntax//syntaxes/klingon.tmLanguage.json v1.2.0 sha256:6f1b…
   ```
 
-  No address of a package has `//`, so the same repository can be both. A space in a name is written `%20`.
+  No address of a package has `//`, so the same repository can be both. A space in a name is written `%20`, and a `%` `%25`. The checksum of a `url` is that of the file itself, as `shasum -a 256` says it.
 - **A `url` needs no checksum in the manifest.** The first that is seen is believed and written into `texish.sum`, as with a family of Google Fonts. Whoever has one from the publisher
   can add `sha256 = "…"`, which then holds for the first time too.
 - **One address gives one file.** Two entries with another `sha256` for one address are an error that names both, and so is a package's that differs from the line by which an entry of the project is held.
   The lines do not stand side by side, since the address gives only one of the files, and the document would then depend on the cache of the machine.
-- **In the manifest of a package a `url` must have its `sha256`.** Otherwise each user would believe what is there on the day, and the author would never hear that it changed.
+  The commands go by it: `texish update` changes all entries of the project with the address, and `texish add` takes the file that one of them or a package has from there already. A package, which the project cannot
+  change, goes before both, and the command says that it did.
+- **In the manifest of a package a `url` must have its `sha256`**, and in that of a project with a section `package` too, which `texish add` writes. Otherwise each user would believe what is there on the day, and the author would never hear that it changed.
 - **What is in the cache is used without asking.** So a document does not notice a change at the address on the machine where it was fetched; another machine does, and stops. `texish update` asks.
 - **The cache and `vendor/` are those of packages**, with the same rules for one program at a time, for what was changed on the machine, and for what is no copy. An entry is beside the versions
   of its address, with a mark for its file or folder, and never within the folder of a package.
@@ -144,7 +146,8 @@ grammars {
 
 **Grammars that include others.** An include names a scope, `source.python`, and not a file. It is looked for among all grammars of the document in the order above, whatever they are called. The package
 `highlighter` can do that from 0.4 on; the item on languages brings it for the shipped ones, and here the project's join them. An include that nobody has leaves
-that part plain. That is usual, a Markdown grammar names dozens, so setting the document says nothing of it. `texish add` says it once: `klingon colors source.css too, where a grammar for that is added`.
+that part plain. That is usual, a Markdown grammar names dozens, so setting the document says nothing of it. `texish add` says it once: `klingon colors source.css too, where a grammar for that is added`. Several are in
+one line, and a grammar that comes in the same command is not among them.
 
 **Forms.** JSON, and the older XML of TextMate, `.tmLanguage`, since many repositories have only that. Which it is, is seen in the file and not by its name. It is read in `highlighter`, where
 other programs have it too. Not read are `.sublime-syntax`, another language altogether, and grammars in YAML or CSON, from which their authors make the JSON; the error says so.
@@ -184,7 +187,7 @@ other programs have it too. Not read are `.sublime-syntax`, another language alt
 
 **`files:`, the name, and for a folder a `/` and the path in it.** `files:stations` is a file, `files:maps/harbor.png` one of a folder.
 
-- **It works in each command that reads data or a picture**: `\includegraphics`, `\readdata`, `\readbibtex`, `\readgeojson`, `\codefile`, `\verbatiminput` and `\usfm`, and in expressions, `readdata("files:stations")`.
+- **It works in each command that reads data or a picture**: `\includegraphics`, `\readdata`, `\readbibtex`, `\readgeojson`, `\codefile`, `\verbatiminput`, `\usfm` and `\loadhyphenation`, and in expressions, `readdata("files:stations")`.
 - **Not in `\input` and `\usepackage`**, which say what to do instead: commands from elsewhere are a package, which has a name, a version and files of its own. Fonts are named in `packages` already.
 - **What a file is, its own name says**: `stations.csv` at the end of the `url` is CSV. Where an address does not end in a name, as `…/export?format=csv`, the entry has `name = "stations.csv"`.
 - **In a folder the rules of the project hold**: the case of letters must be right, and `..` does not lead out. `assets` has no part in it.
@@ -208,7 +211,7 @@ texish add file:https://data.example.org/2026/stations.csv
 - The name on the left is that of the file without its endings: `klingon`, `harbor`, `stations`. It may be changed in the manifest.
 - **`texish remove grammar:klingon`** takes an entry out.
 - **`texish update`** goes over these entries too, by the rules of packages: the newest release with the same first number; a commit and a `path` stay. **A `url` is fetched anew**, and what changed is told:
-  `stations: 41 kB from data.example.org, was 38 kB`. A `sha256` in the entry is changed with it. `texish update file:stations` does the same for one.
+  `stations: 41 kB from data.example.org, was 38 kB`. A `sha256` in the entry is changed with it. `texish update file:stations` does the same for one. The packages are taken first, since one may say which file is meant.
 - **`texish packages`** lists them after the packages, and **`texish vendor`** copies them.
 - `--offline` and the rule that a command that fails changes nothing hold as they are.
 
@@ -225,6 +228,8 @@ All are errors with the line of the manifest or of the document, but for the las
 | `url = "http://…"` | `files.stations.url begins with https://, and nothing else is fetched` |
 | a `url` in a package, without `sha256` | `files.stations of the package signs has a url and no sha256, so that nobody would see a change of it` |
 | another file behind the `url` | `stations is not what texish.sum says: the file at data.example.org was changed; for the one that is there now: texish update file:stations` |
+| another `sha256` in a package than in `texish.sum` | `files.data.sha256 is …, and texish.sum has … for the same address, where files.stations in texish.hocon:5 has it from; for the file that is there now: texish update file:stations` |
+| two of `sha256` for one address | `files.data.sha256 is …, and files.stations in texish.hocon:5 has … for the same address, which gives one file only; to have one for both: texish update file:stations` |
 | the same for a version or a commit | the message of packages today |
 | HTML from the `url` | `files.stations: data.example.org sends a page and no file: look at the address in a browser` |
 | not in the cache, `--offline` | `stations is not on this machine, and --offline fetches nothing` |
@@ -236,9 +241,9 @@ All are errors with the line of the manifest or of the document, but for the las
 | `codethemes { harbor … }` that is no theme | `the code theme harbor: ../house/harbor.json has no tokenColors, so it is no color theme` |
 | `themes { … }` | the warning of today for an unknown section, `did you mean codethemes?` |
 
-## 8. The choices that are yours
+## 8. The choices
 
-All else above is settled unless you object. These three show in every document, or are a matter of taste.
+In each the one that is recommended was taken. These three show in every document, or are a matter of taste.
 
 1. **How a document names a file of the manifest.**
    - **`files:stations`**, recommended. One word is reserved, it is that of the section, and a reader who does not know the manifest sees where to look.
@@ -253,7 +258,7 @@ All else above is settled unless you object. These three show in every document,
 
 ## 9. The work
 
-After the item on languages, which brings `highlighter` 0.4 and includes among grammars. Each piece can be landed by itself:
+All of it is done. It came after the item on languages, which brought `highlighter` 0.4 and includes among grammars. Each piece can be landed by itself:
 
 1. **Grammars and themes without the manifest**: endings from `fileTypes`, the error for two packages, the folder `codethemes/`, themes by scopes, `codebackground {theme}`. The reader of the XML forms goes into
    `highlighter`, on the package `xml` of sysl.
