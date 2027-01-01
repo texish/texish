@@ -13,7 +13,10 @@ data StoredPackage(folder: string, sum: string)
 // and the lines of `texish.sum` for the family.
 data StoredFamily(google: GoogleFamily, kept: StoredPackage)
 
-// Where fetched packages are kept.
+// A file from the web on this machine, with the checksum of its bytes.
+data StoredFile(kept: StoredPackage, sum: string)
+
+// Where what is fetched is kept.
 trait PackageStore
   // The package `name` in the state `source`, or why it is not to be had.
   read(name: string, source: PackageSource) -> Result[StoredPackage, string]
@@ -26,11 +29,30 @@ trait PackageStore
       pinned: Option[GoogleFamily],
   ) -> Result[StoredFamily, string]
 
+  // The part `part` of the repository at `address` in this state, which `entry` names. It is where it is in the repository, with the
+  // files of the license beside it.
+  part(
+      entry: ResourceEntry,
+      address: string,
+      state: PackageState,
+      part: RepositoryPart,
+  ) -> Result[StoredPackage, string]
+
+  // The file from the web at `address`, which `entry` names, under the name `file`: the one with the checksum `wanted`, which the
+  // manifest says, or else with `known`, which `texish.sum` has, or where neither is there, the newest that is here.
+  download(
+      entry: ResourceEntry,
+      address: string,
+      file: string,
+      wanted: Option[string],
+      known: Option[string],
+  ) -> Result[StoredFile, string]
+
   // Why the package `about`, whose checksum is not that of `texish.sum`, is refused.
   mismatch(about: string) -> string
 
 // The packages of all documents of a user, in `folder`, each in a folder of its own: `github.com/ann/signs/@v1.0.3`. One that
-// is not there is fetched from `repositories`, or a family from `googleFonts`, if `mayFetch`, and `say` is told so in a line.
+// is not there is fetched from `repositories`, a family from `googleFonts`, or a file from the web by `downloads`, if `mayFetch`, and `say` is told so in a line.
 // What is there is used without asking the network.
 //
 // A package is there whole or not at all, whatever stops a fetch and however many programs fetch at once: it is put together
@@ -41,16 +63,65 @@ class PackageCache(
     mayFetch: bool = true,
     say: string -> unit = _ -> (),
     googleFonts: GoogleFonts = GoogleFonts(),
+    downloads: Downloads = Downloads(),
 ): PackageStore
   override read(name: string, source: PackageSource) -> Result[StoredPackage, string]
     val about = s"$name ${source.shown}"
     val made = folderFor(about)?
     val base = fs.canonicalize(made).getOrElse(made)
-    if isThere(base, source) then return stored(base, source, about)
+    if isThere(base, source) then return stored(base, markOf(source), about)
     if not mayFetch then return Err(s"$about is not on this machine, and --offline fetches nothing")
     val address = addressOf(source)
-    keep(made, source, about, address, (work, files) ->
+    keep(made, markOf(source), about, Some(address), (work, files) ->
       repositories.fetch(source, work, files).mapErr(why -> reasonOf(why, name, source)))
+
+  override part(
+      entry: ResourceEntry,
+      address: string,
+      state: PackageState,
+      part: RepositoryPart,
+  ) -> Result[StoredPackage, string]
+    val about = aboutOf(entry, address, state)
+    val made = folderFor(about)?
+    val base = fs.canonicalize(made).getOrElse(made)
+    val mark = markOf(address, state, part)
+    if isThere(base, mark) then return stored(base, mark, about)
+    if not mayFetch then return Err(s"$about is not on this machine, and --offline fetches nothing")
+    val source = state.in(address)
+    keep(made, mark, about, Some(address), (work, files) ->
+      repositories.fetchPart(source, part, work, files).mapErr(why ->
+        reasonOf(why, entry, part, source)))
+
+  override download(
+      entry: ResourceEntry,
+      address: string,
+      file: string,
+      wanted: Option[string],
+      known: Option[string],
+  ) -> Result[StoredFile, string]
+    val name = entry.name
+    val made = folderFor(name)?
+    val base = fs.canonicalize(made).getOrElse(made)
+    val right = wanted.orElse(known)
+    val here = right match
+      Some(sum) -> Some(sum).filter(_ -> isThere(base, markOf(address, file, sum)))
+      None -> newestFile(base, address, file)
+    if here is Some(sum)
+      return stored(base, markOf(address, file, sum), name).map(kept -> StoredFile(kept, sum))
+    if not mayFetch then return Err(s"$name is not on this machine, and --offline fetches nothing")
+    val host = hostOf(address)
+    say(s"fetching $name from $host")
+    val bytes = downloads.fetch(address, file).mapErr(why -> reasonOf(why, entry, address))?
+    val sum = checksumOf(bytes)
+    if wanted.exists(_ != sum)
+      return Err(s"${entry.title}.sha256 is not that of the file at $host, which is ${sum.stripPrefix(sumPrefix)}: it was changed, or another is meant")
+    if known.exists(_ != sum) and wanted.isEmpty
+      return Err(s"$name is not what texish.sum says: the file at $host was changed; for the one that is there now: ${entry.renewal}")
+    // what was just fetched is the newest, though the same file was here before
+    keep(made, markOf(address, file, sum), name, None, (_, files) ->
+      fs.writeBytes(fs.join(files, file), bytes, createParents = true)
+        .mapErr(e -> s"$name cannot be kept: $e"))
+      .map(kept -> StoredFile(kept, sum))
 
   override family(
       name: string,
@@ -106,7 +177,7 @@ class PackageCache(
       version: int,
   ) -> Result[StoredFamily, string]
     val source = FromGoogle(family, Some(version))
-    val kept = stored(base, source, s"$name $version")?
+    val kept = stored(base, markOf(source), s"$name $version")?
     Ok(StoredFamily(familyKeptIn(kept.folder, family, s"$name $version")?, kept))
 
   // Fetches the family of `listing`: the fonts of that, or of `pinned`, which are then to be those very ones. The license is
@@ -127,7 +198,7 @@ class PackageCache(
       s"$about: Google Fonts gives no license of the family, so it is not taken"
     )?
     val wanted = pinned.fold(listing.fonts, _.fonts.map(font -> (font.file, font.address)))
-    val kept = keep(made, source, about, "Google Fonts", (_, files) ->
+    val kept = keep(made, markOf(source), about, Some("Google Fonts"), (_, files) ->
       fontsOf(listing.name, about, wanted).flatMap(fonts ->
         writeFamily(files, about, listing.name, version, pinned, fonts, (licenseFile, license))))?
     Ok(StoredFamily(familyKeptIn(kept.folder, listing.name, about)?, kept))
@@ -191,11 +262,12 @@ class PackageCache(
   override mismatch(about: string) -> string =
     s"$about is not what texish.sum says: its release was changed. If you trust it, remove the line"
 
-  // The versions that `address` has releases of, the lowest first.
-  releases(address: string) -> Result[Vector[Version], string] =
+  // The versions that `address` has releases of, the lowest first; those of a repository that `isOfPart` need not have a `v` in
+  // their tags.
+  releases(address: string, isOfPart: bool = false) -> Result[Vector[Version], string] =
     if not mayFetch then Err(s"--offline asks for no releases of $address")
     else
-      repositories.releases(address).mapErr(why -> why match
+      repositories.releases(address, isOfPart).mapErr(why -> why match
         Unreachable -> s"${hostOf(address)} cannot be reached"
         Failed(reason) -> s"cannot read the releases of $address: $reason"
         _ -> s"there is no repository $address, or none that all may read")
@@ -206,16 +278,18 @@ class PackageCache(
       Ok(versions) -> versions.isEmpty
       Err(why) -> why == NoRepository)
 
-  private isThere(base: string, source: PackageSource) -> bool =
-    fs.exists(placeIn(base, source), followLinks = false)
+  private isThere(base: string, source: PackageSource) -> bool = isThere(base, markOf(source))
 
-  // Keeps the package `source` below `made`: `fetch` writes its files into the folder that is its second argument, with the first to
-  // work in. `from` is where they come from, for the line that says so.
+  private isThere(base: string, mark: Shelfmark) -> bool =
+    fs.exists(placeIn(base, mark), followLinks = false)
+
+  // Keeps what has the mark `mark` below `made`: `fetch` writes its files into the folder that is its second argument, with the first to
+  // work in. `from` is where they come from, for the line that says so, if that is not said yet.
   private keep(
       made: string,
-      source: PackageSource,
+      mark: Shelfmark,
       about: string,
-      from: string,
+      from: Option[string],
       fetch: (string, string) -> Result[unit, string],
   ) -> Result[StoredPackage, string]
     unkept(error: IoError) -> string = s"$about cannot be kept: $error"
@@ -225,8 +299,8 @@ class PackageCache(
     defer
       _ = lock.close()
     // another program may have fetched it meanwhile
-    if isThere(base, source) then return stored(base, source, about)
-    say(s"fetching $about from $from")
+    if isThere(base, mark) then return stored(base, mark, about)
+    if from is Some(place) then say(s"fetching $about from $place")
     // what is there is left from a program that was stopped, for this one has the lock
     val work = fs.join(base, ".fetching")
     fs.removeIfExists(work).mapErr(unkept)?
@@ -235,7 +309,7 @@ class PackageCache(
     fs.createDirAll(work).mapErr(unkept)?
     val files = fs.join(work, "files")
     fetch(work, files)?
-    val place = placeIn(base, source)
+    val place = placeIn(base, mark)
     val kept = keptIn(files).okOr(s"$about cannot be read after it was fetched")?
     val sum = sumOf(files, kept).mapErr(unkept)?
     // the record first: a package that is there has one
@@ -247,10 +321,10 @@ class PackageCache(
   // others than they were.
   private stored(
       base: string,
-      source: PackageSource,
+      mark: Shelfmark,
       about: string,
   ) -> Result[StoredPackage, string]
-    val place = placeIn(base, source)
+    val place = placeIn(base, mark)
     val recorded = fs.readText(recordOf(place)).getOrElse("")
     val sum = recorded.lines.headOption.getOrElse("")
     keptIn(place) match
@@ -266,15 +340,42 @@ class PackageCache(
 private class VendoredPackages(root: string): PackageStore
   private val folder = fs.join(root, vendorName)
 
-  override read(name: string, source: PackageSource) -> Result[StoredPackage, string]
-    val about = s"$name ${source.shown}"
-    val place = placeIn(folder, source)
+  override read(name: string, source: PackageSource) -> Result[StoredPackage, string] =
+    copyOf(s"$name ${source.shown}", markOf(source))
+
+  override part(
+      entry: ResourceEntry,
+      address: string,
+      state: PackageState,
+      part: RepositoryPart,
+  ) -> Result[StoredPackage, string] =
+    copyOf(aboutOf(entry, address, state), markOf(address, state, part))
+
+  override download(
+      entry: ResourceEntry,
+      address: string,
+      file: string,
+      wanted: Option[string],
+      known: Option[string],
+  ) -> Result[StoredFile, string]
+    val sum = wanted
+      .orElse(known)
+      .orElse(newestFile(folder, address, file))
+      .okOr(lacking(entry.name))?
+    val kept = copyOf(entry.name, markOf(address, file, sum))?
+    // here the name of a folder is what somebody may have written
+    if fs.readBytes(fs.join(kept.folder, file)).ok.map(checksumOf) == Some(sum)
+      Ok(StoredFile(kept, sum))
+    else Err(mismatch(entry.name))
+
+  private copyOf(about: string, mark: Shelfmark) -> Result[StoredPackage, string]
+    val place = placeIn(folder, mark)
     if not fs.exists(place, followLinks = false)
       return Err(lacking(about))
     keptIn(place)
       .flatMap(kept -> sumOf(place, kept).ok)
       .map(sum -> StoredPackage(place, sum))
-      .okOr(s"$about in vendor/ is no copy of a package: it has a link, or something else that is no plain file")
+      .okOr(s"$about in vendor/ is no copy of what was fetched: it has a link, or something else that is no plain file")
 
   override family(
       name: string,
@@ -284,7 +385,8 @@ private class VendoredPackages(root: string): PackageStore
     val version = pinned.map(_.version).orElse(newestIn(folder, family)).getOrElse(0)
     val about = if version == 0 then name else s"$name $version"
     val source = FromGoogle(family, Some(version))
-    if not fs.exists(placeIn(folder, source), followLinks = false) then return Err(lacking(about))
+    if not fs.exists(placeIn(folder, markOf(source)), followLinks = false)
+      return Err(lacking(about))
     val kept = read(name, source)?
     val found = familyKeptIn(kept.folder, family, about)?
     val isWhole = found.fonts.forall(font ->
@@ -336,11 +438,23 @@ private familyKeptIn(
 // The newest version of the family that is kept below `base`.
 private newestIn(base: string, family: string) -> Option[int] =
   fs
-    .listDir(fs.parent(placeIn(base, FromGoogle(family, None))).getOrElse(base))
+    .listDir(fs.parent(placeIn(base, markOf(FromGoogle(family, None)))).getOrElse(base))
     .getOrElse([])
     .filter(name -> name.startsWith("@") and isVersion(name.drop(1)))
     .map(_.drop(2).toInt)
     .maxOption
+
+// The checksum of the newest file that is kept below `base` for `address`, under the name `file`.
+private newestFile(base: string, address: string, file: string) -> Option[string]
+  val start = "@" + webMark(address, file)
+  val above = fs.parent(placeIn(base, markOf(address, file, "")))?
+  val kept = fs
+    .listDir(above)
+    .getOrElse([])
+    .filter(name -> name.startsWith(start) and name.charCount == start.charCount + 64)
+  kept
+    .maxByOption(name -> fs.modified(fs.join(above, name)).map(_.epochMicros).getOrElse(0))
+    .map(name -> sumPrefix + name.stripPrefix(start))
 
 // A file of a package that is kept: its path in it, its size, and when it was written, in microseconds since 1970.
 private data KeptFile(name: string, size: long, time: long)
@@ -348,12 +462,12 @@ private data KeptFile(name: string, size: long, time: long)
 // What a file browser leaves in a folder that it shows, which is no part of a package.
 private val ignored = ".DS_Store"
 
-// The folder of a package below `base`. A capital is written as a small letter with `!` before it, since two addresses that
+// The folder of what has the mark `mark` below `base`. A capital is written as a small letter with `!` before it, since two addresses that
 // differ in capitals would be one folder on some machines.
-private placeIn(base: string, source: PackageSource) -> string
+private placeIn(base: string, mark: Shelfmark) -> string
   val address =
-    addressOf(source).flatMap(c -> if 'A' <= c <= 'Z' then s"!${c.toLower}" else c.toString)
-  fs.join([base, address, s"@${keyOf(source)}"])
+    mark.address.flatMap(c -> if 'A' <= c <= 'Z' then s"!${c.toLower}" else c.toString)
+  fs.join([base, address, s"@${mark.state}"])
 
 // The file that says what the package at `place` was when it was fetched.
 private recordOf(place: string) -> string = place + ".files"
@@ -392,6 +506,33 @@ private reasonOf(why: Unfetched, name: string, source: PackageSource) -> string
     NoRelease(Some(latest)) -> s"$name has no release ${source.shown}; the latest is $latest"
     NoRelease(None) -> s"$name has no release ${source.shown}, and no other"
     NoCommit -> s"$name has no commit ${keyOf(source).drop(1)}"
+    NoSuchPart(_) -> s"$about has not got all its files"
+    OtherPart(reason) -> s"$about: $reason"
+    Failed(reason) -> s"cannot fetch $about from $address: $reason"
+
+// Why what `entry` names, the part `part` of `source`, was not fetched.
+private reasonOf(
+    why: Unfetched,
+    entry: ResourceEntry,
+    part: RepositoryPart,
+    source: PackageSource,
+) -> string
+  val address = addressOf(source)
+  val about = s"${entry.name} ${source.shown}"
+  why match
+    Unreachable -> s"$about is not on this machine, and ${hostOf(address)} cannot be reached"
+    NoRepository -> s"${entry.title}: there is no repository $address, or none that all may read"
+    NoRelease(Some(latest)) ->
+      s"${entry.title}: $address has no release ${source.shown}; the latest is $latest"
+    NoRelease(None) ->
+      s"${entry.title}: $address has no release ${source.shown}, and no other: name a commit"
+    NoCommit -> s"${entry.title}: $address has no commit ${keyOf(source).drop(1)}"
+    NoSuchPart(near) ->
+      s"${entry.title}: $address ${source.shown} has no '${part.path}'"
+        + near.fold("", there -> s"; there is $there")
+    OtherPart(reason) ->
+      val field = if part is FileOf(_) then "file" else "folder"
+      s"${entry.title}.$field: $reason"
     Failed(reason) -> s"cannot fetch $about from $address: $reason"
 
 private hostOf(address: string) -> string = address.split('/').head

@@ -1,0 +1,65 @@
+module tests.project
+
+// What the web is to texish: a server on this machine that stands for every host, with files that a test makes up.
+import avin.fs
+import avin.net.{TcpServer, Url}
+import avin.net.http
+import avin.net.http.Response
+import texish.project.Downloads
+
+// Runs `body` with an empty shelf and a server that has no file yet, which are both gone after it.
+withDepot(body: (Shelf, Depot) -> unit) = withShelf(shelf ->
+  val depot = Depot(s"${shelf.root}/../web")
+  shelf.downloads = depot.downloads()
+  defer depot.close()
+  body(shelf, depot))
+
+class Depot(folder: string)
+  assert(fs.createDirAll(folder).isOk)
+  private val server = http.serve("127.0.0.1", 0, answerOf(folder)).ok.get
+
+  // It as texish reaches it: the host is the first step of the path here.
+  downloads() -> Downloads = Downloads(s"http://127.0.0.1:${server.port()}/", {})
+
+  close() = server.stop()
+
+  // Has these bytes at `address`, which is written without `https://`, sent with this status and these headers.
+  put(
+      address: string,
+      bytes: Array[byte],
+      status: int = 200,
+      headers: Vector[(string, string)] = [],
+  )
+    val head = headers.map((name, value) -> s"$name\t$value\n").mkString("")
+    val place = s"$folder/${Url.encode(address)}"
+    assert(fs.writeText(place + ".head", s"$status\n$head").isOk, address)
+    assert(fs.writeBytes(place, bytes).isOk, address)
+
+  put(address: string, text: string) = put(address, text.utf8)
+
+  // Leads on from `address` to `to`.
+  lead(address: string, to: string, status: int = 302) =
+    put(address, "moved".utf8, status, [("Location", to)])
+
+  // The addresses that were asked for, and what the last request said of who asks.
+  asked() -> Vector[string] = fs.readText(s"$folder/asked").getOrElse("").lines
+  forget() = _ = fs.removeIfExists(s"$folder/asked")
+  agent() -> Vector[string] = fs.readText(s"$folder/agent").getOrElse("").lines
+
+private answerOf(folder: string) -> http.Handler = request ->
+  val address = request.target.drop(1)
+  _ = fs.appendText(s"$folder/asked", address + "\n")
+  _ = fs.writeText(
+    s"$folder/agent",
+    request.headers
+      .filter((name, _) -> name != "Host")
+      .map((name, value) -> s"$name: $value")
+      .mkString("\n"),
+  )
+  val place = s"$folder/${Url.encode(address)}"
+  fs.readText(place + ".head").ok match
+    None -> Response.text(404, "none")
+    Some(head) ->
+      val lines = head.lines
+      val headers = lines.tail.map(_.splitOnce("\t").get)
+      Response(lines.head.toInt, "x", headers, fs.readBytes(place).ok.get)

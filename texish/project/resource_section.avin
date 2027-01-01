@@ -1,0 +1,236 @@
+module texish.project
+
+import dev.avinlang.hocon
+import texish.lang.nearestTo
+import texish.sections.SectionReader
+
+// What the text of a field is, and where it stands.
+private data WrittenText(text: string, place: hocon.Place)
+
+// Reads the sections `grammars`, `codethemes` and `files` of the manifest that `reader` reads and messages call `name`. Where that is the
+// manifest of a package, `package` is what a message calls it: each of its entries has to be the same for all who use it.
+private class ResourceSection(
+    reader: SectionReader,
+    name: string,
+    kind: ResourceKind,
+    package: Option[string],
+)
+  entries(section: hocon.Field) -> Result[Vector[ResourceEntry], string] =
+    reader.fieldsOf(kind.section, section.value)?.traverse(entry)
+
+  // The fields that an entry may have.
+  private fields -> Vector[string] =
+    ["git", "version", "commit", "file"]
+      ++ (if kind == Files then ["folder"] else [])
+      ++ ["path", "url", "sha256", "name"]
+      ++ (if kind == Grammars then ["extensions"] else [])
+
+  private entry(entry: hocon.Field) -> Result[ResourceEntry, string]
+    val what = s"${kind.section}.${entry.key}"
+    if not isPackageName(entry.key)
+      return reader.wrong(
+        entry.keyPlace,
+        s"the name of a ${kind.noun} has letters, digits, - and _, and '${entry.key.filter(c -> not c.isControl)}' has something else",
+      )
+    if entry.value.asFields.isEmpty
+      return reader.wrong(entry.value.place, s"$what needs ${ways}: $noReleases")
+    val written = reader.fieldsOf(what, entry.value)?
+    for field in written if not fields.contains(field.key)
+      if field.key == "folder"
+        return reader.wrong(
+          field.keyPlace,
+          s"$what.folder: a ${kind.noun} is one file: name it with file",
+        )
+      val advice = nearestTo(field.key, fields).fold("", near -> s"; did you mean $near?")
+      return reader.wrong(
+        field.keyPlace,
+        s"$what has ${fields.init.mkString(", ")} and ${fields.last}, and no '${field.key}'$advice",
+      )
+    text(key: string, example: string) -> Result[Option[WrittenText], string] =
+      written.find(_.key == key) match
+        None -> Ok(None)
+        Some(field) -> reader.textOf(s"$what.$key", field.value, example).map(text ->
+          Some(WrittenText(text, field.value.place)))
+    val path = text("path", "../house/harbor.json")?
+    if path.exists(_.text.trim.isEmpty)
+      return reader.wrong(entry.keyPlace, s"$what.path is empty")
+    val git = text("git", "github.com/ann/harbor")?
+    val url = text("url", "https://data.example.org/stations.csv")?
+    lacks(other: string, fields: Vector[string]) -> Result[unit, string] =
+      written.find(field -> fields.contains(field.key)) match
+        Some(field) -> reader.wrong(
+          field.keyPlace,
+          s"$what.${field.key} goes with a $other, and there is none here",
+        )
+        None -> Ok(())
+    if git.isEmpty then lacks("git", ["version", "commit", "file", "folder"])?
+    if url.isEmpty then lacks("url", ["sha256", "name"])?
+    val source = (git, url) match
+      (Some(_), Some(_)) ->
+        return reader.wrong(entry.keyPlace, s"$what has a git or a url, and not both")
+      (Some(git), None) ->
+        Some(inRepository(
+          what,
+          entry,
+          git,
+          text("version", "1.2.0")?,
+          text("commit", "3f9a2c1…")?,
+          text("file", exampleFile)?,
+          text("folder", "png")?,
+        )?)
+      (None, Some(url)) ->
+        if path.isDefined
+          return reader.wrong(entry.keyPlace, s"$what has a path or a url, and not both")
+        Some(onWeb(what, entry, url, text("sha256", "0b77…")?, text("name", "stations.csv")?)?)
+      (None, None) ->
+        if path.isEmpty then return reader.wrong(entry.keyPlace, s"$what needs $ways")
+        None
+    val extensions = written.find(_.key == "extensions") match
+      Some(field) -> Some(extensionsOf(what, field)?)
+      None -> None
+    val place = path.orElse(url).orElse(git).map(_.place).getOrElse(entry.keyPlace)
+    Ok(ResourceEntry(
+      kind,
+      entry.key,
+      s"$name:${place.line}",
+      path.map(_.text),
+      source,
+      extensions,
+    ))
+
+  // What an entry can say.
+  private ways -> string = kind match
+    Files -> "a git with a file or a folder, a path or a url"
+    _ -> "a git with a file, a path or a url"
+
+  private noReleases -> string = kind match
+    Grammars -> "texish has no grammars with releases of their own"
+    CodeThemes -> "texish has no color themes with releases of their own"
+    Files -> "a version alone does not say of what"
+
+  private exampleFile -> string = kind match
+    Grammars -> "syntaxes/klingon.tmLanguage.json"
+    CodeThemes -> "themes/harbor-color-theme.json"
+    Files -> "data/stations.csv"
+
+  private inRepository(
+      what: string,
+      entry: hocon.Field,
+      git: WrittenText,
+      version: Option[WrittenText],
+      commit: Option[WrittenText],
+      file: Option[WrittenText],
+      folder: Option[WrittenText],
+  ) -> Result[ResourceSource, string]
+    if not isAddress(git.text)
+      return reader.wrong(git.place, badRepository(s"$what.git", git.text))
+    val state = (version, commit) match
+      (Some(_), Some(_)) ->
+        return reader.wrong(entry.keyPlace, s"$what has a version or a commit, and not both")
+      (Some(version), None) ->
+        readVersion(version.text) match
+          Some(number) -> Release(number)
+          None -> return reader.wrong(version.place, badVersion(s"$what.version", version.text))
+      (None, Some(commit)) ->
+        if not isCommit(commit.text)
+          return reader.wrong(commit.place, badCommit(s"$what.commit", commit.text))
+        Commit(commit.text)
+      (None, None) ->
+        return reader.wrong(
+          entry.keyPlace,
+          s"$what has a git and needs a version or a commit of it, for what is there may change",
+        )
+    val part = (file, folder) match
+      (Some(_), Some(_)) ->
+        return reader.wrong(entry.keyPlace, s"$what has a file or a folder, and not both")
+      (Some(file), None) ->
+        if not isPartPath(file.text)
+          return reader.wrong(
+            file.place,
+            s"$what.file is the path of a file from the root of the repository, such as \"$exampleFile\", and not '${file.text.filter(c -> not c.isControl)}'",
+          )
+        FileOf(file.text)
+      (None, Some(folder)) ->
+        val path = folder.text.stripSuffix("/")
+        if path != "." and not isPartPath(path)
+          return reader.wrong(
+            folder.place,
+            s"$what.folder is the path of a folder from the root of the repository, such as \"png\", or \".\" for the whole, and not '${folder.text.filter(c -> not c.isControl)}'",
+          )
+        FolderOf(path)
+      (None, None) ->
+        val advice = kind match
+          Files ->
+            s"has a git and no file or folder: name what is meant in it, such as file = \"$exampleFile\" or folder = \"png\""
+          _ ->
+            s"has a git and no file: name the ${kind.noun} in it, such as file = \"$exampleFile\""
+        return reader.wrong(entry.keyPlace, s"$what $advice")
+    Ok(InRepository(git.text, state, part))
+
+  private onWeb(
+      what: string,
+      entry: hocon.Field,
+      url: WrittenText,
+      checksum: Option[WrittenText],
+      name: Option[WrittenText],
+  ) -> Result[ResourceSource, string]
+    val address = webAddress(url.text) match
+      Ok(address) -> address
+      Err(NotHttps) ->
+        return reader.wrong(
+          url.place,
+          s"$what.url begins with https://, and nothing else is fetched",
+        )
+      Err(Faulty(reason)) -> return reader.wrong(url.place, s"$what.url $reason")
+    val sum = checksum match
+      None ->
+        if package is Some(title)
+          return reader.wrong(
+            url.place,
+            s"$what of $title has a url and no sha256, so that nobody would see a change of it",
+          )
+        None
+      Some(written) ->
+        val digits = written.text.toLower.stripPrefix(sumPrefix)
+        if digits.charCount != 64 or not digits.forall(c -> c.isAsciiDigit or 'a' <= c <= 'f')
+          return reader.wrong(
+            written.place,
+            s"$what.sha256 is the checksum of the file, 64 digits from 0 to 9 and a to f, and not '${written.text}'",
+          )
+        Some(sumPrefix + digits)
+    name match
+      Some(written) if not isDownloadName(written.text) -> reader.wrong(
+        written.place,
+        s"$what.name is the name of a file with its ending, such as \"stations.csv\", and not '${written.text.filter(c -> not c.isControl)}'",
+      )
+      Some(written) -> Ok(OnWeb(address, written.text, sum))
+      None ->
+        val file = fileNameAt(address)
+        if isDownloadName(file) then Ok(OnWeb(address, file, sum))
+        else
+          reader.wrong(
+            url.place,
+            s"$what.url does not end in the name of a file: say what it is, such as name = \"stations.csv\"",
+          )
+
+  private extensionsOf(what: string, field: hocon.Field) -> Result[Vector[string], string]
+    val endings = reader.textsOf(s"$what.extensions", field.value, "kli")?
+    for ending in endings
+      if ending.isEmpty
+          or ending.startsWith(".")
+          or ending.exists(c -> c.isWhitespace or c.isControl or c == '/')
+        return reader.wrong(
+          field.value.place,
+          s"$what.extensions has endings without their point, such as \"kli\", and not '${ending.filter(c -> not c.isControl)}'",
+        )
+    Ok(endings.map(_.toLower).distinct)
+
+// What is wrong with the address of a repository, a version, and the id of a commit in the field `what`.
+private badRepository(what: string, text: string) -> string =
+  s"$what is a repository, such as \"github.com/ann/signs\", which is read over https, and not '$text'"
+
+private badVersion(what: string, text: string) -> string =
+  s"$what is a version, such as \"1.0.3\", and not '$text'"
+
+private badCommit(what: string, text: string) -> string =
+  s"$what is the whole id of a commit, 40 digits from 0 to 9 and a to f, and not '$text'"

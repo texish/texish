@@ -1,0 +1,166 @@
+module texish.project
+
+import avin.crypto.{sha256, toHex}
+import avin.fs
+import avin.net.Url
+import dev.avinlang.hocon
+
+// What a manifest names besides packages, each kind in a section of its own: grammars of languages for listings, color themes for
+// them, and files such as data and pictures.
+
+data ResourceKind
+  Grammars
+  CodeThemes
+  Files
+
+impl ResourceKind
+  // The section of a manifest that has them.
+  section -> string = self match
+    Grammars -> "grammars"
+    CodeThemes -> "codethemes"
+    Files -> "files"
+
+  // What a message calls one of them.
+  private noun -> string = self match
+    Grammars -> "grammar"
+    CodeThemes -> "color theme"
+    Files -> "file"
+
+  // The word before the name of one at the command line, as in `grammar:klingon`.
+  word -> string = self match
+    Grammars -> "grammar"
+    CodeThemes -> "codetheme"
+    Files -> "file"
+
+// What of a repository is meant, by its path there. The path of the whole is `.`.
+data RepositoryPart
+  FileOf(path: string)
+  FolderOf(path: string)
+
+// Where a thing is fetched from.
+data ResourceSource
+  // A part of the repository at `address`, in this state of it.
+  InRepository(address: string, state: PackageState, part: RepositoryPart)
+
+  // The file at the address `address`, written without `https://`, as `webAddress` answers it. It is called `file`, and `checksum`
+  // is what the manifest says of it, `sha256:` and the digits.
+  OnWeb(address: string, file: string, checksum: Option[string])
+
+// An entry of one of the sections. It has a `path`, as it is written, or a `source`, or both. `place` is the manifest and the line, for
+// messages.
+data ResourceEntry(
+    kind: ResourceKind,
+    name: string,
+    place: string,
+    path: Option[string] = None,
+    source: Option[ResourceSource] = None,
+
+    // The endings of files that a grammar is for, in place of those that it says itself.
+    extensions: Option[Vector[string]] = None,
+)
+
+impl ResourceEntry
+  // What messages call it: `grammars.klingon`.
+  title -> string = s"${kind.section}.$name"
+
+  // The command that takes the file that is at its address now.
+  private renewal -> string = s"texish update ${kind.word}:$name"
+
+// A grammar, a color theme, a file or a folder of files that a manifest names, on this machine.
+data Resource(
+    kind: ResourceKind,
+
+    // The name by which a document knows it.
+    name: string,
+
+    // The manifest that names it and the line, for messages.
+    place: string,
+
+    // The absolute path of the file, or of the folder where it `isFolder`, without links in it.
+    location: string,
+    isFolder: bool = false,
+
+    // The endings of files that a grammar is for, in small letters and without the point, where the manifest says them.
+    extensions: Option[Vector[string]] = None,
+)
+
+// What a repository's state is called for the address `address`, and where an entry with that part of it is kept.
+private markOf(address: string, state: PackageState, part: RepositoryPart) -> Shelfmark =
+  val what = part match
+    FileOf(path) -> s"file $path"
+    FolderOf(path) -> s"folder $path"
+  Shelfmark(address, s"${keyOf(state.in(address))}.${digitsOf(what)}")
+
+// Where the file with the checksum `sum` that came from `address` is kept under the name `file`. There may be several that were at
+// the address one after the other, since a project keeps to the one in its `texish.sum`.
+private markOf(address: string, file: string, sum: string) -> Shelfmark =
+  Shelfmark(hostOf(address), webMark(address, file) + sum.stripPrefix(sumPrefix))
+
+private webMark(address: string, file: string) -> string = s"url.${digitsOf(s"$address $file")}."
+
+private digitsOf(text: string) -> string = toHex(sha256(text)).take(32)
+
+private val sumPrefix = "sha256:"
+
+// What a line of `texish.sum` has before the checksum for a part of a repository, and for a file from the web.
+private sumKeyOf(address: string, state: PackageState, part: RepositoryPart) -> string =
+  s"$address//${part.path.replace("%", "%25").replace(" ", "%20")} ${keyOf(state.in(address))}"
+
+private sumKeyOf(address: string) -> string = s"$address url"
+
+// Whether `text` is the path of something in a repository, from the root of that: steps with `/` between them, none of which leads
+// anywhere else.
+private isPartPath(text: string) -> bool = text.split('/').forall(isPlainStep)
+
+private isPlainStep(step: string) -> bool =
+  not ["", ".", ".."].contains(step)
+    and step.toLower != ".git"
+    and not step.exists(c -> c.isControl or c == '\\')
+
+// Whether a file from the web may be kept under the name `text`. It has an ending, which says what the file is.
+private isDownloadName(text: string) -> bool =
+  isPlainStep(text)
+    and not text.contains("/")
+    and not text.startsWith(".")
+    and text.utf8.length <= 200
+    and fs.extension(text).exists(_.nonEmpty)
+
+// Why a text is not an address that a file is fetched from.
+private data BadAddress
+  NotHttps
+
+  // Another reason, told of the address: it `has a port`.
+  Faulty(reason: string)
+
+// The address `text` without its `https://`, in the one way to write it. It is that of a host by its name, with no user, no password
+// and no port.
+private webAddress(text: string) -> Result[string, BadAddress]
+  val url = Url.parse(text).mapErr(e ->
+    if text.toLower.startsWith("https:") then Faulty(s"is no address: ${e.message}")
+    else NotHttps)?
+  if url.scheme != "https" then return Err(NotHttps)
+  if url.userInfo.isDefined
+    return Err(Faulty("has a user or a password in it, and none is sent"))
+  if url.port.isDefined then return Err(Faulty("has a port, and only that of https is asked"))
+  if not isHost(url.host.getOrElse(""))
+    return Err(Faulty("has no host with a name, such as data.example.org"))
+  if url.fragment.isDefined
+    return Err(
+      Faulty("has a part after #, which is a place on a page and not in the name of a file")
+    )
+  Ok(url.href.stripPrefix("https://"))
+
+// The name of the file at `address`: the last step of its path, which is empty where there is none.
+private fileNameAt(address: string) -> string =
+  val path = address.takeWhile(c -> c != '?')
+  val last = if path.contains("/") then path.split('/').last else ""
+  Url.decode(last).getOrElse("")
+
+// The file that the color theme `text` builds on, by the path that it says from its own; `None` where it names none, or the text is no
+// theme.
+private themeInclude(text: string) -> Option[string]
+  val fields = hocon.parse(text, "theme").ok?.asFields?
+  val isTheme = fields.exists(field -> ["tokenColors", "colors"].contains(field.key))
+  fields.find(_.key == "include").filter(_ -> isTheme)?.value.node match
+    hocon.Str(file) if file.nonEmpty -> Some(file)
+    _ -> None

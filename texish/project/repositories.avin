@@ -5,6 +5,7 @@ import avin.fs
 import avin.io.{IoError, NotFound}
 import avin.process
 import avin.process.Command
+import texish.lang.nearestTo
 
 // Why a package is not to be had from its repository.
 data Unfetched
@@ -18,10 +19,14 @@ data Unfetched
   NoRelease(latest: Option[Version])
   NoCommit
 
+  // It has no such file or folder, and `near` may be what is meant; or what is there is none to take, for `reason`.
+  NoSuchPart(near: Option[string])
+  OtherPart(reason: string)
+
   // Something else, in the words of `reason`.
   Failed(reason: string)
 
-// The repositories of packages, which `git` reads. `prefix` stands before an address to make it a URL, and git speaks no
+// The repositories of packages and of what else a manifest names, which `git` reads. `prefix` stands before an address to make it a URL, and git speaks no
 // other protocol than `protocol`, wherever a server sends it. A manifest has no say in either.
 //
 // Git is run so that a release is the same bytes on every machine and nothing of the user goes out: it reads no
@@ -33,42 +38,151 @@ class Repositories(
     protocol: string = "https",
     environment: Map[string, string] = process.environment(),
 )
-  // The versions that the repository has releases of, tags such as `v1.0.3`, the lowest first.
-  releases(address: string) -> Result[Vector[Version], Unfetched]
+  // The versions that the repository has releases of, tags such as `v1.0.3`, the lowest first. Where it `isOfPart`, and so need not be
+  // one of a package, tags such as `1.0.3` count too.
+  releases(address: string, isOfPart: bool = false) -> Result[Vector[Version], Unfetched]
     val work = fs.tempDir("texish-releases").mapErr(unwritten)?
     defer
       _ = work.close()
     startIn(work.path)?
-    releasesFrom(address, work.path)
+    releasesFrom(address, work.path, if isOfPart then [releaseTag, plainTag] else [releaseTag])
 
   // Writes the files of `source` into the new folder `files`, with `work` as an empty folder to work in. Only plain files are
   // written: links and the repositories in it are left out.
   private fetch(source: PackageSource, work: string, files: string) -> Result[unit, Unfetched]
+    startIn(work)?
+    val state = bring(source, work, [releaseTag], [])?
+    val whole = plainFiles(filesOf(state, work)?)?
+    writeFiles(withSizes(whole, work)?, work, files)
+
+  // Writes the part `part` of `source` into the new folder `files`, where it is in the repository, with the license files of its root,
+  // and the themes that a color theme builds on. Nothing else of the repository is fetched, if its server can send a part. The tag of
+  // a release may have no `v`.
+  private fetchPart(
+      source: PackageSource,
+      part: RepositoryPart,
+      work: string,
+      files: string,
+  ) -> Result[unit, Unfetched]
     val address = addressOf(source)
     startIn(work)?
-    val (wanted, state) = source match
-      Committed(_, commit) -> (commit, commit)
-      _ -> (s"refs/tags/${keyOf(source)}", "refs/texish/release")
-    val target = if source is Committed(_, _) then wanted else s"+$wanted:$state"
-    val said = git(
+    val state = bring(source, work, [releaseTag, plainTag], [withoutContents])?
+    val all = filesOf(state, work)?
+    var chosen = plainFiles(partOf(all, part)?)?
+    val licenses = plainFiles(all.filter(isLicense))?
+    bringContents(address, chosen ++ licenses, work)?
+    if part is FileOf(path) and path.toLower.endsWith(".json")
+      var (theme, isMore) = (chosen.head, true)
+      while isMore
+        val base = includedBy(theme, all, work)?.filterNot(chosen.contains)
+        isMore = base.isDefined
+        if base is Some(other)
+          bringContents(address, [other], work)?
+          chosen = chosen :+ other
+          theme = other
+    val whole = plainFiles((chosen ++ licenses).distinct)?
+    writeFiles(withSizes(whole, work)?, work, files)?
+    for file in chosen if isPointer(fs.join(files, file.name))
+      return Err(OtherPart(s"'${file.name}' is kept outside the repository, in Git LFS, and only a note of it is in it: name its address with url"))
+    Ok(())
+
+  // Fetches the state that `source` is, for a release that of the first of the `tags` there is, each the name of it but for the
+  // version. Answers what git calls it here.
+  private bring(
+      source: PackageSource,
+      work: string,
+      tags: Vector[string],
+      options: Vector[string],
+  ) -> Result[string, Unfetched]
+    val address = addressOf(source)
+    val targets = source match
+      Released(_, version) -> tags.map(tag -> s"+$tag$version:$releaseHere")
+      _ -> [keyOf(source).drop(1)]
+    for target in targets
+      val whole = ["--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules"]
+        ++ options
+        ++ [prefix + address, target]
+      git(work, "fetch", whole)? match
+        None -> return Ok(if source is Released(_, _) then releaseHere else target)
+        Some(problem) if not isAbsent(problem) -> return Err(causeOf(problem))
+        _ -> ()
+    if source is Released(_, _) then Err(NoRelease(releasesFrom(address, work, tags)?.lastOption))
+    else Err(NoCommit)
+
+  // All that the state `state` has, which for that need not have been fetched with its contents.
+  private filesOf(state: string, work: string) -> Result[Vector[Listed], Unfetched] =
+    readListing(ask(work, "ls-tree", ["-r", "-z", "--full-tree", state])?)
+
+  // Fetches the contents of `files` that are not here, all at once.
+  private bringContents(
+      address: string,
+      files: Vector[Listed],
+      work: string,
+  ) -> Result[unit, Unfetched]
+    val missing = sizesOf(files, work)?.filter((_, size) -> size.isEmpty).map(_.0.id).distinct
+    if missing.isEmpty then return Ok(())
+    val ids = fs.join(work, "missing")
+    fs.writeLines(ids, missing).mapErr(unwritten)?
+    val options = [
+      "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", withoutContents,
+      "--stdin",
+    ]
+    // the server is not to think that they are here since their commit is
+    git(
       work,
       "fetch",
-      ["--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", prefix + address, target],
-    )?
-    if said is Some(problem)
-      if not isAbsent(problem) then return Err(causeOf(problem))
-      if source is Committed(_, _) then return Err(NoCommit)
-      return Err(NoRelease(releasesFrom(address, work)?.lastOption))
-    val listing = ask(work, "ls-tree", ["-r", "-z", "-l", "--full-tree", state])?
-    writeFiles(readListing(listing)?, work, files)
+      options :+ (prefix + address),
+      Some(ids),
+      ["fetch.negotiationAlgorithm=noop"],
+    )? match
+      None -> Ok(())
+      Some(problem) -> Err(causeOf(problem))
 
-  private releasesFrom(address: string, work: string) -> Result[Vector[Version], Unfetched]
+  // The theme that the color theme `theme` builds on, among `all`. What it names that is not there is for who reads the theme
+  // to say.
+  private includedBy(
+      theme: Listed,
+      all: Vector[Listed],
+      work: string,
+  ) -> Result[Option[Listed], Unfetched]
+    val text = fs.readBytes(ask(work, "cat-file", ["blob", theme.id])?).mapErr(unwritten)?
+    val above = fs.parent(theme.name).getOrElse("")
+    Ok(themeInclude(string.fromUtf8Lossy(text)).flatMap(other ->
+      val name = fs.normalize(fs.join(above, other))
+      all.find(file -> file.name == name and file.isPlain)))
+
+  // `files` with their sizes, which have to be here.
+  private withSizes(files: Vector[Listed], work: string) -> Result[Vector[Blob], Unfetched]
+    val blobs = sizesOf(files, work)?.traverse((file, size) ->
+      size.map(Blob(file.id, _, file.name)).okOr(Failed(s"${file.name} cannot be read from it")))?
+    if blobs.map(_.size).sum > largest
+      return Err(Failed(s"it holds more than ${largest div (1024 * 1024)} megabytes"))
+    Ok(blobs)
+
+  // `files`, each with its size, or `None` where its contents are not here.
+  private sizesOf(
+      files: Vector[Listed],
+      work: string,
+  ) -> Result[Vector[(Listed, Option[long])], Unfetched]
+    val ids = fs.join(work, "ids")
+    fs.writeLines(ids, files.map(_.id)).mapErr(unwritten)?
+    val answers = ask(work, "cat-file", ["--batch-check=%(objectsize)"], Some(ids))?
+    Ok(files.zip(fs.readLines(answers).mapErr(unwritten)?).map((file, answer) ->
+      (file, answer.toLongOption)))
+
+  // The versions that are released by tags with one of the names `tags` before the version.
+  private releasesFrom(
+      address: string,
+      work: string,
+      tags: Vector[string],
+  ) -> Result[Vector[Version], Unfetched]
     val listing = ask(work, "ls-remote", ["--quiet", "--tags", "--refs", prefix + address])?
-    val tags = fs.readText(listing).mapErr(unwritten)?.lines.map(_.split('\t').last)
-    Ok(tags.flatMap(
-      tag -> Option.when(tag.startsWith(releaseTag), tag.stripPrefix(releaseTag))
-        .flatMap(readVersion)
-    ).distinct.sorted)
+    val there = fs.readText(listing).mapErr(unwritten)?.lines.map(_.split('\t').last)
+    Ok(tags
+      .flatMap(name -> there.filter(_.startsWith(name)).map(_.stripPrefix(name)))
+      .flatMap(readVersion)
+      .distinct
+      .sorted)
 
   private startIn(work: string) -> Result[unit, Unfetched] =
     ask(work, "init", ["--quiet", "--bare", "--template="]).map(_ -> ())
@@ -85,9 +199,9 @@ class Repositories(
       val about = contents.readLine().mapErr(unwritten)?
       if about != Some(s"${file.id} blob ${file.size}")
         return Err(Failed(s"${file.name} cannot be read from it"))
-      val bytes = contents.read(file.size).mapErr(unwritten)?
+      val bytes = contents.read(int(file.size)).mapErr(unwritten)?
       _ = contents.read(1).mapErr(unwritten)?
-      if bytes.length != file.size
+      if long(bytes.length) != file.size
         return Err(Failed(s"${file.name} cannot be read from it"))
       fs.writeBytes(fs.join(folder, file.name), bytes, createParents = true).mapErr(unwritten)?
     Ok(())
@@ -108,11 +222,12 @@ class Repositories(
       command: string,
       arguments: Vector[string],
       input: Option[string] = None,
+      more: Vector[string] = [],
   ) -> Result[Option[string], Unfetched]
     val problems = fs.join(work, "problems")
-    val whole = settings.flatMap(setting -> ["-c", setting]) ++ [command] ++ arguments
+    val whole = (settings ++ more).flatMap(setting -> ["-c", setting]) ++ [command] ++ arguments
     val run = Command("git", whole*)
-      .withEnvironment(surroundings(work))
+      .withEnvironment(surroundings(work, command))
       .inDir(work)
       .toFile(fs.join(work, "out"))
       .errorsToFile(problems)
@@ -125,7 +240,7 @@ class Repositories(
     if state.isSuccess then Ok(None)
     else Ok(Some(fs.readBytes(problems).map(string.fromUtf8Lossy(_)).getOrElse("")))
 
-  private surroundings(work: string) -> Map[string, string] =
+  private surroundings(work: string, command: string) -> Map[string, string] =
     environment.filter((name, _) -> passedOn.contains(name))
       ++ {
         "GIT_DIR": fs.join(work, "git"),
@@ -137,10 +252,19 @@ class Repositories(
         "GIT_ATTR_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ALLOW_PROTOCOL": protocol,
+        // contents that are not here are fetched when that is asked for, and not one by one
+        "GIT_NO_LAZY_FETCH": if command == "fetch" then "0" else "1",
       }
 
-// What the name of a release's tag has before its version.
+// What the name of a release's tag has before its version, and what one has that is not made for texish.
 private val releaseTag = "refs/tags/v"
+private val plainTag = "refs/tags/"
+
+// What a release that was fetched is called here.
+private val releaseHere = "refs/texish/release"
+
+// With this git fetches the list of the files alone.
+private val withoutContents = "--filter=blob:none"
 
 // What git has of the environment.
 private val passedOn = [
@@ -155,39 +279,97 @@ private val settings = [
 ]
 
 // A file in a repository.
-private data Blob(id: string, size: int, name: string)
+private data Blob(id: string, size: long, name: string)
+
+// Something in the list of a repository: what it is, as git writes it, the id of its contents, and its path.
+private data Listed(mode: string, id: string, name: string)
+
+impl Listed
+  // Whether it is a file, and no link and no other repository.
+  private isPlain -> bool = mode.startsWith("100") and name.split('/').last != ignored
 
 // The most that a package may hold, in bytes. The fonts of Chinese, Japanese and Korean together are a third of it.
 private val largest: long = 256 * 1024 * 1024
 
-// The plain files that the output of `git ls-tree` in the file `listing` names. What cannot be the same package on every
-// machine is refused: names that differ only in the case of letters or in how an accent is written, and names that are
-// not text.
-private readListing(listing: string) -> Result[Vector[Blob], Unfetched]
-  val text = fs.readText(listing).mapErr(_ -> Failed("the name of a file in it is no text"))?
-  val files = Buffer[Blob]()
+// What the output of `git ls-tree` in the file `listing` names.
+private readListing(listing: string) -> Result[Vector[Listed], Unfetched]
+  val text = string.fromUtf8Lossy(fs.readBytes(listing).mapErr(unwritten)?)
+  text
+    .split('\0')
+    .filter(_.nonEmpty)
+    .traverse(line ->
+      val (about, name) = line.splitOnce("\t").getOrElse((line, ""))
+      about.split(' ') match
+        [mode, _, id] -> Ok(Listed(mode, id, name))
+        _ -> Err(Failed("the list of its files cannot be read")))
+
+// Those of `listed` that are plain files. What cannot be the same on every machine is refused: names that differ only in the case of
+// letters or in how an accent is written, and names that are not text.
+private plainFiles(listed: Vector[Listed]) -> Result[Vector[Listed], Unfetched]
+  val files = listed.filter(_.isPlain)
   val met = mutable.Map[string, string]()
-  var total: long = 0
-  for line in text.split('\0') if line.nonEmpty
-    val (about, name) = line.splitOnce("\t").getOrElse((line, ""))
-    val (mode, id, size) = about.split(' ').filter(_.nonEmpty) match
-      [mode, _, id, size] -> (mode, id, size)
-      _ -> return Err(Failed("the list of its files cannot be read"))
-    val steps = name.split('/')
-    if mode.startsWith("100") and steps.last != ignored
-      if (steps.exists(step -> ["", ".", ".."].contains(step) or step.toLower == ".git")
-          or name.exists(_.isControl))
-        return Err(Failed("a file in it has a name that no file may have"))
-      for i in 1..steps.length
-        val path = steps.take(i).mkString("/")
-        val other = met.getOrElseUpdate(path.normalize(Nfc).toLower, path)
-        if other != path
-          return Err(Failed(s"'$other' and '$path' in it are one name on some machines"))
-      total += size.toLongOption.getOrElse(largest + 1)
-      if total > largest
-        return Err(Failed(s"it holds more than ${largest div (1024 * 1024)} megabytes"))
-      files += Blob(id, size.toInt, name)
-  Ok(files.toVector)
+  for file in files
+    if file.name.contains("\uFFFD") then return Err(Failed("the name of a file in it is no text"))
+    val steps = file.name.split('/')
+    if (steps.exists(step -> ["", ".", ".."].contains(step) or step.toLower == ".git")
+        or file.name.exists(_.isControl))
+      return Err(Failed("a file in it has a name that no file may have"))
+    for i in 1..steps.length
+      val path = steps.take(i).mkString("/")
+      val other = met.getOrElseUpdate(path.normalize(Nfc).toLower, path)
+      if other != path
+        return Err(Failed(s"'$other' and '$path' in it are one name on some machines"))
+  Ok(files)
+
+// What of `all` is the part `part`: one plain file, or the files of a folder.
+private partOf(all: Vector[Listed], part: RepositoryPart) -> Result[Vector[Listed], Unfetched]
+  isBelow(folder: string) -> Listed -> bool = file -> file.name.startsWith(folder + "/")
+  val there = all.find(_.name == part.path)
+  part match
+    FileOf(path) -> there match
+      Some(file) if file.isPlain -> Ok([file])
+      Some(Listed("120000", _, _)) ->
+        Err(OtherPart(s"'$path' is a link: name the file that it leads to"))
+      Some(_) -> Err(OtherPart(s"'$path' is another repository: name that with git"))
+      None if all.exists(isBelow(path)) ->
+        Err(OtherPart(s"'$path' is a folder: write folder = \"$path\""))
+      None -> Err(NoSuchPart(nearIn(all.filter(_.isPlain).map(_.name), path)))
+    FolderOf(path) ->
+      if there.exists(_.isPlain)
+        return Err(OtherPart(s"'$path' is a file: write file = \"$path\""))
+      if there.isDefined
+        return Err(OtherPart(s"'$path' is a link or another repository, and no folder"))
+      val files = if path == "." then all else all.filter(isBelow(path))
+      if files.isEmpty
+        val folders = all.flatMap(file ->
+          val steps = file.name.split('/')
+          (1..<steps.length).toVector.map(i -> steps.take(i).mkString("/"))).distinct
+        Err(NoSuchPart(nearIn(folders, path)))
+      elif not files.exists(_.isPlain) then Err(OtherPart(s"'$path' has no plain file in it"))
+      else Ok(files)
+
+// What of `paths` may be meant by `path`, which is none of them: one that differs in the case of letters, one with its last step somewhere else,
+// one that is nearly the same, or one whose last step has that name with other endings.
+private nearIn(paths: Vector[string], path: string) -> Option[string]
+  last(path: string) -> string = path.split('/').last
+  plain(path: string) -> string = last(path).toLower.takeWhile(_ != '.')
+  val near = paths.find(_.toLower == path.toLower)
+    .orElse(paths.find(other -> last(other) == last(path)))
+    .orElse(nearestTo(path, paths.filter(other -> (other.charCount - path.charCount).abs <= 2)))
+  near
+    .orElse(paths.find(other -> plain(other).nonEmpty and plain(other) == plain(path)))
+    .filter(not _.exists(_.isControl))
+
+// Whether `file` has the license of its repository, or a note that belongs to it: `LICENSE`, `LICENSE-MIT`, `COPYING.txt`.
+private isLicense(file: Listed) -> bool =
+  val stem = file.name.toUpper.takeWhile(c -> 'A' <= c <= 'Z')
+  not file.name.contains("/") and ["LICENSE", "LICENCE", "COPYING", "NOTICE"].contains(stem)
+
+// Whether the file has only the note that Git LFS leaves in a repository in the place of a large file.
+private isPointer(file: string) -> bool =
+  fs.size(file).getOrElse(0) < 1024
+    and fs.readBytes(file).ok.exists(bytes ->
+      string.fromUtf8Lossy(bytes).startsWith("version https://git-lfs.github.com/spec/"))
 
 // Whether git says that the repository is there and what was asked for is not in it.
 private isAbsent(problem: string) -> bool =

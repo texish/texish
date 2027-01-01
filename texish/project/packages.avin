@@ -15,9 +15,17 @@ data UsedPackage(
 
     // The typefaces that it has.
     typefaces: Vector[BroughtTypeface] = [],
+
+    // The grammars, color themes and files that its manifest names, on this machine.
+    resources: Vector[Resource] = [],
 )
 
-// `project` with the packages that its manifest names, and those that these name in turn. There is one of each name, and what
+impl UsedPackage
+  // Those of its grammars, color themes and files that are of the kind `kind`, in the order of its manifest.
+  resourcesOf(kind: ResourceKind) -> Vector[Resource] = resources.filter(_.kind == kind)
+
+// `project` with the packages that its manifest names, and those that these name in turn, and with the grammars, color themes and files
+// of its manifest and of theirs. There is one of each name, and what
 // the manifest of the project says of a name holds for all. Of releases the highest that any manifest names is taken.
 // Where two packages name different folders, commits or repositories, or versions whose first numbers differ, it is
 // for the project to say which. With `limit`, a package in a folder outside that one is an error.
@@ -30,7 +38,7 @@ private withPackages(
     limit: Option[string],
     cache: PackageCache,
 ) -> Result[Project, string]
-  if project.packages.isEmpty then return Ok(project)
+  if project.packages.isEmpty and project.entries.isEmpty then return Ok(project)
   val sums = readSums(project.root)?
   val whole =
     resolvePackages(project, engine, limit, storeOf(project.root, cache)?, sums)?.project
@@ -46,13 +54,14 @@ private storeOf(root: string, cache: PackageCache) -> Result[PackageStore, strin
   elif fs.isDir(vendor) then Ok(VendoredPackages(root))
   else Ok(cache)
 
-// A package that has been read from a store, which may be one that another version was taken in place of.
-private data FetchedPackage(name: string, source: PackageSource, kept: StoredPackage)
+// What has been read from a store, which messages call `about`: a package, which may be one that another version was taken in place
+// of, or a grammar, a color theme or files.
+private data Fetched(about: string, mark: Shelfmark, kept: StoredPackage)
 
-// A project with the packages that it uses, and all that were read from a store to know them.
-private data Resolved(project: Project, fetched: Vector[FetchedPackage])
+// A project with all that it uses, and what was read from a store for it.
+private data Resolved(project: Project, fetched: Vector[Fetched])
 
-// `project` with its packages, as `withPackages` has it, those that are fetched from `store`. Each is held to its line in `sums`,
+// `project` with its packages and the rest, as `withPackages` has it, those that are fetched from `store`. Each is held to its line in `sums`,
 // which notes them, and is not written here.
 private resolvePackages(
     project: Project,
@@ -89,7 +98,7 @@ private class Resolution(
   private val warnings = Buffer[string]()
   private val asks = Buffer[Ask]()
   private val packages = mutable.Map[PackageSource, ReadPackage]()
-  private val fetched = Buffer[FetchedPackage]()
+  private val fetched = Buffer[Fetched]()
   private val families = mutable.Map[string, StoredFamily]()
 
   whole() -> Result[Resolved, string]
@@ -111,10 +120,20 @@ private class Resolution(
             add(entry, read.root.folder, Some(ask.entry.name), Some(ask.source), read.isFetched)?
           read
       checkEntry(ask, found.manifest)?
-    val used = usedPackages()
+    val finder = ResourceFinder(project.root, limit, store, sums)
+    val resources = project.entries.traverse(finder.find(_, project.root, false))?
+    val used = usedPackages().traverse(package ->
+      val ReadPackage(root, manifest, isFetched) = packages(package.source)
+      manifest.resources
+        .traverse(finder.find(_, root.folder, isFetched))
+        .map(found -> package with {resources = found}))?
     Ok(Resolved(
-      project with {used = used, warnings = project.warnings ++ warnings.toVector},
-      fetched.toVector,
+      project with {
+        used = used,
+        resources = resources,
+        warnings = project.warnings ++ warnings.toVector,
+      },
+      fetched.toVector ++ finder.fetched,
     ))
 
   // Notes that `entry` stands in the manifest in `folder`, which is that of the package `user`, unless the project has settled
@@ -228,7 +247,7 @@ private class Resolution(
         val kept = keptFor(ask)?
         if source is not FromGoogle(_, _) and not sums.accepts(source, kept.sum)
           return Err(s"${ask.entry.place}: ${store.mismatch(about)}")
-        fetched += FetchedPackage(name, source, kept)
+        fetched += Fetched(about, markOf(source), kept)
         val file = fs.join(kept.folder, manifestName)
         if not fs.isFile(file)
           return Err(s"${ask.entry.place}: $about has no $manifestName, so ${addressOf(source)} is no package")

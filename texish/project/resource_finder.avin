@@ -1,0 +1,117 @@
+module texish.project
+
+import avin.fs
+import texish.assets.{DiskStore, pathBelow}
+
+// Finds the grammars, color themes and files of the project in the folder `root` and of its packages: those with a path on this
+// machine, and the others in `store`, each held to its line in `sums`. With `limit`, a path outside that folder is an error.
+private class ResourceFinder(
+    root: string,
+    limit: Option[string],
+    store: PackageStore,
+    sums: PackageSums,
+)
+  private var read: SeqMap[Shelfmark, Fetched] = {}
+
+  // What was read from the store, each once.
+  fetched -> Vector[Fetched] = read.values.toVector
+
+  // What `entry` names, in the manifest in `folder`. A path goes before a source: it is what is being worked on. In a package that
+  // `isFetched` it is the other way round, since what is beside it is on its author's machine.
+  find(entry: ResourceEntry, folder: string, isFetched: bool) -> Result[Resource, string]
+    val path = if isFetched and entry.source.isDefined then None else entry.path
+    val (location, isFolder) = (path, entry.source) match
+      (Some(path), _) -> onMachine(entry, path, folder, isFetched)?
+      (None, Some(InRepository(address, state, part))) -> inStore(entry, address, state, part)?
+      (None, Some(OnWeb(address, file, checksum))) -> (
+        fromWeb(entry, address, file, checksum)?,
+        false,
+      )
+      // an entry has one of the two
+      (None, None) -> return Err(s"${entry.place}: ${entry.title} is nowhere")
+    Ok(Resource(entry.kind, entry.name, entry.place, location, isFolder, entry.extensions))
+
+  private onMachine(
+      entry: ResourceEntry,
+      path: string,
+      folder: string,
+      isFetched: bool,
+  ) -> Result[(string, bool), string]
+    wrong(message: string) -> Result[(string, bool), string] =
+      Err(s"${entry.place}: ${entry.title}.path: $message")
+    val full = fs.normalize(fs.join(folder, path))
+    if isFetched and not fs.startsWith(full, folder)
+      return wrong(s"'$path' is outside the package, on the machine of its author")
+    val place = fs.canonicalize(full) match
+      Ok(place) -> place
+      Err(_) ->
+        return wrong(
+          s"there is no ${if entry.kind == Files then "file or folder" else "file"} '$path'"
+        )
+    if limit is Some(outer) and not fs.startsWith(place, outer)
+      return wrong(s"'$path' is outside $outer")
+    // some file systems answer to another name than the file has, and others do not
+    (fs.parent(full), fs.fileName(full)) match
+      (Some(above), Some(name)) ->
+        if pathBelow(DiskStore(), above, [name]) is Some(there) and not there.isExact
+          return wrong(s"there is no '$path'; there is ${there.names.last}")
+      _ -> ()
+    val isFolder = fs.isDir(place)
+    if not isFolder and not fs.isFile(place) then return wrong(s"'$path' is no plain file")
+    val part = entry.source.flatMap(source -> source match
+      InRepository(_, _, part) -> Some(part)
+      OnWeb(_, _, _) -> None)
+    (isFolder, part) match
+      (
+        true,
+        _,
+      ) if entry.kind != Files -> wrong(
+        s"'$path' is a folder, and a ${entry.kind.noun} is one file"
+      )
+      (true, Some(FileOf(_))) -> wrong(s"'$path' is a folder, and ${entry.title} has a file")
+      (false, Some(FolderOf(_))) -> wrong(s"'$path' is a file, and ${entry.title} has a folder")
+      _ -> Ok((place, isFolder))
+
+  private inStore(
+      entry: ResourceEntry,
+      address: string,
+      state: PackageState,
+      part: RepositoryPart,
+  ) -> Result[(string, bool), string]
+    val about = aboutOf(entry, address, state)
+    val kept =
+      store.part(entry, address, state, part).mapErr(why -> s"${entry.place}: $why")?
+    if not sums.accepts(sumKeyOf(address, state, part), kept.sum)
+      return Err(s"${entry.place}: ${store.mismatch(about)}")
+    val mark = markOf(address, state, part)
+    read = read.updated(mark, Fetched(about, mark, kept))
+    val steps = part.path.split('/').filter(_ != ".")
+    pathBelow(DiskStore(), kept.folder, steps) match
+      Some(found) if found.isExact -> Ok((fs.join(kept.folder +: found.names), part is FolderOf(_)))
+      _ ->
+        Err(s"${entry.place}: $about was changed on this machine after it was fetched: remove ${kept.folder}")
+
+  // What the manifest says of the checksum goes before what `texish.sum` does, which follows it.
+  private fromWeb(
+      entry: ResourceEntry,
+      address: string,
+      file: string,
+      checksum: Option[string],
+  ) -> Result[string, string]
+    val key = sumKeyOf(address)
+    val found = store
+      .download(entry, address, file, checksum, sums.known(key))
+      .mapErr(why ->
+        s"${entry.place}: $why${if why.endsWith(entry.renewal) then elsewhere(root) else ""}")?
+    sums.hold(key, found.sum)
+    val mark = markOf(address, file, found.sum)
+    read = read.updated(mark, Fetched(entry.name, mark, found.kept))
+    val place = fs.join(found.kept.folder, file)
+    if entry.kind == CodeThemes
+      if fs.readText(place).ok.flatMap(themeInclude) is Some(other)
+        return Err(s"${entry.place}: ${entry.title}: the theme builds on '${plain(other)}', which does not come with a url: name the repository of both with git")
+    Ok(place)
+
+// What messages call what `entry` names in this state of the repository at `address`.
+private aboutOf(entry: ResourceEntry, address: string, state: PackageState) -> string =
+  s"${entry.name} ${state.in(address).shown}"
