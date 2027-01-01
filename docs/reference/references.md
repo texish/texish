@@ -134,10 +134,8 @@ A counter is no variable. `\setcounter{rule}{7}` gives it a value, and `\set rul
 `value("rule")` does. A parameter, the variable of a loop and any other variable may so have the name of a counter, `table` or `page`. Where
 nothing reads the variable, or the counter is a setting of a package, there is a warning:
 
-| Written | The warning |
-|---|---|
-| `\set page {7}` | `page is a counter, and this does not set it; \setcounter{page}{7} gives it a value` |
-| `\set tocdepth {1}` before `\usepackage{document}` | `\usepackage{document} makes "tocdepth" a counter, and what the document gave it before is lost; write \setcounter{tocdepth}{1} after the \usepackage` |
+- `\set page {7}`: `page is a counter, and this does not set it; \setcounter{page}{7} gives it a value`
+- `\set tocdepth {1}` before `\usepackage{document}`: `\usepackage{document} makes "tocdepth" a counter, and what the document gave it before is lost; write \setcounter{tocdepth}{1} after the \usepackage`
 
 The limits on [floats](pages.md), `topnumber` and its kin, are settings and counters both, and `\set` and `\setcounter` give them the same value.
 
