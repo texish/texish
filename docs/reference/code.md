@@ -26,7 +26,8 @@ clear
 | `\begin{verbatim}…\end{verbatim}` | text as it is, without colors, as what a program prints |
 | `\verbatiminput{log.txt}` | the same from a file; it takes `lines` and `region` too |
 
-The options stand in brackets after the name, on the line of the `\begin`:
+The options stand in brackets after the name, on the line of the `\begin`. All of these commands take them, `\begin{verbatim}` and
+`\verbatiminput` too, but for `lang`, which is for code:
 
 | Option | What it is | Default |
 |---|---|---|
@@ -42,6 +43,20 @@ The numbers of the lines are drawn, and are no text of the PDF: who copies the l
 `# mark::[]` and `# label::name[]` at the end of a line are not printed. To show how they are written, put a backslash before the
 first of them in the comment, and it is printed without the backslash; or have a whole listing show its marks with `notes=shown`. A
 backslash works before the `tag::loop[]` of a file too.
+
+In a `verbatim` or `\verbatiminput` they are text, since output is shown as it came, until `notes=read` or `\set verbatimnotes {read}`
+says that they are to be read.
+
+```texish
+\begin{verbatim}[numbers=inside, first=7, mark=8]
+$ ring 4
+four bells
+\end{verbatim}
+\begin{verbatim}[notes=read]
+$ ring 5
+no such bell  # mark::[]
+\end{verbatim}
+```
 
 ```texish
 \begin{code}[python]
@@ -72,6 +87,7 @@ Most have a short name too, which may be written instead, and letters of either 
 |---|---|
 | `assembly` | `asm`, `nasm`, `gas` |
 | `bash` | `sh`, `shell`, `zsh`, `console` |
+| `batch` | `bat`, `cmd` |
 | `bib` | `bibtex` |
 | `c` | `h` |
 | `clojure` | `clj` |
@@ -85,9 +101,9 @@ Most have a short name too, which may be written instead, and letters of either 
 | `fsharp` | `f#`, `fs` |
 | `go` | `golang` |
 | `graphql` | `gql` |
+| `groovy` | `gradle` |
 | `haskell` | `hs` |
 | `html` | `htm`, `xhtml` |
-| `batch` | `bat`, `cmd` |
 | `ini` | `cfg` |
 | `javascript` | `js`, `jsx`, `mjs`, `cjs` |
 | `jsonc` | `json5` |
@@ -101,12 +117,13 @@ Most have a short name too, which may be written instead, and letters of either 
 | `ocaml` | `ml` |
 | `pascal` | `delphi` |
 | `powershell` | `ps1`, `pwsh` |
-| `groovy` | `gradle` |
 | `python` | `py` |
 | `ruby` | `rb` |
 | `rust` | `rs` |
 | `sql` | `postgresql`, `mysql`, `sqlite` |
+| `terraform` | `tf`, `hcl` |
 | `typescript` | `ts` |
+| `vb` | `visualbasic`, `vbnet`, `vb.net` |
 | `xml` | `svg`, `xsl`, `xslt` |
 | `yaml` | `yml` |
 
@@ -121,9 +138,7 @@ the fences of Markdown, the assembly in C.
 <style>p { color: #336699; }</style>
 <p onclick="ring(4)">Four bells</p>
 \end{code}
-| `terraform` | `tf`, `hcl` |
 \begin{code}[C++]
-| `vb` | `visualbasic`, `vbnet`, `vb.net` |
 auto beats = std::vector<int>{1, 2, 3};
 \end{code}
 ```
