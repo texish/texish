@@ -32,6 +32,13 @@ Oniguruma libraries. Oniguruma is `brew install oniguruma` on macOS and `libonig
 writes `paper.pdf` and opens it in the program that the system shows PDFs in. With `-t png` it is the images that are
 written and opened. On Linux that needs `xdg-open`, which is in the package `xdg-utils`.
 
+`texish new` makes a project, a folder with a document to begin with and a manifest that says what it is:
+
+    texish new harbor-lines
+
+It asks for the title, the author, the kind (an article, a book, a letter, slides or a résumé), the language and the paper. In
+that folder `texish` alone sets the document. See [Projects](docs/reference/projects.md).
+
 To see the pages while the document is being written, use [Scriptura](https://github.com/texish/scriptura), a window
 that follows the file as it is saved.
 

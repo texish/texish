@@ -1,0 +1,552 @@
+module tests.cli
+
+// `texish new`: the questions, the options that answer them, what is written, and that it can be set.
+import avin.fs
+import avin.process
+import dev.avinlang.hocon
+import tests.opentype.fontTree
+import tests.project.withShelf
+import texish.cli.{Answers, Book, Create, ProjectKind, Slides, Starter, readArguments, readKind}
+import texish.project.{NewManifest, readManifest, releasedVersions}
+import texish.version
+
+// Runs `texish new` in `dir`, where the lines `typed` are the answers, or nobody is there to be asked.
+private newIn(
+    dir: string,
+    arguments: Vector[string],
+    typed: Option[Vector[string]] = None,
+    user: Option[string] = Some("Ann Lee"),
+) -> Ran =
+  texishOn(
+    process.Linux,
+    "new" +: arguments,
+    directory = dir,
+    answers = typed,
+    user = user,
+  ).ran
+
+private textOf(dir: string, name: string) -> string = fs.readText(s"$dir/$name").ok.get
+
+// Every file below `dir`, and every folder with a slash after it.
+private filesIn(dir: string) -> Vector[string] =
+  fs.walk(dir).ok.get.map(entry ->
+    if entry.isDir then entry.relative + "/" else entry.relative).sorted
+
+// A field of the manifest in `dir`, `None` where it is not there.
+private fieldOf(dir: string, section: string, key: string) -> Option[string] =
+  hocon.parse(textOf(dir, "texish.hocon"), "x").ok.get.get(section)?.get(key)?.asWritten
+
+private val harborManifest = s"""
+  document {
+    main = "main.texish"
+    output = "harbor-lines.pdf"
+    title = "Harbor Lines"
+    author = "Ann Lee"
+    language = "en-US"
+    texish = "$version"
+  }
+
+  """
+
+@test("each question has a default, which Enter takes")
+questions()
+  inDirectory(dir ->
+    val ran = newIn(dir, ["harbor-lines"], Some(["", "", "", "", ""]))
+    assertEq(
+      ran,
+      Ran(
+        0,
+        raw"""
+          Title [Harbor Lines]: Author [Ann Lee]: Kind: article, book, letter, slides, resume [article]: Language [en-US]: Paper [letter]:·
+          Made harbor-lines/ with texish.hocon, main.texish and .gitignore
+          Set it with: cd harbor-lines && texish
+          """.replace("·", " "),
+        "",
+      ),
+    )
+    assertEq(
+      filesIn(dir),
+      [
+        "harbor-lines/", "harbor-lines/.gitignore", "harbor-lines/main.texish",
+        "harbor-lines/texish.hocon",
+      ],
+    )
+    assertEq(textOf(dir, "harbor-lines/texish.hocon"), harborManifest.stripLineEnd)
+    assertEq(textOf(dir, "harbor-lines/.gitignore"), "/harbor-lines.pdf\n")
+    assertEq(
+      textOf(dir, "harbor-lines/main.texish"),
+      raw"""
+        \usepackage{document}
+
+        \maketitle
+
+        \section{Introduction}
+
+        Write here. A blank line begins a new paragraph.
+        """,
+    ))
+
+@test(
+  "the answers are what the manifest says, with the paper in defaults and the package of the kind"
+)
+answered()
+  inDirectory(dir ->
+    val ran = newIn(
+      dir,
+      ["tides"],
+      Some(["The Tides", " Jo Hale ", "Book", "de", "a5"]),
+    )
+    assertEq((ran.status, ran.err), (0, ""))
+    assert(
+      ran.out contains "Made tides/ with texish.hocon, main.texish, chapters/introduction.texish and .gitignore\n",
+      ran.out,
+    )
+    val release = releasedVersions([tree])("book")
+    assertEq(
+      textOf(dir, "tides/texish.hocon"),
+      s"""
+        document {
+          main = "main.texish"
+          output = "tides.pdf"
+          title = "The Tides"
+          author = "Jo Hale"
+          language = "de"
+          texish = "$version"
+        }
+
+        defaults {
+          paper = "a5"
+        }
+
+        packages {
+          book = "$release"
+        }
+        """,
+    ))
+
+@test(
+  "a paper is written only where it is not the one that texish begins with, whatever it is called"
+)
+usualPapers()
+  inDirectory(dir ->
+    for (paper, at) in ["letter", "LETTER", "8.5x11", "612x792pt"].zipWithIndex
+      assertEq(newIn(dir, [s"p$at", "--paper", paper]).status, 0, paper)
+      assertEq(fieldOf(s"$dir/p$at", "defaults", "paper"), None, paper)
+    for (paper, at) in ["a4", "6x9", "148x210mm"].zipWithIndex
+      assertEq(newIn(dir, [s"q$at", s"--paper=$paper"]).status, 0, paper)
+      assertEq(fieldOf(s"$dir/q$at", "defaults", "paper"), Some(paper)))
+
+@test("a wrong answer is told and asked again")
+askedAgain()
+  inDirectory(dir ->
+    val ran = newIn(
+      dir,
+      ["a"],
+      Some(["", "", "novel", "letter", "klingon", "fr", "a55", "a5"]),
+    )
+    assertEq(ran.status, 0, ran.err)
+    assertEq(ran.out.split("Kind: ").length, 3)
+    assertEq(ran.out.split("Language [").length, 3)
+    assertEq(ran.out.split("Paper [").length, 3)
+    val told = ran.err.lines
+    assertEq(told.length, 3)
+    assertEq(
+      told.head,
+      "'novel' is no kind of project: article, book, letter, slides or resume is expected",
+    )
+    assertEq(
+      told(1),
+      "'klingon' is no language texish knows; a tag such as en-us, fr, sr-cyrl or ja is expected",
+    )
+    assert(told(2).startsWith("paper size must be one of letter, "), told(2))
+    assertEq(fieldOf(s"$dir/a", "document", "language"), Some("fr"))
+    assertEq(fieldOf(s"$dir/a", "defaults", "paper"), Some("a5")))
+
+@test("what an option answers is not asked, and slides have no question for the paper")
+partlyAsked()
+  inDirectory(dir ->
+    val some = newIn(
+      dir,
+      ["a", "--title", "Bells", "--language=en-GB"],
+      Some(["", "", ""]),
+    )
+    assertEq(
+      some.out.lines.head,
+      "Author [Ann Lee]: Kind: article, book, letter, slides, resume [article]: Paper [letter]: ",
+    )
+    assertEq(fieldOf(s"$dir/a", "document", "title"), Some("Bells"))
+    assertEq(fieldOf(s"$dir/a", "document", "language"), Some("en-GB"))
+    val talk = newIn(dir, ["b"], Some(["", "", "slides", ""]))
+    assertEq(talk.status, 0, talk.err)
+    assert(not (talk.out contains "Paper"), talk.out)
+    // where the option for the paper is there, slides are a wrong answer
+    val paper = newIn(dir, ["c", "--paper", "a4"], Some(["", "", "slides", "resume", ""]))
+    assertEq(
+      (paper.status, paper.err),
+      (0, "slides have a page of their own, which the package slides sets, and take no --paper\n"),
+    )
+    assert(textOf(dir, "c/main.texish") contains raw"\usepackage{resume}")
+    val all = newIn(
+      dir,
+      [
+        "--author=Jo", "new", "d", "--title=T", "--kind=letter", "--language=fr", "-p", "a4"
+      ].filter(_ != "new"),
+      Some([]),
+    )
+    assertEq((all.status, all.err), (0, "")))
+
+@test("nothing is asked with --yes, nor where nobody is at a terminal, and the defaults hold")
+unasked()
+  inDirectory(dir ->
+    for (arguments, typed) in [
+      (["harbor-lines", "--yes"], Some([])),
+      (["harbor-lines"], None),
+      (["--yes", "harbor-lines/"], None),
+    ]
+      val ran = newIn(dir, arguments, typed)
+      assertEq(
+        ran,
+        Ran(
+          0,
+          "Made harbor-lines/ with texish.hocon, main.texish and .gitignore\nSet it with: cd harbor-lines && texish\n",
+          "",
+        ),
+      )
+      assertEq(textOf(dir, "harbor-lines/texish.hocon"), harborManifest.stripLineEnd)
+      assert(fs.removeAll(s"$dir/harbor-lines").isOk))
+
+@test("where the input ends before the last question, nothing is made")
+endOfInput()
+  inDirectory(dir ->
+    for count in 0..<5
+      val ran = newIn(dir, ["a/b"], Some((0..<count).map(_ -> "").toVector))
+      assertEq(
+        (ran.status, ran.err),
+        (1, "texish: the input ended before the last question: nothing is made\n"),
+      )
+      assertEq(filesIn(dir), [], s"$count"))
+
+@test("where git has no name there is no default for the author, and an empty answer leaves the field out")
+noAuthor()
+  inDirectory(dir ->
+    val ran = newIn(dir, ["a"], Some(["", "", "letter", "", ""]), None)
+    assert(ran.out contains ": Author: Kind: ", ran.out)
+    assertEq(fieldOf(s"$dir/a", "document", "author"), None)
+    assert(textOf(dir, "a/main.texish") contains raw"\address{Your Name \\ Your Street")
+    // an empty option takes no default
+    assertEq(newIn(dir, ["b", "--author=", "--title", ""]).status, 0)
+    assertEq(fieldOf(s"$dir/b", "document", "author"), None)
+    assertEq(fieldOf(s"$dir/b", "document", "title"), None))
+
+@test(
+  "without a folder the project is made in the working directory, and so it is for its own name"
+)
+workingDirectory()
+  inDirectory(base ->
+    val dir = s"$base/the_old  quay"
+    assert(fs.createDir(dir).isOk)
+    for arguments in [[], ["."]]
+      val ran = newIn(dir, arguments, Some(["", "", "", "", ""]))
+      assertEq((ran.status, ran.err), (0, ""))
+      assert(ran.out.startsWith("Title [The Old Quay]: "), ran.out)
+      assert(
+        ran.out.endsWith("\nMade texish.hocon, main.texish and .gitignore\nSet it with: texish\n"),
+        ran.out,
+      )
+      assertEq(filesIn(dir), [".gitignore", "main.texish", "texish.hocon"])
+      assertEq(fieldOf(dir, "document", "output"), Some("the_old  quay.pdf"))
+      for name in filesIn(dir) do assert(fs.remove(s"$dir/$name").isOk))
+
+@test("no file that is there is written over")
+nothingOver()
+  inDirectory(dir ->
+    _ = file(dir, "main.texish", "mine")
+    val ran = newIn(dir, ["--title=T", "--kind=book"])
+    assertEq(
+      ran,
+      Ran(
+        0,
+        "Made texish.hocon and .gitignore\nKept main.texish, which was there\nSet it with: texish\n",
+        "",
+      ),
+    )
+    assertEq(textOf(dir, "main.texish"), "mine")
+    // what a main file of one's own needs may be another thing than a chapter
+    assertEq(filesIn(dir), [".gitignore", "main.texish", "texish.hocon"])
+    val before = textOf(dir, "texish.hocon")
+    for typed in [None, Some([])]
+      val again = newIn(dir, ["--title=Other"], typed)
+      assertEq(
+        again,
+        Ran(
+          1,
+          "",
+          "texish: there is a texish.hocon in the working directory already, and it stays as it is: nothing is made\n",
+        ),
+      )
+    assertEq(textOf(dir, "texish.hocon"), before)
+    _ = file(dir, "b/.gitignore", "x")
+    _ = file(dir, "b/chapters/introduction.texish", "y")
+    assertEq(
+      newIn(dir, ["b", "--kind=book"]).out,
+      "Made b/ with texish.hocon and main.texish\nKept chapters/introduction.texish and .gitignore, which were there\nSet it with: cd b && texish\n",
+    )
+    assertEq(textOf(dir, "b/.gitignore"), "x")
+    assertEq(textOf(dir, "b/chapters/introduction.texish"), "y")
+    _ = file(dir, "c/texish.hocon", "")
+    assert(newIn(dir, ["c"]).err contains "there is a texish.hocon in c/ already")
+    assertEq(filesIn(s"$dir/c"), ["texish.hocon"]))
+
+@test("a link that leads nowhere is not written through")
+danglingLinks()
+  inDirectory(dir ->
+    assert(fs.createDir(s"$dir/a").isOk)
+    assert(fs.symlink("nowhere", s"$dir/a/texish.hocon").isOk)
+    assertEq(newIn(dir, ["a"]).status, 1)
+    assert(fs.symlink("nowhere", s"$dir/b").isOk)
+    assertEq(
+      newIn(dir, ["b"]).err,
+      "texish: b is no folder, so no project can be made in it\n",
+    )
+    assert(not fs.exists(s"$dir/nowhere") and not fs.exists(s"$dir/a/nowhere")))
+
+@test("where a file cannot be written, nothing that was made stays")
+nothingHalf()
+  inDirectory(dir ->
+    _ = file(dir, "a", "a file")
+    assertEq(newIn(dir, ["a"]).status, 1)
+    assertEq(newIn(dir, ["a/b"]).status, 1)
+    // no folder can be made where a file is
+    _ = file(dir, "b/chapters", "a file")
+    val ran = newIn(dir, ["b", "--kind=book"])
+    assertEq((ran.status, ran.out), (1, ""))
+    assert(ran.err.startsWith("texish: cannot write b/chapters/introduction.texish: "), ran.err)
+    assert(ran.err.endsWith("; nothing is made\n"), ran.err)
+    assertEq(filesIn(dir), ["a", "b/", "b/chapters"])
+    assert(fs.createDir(s"$dir/c").isOk and fs.setPermissions(s"$dir/c", 0o555).isOk)
+    assertEq(newIn(dir, ["c/d/e"]).status, 1)
+    assertEq(filesIn(s"$dir/c"), [])
+    // the document is a file
+    assert(fs.createDirAll(s"$dir/d/main.texish").isOk)
+    assertEq(
+      newIn(dir, ["d"]).err,
+      "texish: main.texish in d/ is no file, so it cannot be the document: nothing is made\n",
+    )
+    assertEq(filesIn(s"$dir/d"), ["main.texish/"]))
+
+@test("a file that texish would write over is warned of")
+outputThere()
+  inDirectory(dir ->
+    _ = file(dir, "a/a.pdf", "x")
+    assertEq(
+      newIn(dir, ["a"]).err,
+      "Warning: a.pdf is there, and texish will write over it: name another file as output in texish.hocon to keep it\n",
+    ))
+
+@test("a folder of any name is a word for the shell, a pattern for git and a file in the manifest")
+foldersOfAnyName()
+  inDirectory(dir ->
+    for (folder, command, ignored) in [
+      ("Old Quay", "cd 'Old Quay' && texish", "/Old Quay.pdf\n"),
+      ("it's", raw"cd 'it'\''s' && texish", "/it's.pdf\n"),
+      ("$(a)", "cd '$(a)' && texish", "/$(a).pdf\n"),
+      ("[a]*", "cd '[a]*' && texish", raw"/\[a]\*.pdf" + "\n"),
+      ("#1", "cd '#1' && texish", "/#1.pdf\n"),
+      ("x\"\\", raw"cd 'x" + "\"" + raw"\' && texish", "/x\"" + raw"\\.pdf" + "\n"),
+      ("a/b/c", "cd a/b/c && texish", "/c.pdf\n"),
+      ("notes.pdf", "cd notes.pdf && texish", "/notes.pdf\n"),
+      ("hélène", "cd hélène && texish", "/hélène.pdf\n"),
+      ("two\nlines", "cd twolines && texish", "/main.pdf\n"),
+    ]
+      val ran = newIn(dir, [folder])
+      assertEq((ran.status, ran.err), (0, ""), folder)
+      if folder != "two\nlines" then assert(ran.out contains s"Set it with: $command\n", ran.out)
+      assertEq(textOf(dir, s"$folder/.gitignore"), ignored, folder)
+      assertEq(
+        s"/${fieldOf(s"$dir/$folder", "document", "output").get}\n",
+        ignored.replace("\\[", "[").replace("\\*", "*").replace("\\\\", "\\"),
+      )
+    // after --, a folder may begin with a dash
+    val dashed = newIn(dir, ["--", "-x"])
+    assert(dashed.out contains "Set it with: cd ./-x && texish\n", dashed.out + dashed.err)
+    assertEq(newIn(dir, [""]).status, 1)
+    assertEq(newIn(dir, [" "]).status, 1))
+
+@test("whatever a title and an author have in them is read from the manifest as it was given")
+quotedTexts()
+  for text in [
+    "say \"cheese\"",
+    raw"back\slash \n \u0041",
+    "two\nlines",
+    "tab\tand\rreturn",
+    "bell\u{7}",
+    "${document.main}",
+    "a // b # c",
+    "{ } [ ] , = :",
+    "\"\"\"",
+    "ends with \\",
+    "100% $x$ ~",
+    "Ωδή 🎻",
+  ]
+    val manifest = NewManifest("m.texish", "o.pdf", Some(text), Some(text), "en-US", "0.0.1")
+    val read = readManifest(manifest.text.utf8, "x", "/", "0.0.1")
+    assertEq(read.map(_.document("title").toString), Ok(text), manifest.text)
+    assertEq(read.map(_.document("author").toString), Ok(text), manifest.text)
+    assertEq(manifest.text.lines.length, 8, manifest.text)
+
+@test("what the command line says of a new project")
+newArguments()
+  created(arguments: string*) -> (Option[string], Answers) =
+    readArguments(arguments.toVector).request match
+      Create(folder, answers) -> (folder, answers)
+      other -> fail(s"$other")
+  problemsOf(arguments: string*) -> Vector[string] = readArguments(arguments.toVector).problems
+  assertEq(created("new"), (None, Answers()))
+  assertEq(
+    created("--kind", "book", "new", "a", "--yes"),
+    (Some("a"), Answers(kind = Some(Book), takesDefaults = true)),
+  )
+  assertEq(
+    created("new", "--title", "A", "--author:B", "--language=fr", "-p", "a4").1,
+    Answers(Some("A"), Some("B"), None, Some("fr"), Some("a4")),
+  )
+  assertEq(problemsOf("new", "a", "b"), ["texish new makes one project, in 'a', and takes no 'b'"])
+  assertEq(
+    problemsOf("new", "-o", "x.pdf", "--view", "--offline"),
+    [
+      "texish new takes no -o",
+      "texish new takes no --view",
+      "texish new takes no --offline: it fetches nothing",
+    ],
+  )
+  assertEq(
+    problemsOf("new", "--kind", "novel"),
+    ["'novel' is no kind of project: article, book, letter, slides or resume is expected"],
+  )
+  assertEq(problemsOf("new", "--paper", "a55").length, 1)
+  assertEq(
+    problemsOf("new", "--kind=slides", "--paper=a4"),
+    ["slides have a page of their own, which the package slides sets, and take no --paper"],
+  )
+  assertEq(problemsOf("new", "--title"), ["Missing value after --title"])
+  assertEq(
+    problemsOf("new", "--title=a", "--title=b"),
+    ["--title is given twice, and takes one value"],
+  )
+  // they are for that command alone
+  assertEq(
+    problemsOf("a.texish", "--title=x"),
+    ["--title is for a new project: texish new --title"],
+  )
+  assertEq(problemsOf("add", "music", "--yes"), ["--yes is for a new project: texish new --yes"])
+  assertEq(problemsOf("add", "music", "--paper=a4"), ["texish add takes no --paper"])
+  // a file of that name is set with ./ before it, or after --
+  for arguments in [["./new"], ["--", "new"], ["a", "new"]]
+    assert(not (readArguments(arguments).request is Create(_, _)), s"$arguments")
+  inDirectory(dir ->
+    val ran = newIn(dir, ["a", "--language=xx"])
+    assertEq(
+      (ran.status, ran.err),
+      (
+        1,
+        "texish: --language: 'xx' is no language texish knows; a tag such as en-us, fr, sr-cyrl or ja is expected\n",
+      ),
+    )
+    assertEq(newIn(dir, ["a", "--language="]).status, 1)
+    assertEq(filesIn(dir), []))
+
+@test("a language that the check lets pass can be set, and no other")
+languagesAlike()
+  inDirectory(dir ->
+    for (tag, isKnown) in [
+      ("en-US", true),
+      ("de", true),
+      ("sr-Cyrl", true),
+      ("ja", true),
+      ("pt-BR", true),
+      ("none", true),
+      ("xx", false),
+      ("en us", false),
+      ("../en", false),
+    ]
+      val made = newIn(dir, ["a", s"--language=$tag", "--yes"])
+      assertEq(made.status == 0, isKnown, tag)
+      _ = file(dir, "b/texish.hocon", s"document { language = \"$tag\" }")
+      val set = texish([file(dir, "b/main.texish", "x")])
+      assertEq(set.status == 0, isKnown, s"$tag: ${set.err}")
+      _ = fs.removeAll(s"$dir/a"))
+
+// The packages of the kinds, and the patterns, of these sources, and all typefaces.
+private val whole = [".", fontTree]
+
+@test("what a new project of each kind begins with is set at once, without a warning")
+startersSet()
+  if not fs.isDir(s"$fontTree/fonts")
+    eprintln(s"skipped: there is no full tree of fonts at $fontTree/fonts")
+    return ()
+  withShelf(shelf ->
+    val versions = releasedVersions(whole)
+    for name in ["book", "letter", "slides", "resume"]
+      _ = shelf.release(
+        s"github.com/texish/$name",
+        versions(name),
+        [
+          ("texish.hocon", s"package { name = $name, version = ${versions(name)} }"),
+          ownCopy(name),
+        ],
+      )
+    for (kind, pages) in [
+      ("article", 1),
+      ("book", 5),
+      ("letter", 1),
+      ("slides", 2),
+      ("resume", 1),
+    ]
+      for (options, user) in [
+        ([], Some("Ann Lee")),
+        ([], None),
+        (
+          ["--title=100% \"Bells\" \\ {a} $x$ #1", "--author=A_B & \\Co\nLtd", "--language=de"],
+          None,
+        ),
+        (["--paper=a5", "--language=fr"], Some("Ann Lee")),
+        (["--language=ja"], Some("Ann Lee")),
+        (["--language=en-GB"], Some("Ann Lee")),
+        (["--language=none"], Some("Ann Lee")),
+      ] if kind != "slides" or not options.contains("--paper=a5")
+        val dir = s"${shelf.root}/$kind"
+        assert(fs.createDirAll(shelf.root).isOk)
+        val made = texishOn(
+          process.Linux,
+          ["new", kind, s"--kind=$kind"] ++ options,
+          installed = whole,
+          directory = shelf.root,
+          user = user,
+        ).ran
+        assertEq((made.status, made.err), (0, ""), s"$kind $options")
+        val set = texish([], installed = whole, directory = dir, packages = shelf.cache)
+        assertEq((set.status, set.err), (0, ""), s"$kind $options")
+        assert(fs.isFile(s"$dir/$kind.pdf"), set.out)
+        val images =
+          texish(["-t", "png"], installed = whole, directory = dir, packages = shelf.cache)
+        assertEq(images.out.lines.length, pages, s"$kind $options")
+        assert(fs.removeAll(dir).isOk))
+
+@test("the kinds are known in capitals too, and the packages of texish's own are in the manifest")
+kindsAndPackages()
+  assertEq(readKind(" SLIDES "), Ok(Slides))
+  assert(readKind("").isErr)
+  inDirectory(dir ->
+    for kind in ["article", "book", "letter", "slides", "resume"]
+      assertEq(newIn(dir, [kind, s"--kind=$kind"]).status, 0)
+      assertEq(
+        fieldOf(s"$dir/$kind", "packages", kind),
+        releasedVersions([tree]).get(kind),
+        kind,
+      ))
+
+@test("a question is not asked before it is known that a project can be made")
+askedInVain()
+  inDirectory(dir ->
+    _ = file(dir, "a/texish.hocon", "")
+    assertEq(newIn(dir, ["a"], Some([])).out, ""))

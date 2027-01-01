@@ -1,0 +1,253 @@
+module texish.cli
+
+import avin.fs
+import texish.assets.{DiskStore, StoredAssets}
+import texish.hyphenation.PatternSource
+import texish.project.{NewManifest, manifestName, releasedVersions}
+import texish.sections.withoutControls
+import texish.typeset.checkLanguage
+import texish.{letter, readPaper, version}
+
+// The language that is proposed for a new project, the one that every document starts in.
+private val usualLanguage = "en-US"
+
+private val ignoreName = ".gitignore"
+
+// Where a project is made. `path` is the folder, from the root, and `shown` what messages call it, `None` for the working
+// directory.
+private data Site(path: string, shown: Option[string])
+
+impl Site
+  file(name: string) -> string = fs.join(path, name)
+
+  has(name: string) -> bool = isThere(file(name))
+
+  // The name of the folder. The root has none.
+  name -> Option[string] = fs.fileName(path)
+
+  where -> string = shown.fold("the working directory", folder -> s"$folder/")
+
+  // The file that the project is written to, which is called as its folder is.
+  output -> string =
+    ensureExtension(
+      name.filter(called -> not called.exists(_.isControl)).getOrElse("main"),
+      "pdf",
+    )
+
+// What the questions came to, with the defaults in place of what was not asked.
+private data Settled(
+    title: Option[string],
+    author: Option[string],
+    kind: ProjectKind,
+    language: string,
+    paper: Option[string],
+)
+
+// Makes a project in `folder`, or without one in the working directory: its manifest, and a file to begin with and a
+// .gitignore where there is none. What `given` does not say is asked, or is the default where nobody can answer. No file
+// that is there is changed, and where anything fails nothing is made.
+private create(
+    folder: Option[string],
+    given: Answers,
+    around: Surroundings,
+) -> Result[unit, string]
+  val site = siteOf(folder, around)?
+  check(site)?
+  val installed = PatternSource(StoredAssets(DiskStore(), installed = around.installed))
+  val readLanguage: string -> Result[string, string] = tag ->
+    checkLanguage(tag, installed).map(_ -> tag)
+  if given.language is Some(tag) then readLanguage(tag).mapErr(why -> s"--language: $why")?
+  val asks = around.canAsk() and not given.takesDefaults
+  val settled = settle(given, site, Questions(around, asks), around, readLanguage)?
+  // the questions may have taken their time
+  check(site)?
+  val starters =
+    if site.has(mainName)
+      []
+    else
+      settled.kind.starters(settled.author.isDefined, settled.language)
+  val ignored = s"/${escapedPattern(site.output)}"
+  val manifest = manifestOf(settled, site, around.installed).text
+  val wanted =
+    [Starter(manifestName, manifest)] ++ starters ++ [Starter(ignoreName, s"$ignored\n")]
+  val (kept, files) = wanted.partition(starter -> site.has(starter.file))
+  write(site, files)?
+  val isNamed = folder.isDefined and not fs.isSameFile(site.path, around.directory).getOrElse(false)
+  val names = listed(files.map(_.file))
+  if asks then around.say("\n")
+  around.say(site.shown
+    .filter(_ -> isNamed)
+    .fold(s"Made $names\n", shown -> s"Made $shown/ with $names\n"))
+  val others = (if starters.isEmpty then [mainName] else []) ++ kept.map(_.file)
+  if others.nonEmpty
+    val were = if others.length == 1 then "was" else "were"
+    around.say(s"Kept ${listed(others)}, which $were there\n")
+  if site.has(site.output)
+    around.complain(s"Warning: ${site.output} is there, and texish will write over it: name another file as output in $manifestName to keep it\n")
+  val command =
+    site.shown.filter(_ -> isNamed).fold("texish", shown -> s"cd ${shellWord(shown)} && texish")
+  around.say(s"Set it with: $command\n")
+  Ok(())
+
+private siteOf(folder: Option[string], around: Surroundings) -> Result[Site, string]
+  if folder.exists(_.strip.isEmpty)
+    return Err("the name of the folder is empty: texish new without one makes the project in the working directory")
+  val named = folder.fold(around.directory, name -> fs.join(around.directory, name))
+  val path = fs.absolute(named).mapErr(e -> s"cannot find $named: ${e.kind.description}")?
+  val shown = folder.map(name ->
+    val bare = withoutControls(name).stripSuffix("/")
+    if bare.isEmpty then "/" else bare)
+  Ok(Site(path, shown))
+
+// Whether anything is at `path`, a link that leads nowhere too.
+private isThere(path: string) -> bool = fs.exists(path, followLinks = false)
+
+// Checks that a project can be made at `site`.
+private check(site: Site) -> Result[unit, string]
+  if isThere(site.path) and not fs.isDir(site.path)
+    return Err(s"${site.shown.getOrElse(site.path)} is no folder, so no project can be made in it")
+  if site.has(manifestName)
+    return Err(
+      s"there is a $manifestName in ${site.where} already, and it stays as it is: nothing is made"
+    )
+  if site.has(mainName) and not fs.isFile(site.file(mainName))
+    return Err(
+      s"$mainName in ${site.where} is no file, so it cannot be the document: nothing is made"
+    )
+  Ok(())
+
+// What is asked of whoever is at the terminal.
+private class Questions(around: Surroundings, val asks: bool)
+  // Asks for `what` until `read` takes the answer. An empty one is `default`, and so is every one where nothing is asked. Where
+  // the input ends that is an error.
+  ask[A](
+      what: string,
+      default: string,
+      read: string -> Result[A, string],
+  ) -> Result[A, string]
+    if not asks then return read(default)
+    val proposed = if default.isEmpty then "" else s" [${withoutControls(default)}]"
+    while true
+      around.say(s"$what$proposed: ")
+      around.answer() match
+        None ->
+          around.say("\n")
+          return Err("the input ended before the last question: nothing is made")
+        Some(typed) ->
+          val text = typed.strip
+          read(if text.isEmpty then default else text) match
+            Ok(answer) -> return Ok(answer)
+            Err(why) -> around.complain(s"$why\n")
+
+// Has what `given` does not say from the questions. Each default is found only where it is needed.
+private settle(
+    given: Answers,
+    site: Site,
+    questions: Questions,
+    around: Surroundings,
+    readLanguage: string -> Result[string, string],
+) -> Result[Settled, string]
+  // an empty text leaves the field out
+  val readText: string -> Result[Option[string], string] = text ->
+    Ok(Some(text).filter(_.nonEmpty))
+  val title = given.title match
+    Some(text) -> readText(text)?
+    None -> questions.ask("Title", titleFrom(site.name.getOrElse("")), readText)?
+  val author = given.author match
+    Some(text) -> readText(text)?
+    None -> questions.ask("Author", around.userName().getOrElse(""), readText)?
+  val kind = given.kind match
+    Some(kind) -> kind
+    None ->
+      questions.ask(
+        s"Kind: ${kinds.map(_.name).mkString(", ")}",
+        kinds.head.name,
+        text -> readKind(text).flatMap(kind ->
+          kind.paperProblem.filter(_ -> given.paper.isDefined).fold(Ok(kind), why -> Err(why))),
+      )?
+  val language = given.language match
+    Some(tag) -> tag
+    None -> questions.ask("Language", usualLanguage, readLanguage)?
+  val paper = given.paper match
+    Some(paper) -> paper
+    None if kind.paperProblem.isDefined -> usualPaper
+    None ->
+      questions.ask(
+        "Paper",
+        usualPaper,
+        text -> readPaper(text).map(_ -> text),
+      )?
+  Ok(Settled(
+    title,
+    author,
+    kind,
+    language,
+    Some(paper).filter(name -> readPaper(name).ok != Some(letter)),
+  ))
+
+// The name of the paper that texish begins with.
+private val usualPaper = "letter"
+
+// A title made of the name of a folder: `harbor-lines` is Harbor Lines.
+private titleFrom(name: string) -> string =
+  name
+    .map(c -> if c == '-' or c == '_' or c.isControl then ' ' else c)
+    .normalize(Nfc)
+    .words
+    .map(_.capitalize)
+    .mkString(" ")
+
+// The manifest of the project. It names the package of its kind in the version that comes with this texish, where that is one
+// with a repository of its own.
+private manifestOf(settled: Settled, site: Site, installed: Vector[string]) -> NewManifest
+  val package = settled.kind.package
+  NewManifest(
+    mainName,
+    site.output,
+    settled.title,
+    settled.author,
+    settled.language,
+    version,
+    settled.paper,
+    releasedVersions(installed).get(package).map((package, _)).toVector,
+  )
+
+// Writes the files, and makes the folders they are in. Where one cannot be written, all that was made is taken away.
+private write(site: Site, files: Vector[Starter]) -> Result[unit, string]
+  val made = Buffer[string]()
+  val written = files.traverse(starter ->
+    val file = site.file(starter.file)
+    writeNew(file, starter.text, made).mapErr(why -> s"cannot write ${site.where}${if site.shown.isDefined then "" else ": "}${starter.file}: $why; nothing is made"))
+  if written.isErr
+    for path in made.toVector.reverse
+      _ = if fs.isDir(path) then fs.removeDir(path) else fs.remove(path)
+  written.map(_ -> ())
+
+// Writes the file `file`, which is not there, and notes in `made` what is there then and was not before.
+private writeNew(file: string, text: string, made: Buffer[string]) -> Result[unit, string]
+  for folder in fs.parent(file).fold([], missing)
+    fs.createDir(folder).mapErr(_.kind.description)?
+    made += folder
+  if isThere(file) then return Err("it is there now")
+  val outcome = fs.writeText(file, text)
+  if isThere(file) then made += file
+  outcome.mapErr(_.kind.description)
+
+// The folders that are lacking for `folder` to be there, the outermost first.
+private missing(folder: string) -> Vector[string] =
+  if isThere(folder) then [] else fs.parent(folder).fold([], missing) :+ folder
+
+// A list in words: `a, b and c`.
+private listed(names: Vector[string]) -> string
+listed([only]) = only
+listed(names) = s"${names.init.mkString(", ")} and ${names.last}"
+
+// A file name as a pattern of git that matches it alone.
+private escapedPattern(name: string) -> string =
+  name.chars.map(c -> if "\\*?[".contains(c) then s"\\$c" else s"$c").mkString("")
+
+// A path as the shell takes it in one word, which is no option.
+private shellWord(path: string) -> string
+  val whole = if path.startsWith("-") then s"./$path" else path
+  if whole.forall(c -> c.isLetterOrDigit or "/._-+,@%".contains(c)) then whole
+  else s"'${whole.replace("'", "'\\''")}'"

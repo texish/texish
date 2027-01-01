@@ -50,6 +50,9 @@ Where the folder has a `texish.hocon`, [the manifest of a project](reference/pro
 hyphenation and marks in the margin for all its documents: `defaults { paper = "a5", margin = "18mm", mainfont = "EB Garamond", hyphenation = false }`. It acts as
 the commands do on a line before the first, so look there before you say these again. What the document says holds over it.
 
+`texish new harbor-lines --yes --title "Harbor Lines" --author "Ann Lee" --kind book` makes such a folder, with a `main.texish` to write over, and asks nothing. The
+kinds are `article`, `book`, `letter`, `slides` and `resume`; `--language` and `--paper` are the other answers.
+
 What the document needs from elsewhere is named in the manifest and never fetched by a command: packages in `packages`, and in `grammars`, `codethemes` and `files` the rest, each with one of
 `git` (with `version` or `commit`, and `file`, or in `files` a `folder`), `path`, or `url` with `https://`: `files { stations { url = "https://data.example.org/stations.csv" } }`.
 The document calls such a file `files:stations`, and one in a folder `files:maps/harbor.png`, wherever a command reads data or a picture: `readdata("files:stations")`. Not in `\input`, `\usepackage` or `\setmainfont`.
