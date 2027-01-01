@@ -1595,3 +1595,11 @@ ewtheorem*` has the same | new |
 | 2026-12-31 | An entry that is there is known by where it is, and keeps the name, `extensions` and comments that its author gave it | the name may be changed in the manifest | new |
 | 2026-12-31 | `texish add` takes the file that is at a `url` now, though another is in the cache; with `--offline` the newest that is here. In a manifest with a section `package` it writes the `sha256` | who adds a file means the one in the browser; such a manifest must have it | new |
 | 2026-12-31 | `texish update` tells of a release with another first number by the field to change, `write version = "2.0.0"` | the page of that release is not known to have the file | new |
+| 2026-12-31 | `mark` warns of a line that the listing has not got, and names those it has; a range that ends before it begins is an error | the mark was missing in silence | such listings |
+| 2026-12-31 | `first=file` is an error in `code`, `\code` and `verbatim`, which have no file. The setting `codenumberfirst {file}` is allowed, and such a listing begins with 1 | it counted from 1 in silence; a setting is for all listings of a document | an error |
+| 2026-12-31 | `\set verbatimnotes {read}` holds in the environment `verbatim` too, which takes `notes`; they are printed as they stand unless one asks | the setting did nothing there | documents with the setting |
+| 2026-12-31 | The grammar of Visual Basic is made from VBDotNetSyntax and not from the one of ASP that VS Code has | that one colors every name as a variable | new |
+| 2026-12-31 | On a page whose glue cannot fill it a negative penalty counts for nothing, as in TeX, and the fullest page is taken; a positive one still counts there, unlike in TeX | so a widow is still avoided on such a page | pages of `\flushbottom` with rigid glue |
+| 2026-12-31 | A footnote that is higher than a page is divided whatever its penalties say, with one warning | it ran off the paper, and text is never lost | such notes |
+| 2026-12-31 | `\vsplit` counts a figure at the margin as far down as it reaches | the piece was higher than what was asked for | such pieces |
+| 2026-12-31 | `\set language {…}` is warned of and names `\selectlanguage` | it did nothing in silence | a warning |
