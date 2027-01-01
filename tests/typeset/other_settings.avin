@@ -2,6 +2,7 @@ module tests.typeset
 
 import avin.fs
 import avin.regex.Regex
+import tests.pages.words
 import texish.assets.MemoryAssets
 import texish.typeset.{geometryOptions, knownVariables, settingNames, settingWays}
 
@@ -124,6 +125,129 @@ setBeforeUse()
   assertEq(toldWith(raw"\set lookcolor {red}\usepackage{look}x", files), [])
   assertEq(toldWith(raw"\set looksize {5}\usepackage{look}x", files), [])
   assertEq(toldWith(raw"\usepackage{look}\set lookcolor {blue}\usepackage{look}x", files), [])
+
+private lostTo(package: string, name: string) -> string =
+  s"\\usepackage{$package} sets \"$name\", and what the document gave it before is lost; write that after the \\usepackage at line 1"
+
+private hiddenBy(package: string, name: string) -> string =
+  s"\\usepackage{$package} defines the command \\$name, and what the document gave that name before is lost; give it another name at line 1"
+
+@test("so it is where the package makes the setting with newcommand, and the document goes on with the value of the package")
+setBeforeDefined()
+  for (package, name, value) in [
+    ("document", "sectionabove", "30pt"),
+    ("calendar", "calendarcellwidth", "20pt"),
+  ]
+    val written = s"\\usepackage{$package}"
+    val read = s" \\the{$name}"
+    val usual = typeset(written + read).pages.map(page -> words(page.box))
+    for before in [
+      s"\\set $name {$value}",
+      s"\\newcommand{\\$name}{$value}",
+      s"\\newlength{\\$name}\\setlength{\\$name}{$value}",
+      s"\\newlength{\\$name}",
+    ]
+      val run = typeset(before + written + read)
+      assertEq(run.warnings, [lostTo(package, name)], before)
+      assertEq(run.pages.map(page -> words(page.box)), usual, before)
+  // where the package is loaded by another, and in a group, which ends with the value of the package too
+  assertEq(
+    told(raw"\set sectionabove {30pt}\usepackage{book}x"),
+    [lostTo("document", "sectionabove")],
+  )
+  assertEq(
+    told(raw"{\set sectionabove {30pt}\usepackage{document}x}\the{sectionabove}"),
+    [lostTo("document", "sectionabove")],
+  )
+  // one that has ended with its group is lost to nobody
+  assertEq(told(raw"{\set sectionabove {30pt}}\usepackage{document}x"), [])
+
+@test("a setting lost to a package is told of once, whatever packages come after")
+lostOnce()
+  val files = {
+    "one.texish": raw"\newcommand{\gap}{1pt}",
+    "two.texish": raw"\usepackage{one}\renewcommand{\gap}{2pt}\set gap {3pt}",
+    "sets.texish": raw"\set gap {4pt}",
+    "length.texish": raw"\newlength{\gap}\setlength{\gap}{5pt}",
+  }
+  val before = raw"\set gap {9pt}"
+  for (packages, package) in [
+    (raw"\usepackage{one}\usepackage{one}", "one"),
+    (raw"\usepackage{one}\usepackage{./one}", "one"),
+    (raw"\usepackage{two}", "one"),
+    (raw"\usepackage{two}\usepackage{sets}", "one"),
+    (raw"\usepackage{sets, sets}", "sets"),
+    (raw"\usepackage{length, sets}", "length"),
+  ]
+    assertEq(toldWith(s"$before${packages}x", files), [lostTo(package, "gap")], packages)
+  // what the document gives it between two packages is lost again
+  assertEq(
+    toldWith(raw"\set gap {9pt}\usepackage{one}\set gap {8pt}\usepackage{sets}x", files),
+    [lostTo("one", "gap"), lostTo("sets", "gap")],
+  )
+  // and the same definition is not
+  assertEq(toldWith(raw"\newcommand{\gap}{1pt}\usepackage{one}x", files), [])
+
+@test("a variable of the document that has the name of a command of a package is lost, and told")
+variableForCommand()
+  val run = typeset(raw"\set title {Harbor}\usepackage{document}\title{Lights}\doctitle")
+  assertEq(run.warnings, [hiddenBy("document", "title")])
+
+@test("what a macro of a package has for itself while the package is loaded takes nothing from the document")
+ownNamesInLoad()
+  val files = {
+    "own.texish": raw"\newcommand{\work}{\set gap {1pt}\newcommand{\room}{2pt}}\work",
+  }
+  val source = raw"\set gap {9pt}\set room {8pt}\usepackage{own}\the{gap} \the{room}"
+  assertEq(toldWith(source, files), [])
+
+@test("a name that is no setting of the document stays an error for newcommand in a package")
+packageRefused()
+  refusal(source: string, files: Map[string, string]) -> string
+    val run = start(assets = MemoryAssets(files))
+    run.read(source)
+    run.error.fold("", _.message)
+  val defines = {
+    "one.texish": raw"\newcommand{\gap}{1pt}",
+    "many.texish": raw"\newcommand{\gap}[n]{\n}",
+    "size.texish": raw"\newcommand{\hsize}{1pt}",
+    "head.texish": raw"\newcommand{\headline}{x}",
+    "length.texish": raw"\newlength{\gap}",
+  }
+  // the variable of a package, before another and in the same one
+  for first in [raw"\set gap {3pt}", raw"\set gap {3pt}\set other {1}"]
+    val files = defines.updated("first.texish", first + raw"\usepackage{one}")
+    assert(
+      refusal(raw"\usepackage{first}", files) startsWith "there is a variable gap already",
+      first,
+    )
+  // the document has nothing in it once a package has set it
+  val taken = defines.updated("sets.texish", raw"\set gap {3pt}")
+  val afterSets = refusal(raw"\set gap {9pt}\usepackage{sets}\usepackage{one}", taken)
+  assert(afterSets startsWith "there is a variable gap already", afterSets)
+  // a command is no setting
+  for (before, package) in [
+    (raw"\newcommand{\gap}[n]{\n}", "one"),
+    (raw"\newcommand{\gap}{x}", "many"),
+    (raw"\newcommand{\gap}[n]{\n}", "length"),
+  ]
+    val said = refusal(s"$before\\usepackage{$package}", defines)
+    assert(said contains raw"there is a command \gap already, defined in line 1", said)
+  // texish's own
+  for (before, package, why) in [
+    (raw"\set hsize {200pt}", "size", "hsize is a setting, and no macro is read there"),
+    (raw"\renewcommand{\headline}{y}", "head", raw"there is a command \headline already"),
+  ]
+    assert(refusal(s"$before\\usepackage{$package}", defines) startsWith why, package)
+  // and the document itself, after the package too
+  assertEq(
+    refusal(raw"\set gap {1pt}\newcommand{\gap}{2pt}", defines),
+    raw"there is a variable gap already; \renewcommand{\gap} makes a command of the name",
+  )
+  assertEq(
+    refusal(raw"\usepackage{one}\set gap {1pt}\newcommand{\gap}{2pt}", defines),
+    raw"there is a variable gap already; \renewcommand{\gap} makes a command of the name",
+  )
 
 @test("a variable with the name of a command that nothing uses is warned of")
 commandNames()

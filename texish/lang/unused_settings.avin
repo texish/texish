@@ -19,7 +19,7 @@ private class SettingLog
   // Where the author has set each variable last, and to what.
   private val latest = mutable.Map[string, (Position, Value)]()
 
-  // The names that the author has set or defined, a macro without parameters.
+  // The names that the author has given something, and that no package has given something else since.
   private val chosen = mutable.Set[string]()
 
   // The names that the packages give a value, or a macro without parameters, which a document may give another.
@@ -31,8 +31,7 @@ private class SettingLog
 
   isAuthors(place: Position) -> bool = texts.exists(_ === place.source)
 
-  note(name: string, place: Position)
-    chosen.add(name)
+  note(name: string, place: Position) =
     if set.add(name) then places += (name, place)
 
   // Notes that the author has set `name` to `value` at `place`.
@@ -44,10 +43,7 @@ private class SettingLog
     Sequence(_) | Mapping(_) | Native(_) -> None
     _ -> latest.get(name).filter((_, set) -> set == value).map((place, _) -> place)
 
-  // Notes that the author has defined `name`.
-  choose(name: string) = chosen.add(name)
-
-  // Whether the author has set `name`, and whether that or defined it.
+  // Whether the author has set `name`, and whether what it holds is from the author, set or defined.
   isSet(name: string) -> bool = set.contains(name)
   isChosen(name: string) -> bool = chosen.contains(name)
 
@@ -102,18 +98,21 @@ private settingOf(name: string) -> Regex =
   Regex(raw"\\(?:set(?:length)?|addtolength)\s*\{?\s*\\?" + name + raw"(?![\p{L}\p{N}_])")
 
 impl Processor
-  // Notes that a command at `place` is about to give the variable `name` the value `value`.
-  noteSetting(name: string, value: Value, place: Option[Position])
+  // Notes that a command at `place` is about to give the variable `name` the value `value`, for as long as `reach` says.
+  noteSetting(name: string, value: Value, reach: Reach, place: Option[Position])
     noteMaker(name, place)
     if place is Some(at) and log.isAuthors(at)
       log.note(name, at)
       log.keep(name, value, at)
-    else noteOffered(name, value, place)
+    else noteOffered(name, value, reach, place)
 
   // Notes that a command at `place` gives `name` to something, a variable, a macro, a counter or a box. A document that is
   // told what it may have meant is not told of the names that a package has for itself.
-  noteMaker(name: string, place: Option[Position]) =
+  noteMaker(name: string, place: Option[Position])
     handler.variables.noteMaker(name, isOfPackage(place))
+    if place.exists(log.isAuthors)
+      handler.variables.noteMember(log.chosen, name)
+      log.chosen.add(name)
 
   // `place` where it is in a text of the author's, and `None` in that of a package.
   authorsPlace(place: Option[Position]) -> Option[Position] =
@@ -129,26 +128,46 @@ impl Processor
     if place is Some(at) and log.isAuthors(at) and primitives.get(name).exists(not _.yields)
       log.note(name, at)
 
-  // Notes that `name` is about to be defined at `place`, for what the author defines.
-  private noteDefinition(name: string, place: Option[Position])
-    if place.exists(log.isAuthors) then log.choose(name)
-
   // Notes that `name` is about to be given `value` at `place`, for what a package gives it. Where the author has given it
-  // another before the package is loaded, that is lost, and there is a warning.
-  private noteOffered(name: string, value: Value, place: Option[Position])
-    if isOfPackage(place)
-      log.offer(name)
-      if inModuleLoad and log.isChosen(name)
-        val held = handler.variables.look(name)
-        val package =
-          place
-            .flatMap(_.source.name)
-            .fold("the package", file -> s"\\usepackage{${packageName(file)}}")
-        if held is not Undefined and held != value
-          warnOnce(
-            s"$package sets \"$name\", and what the document gave it before is lost; write that after the \\usepackage",
-            place,
-          )
+  // another before the package is loaded, that is lost, and there is a warning. What a macro of the package gives a name
+  // for itself alone takes nothing from the author.
+  noteOffered(name: string, value: Value, reach: Reach, place: Option[Position])
+    if not isOfPackage(place) then return
+    val isCommand = value is Macro([_, _*], _, _)
+    if not isCommand then log.offer(name)
+    if not isTakenHere(name, place) or reach == Here and codeBegun >= 0 then return
+    val held = handler.variables.look(name)
+    if isSameMeaning(held, value) then return
+    handler.variables.noteMember(log.chosen, name)
+    log.chosen.remove(name)
+    if held is Undefined or counters.makes(name, held) then return
+    val package =
+      place
+        .flatMap(_.source.name)
+        .fold("the package", file -> s"\\usepackage{${packageName(file)}}")
+    warnOnce(
+      if isCommand then
+      s"$package defines the command \\$name, and what the document gave that name before is lost; give it another name"
+      else
+        s"$package sets \"$name\", and what the document gave it before is lost; write that after the \\usepackage",
+      place,
+    )
+
+  // Whether what stands at `place` is of a package that is being loaded, and the author has given `name` what it holds.
+  private isTakenHere(name: string, place: Option[Position]) -> bool =
+    inModuleLoad and log.isChosen(name) and not place.exists(log.isAuthors)
+
+  // Whether a package that is being loaded may give `name` the new meaning `value` at `place`, though it has one: that is a
+  // setting, which the author has given it too early. A command of the author's with parameters is none, nor is a command
+  // without them where that of the package has some, and what texish itself has is not the author's.
+  private mayTake(name: string, value: Value, place: Option[Position]) -> bool =
+    (isTakenHere(name, place)
+      and not isOfTexish(name)
+      and not isSettingOfTexish(name)
+      and ((handler.variables.look(name), value) match
+        (Macro([_, _*], _, _), _) -> false
+        (Macro(_, _, _), Macro([_, _*], _, _)) -> false
+        _ -> true))
 
   // Whether `name` is a macro without parameters that a package has defined, as those are that say how a thing looks.
   private isStyleOfPackage(name: string) -> bool =

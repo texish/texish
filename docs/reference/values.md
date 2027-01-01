@@ -192,7 +192,7 @@ A field that no item has is an error that names those there are:
 
 | Command | What it does |
 |---|---|
-| `\usepackage{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document; `\usepackage{box, math}` loads two. A package takes no options: its settings are given after it. `\usepackage{./box}` looks beside the document first. A [project](projects.md#packages-in-a-folder) can have packages in folders |
+| `\usepackage{box}` | loads a package, once: one that came with texish, or `box.texish` beside the document; `\usepackage{box, math}` loads two. A package takes no options: its settings are given after it, and one that stands before it is lost, with a warning. `\usepackage{./box}` looks beside the document first. A [project](projects.md#packages-in-a-folder) can have packages in folders |
 | `\input{chapter1}` | reads a file as if it stood here, `chapter1` or `chapter1.texish` |
 | `\whenused{box}{…}` | runs code when that package has been loaded, or never |
 | `\readdata{stations.csv}` | what a file of data holds, CSV, TSV, JSON, JSONL or SIFT; see [data from a file](language.md#data-from-a-file). `files:stations` is a file that [the manifest names](projects.md#files-in-the-document), as in `\readbibtex` and `\usfm` too |
