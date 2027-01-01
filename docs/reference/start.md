@@ -73,6 +73,7 @@ What is in it:
 
 ```text
 texish [options] [<input file>]
+texish new [<folder>]
 texish add <package>... | remove <name>... | update [<name>...] | packages | vendor
 ```
 
@@ -80,7 +81,10 @@ Without an input file it sets the main file of the [project](projects.md) that t
 and with `-` for the file, it reads what is piped to it and writes `out.pdf`. Typed there with nothing piped to it, it stops with
 `there is nothing to set: name a file, as in texish main.texish, or go to the folder of a project, which has a texish.hocon. texish --help says more`.
 
-The second form is for the [packages](projects.md#the-commands) of a project: `add` and `remove` change which it has,
+The second form makes a [project](projects.md#new): `texish new harbor-lines` asks for the title, the author and a few more, and writes a manifest and a
+document to begin with. With `--yes` it takes the defaults.
+
+The third form is for the [packages](projects.md#the-commands) of a project: `add` and `remove` change which it has,
 `update` takes newer releases, `packages` lists them and `vendor` copies them into the project. The only option that these
 commands take is `--offline`. A file that has the name of a command is set with `./` before it, as in `texish ./add`.
 
@@ -160,7 +164,7 @@ The ones met most often:
 
 ## Where to go next
 
-- [Projects](projects.md): a document of several files, and one place for its title, author and date.
+- [Projects](projects.md): a document of several files, and one place for its title, author and date. `texish new` makes one.
 - [The language](language.md): macros, variables, conditions, loops, and data from files.
 - [The package `document`](packages/document.md) has headings, lists, figures, tables and the table of contents, and
   [`book`](https://github.com/texish/book/blob/v1.1.0/README.md) what a book has besides.

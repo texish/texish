@@ -26,7 +26,8 @@ document {
 }
 ```
 
-[`texish add`](#the-commands) makes a manifest where there is none. The manifest is written in [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md). `//` and `#` begin a comment.
+[`texish new`](#new) makes such a project: it asks a few questions, and writes the manifest and a document to begin with.
+[`texish add`](#add) makes a manifest too, where there is none. The manifest is written in [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md). `//` and `#` begin a comment.
 
 ## Setting a project
 
@@ -492,22 +493,80 @@ have one name, short or full. texish knows this section since 0.0.7, so such a p
 
 ## The commands
 
-Five commands change and show which packages a project has, and which grammars, color themes and files. Each is typed where the file would stand, and works on the
-project of the working directory: the nearest `texish.hocon` in it or above.
+One command makes a project, and five change and show which packages it has, and which grammars, color themes and files. Each is typed where the file would stand. The five
+work on the project of the working directory: the nearest `texish.hocon` in it or above.
 
 | Command | What it does |
 |---|---|
+| `texish new [<folder>]` | makes a project, and asks what is to be in its manifest |
 | `texish add <package>...` | names packages in the manifest and fetches them; [`grammar:`, `codetheme:` and `file:`](#grammars-color-themes-and-files-by-their-address) before an address name the rest |
 | `texish remove <name>...` | takes packages out of the manifest, or the rest by a name such as `grammar:klingon` |
 | `texish update [<name>...]` | names newer releases of these, or of all, and fetches files from the web anew |
 | `texish packages` | lists what is used, and why each is there |
 | `texish vendor` | copies what was fetched into the folder `vendor/` of the project |
 
-- **The only option they take is `--offline`.**
+- **The only option that the five take is `--offline`.** Those of `texish new` are [below](#new).
 - A file that has the name of a command is set with `./` before it, as in `texish ./add`, or after `--`.
 - **A command that fails changes nothing**: the manifest, `texish.sum` and `vendor/` stay as they were.
 - **The manifest stays as you wrote it.** Only the entry that a command is about is changed; comments, the order and the
   layout stay. A comment on a line that is taken out goes with it, and one above it stays.
+
+### new
+
+```sh
+texish new harbor-lines
+```
+
+```text
+Title [Harbor Lines]:
+Author [Ann Lee]:
+Kind: article, book, letter, slides, resume [article]: book
+Language [en-US]:
+Paper [letter]: a5
+
+Made harbor-lines/ with texish.hocon, main.texish, chapters/introduction.texish and .gitignore
+Set it with: cd harbor-lines && texish
+```
+
+What stands in brackets is the default, which Enter takes. Without a folder the project is made in the working directory. The manifest is then
+
+```hocon
+document {
+  main = "main.texish"
+  output = "harbor-lines.pdf"
+  title = "Harbor Lines"
+  author = "Ann Lee"
+  language = "en-US"
+  texish = "0.0.9"
+}
+
+defaults {
+  paper = "a5"
+}
+
+packages {
+  book = "1.1.0"
+}
+```
+
+| Question | Option | Default |
+|---|---|---|
+| Title | `--title <text>` | the name of the folder, with spaces and capitals |
+| Author | `--author <name>` | the `user.name` of git. Where there is none, an empty answer leaves the field out |
+| Kind | `--kind <kind>` | `article`. The package is [`document`](packages/document.md) for that, and otherwise [the one of that name](packages/README.md): `book`, `letter`, `slides`, `resume` |
+| Language | `--language <tag>` | `en-US` |
+| Paper | `--paper <paper>` | `letter`. Any other goes to [`defaults`](#defaults). `slides` have a page of their own, so they are not asked, and take no `--paper` |
+
+- **What an option says is not asked.** `--yes` asks nothing and takes the defaults. So it is too where no one can answer, as in a script: where the input or the output is no
+  terminal, what is piped to the command is not read. `--title=` and `--author=` with nothing after them leave the field out.
+- A wrong answer is told and asked again. Ctrl-D in place of an answer ends the command, and nothing is made.
+- **No file that is there is written over.** In a folder with a `texish.hocon` the command stops. A `main.texish` that is there is kept, and gets a manifest and a
+  `.gitignore`; then answer the question of the kind by the package that it uses.
+- **`main.texish`** is short and can be set at once. It takes the title and the author from the manifest. In a language that [`\today`](fonts.md#languages)
+  is not written out in, or needs a typeface of its own for, as Japanese does, a line `\date{…}` has the day in numbers. A book has its first chapter in a file of its own, in
+  `chapters/`. Write over all of it.
+- **`.gitignore`** names the PDF. No repository of git is made.
+- **Nothing is fetched** by this command. The manifest names the package of the kind in the version that comes with your texish, and it is fetched when the project is first set.
 
 ### add
 
@@ -730,6 +789,13 @@ you to type a command ends in `, in the folder` and the folder of the project.
 | `packages.signs: version 0.2.0 is asked for, and the package in ../signs is 0.1.0` | correct the version, or remove it |
 | `packages.signs.path: there is no texish.hocon in …, so it is no package, and no .ttf or .otf file, so it is no typeface` | give the folder a manifest with a section `package`, or put the fonts in it |
 | `document is what texish.hocon says and cannot be set; \title changes the title` | choose another name for the variable |
+| `there is a texish.hocon in … already, and it stays as it is: nothing is made` | the folder is a project: change its manifest, or name another folder after `texish new` |
+| `the input ended before the last question: nothing is made` | answer each question, or take the defaults with `texish new --yes` |
+| `'novel' is no kind of project: …` | give one of those named |
+| `slides have a page of their own, which the package slides sets, and take no --paper` | leave `--paper` out |
+| `cannot write harbor-lines/…: …; nothing is made` | correct what it says of the file or the folder |
+| `Warning: harbor-lines.pdf is there, and texish will write over it: …` | move the file, or change `output` |
+| `--title is for a new project: texish new --title` | the title of a document is in its manifest, or in `\title{…}` |
 | `there is no texish.hocon in … or above: texish add makes one` | go to the folder of the project, or add a package |
 | `texish add takes the packages to add, such as music, github.com/ann/signs@0.4.0 or ../signs` | say what to add |
 | `texish remove takes the names of the packages to take out` | say what to remove |
