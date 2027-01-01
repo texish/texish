@@ -32,7 +32,7 @@ The options stand in brackets after the name, on the line of the `\begin`:
 |---|---|---|
 | `lang=python` | the language; as the first of the options it needs no name, `[python]` | that of the file, or `codelang` |
 | `numbers` | the numbers of the lines: `none`, `inside` or `outside` the listing | `none` |
-| `first` | the number of the first line, or `file` for those the lines have in their file | 1 |
+| `first` | the number of the first line, or `file` for those the lines have in their file, with `\codefile` and `\verbatiminput` | 1 |
 | `step` | only every so many numbers are printed | 1 |
 | `mark={3, 5-7}` | lines that are set apart by a color, by the numbers they have; `5-` is all from there on, and a line that is not there is warned of | |
 | `notes` | what is done with `mark::[]` and `label::name[]` in a comment at the end of a line: `read`, so that the line is marked or can be referred to with `\ref`, or `shown` as text | `read` for code, `shown` for `verbatim` |
@@ -154,7 +154,7 @@ themselves.
 | `codepadding` | `verbatimpadding` | the room inside, where there is a color, a frame or a bar | 4pt |
 | `codemarkfill` | `verbatimmarkfill` | the color behind a marked line | `#fff3c4` |
 | `codenumbers` | `verbatimnumbers` | as the option `numbers` | `none` |
-| `codenumberfirst` | `verbatimnumberfirst` | as `first` | 1 |
+| `codenumberfirst` | `verbatimnumberfirst` | as `first`; with `file`, a listing that is of no file begins with 1 | 1 |
 | `codenumberstep` | `verbatimnumberstep` | as `step` | 1 |
 | `codenumbersep` | `verbatimnumbersep` | from the numbers to the code | 8pt |
 | `codenumberstyle` | `verbatimnumberstyle` | a macro with the look of the numbers | in `base`: small and gray |
