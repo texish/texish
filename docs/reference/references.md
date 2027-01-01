@@ -109,7 +109,7 @@ written by hand.
 
 | Command | What it does |
 |---|---|
-| `\newcounter{rule}` | a counter, at 0, and the macro `\therule`, which prints it; `\newcounter{rule}[section]` is set back by `section` from the start |
+| `\newcounter{rule}` | a counter, at 0, and the macro `\therule`, which prints it; `\newcounter{rule}[section]` is set back by the counter `section` from the start |
 | `\stepcounter{rule}` | adds 1, and sets back those within it |
 | `\refstepcounter{rule}` | the same, and a `\label` after it has the number of the rule |
 | `\addtocounter{rule}{2}` `\setcounter{rule}{7}` | adds a number, or sets it |
@@ -128,6 +128,18 @@ defined anew, `\newcommand{\therule}{\Roman{rule}}`, and then it is printed so e
 `\arabic{rule}`, `\roman{rule}`, `\Roman{rule}`, `\alph{rule}`,
 `\Alph{rule}` and `\fnsymbol{rule}` print a counter that is at 4 as 4, iv, IV, d, D and §. They take a number too, `\roman{4}`, and a
 variable, which goes before a counter of the same name.
+
+A counter is no variable. `\setcounter{rule}{7}` gives it a value, and `\set rule {7}` does not: that makes a variable `rule` beside it, as
+`\newcommand{\rule}{7}` makes a command and `\setlength{\rule}{7pt}` a length. Nor does `rule` in an expression read the counter, which
+`value("rule")` does. A parameter, the variable of a loop and any other variable may so have the name of a counter, `table` or `page`. Where
+nothing reads the variable, or the counter is a setting of a package, there is a warning:
+
+| Written | The warning |
+|---|---|
+| `\set page {7}` | `page is a counter, and this does not set it; \setcounter{page}{7} gives it a value` |
+| `\set tocdepth {1}` before `\usepackage{document}` | `\usepackage{document} makes "tocdepth" a counter, and what the document gave it before is lost; write \setcounter{tocdepth}{1} after the \usepackage` |
+
+The limits on [floats](pages.md), `topnumber` and its kin, are settings and counters both, and `\set` and `\setcounter` give them the same value.
 
 ## Lists made of the whole document
 
