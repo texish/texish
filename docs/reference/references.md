@@ -60,6 +60,7 @@ As \hyperref[beats]{the section on the \emph{beats}} says, it is struck twice.
 |---|---|
 | `\label{beats}` | gives a name to the last heading, caption or numbered formula |
 | `\ref{beats}` | its number |
+| `\subref{beats}` | of a [part of a figure](packages/document.md#parts-of-a-figure) its letter alone: a |
 | `\eqref{beats}` | its number in parentheses |
 | `\autoref{beats}` | the word and the number: Section 3.2 |
 | `\pageref{beats}` `\autopageref{beats}` | its page, and with the word that `\pagename` is, `page` if there is none: page 84 |
@@ -102,7 +103,7 @@ By \autoref{silence} it is quiet.
 ## Labels in another document
 
 `texish --write-labels part1.labels part1.texish` writes what `part1.texish` has. Another document reads that with
-`\input{part1.labels}`, and `\ref` then finds the labels of both. Each line of the file is a `\newlabel{name}{number}{kind}{title}{page}`, which may also be
+`\input{part1.labels}`, and `\ref` then finds the labels of both. Each line of the file is a `\newlabel{name}{number}{kind}{title}{page}`, with `[part=a]` before the name for a part of a figure, which may also be
 written by hand.
 
 ## Counters

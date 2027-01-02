@@ -42,6 +42,7 @@ This prints "Task 1. Sweep the deck." and "Begin with Task 1."
 | `currentlabel` | the number that a `\label` written here takes, for `\ref` |
 | `currentlabeltype` | the word that `\autoref` puts before it |
 | `currentlabelname` | the title that `\nameref` prints |
+| `currentlabelpart` | the letter that `\subref` prints, of a part of a figure; else empty |
 | `labelawaits` | empty where there is a number. Else the word for what the number comes from, `caption` in a figure: a `\label` before that is warned of |
 
 An environment sets them at its beginning, with `\keep`, so that they hold beyond the macro that sets them.
