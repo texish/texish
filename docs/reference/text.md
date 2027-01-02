@@ -75,6 +75,8 @@ In Alegreya, Alegreya Sans, Gentium Book Plus, Charm, Nosifer and Rubik Wet Pain
 A straight `"` stays straight. The characters themselves, “ ” — …, may be typed as well. In a monospaced font nothing is
 joined. No line ends at the space before a dash; with `\set emdashtie {0}` it may.
 
+`\enquote{…}` sets a quotation in the marks of its language, and one in another in the inner ones: see [Quotations](fonts.md#quotations).
+
 ```texish
 ``Four beats,'' she said --- `not three' --- and the years 1998--2004 passed...
 ```

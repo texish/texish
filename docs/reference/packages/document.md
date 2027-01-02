@@ -407,6 +407,16 @@ The tide waits for nobody.
 \end{quote}
 ```
 
+`\blockquote{…}` decides by the length. A quotation of up to three lines goes on in the line, in the quotation marks of the language, as
+[`\enquote`](../fonts.md#quotations) sets them. A longer one, or one of several paragraphs, is a `quote` and has none:
+
+```texish
+The keeper wrote \blockquote{The tide waits for nobody.} and went out.
+He wrote it again, \blockquote{The tide waits for nobody. Nor does the lamp, which wants its oil at six and at ten and at
+two, in summer and in winter, whether there is a ship on the water or not, and whether the keeper has slept or has sat up
+with a book and a cold supper till the glass was clear and the harbor was seen again.} and went to bed.
+```
+
 `quotation` and `verse` follow the [settings](#lists-quotations-verse-and-alignment) of `quote` until theirs are set.
 
 ## Alignment
@@ -965,6 +975,7 @@ Text.
 | `\quoteopen`, `\quoteclose` | what is set over it and under it | nothing |
 | `quotationparsep`, `\quotationparindent` | between the paragraphs of a `quotation`, and their indent | 0pt plus 1pt; 1.5em |
 | `\verserunoverindent` | how much further in a long line of verse goes on | 1.5em |
+| `blockquotelines` | the lines of the longest quotation that `\blockquote` runs in | 3 |
 | `\versestanzasep` | between stanzas | that of `\quoteparsep` |
 | `\centerabove`, `\centerbelow` | the space around `center` | that of a list of its level |
 | `newparagraphskip` | what a list, a quotation or `center` has more, above and below, after a blank line | 2pt plus 1pt minus 1pt |

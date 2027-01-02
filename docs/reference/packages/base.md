@@ -53,6 +53,7 @@ What `\centering` and the others change is a paragraph, so the paragraph has to 
 |---|---|
 | `center` `flushleft` `flushright` | paragraphs that are centered, or flush at one side, with space above and below |
 | `quote` `quotation` | text set in from both margins. The paragraphs of `quote` have no indent and a little space between them, those of `quotation` an indent and no space |
+| `\blockquote{…}` | a quotation that goes on in the line, in the marks of [`\enquote`](../fonts.md#quotations), while it is one paragraph of no more than `blockquotelines` lines. A longer one is a `quote`, without marks |
 | `verse` | a poem: `\\` ends a line and a blank line a stanza |
 | `subequations` | equations that share a number and have a letter each, 1a and 1b |
 
@@ -85,6 +86,7 @@ The text is set in Latin Modern Roman at 10 points, 12 points from line to line.
 | `\quotestyle` | how it is set | nothing: as the text around it |
 | `\quoteopen`, `\quoteclose` | what is set over it and under it | nothing |
 | `\verserunoverindent` | how much further in a long line goes on | 1.5em |
+| `blockquotelines` | the lines of the longest quotation that `\blockquote` runs in | 3 |
 | `\versestanzasep` | between two stanzas | that of `\quoteparsep` |
 | `codeabove`, `codebelow`, `verbatimabove`, `verbatimbelow` | the space around a [listing](../code.md) | 8pt plus 2pt minus 4pt |
 | `emergencystretch` | what is lent to the lines of a paragraph that cannot be broken well | 3em |

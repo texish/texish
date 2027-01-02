@@ -291,6 +291,8 @@ The language says where words are parted at the end of a line, how quotations ar
 | `\selectlanguage{fr}` | the text is French, to the end of the group. The names are those of the web: `en-us`, which a document starts in, `en-gb`, `de`, `sr-Cyrl`, `ja`. With `none` no word is parted |
 | `\foreignlanguage{de}{Schadenfreude}` | a few words in another language |
 | `\languagename` | the language as it is now |
+| `\enquote{…}` `\enquote*{…}` | a quotation in the marks of the language, see [Quotations](#quotations) |
+| `\setquotemarks[de]{» « › ‹}` | other marks for a language, to the end of the group |
 | `\hyphenation{boat-swain texish}` | where these words are parted, in the language in force; one without a hyphen nowhere |
 | `\loadhyphenation{elvish}{elvish.tex}` | patterns from a file, for a language of that name. The file may be one that [the manifest names](projects.md#files-in-the-document), `files:elvish` |
 | `\rtl` `\ltr` | the text is read from the right, or from the left. Before anything else in the document, `\rtl` is said of the pages too, which are then bound at the right |
@@ -317,6 +319,64 @@ and on either side of a link, a box, a formula or a change of font, but not befo
 \selectlanguage{fr}
 Il était une fois un gardien. \foreignlanguage{en-us}{Nobody speaks.} Il écoutait.
 ```
+
+### Quotations
+
+`\enquote{…}` sets its text in the quotation marks of the language that the text is in, and no package is needed. A quotation in another one has the
+inner marks, and one in that the next, or the first again. `\enquote*{…}` has the inner marks wherever it stands.
+
+```texish
+\enquote{She said \enquote{no}, and left.}
+
+\selectlanguage{de}
+\enquote{Sie sagte \enquote{nein} und ging.}
+
+\selectlanguage{fr}
+\enquote{Elle dit \enquote{non} et partit.}
+```
+
+| Language | |
+|---|---|
+| English, Portuguese of Brazil, Spanish of Latin America, Turkish, Chinese | “a ‘b’” |
+| English of Britain, Ireland, India, South Africa, Australia and New Zealand, Dutch | ‘a “b”’ |
+| French, Italian, Spanish, Portuguese, Catalan, Greek | «a “b ‘c’”» |
+| German, Czech, Slovak, Slovene, Croatian, Estonian, Icelandic | „a ‚b‘“ |
+| German and French of Switzerland, Romansh, Persian | «a ‹b›» |
+| Russian, Ukrainian, Belarusian | «a „b“» |
+| Swedish, Finnish, Hebrew | ”a ’b’” |
+| Norwegian | «a ‘b’» |
+| Polish, Romanian | „a «b»” |
+| Hungarian | „a »b«” |
+| Japanese, Chinese in the older characters | 「a『b』」 |
+
+These are a part of what texish knows, which is every language that [Unicode's CLDR](https://cldr.unicode.org) has marks for. The country counts:
+`en-gb` and `de-ch` have others than `en-us` and `de`. Of Latin, Ancient Greek, Church Slavonic and Pali none are known. They have those of
+English, with a warning, until `\setquotemarks` says what they are.
+
+A few words in another language, and who quotes them, are told apart by what stands in what:
+
+```texish
+\enquote{\foreignlanguage{de}{Ich komme}} has the marks of this text,
+and \foreignlanguage{de}{\enquote{Ich komme}} those of German.
+```
+
+- The marks are letters like any other. They are kerned, they hang in the margin, and they are in the font around the quotation.
+- White space at the ends of the braces is not set. A full stop or a comma stands where you write it, inside the braces or after them.
+- In French there is room inside « and ». It does not stretch, and no line ends at it. So it is with a narrow no-break space, U+202F, that is typed there.
+- A quotation may have several paragraphs. It has one mark at its beginning and one at its end.
+- In a title the marks are in the contents and in the outline of the PDF too. They are settled where the title is written. So they are in a variable.
+- A footnote, a float and a note in the margin begin anew with the outer marks.
+
+`\setquotemarks{…}` gives the language of the text other marks, or with `[de]` the language named, in all its countries. They are written with
+spaces between them: an opening and a closing one, then those of a quotation in it, and so on.
+
+```texish
+\setquotemarks[de]{» « › ‹}
+\selectlanguage{de}
+\enquote{Sie sagte \enquote{nein} und ging.}
+```
+
+[`\blockquote`](packages/base.md#commands) of the package `base` sets a long quotation by itself, and a short one in the line.
 
 `\numeral{1200}` prints a number in the numerals of the document. `\set numerals {persian}` chooses them, and
 `\numeral[in=hebrew]{15}` for one number. There are `arabic` (1 2 3, what a document starts with), `arabic-indic`, `persian`,
