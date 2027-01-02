@@ -1,0 +1,229 @@
+module tests.render
+
+// Pages of PDF files in a PDF and on an image.
+import tests.pdf.{pagesPdf, streamOf}
+import texish.document.Sheet
+import texish.layout.{Box, Color, Image, Layer, Metrics, Part, imageBox, layered, placed}
+import texish.pdf.{PdfFile, PdfValue}
+import texish.render.{CairoImages, drawImage, pdf}
+
+private pagesOf(bytes: Array[byte], images: CairoImages = CairoImages()) -> Vector[Image] =
+  images.openPages(bytes) match
+    Some(Ok(pages)) -> (1..pages.count).map(n -> pages.page(n).ok.get).toVector
+    Some(Err(why)) -> fail(why)
+    None -> fail("the file has no pages")
+
+// `image` at its own size, its top left corner at the page's.
+private alone(image: Image) -> Box
+  val (width, height) = image.size.get
+  placed([Part(imageBox(image, width, height), 0.0, height)], Metrics(width, 0.0, height))
+
+// The red, green and blue at places on the page that `content` draws, which is 200 by 100.
+private colorsAt(
+    content: string,
+    places: Vector[(int, int)],
+    says: string = "",
+    others: Vector[string] = [],
+) -> Vector[Color]
+  val image = made(drawImage(alone(pagesOf(pagesPdf([(says, content)], others))(0))))
+  defer image.close()
+  places.map((x, y) -> image.pixel(x, y))
+
+private val white = Color.white
+
+@test("a page has its own size, turned and cropped as it is shown")
+sizes()
+  val images = pagesOf(pagesPdf([
+    ("", ""),
+    ("/Rotate 90", ""),
+    ("/CropBox [10 20 60 50]", ""),
+    ("/UserUnit 2", ""),
+  ]))
+  assertEq(
+    images.map(_.size),
+    [Some((200.0, 100.0)), Some((100.0, 200.0)), Some((50.0, 30.0)), Some((400.0, 200.0))],
+  )
+
+@test("an image that has no pages is asked for as one")
+noPages()
+  assertEq(CairoImages().openPages([0xff, 0xd8]).isEmpty, true)
+  assertEq(
+    CairoImages().openPages("%PDF-1.4".utf8.toArray()).get.err,
+    Some("is a damaged PDF file: there is no catalog in it"),
+  )
+
+@test("a page is drawn on an image as it is shown")
+drawnPage()
+  val corner = "1 0 0 rg 0 0 20 20 re f"
+  assertEq(colorsAt(corner, [(5, 95), (25, 95), (5, 75)]), [red, white, white])
+  assertEq(colorsAt(corner, [(5, 5), (5, 25), (95, 195)], "/Rotate 90"), [red, white, white])
+  assertEq(colorsAt(corner, [(195, 5), (5, 95)], "/Rotate 180"), [red, white])
+  assertEq(colorsAt(corner, [(95, 195), (5, 5)], "/Rotate 270"), [red, white])
+  assertEq(colorsAt(corner, [(5, 35), (15, 35)], "/CropBox [10 10 60 50]"), [red, white])
+
+@test("colors, clips, transparency and patterns are drawn")
+drawing()
+  val states = "/Resources << /ExtGState << /H << /ca 0.5 >> /M << /BM /Multiply >> >> /XObject << /F 3 0 R >> /Pattern << /P 4 0 R >> /Shading << /S 5 0 R >> >>"
+  val others = [
+    streamOf(
+      "0 0 1 rg 0 0 50 50 re f 1 0 0 rg 0 0 25 50 re f",
+      "/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Group << /S /Transparency >>",
+    ),
+    streamOf(
+      "0 1 0 rg 0 0 5 10 re f",
+      "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>",
+    ),
+    "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>",
+  ]
+  at(content: string, places: Vector[(int, int)]) -> Vector[Color] =
+    colorsAt(content, places, states, others)
+  assertEq(at("0 1 1 0 k 0 0 50 100 re f", [(5, 5), (60, 5)]), [red, white])
+  assertEq(at("10 10 20 20 re W n 0 1 0 rg 0 0 200 100 re f", [(15, 85), (35, 85)]), [green, white])
+  // what is under the red in the group is not seen through it
+  val seen = at("/H gs /F Do", [(10, 90), (40, 90)])
+  val (under, blueHalf) = (seen(0), seen(1))
+  assertEq((under.red, under.green > 0.49, under.green == under.blue), (1.0, true, true))
+  assertEq((blueHalf.blue, blueHalf.red > 0.49), (1.0, true))
+  assertEq(at("1 1 0 rg 0 0 50 50 re f /M gs 0 1 1 rg 0 0 50 50 re f", [(10, 90)]), [green])
+  assertEq(
+    at("/Pattern cs /P scn 0 0 100 100 re f", [(2, 95), (7, 95), (12, 95), (102, 95)]),
+    [green, white, green, white],
+  )
+  val ends = at("0 0 100 100 re W n /S sh", [(2, 50), (97, 50)])
+  val (left, right) = (ends(0), ends(1))
+  assertEq((left.red > 0.95, right.blue > 0.95), (true, true))
+
+@test("a picture on a page is drawn, with its mask")
+picture()
+  val says = "/Resources << /XObject << /I 3 0 R /L 5 0 R >> >>"
+  val others = [
+    streamOf(
+      "FF000000FF00>",
+      "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /ASCIIHexDecode /SMask 4 0 R",
+    ),
+    streamOf(
+      "FF00>",
+      "/Type /XObject /Subtype /Image /Width 1 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /ASCIIHexDecode",
+    ),
+    streamOf(
+      "x",
+      "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /JBIG2Decode",
+    ),
+  ]
+  assertEq(
+    colorsAt("100 0 0 100 0 0 cm /I Do", [(10, 10), (90, 10), (10, 90)], says, others),
+    [red, green, white],
+  )
+  assertEq(
+    colorsAt(
+      "1 0 0 rg 100 0 0 100 0 0 cm BI /W 2 /H 1 /IM true /F /AHx ID 40> EI",
+      [(10, 10), (90, 10)],
+    ),
+    [red, white],
+  )
+  // one that cannot be read is a gray place, and is told of
+  val images = CairoImages()
+  val page = pagesOf(pagesPdf([(says, "100 0 0 100 0 0 cm /L Do")], others), images)(0)
+  val drawn = made(drawImage(alone(page)))
+  assertEq(drawn.pixel(50, 50) != white, true)
+  assertEq(images.notes, ["page 1 of a PDF file: a picture packed as JBIG2Decode is not shown"])
+
+private val twice = pagesPdf(
+  [
+    ("/Resources << /XObject << /F 3 0 R >> >>", "/F Do"),
+    ("/Resources << /XObject << /F 3 0 R >> >>", "/F Do /F Do"),
+  ],
+  [streamOf("0 0 9 9 re f", "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /StructParent 7")],
+)
+
+private read(bytes: Array[byte]) -> PdfFile = PdfFile.open(bytes).ok.get
+
+// The forms that the page `n` of `file` draws.
+private formsOn(file: PdfFile, n: int) -> Vector[PdfValue] =
+  val page = file.pages.ok.get(n)
+  file.entryOf(file.entry(page.entries, "Resources"), "XObject").asEntries.values.toVector
+
+@test("a page of a PDF file is in a PDF as it is, and what two pages share is there once")
+inPdf()
+  val images = pagesOf(twice)
+  val out = read(made(pdf(sheetsOf(alone(images(0)), alone(images(1)), alone(images(0))))))
+  val (first, second, third) = (formsOn(out, 0)(0), formsOn(out, 1)(0), formsOn(out, 2)(0))
+  assertEq(first, third)
+  assertEq(first != second, true)
+  for form in [first, second] do assertEq(out.entryOf(form, "Subtype"), PdfValue.Name("Form"))
+  val drawn = string.fromUtf8Lossy(out.data(second).ok.get)
+  // it begins in the state that a page begins in, whatever color was last
+  assertEq(drawn.startsWith("0 g 0 G 1 w"), true)
+  assertEq(drawn.endsWith("/F Do /F Do"), true)
+  shared(form: PdfValue) -> PdfValue =
+    out.entryOf(out.entryOf(form, "Resources"), "XObject").asEntries("F")
+  assertEq(shared(first), shared(second))
+  assertEq(out.entryOf(shared(first), "StructParent"), PdfValue.Absent)
+  assertEq(string.fromUtf8Lossy(out.data(shared(first)).ok.get), "0 0 9 9 re f")
+
+@test("several pages on one are each where they belong")
+severalOnOne()
+  val each = ["a", "b", "c", "d"].map(name -> ("", s"%$name"))
+  val images = pagesOf(pagesPdf(each, packed = true))
+  val page = placed(
+    images.zipWithIndex.map((image, i) ->
+      Part(imageBox(image, 40.0, 20.0), 0.0, real(i + 1) * 20.0)),
+    Metrics(100.0, 0.0, 100.0),
+  )
+  val out = read(made(pdf(sheetsOf(page))))
+  val contents =
+    formsOn(out, 0).map(form -> string.fromUtf8Lossy(out.data(form).ok.get).trim.takeRight(1))
+  assertEq(contents.sorted, ["a", "b", "c", "d"])
+
+@test("a page that is mixed is a group of its own, and another is none")
+groups()
+  group(says: string) -> PdfValue
+    val out = read(made(pdf(sheetsOf(alone(pagesOf(pagesPdf([(says, "")]))(0))))))
+    out.entryOf(formsOn(out, 0)(0), "Group")
+  assertEq(group(""), PdfValue.Absent)
+  for says in [
+    "/Group << /S /Transparency >>",
+    "/Resources << /ExtGState << /M << /BM /Multiply >> >> >>",
+  ]
+    assertEq(group(says).asEntries("I"), PdfValue.Truth(true))
+
+@test("a page in a layer that is see-through stays a page")
+inLayer()
+  val image = pagesOf(twice)(0)
+  val page = placed(
+    [Part(layered(imageBox(image, 50.0, 50.0), Layer.even(0.5)), 0.0, 50.0)],
+    Metrics(100.0, 0.0, 100.0),
+  )
+  val text = bodyOf(made(pdf(sheetsOf(page))))
+  assertEq(text.contains("/Width 8"), true)
+  assertEq(text.contains("/Subtype /Form"), true)
+
+@test("the addresses that a page links to are linked to where it is")
+pageLinks()
+  val note = "/Annots [<< /Subtype /Link /Rect [0 0 50 50] /A << /S /URI /URI (https://a.b) >> >>]"
+  val out = read(made(pdf(sheetsOf(alone(pagesOf(pagesPdf([(note, "")]))(0))))))
+  val links = out.pages.ok.get(0).links
+  assertEq(links.length, 1)
+  val link = links(0)
+  assertEq(
+    (link.uri, int(link.left + 0.5), int(link.top + 0.5), int(link.right + 0.5)),
+    ("https://a.b", 0, 50, 50),
+  )
+
+@test("a layer that is hidden stays so")
+hiddenLayer()
+  val file = pagesPdf(
+    [("/Resources << /Properties << /L 3 0 R >> >>", "/OC /L BDC 1 0 0 rg 0 0 200 100 re f EMC")],
+    ["<< /Type /OCG /Name (one) >>"],
+  )
+  val hidden = string
+    .fromUtf8Lossy(file)
+    .replace("/Catalog ", "/Catalog /OCProperties << /OCGs [3 0 R] /D << /OFF [3 0 R] >> >> ")
+    .utf8
+    .toArray()
+  for (bytes, color) in [(file, red), (hidden, white)]
+    val image = pagesOf(bytes)(0)
+    assertEq(made(drawImage(alone(image))).pixel(50, 50), color)
+    val out = read(made(pdf(sheetsOf(alone(image)))))
+    val usual = out.entryOf(out.entry(out.catalog, "OCProperties"), "D")
+    assertEq(out.entryOf(usual, "OFF").asItems.length, if color == white then 1 else 0)

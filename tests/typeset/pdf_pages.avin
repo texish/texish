@@ -1,0 +1,190 @@
+module tests.typeset
+
+// Pages of a PDF file as pages of the document. A file here is the text of the sizes of its pages, `40x20 30x60`.
+import tests.engine.FixedFonts
+import tests.layout.Imaged
+import texish.assets.MemoryAssets
+import texish.engine.{ImageLibrary, ImagePages}
+import texish.layout.Image
+import texish.typeset.{pageNumbers as chosenPages}
+
+private class Leaf(val name: int, width: real, height: real): Image
+  override size -> Option[(real, real)] = Some((width, height))
+  override pixelWidth -> int = 1
+  override pixelHeight -> int = 1
+
+private class Leaves(sizes: Vector[string]): ImagePages
+  override count -> int = sizes.length
+  override page(n: int) -> Result[Image, string]
+    val (width, height) = sizes(n - 1).splitOnce("x").get
+    Ok(Leaf(n, width.toReal, height.toReal))
+
+private object Shelves: ImageLibrary
+  override supported -> bool = true
+  override open(bytes: Array[byte]) -> Result[Image, string] = Ok(Leaf(0, 5.0, 5.0))
+  override openPages(bytes: Array[byte]) -> Option[Result[ImagePages, string]]
+    val text = string.fromUtf8Lossy(bytes)
+    if text == "image" then None
+    else if text == "bad" then Some(Err("is a damaged PDF file"))
+    else Some(Ok(Leaves(text.words)))
+  override stencil(width: int, height: int, opacity: Array[byte]) -> Result[Image, string] =
+    Err("no")
+
+private val shelf = {
+  "a.pdf": "100x100 100x200 200x100 50x50 20x10",
+  "one.pdf": "100x100",
+  "bad.pdf": "bad",
+  "b.png": "image",
+}
+
+private withPdfs(source: string) -> Run
+  val run = start(MemoryAssets(shelf), images = Shelves)
+  run.read(raw"\geometry{paperwidth=200pt, paperheight=200pt, margin=20pt}" + source)
+  if run.error.isEmpty then run.error = run.typesetting.finish().err
+  run
+
+// The pages of files on each page: its number, its place and its size.
+private leaves(source: string) -> Vector[Vector[(int, int, int, int, int)]]
+  val run = withPdfs(source)
+  if run.error is Some(e) then fail(e.message)
+  run.sound.drawn.map(sheet -> sheet.ops.flatMap(op -> op match
+    Imaged(leaf: Leaf, x, y, width, height) ->
+      Some((leaf.name, int(x + 0.5), int(y + 0.5), int(width + 0.5), int(height + 0.5)))
+    _ -> None).toVector).toVector
+
+private pdfProblem(source: string) -> string = withPdfs(source).failure.0
+
+@test("pages are numbers and ranges, which may go backwards or have an end left out")
+chosenNumbers()
+  given(text: string) -> Vector[int] = chosenPages(text, 5, "a.pdf") match
+    Ok(found) -> found
+    Err(why) -> fail(why)
+  assertEq(given(""), [1])
+  assertEq(given("1,3-4,last"), [1, 3, 4, 5])
+  assertEq(given(" 2 , 2 "), [2, 2])
+  assertEq(given("-"), [1, 2, 3, 4, 5])
+  assertEq(given("4-"), [4, 5])
+  assertEq(given("-2"), [1, 2])
+  assertEq(given("last-3"), [5, 4, 3])
+  assertEq(given("3-3"), [3])
+  assertEq(given("2–3"), [2, 3])
+
+@test("pages that are not there, or are none, are said")
+wrongChosenNumbers()
+  given(text: string, count: int = 5) -> Option[string] = chosenPages(text, count, "a.pdf").err
+  assertEq(given("6"), Some("'a.pdf' has no page 6: it has 5 pages"))
+  assertEq(given("0", 1), Some("'a.pdf' has no page 0: it has one page"))
+  assertEq(given("2-9"), Some("'a.pdf' has no page 9: it has 5 pages"))
+  assertEq(given("1,,2"), Some("there is nothing between two commas of pages"))
+  assertEq(
+    given("first"),
+    Some("'first' is no page: pages has numbers, ranges such as 3-5, and last, with commas between them"),
+  )
+
+@test("each page fills a page of its own, in the middle of it")
+filledPages()
+  assertEq(leaves(raw"\includepdf{a.pdf}"), [[(1, 0, 0, 200, 200)]])
+  assertEq(
+    leaves(raw"a\includepdf[pages={last, 2-3}]{a.pdf}b"),
+    [[], [(5, 0, 50, 200, 100)], [(2, 50, 0, 100, 200)], [(3, 0, 50, 200, 100)], []],
+  )
+
+@test("a size or a scale is that of the page in the file")
+sizeInFile()
+  assertEq(leaves(raw"\includepdf[scale=1]{a.pdf}"), [[(1, 50, 50, 100, 100)]])
+  assertEq(leaves(raw"\includepdf[scale=0.5]{a.pdf}"), [[(1, 75, 75, 50, 50)]])
+  assertEq(leaves(raw"\includepdf[width=60pt]{a.pdf}"), [[(1, 70, 70, 60, 60)]])
+
+@test("several pages go on one, in rows from the left, with gaps between them")
+severalOnOnePage()
+  assertEq(
+    leaves(raw"\includepdf[pages={1,4,1}, nup=2x1, delta=10pt 0pt]{a.pdf}"),
+    [[(1, 0, 53, 95, 95), (4, 105, 53, 95, 95)], [(1, 0, 53, 95, 95)]],
+  )
+  assertEq(
+    leaves(raw"\includepdf[pages={1,4,1}, nup=2x2]{a.pdf}"),
+    [[(1, 0, 0, 100, 100), (4, 100, 0, 100, 100), (1, 0, 100, 100, 100)]],
+  )
+
+@test("a page may have the size of what is on it")
+fittedPaper()
+  val run = withPdfs(raw"a\includepdf[pages=2-3, fitpaper]{a.pdf}b")
+  assertEq(run.error, None)
+  assertEq(
+    run.sheets.map(sheet -> (sheet.width, sheet.height)).toVector,
+    [
+      (200.0, 200.0),
+      (100.0, 200.0),
+      (200.0, 100.0),
+      (200.0, 200.0),
+    ],
+  )
+
+@test("the pages are counted, and can be referred to")
+countedPages()
+  val run = withPdfs(
+    raw"a\includepdf[pages=1-3, firstpagecommand={\label{x}}]{a.pdf}\message{\pageref{x} \thepage}b"
+  )
+  assertEq(run.error, None)
+  assertEq(run.typesetting.references.refFolio("x"), Some("2"))
+  assertEq(run.typesetting.pages.shipped, 5)
+
+@test("one page of a file is an image in a line, as large as it is there")
+pageInLine()
+  assertEq(
+    leaves(raw"\noindent\includegraphics[page=5]{a.pdf}")(0).map(leaf -> (leaf.0, leaf.3, leaf.4)),
+    [(5, 20, 10)],
+  )
+  assertEq(
+    leaves(raw"\includegraphics[width=40pt, page=5]{a.pdf}")(0)
+      .map(leaf -> (leaf.0, leaf.3, leaf.4)),
+    [(5, 40, 20)],
+  )
+  assertEq(leaves(raw"\includegraphics{a.pdf}")(0).map(_.0), [1])
+  // a value keeps its page
+  assertEq(leaves(raw"\newcommand{\pic}{\includegraphics[page=4]{a.pdf}}\pic")(0).map(_.0), [4])
+
+@test("what cannot be is said with its command")
+wrongPdfPages()
+  assertEq(
+    pdfProblem(raw"\includepdf[pages=9]{a.pdf}"),
+    raw"\includepdf: 'a.pdf' has no page 9: it has 5 pages",
+  )
+  assertEq(
+    pdfProblem(raw"\includegraphics[page=2]{one.pdf}"),
+    raw"\includegraphics: 'one.pdf' has no page 2: it has one page",
+  )
+  assertEq(
+    pdfProblem(raw"\includegraphics[page=1.5]{one.pdf}"),
+    raw"\includegraphics: 'one.pdf' has no page 1.5: it has one page",
+  )
+  assertEq(
+    pdfProblem(raw"\includegraphics[page=1]{b.png}"),
+    raw"\includegraphics: only a PDF file has pages to choose from",
+  )
+  assertEq(
+    pdfProblem(raw"\includepdf{b.png}"),
+    raw"\includepdf: this is an image and no PDF file; \includegraphics sets it",
+  )
+  assertEq(pdfProblem(raw"\includepdf{bad.pdf}"), raw"\includepdf: 'bad.pdf' is a damaged PDF file")
+  assertEq(
+    pdfProblem(raw"\includepdf[nup=2]{a.pdf}"),
+    raw"\includepdf: nup is the columns and the rows of pages on one, such as 2x1, not '2'",
+  )
+  assertEq(
+    pdfProblem(raw"\includepdf[nup=2x1, delta=300pt]{a.pdf}"),
+    raw"\includepdf: the gaps of delta leave no room for the pages",
+  )
+  assertEq(
+    pdfProblem(raw"\mbox{\includepdf{a.pdf}}"),
+    raw"\includepdf makes pages, and cannot stand in a box, in columns or in a formula",
+  )
+  assertEq(
+    pdfProblem(raw"\includepdf[fitpaper, running]{a.pdf}"),
+    raw"\includepdf: fitpaper makes a page that the head and the foot have no place on, so it goes without running",
+  )
+
+@test("a page larger than its place is warned of")
+tooLargePage()
+  val run = withPdfs(raw"\includepdf[scale=3]{a.pdf}")
+  assertEq(run.warnings, [raw"\includepdf: a page is 100pt larger than its place"])

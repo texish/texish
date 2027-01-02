@@ -1,0 +1,93 @@
+module tests.pdf
+
+// Small PDF files written out, which the tests read.
+import avin.binary.BinaryWriter
+import avin.compress.{Zlib, compress}
+
+// The file with the objects `objects`, numbered from 1, the first of them the catalog, and `more` in its trailer.
+writtenPdf(objects: Vector[string], more: string = "") -> Array[byte]
+  val out = BinaryWriter()
+  out.text("%PDF-1.4\n")
+  val places = Buffer[int]()
+  for (object, i) in objects.zipWithIndex
+    places += out.length
+    out.text(s"${i + 1} 0 obj\n$object\nendobj\n")
+  val start = out.length
+  out.text(s"xref\n0 ${objects.length + 1}\n0000000000 65535 f \n")
+  for place in places do out.text(f"$place%010d 00000 n \n")
+  out.text(
+    s"trailer\n<< /Size ${objects.length + 1} /Root 1 0 R $more >>\nstartxref\n$start\n%%EOF\n"
+  )
+  out.toArray()
+
+// The same file as programs write it since PDF 1.5: what is no stream is in a compressed stream of objects, and the table is
+// a compressed stream, its rows as differences from the row above.
+packedPdf(objects: Vector[string]) -> Array[byte]
+  val out = BinaryWriter()
+  out.text("%PDF-1.5\n")
+  val holder = objects.length + 1
+  val rows = Buffer[Vector[int]]()
+  rows += [0, 0, 0, 0]
+  var (head, body, count) = ("", "", 0)
+  for (object, i) in objects.zipWithIndex
+    if object.contains("stream\n")
+      rows += [1, out.length / 256, out.length rem 256, 0]
+      out.text(s"${i + 1} 0 obj\n$object\nendobj\n")
+    else
+      rows += [2, holder / 256, holder rem 256, count]
+      head += s"${i + 1} ${body.byteLength} "
+      body += object + " "
+      count += 1
+  rows += [1, out.length / 256, out.length rem 256, 0]
+  streamIn(
+    out,
+    holder,
+    s"/Type /ObjStm /N $count /First ${head.byteLength}",
+    compress((head + body).utf8.toArray(), Zlib),
+  )
+  val start = out.length
+  rows += [1, start / 256, start rem 256, 0]
+  val table = BinaryWriter()
+  var above = Vector.fill(4, 0)
+  for row in rows
+    table.u8(2)
+    for (a, b) in row.zip(above) do table.u8((a - b) & 255)
+    above = row
+  streamIn(
+    out,
+    holder + 1,
+    s"/Type /XRef /Size ${holder + 2} /W [1 2 1] /Root 1 0 R /DecodeParms << /Predictor 12 /Columns 4 >>",
+    compress(table.toArray(), Zlib),
+  )
+  out.text(s"startxref\n$start\n%%EOF\n")
+  out.toArray()
+
+private streamIn(out: BinaryWriter, number: int, says: string, data: Array[byte])
+  out.text(s"$number 0 obj\n<< $says /Filter /FlateDecode /Length ${data.length} >>\nstream\n")
+  out.bytes(data)
+  out.text("\nendstream\nendobj\n")
+
+// A stream with the data `data`, which says `says` of itself.
+streamOf(data: string, says: string = "") -> string =
+  s"<< $says /Length ${data.byteLength} >>\nstream\n$data\nendstream"
+
+// A file with a page for each of `pages`: what it says of itself, and what draws it. `others` are the objects from
+// number 3 on, which pages may refer to.
+pagesPdf(
+    pages: Vector[(string, string)],
+    others: Vector[string] = [],
+    packed: bool = false,
+    more: string = "",
+) -> Array[byte]
+  val first = 3 + others.length
+  val kids = pages.indices.map(i -> s"${first + 2 * i} 0 R").mkString(" ")
+  val objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    s"<< /Type /Pages /Kids [$kids] /Count ${pages.length} /MediaBox [0 0 200 100] >>",
+  ]
+    ++ others
+    ++ pages.zipWithIndex.flatMap((page, i) -> [
+      s"<< /Type /Page /Parent 2 0 R /Contents ${first + 2 * i + 1} 0 R ${page.0} >>",
+      streamOf(page.1),
+    ])
+  if packed then packedPdf(objects) else writtenPdf(objects, more)
