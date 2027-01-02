@@ -31,6 +31,7 @@ For chapters and parts, use [`book`](https://github.com/texish/book/blob/v1.1.0/
 - [Numbered equations](#numbered-equations)
 - [Initials](#initials)
 - [Notes in the margin](#notes-in-the-margin)
+- [Endnotes](#endnotes)
 - [A minipage](#a-minipage)
 - [The index](#the-index)
 - [A list of references](#a-list-of-references)
@@ -810,6 +811,75 @@ than the room beside the text is [warned of](#messages).
 We found a glass float.\marginpar{Now in the harbor museum.} It was green.
 ```
 
+## Endnotes
+
+Notes that stand together at the end, of the text or of a chapter, and not at the foot of each page:
+
+```texish
+The lamp was lit in 1811,\endnote{See the log of the harbor, page 3.} and the keeper wrote it down.\endnote{\label{hand}In
+his daughter's hand.} Note~\ref{hand} says whose hand it is.
+\printendnotes
+```
+
+| Command | What it does |
+|---|---|
+| `\endnote{…}` | a number here, and the note in the list. `\endnote[*]{…}` with a mark of your own, which is not counted |
+| `\endnotemark` `\endnotetext{…}` | the two halves, for a place where no note can be written: the number, and the text of the note with the last number. Both take a mark in brackets, `\endnotemark[*]` |
+| `\printendnotes` | sets the notes that no list has yet, under the heading `\notesname`. `\printendnotes[contents]` puts the heading into the contents, and with `[optional]` nothing is said where there is no note |
+
+The number is a link to the note, and the number of the note one back to the text. A `\label` in a note names it: `\ref` prints the number, `\autoref` "note 3", and `\pageref` the page of the list.
+
+**A note may have all that a text has**, paragraphs, lists, formulas, code, footnotes and other endnotes. Notes in notes come last in the list. It may be in a heading, a caption or a table.
+
+**What a note means is settled where it is written, and how it looks where it is printed.** A variable, a macro of yours and the number of a counter, `\thesection`, are those of the place where the note
+is written, and so is the language. The font, the size and the width are those of the list, and `\thepage` is the page of the list; `\pageref` names another. What is counted in the
+notes themselves, as an equation with a number, is counted where the list stands.
+
+**Footnotes and endnotes** in one document have a count each. Give one of them another form of number:
+
+```texish
+\renewcommand{\theendnote}{\roman{endnote}}
+The bell is struck twice.\footnote{At noon.} Nobody knows why.\endnote{Three reasons are given.}
+\printendnotes
+```
+
+**All footnotes become endnotes** with one line at the beginning, after the packages:
+
+```texish
+\let\footnote\endnote
+The bell is struck twice.\footnote{At noon.}
+\printendnotes
+```
+
+**In a [`book`](https://github.com/texish/book/blob/v1.1.0/README.md)** the numbers begin again in each chapter. `\printendnotes` at the end of a chapter makes a section of it. In the back matter it makes a chapter, which the contents list, with the notes of
+each chapter under its title, and the running head says "Notes to pages 12–19":
+
+```texish
+\usepackage{book}
+\mainmatter
+\chapter{The Lamp}
+It was lit in 1811.\endnote{See the log.}
+\chapter{The Tide}
+It goes out.\endnote{And comes back.}
+\backmatter
+\printendnotes
+```
+
+With `\set endnotesbychapter {false}` the numbers go on through the book, and the list has no titles of chapters.
+
+For notes in two columns set the heading yourself, and the list in `multicols`:
+
+```texish
+The bell is struck twice.\endnote{At noon.} Nobody knows why.\endnote{Three reasons are given.}
+\section*{Notes}
+\renewcommand{\endnotesheading}{}
+\begin{multicols}{2}
+\printendnotes
+\end{multicols}
+```
+
+How the list looks is in [its settings](#initials-margin-notes-endnotes-the-index-and-the-list-of-works).
+
 ## A minipage
 
 ```text
@@ -1123,7 +1193,7 @@ A list or a quotation in another is one level further in, and has the margin and
 \end{figure}
 ```
 
-### Initials, margin notes, the index and the list of works
+### Initials, margin notes, endnotes, the index and the list of works
 
 | Name | What it is | Default |
 |---|---|---|
@@ -1134,6 +1204,18 @@ A list or a quotation in another is one level further in, and has the margin and
 | `marginparsep` | between the text and the note | 11 |
 | `marginparabove` | the least space between two notes | 5 |
 | `\marginparstyle` | the note | text, `\normalsize`, ragged right |
+| `\endnotesheading` | the heading of the endnotes | `\section*{\notesname}`, and in the back matter of a `book` a chapter |
+| `endnotesbychapter` | in a `book`, `true`: the numbers begin again in each chapter | `true` |
+| `\endnotestyle` | a note in the list | `\footnotesize`, with closer lists |
+| `\endnotenumberstyle` | its number there | nothing |
+| `\endnotelayout{number}{text}` | the arrangement of the two | the number hung at the left of the text |
+| `endnoteabove`, `\endnotesbelow` | the space above a note, and below the list | 2pt plus 1pt; as `bibitemsbelow` |
+| `endnotenumberwidth`, `\endnotenumbersep` | the room for the number, `auto` for that of the widest; the space after it | `auto`, .5em |
+| `\endnoteparindent` | the indent of the further paragraphs of a note | 1em |
+| `\endnotegroupstyle` | the title of a chapter over its notes | bold |
+| `\endnotegrouplayout{name}{num}{title}` | its arrangement; without a number the first two are empty | Chapter 8 · Lists |
+| `\endnotegroupabove`, `endnotegroupbelow` | the space above and below it | as `\sectionabove`; 4pt |
+| `\endnoteheadlayout{first}{last}` | the running head over notes to these pages, in a `book` | Notes to pages 12–19 |
 | `indexcolumns` | the number of columns | 2 |
 | `indexcolumngap` | the space between them | 35 |
 | `indexsubentryindent`, `indexsubsubentryindent` | how far in a subentry is, and one of that | 20, 30 |
@@ -1168,7 +1250,7 @@ A list or a quotation in another is one level further in, and has the margin and
 | `\listingname` | Listing | `\seename`, `\alsoname` | see, see also |
 | `\codelinename` | Line | `\glossaryname`, `\acronymname` | Glossary, Abbreviations |
 | `\paragraphname` | Paragraph | `\subparagraphname` | Subparagraph |
-| `\pagename` | page, before a number by `\autopageref` | | |
+| `\pagename` | page, before a number by `\autopageref` | `\notesname`, `\endnotename` | Notes, note |
 
 ## For writers of packages
 
@@ -1348,6 +1430,18 @@ x
 ```text
 \addto: there is no macro 'sectonstyle' to add to (line 1, column 1):
 ```
+
+**`\endnote: the notes are not printed`**. There are notes after the last `\printendnotes`, or there is none. The place is that of the first of them.
+
+```texish error
+The lamp was lit in 1811.\endnote{See the log.}
+```
+
+```text
+\endnote: the notes are not printed; \printendnotes sets them where it stands (line 1, column 26):
+```
+
+**`\printendnotes: there is no note before it to print`**. `\printendnotes[optional]` says nothing, for a chapter that may have none.
 
 **`'see' leads to '…', which is not in the index`** and **`the range of '…' begins here with |( and ends nowhere`** name an `\index` that has no
 partner.

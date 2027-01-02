@@ -1,0 +1,283 @@
+module tests.packages.documents
+
+import tests.layout.assertNear
+import texish.testing.Recorder
+import texish.layout.LinkTarget
+
+// Notes that are kept and set at the end of a chapter, of a book or of an article: `\endnote` and `\printendnotes`.
+
+// The lines of the text of a page, in words, each with the marks that are raised in it.
+private linesOf(pages: Pages, sheet: int = 0) -> Vector[string]
+  var lines: Vector[Vector[Word]] = []
+  for line in pages.lines(sheet)
+    lines = lines.lastOption match
+      // a mark is raised by less than the lines are apart
+      Some(above) if line.head.y - above.head.y < 7.0 -> lines.init :+ (above ++ line)
+      _ -> lines :+ line
+  lines.map(line -> joined(line.sortBy(_.x)))
+
+// The words of a line, those that touch one another as one.
+private joined(line: Vector[Word]) -> string
+  var text = ""
+  var end = 0.0
+  for word in line
+    if text.nonEmpty and word.x - end > 0.7 then text += " "
+    text += word.text
+    end = word.end
+  text
+
+// The lines below the heading of the notes, on the page that has it.
+private notesIn(pages: Pages) -> Vector[string]
+  val sheet = pages.sheets.indexWhere(_.exists(_.text == "Notes"))
+  linesOf(pages, sheet).dropWhile(_ != "Notes").drop(1)
+
+private notes(source: string) -> Vector[string] = notesIn(settledDocument(source))
+
+@test("a note is a number where it stands, and its text in the list")
+plainNotes()
+  val pages = settledDocument(raw"Ash\endnote{One.} birch.\endnote{Two.} Cedar. \printendnotes")
+  assertEq(linesOf(pages), ["Ash1 birch.2 Cedar.", "Notes", "1. One.", "2. Two."])
+  assertEq(pages.run.warnings, [])
+  // raised, and the list in small type
+  assert(pages.y("1") < pages.y("Ash"))
+  assertEq(pages.at("One.").font.size, 8.0)
+
+@test("the space after the mark is what it would be without it")
+spaceAfterMark()
+  gap(source: string) -> real
+    val pages = settledDocument(source + raw"\par\printendnotes[optional]")
+    pages.x("next") - pages.at("end.").end
+  assertNear(gap(raw"end.\endnote{x} next") - 6.0, gap("end. next"))
+
+@test("the halves of a note may stand apart")
+halves()
+  assertEq(
+    linesOf(settledDocument(raw"Ash\endnotemark{} birch\endnotemark[*]{}.\endnotetext{One.}\endnotetext[*]{Own.} Again\endnotemark[1]. \printendnotes")),
+    ["Ash1 birch*. Again1.", "Notes", "1. One.", "* Own."],
+  )
+
+@test("a mark of one's own is not counted, and has no full stop in the list")
+ownMarks()
+  assertEq(
+    notes(raw"A\endnote[*]{Star.} b\endnote{One.} c\endnote[*]{Star again.}\printendnotes"),
+    ["* Star.", "1. One.", "* Star again."],
+  )
+
+@test("the mark leads to the note, and its number in the list back to the mark")
+links()
+  val pages = settledDocument(raw"A\endnote{One.} b\endnotemark c\endnote[*]{Own.}\endnotetext[7]{Without a mark.}\printendnotes")
+  val drawn = pages.run.sheets.toVector.flatMap(sheet ->
+    val canvas = Recorder()
+    sheet.drawFromTop(canvas, 0.0, 0.0)
+    canvas.links.toVector.map(_.0))
+  // the second mark has no note, and leads nowhere
+  assertEq(
+    drawn,
+    [
+      LinkTarget.Within("ref:documentnote.1"),
+      LinkTarget.Within("ref:documentnote.3"),
+      LinkTarget.Within("ref:documentnotemark.1"),
+      LinkTarget.Within("ref:documentnotemark.3"),
+    ],
+  )
+  for target in drawn
+    if target is LinkTarget.Within(name)
+      assert(pages.run.typesetting.navigation.destinations contains name, name)
+  assertEq(pages.run.warnings, [])
+
+@test("a note may have paragraphs, a list, a formula, text as it is typed, code and a citation")
+longNotes()
+  val pages = settledDocument("A\\endnote{First.\n\nSecond $x$ \\verb|a_b % c| \\cite{reed}.\n\\begin{itemize}\n\\item lamp\n\\end{itemize}\n\\begin{code}\nx = 1 // {\n\\end{code}\n}\n\\printendnotes\n\\begin{thebibliography}{9}\\bibitem{reed}Reed.\\end{thebibliography}")
+  val text = linesOf(pages).mkString("|")
+  assertOrder(
+    text,
+    "1. First.",
+    "Second",
+    "a_b % c",
+    "[1].",
+    "• lamp",
+    "x = 1 // {",
+    "References",
+  )
+  assertEq(pages.run.warnings, [])
+  // the second paragraph has an indent, and the lines stand at the text and not at the number
+  assert(pages.x("Second") > pages.x("First."))
+  assert(pages.x("First.") > pages.margin)
+
+@test("a list in a note that is written in an item is of the first level")
+listInItem()
+  val pages = settledDocument(raw"\begin{itemize}\item A\begin{itemize}\item B\endnote{\begin{itemize}\item C\end{itemize}}\end{itemize}\end{itemize}\printendnotes")
+  assertEq(linesOf(pages).last, "• C")
+  assert(linesOf(pages).exists(_ contains "– B"))
+
+@test("notes in a heading, a caption and a cell are counted once, and are not in the contents")
+placesOfNotes()
+  val pages = settledDocument(raw"\tableofcontents\listoffigures\section{Coast\endnote{Heading.}}\begin{figure}[H]X\caption{Lamp\endnote{Caption.}}\end{figure}\begin{tabular}{l}a\endnote{Cell.}\end{tabular}\printendnotes")
+  assertEq(
+    notesIn(pages).filter(_.head.isDigit).take(3),
+    ["1. Heading.", "2. Caption.", "3. Cell."],
+  )
+  val lines = linesOf(pages)
+  assert(lines.exists(_ contains "Coast1"))
+  assertEq(lines.count(_ contains "Coast1"), 1)
+  assertEq(lines.count(_ contains "Lamp2"), 1)
+
+@test("a note in a note comes last, and the numbers have room for it")
+innerNotes()
+  val pages = settledDocument("1234\\endnote{A\\endnote{Inner.} b.}"
+    + "x\\endnote{y}".repeat(8)
+    + "\\printendnotes")
+  val lines = notesIn(pages)
+  assertEq((lines.head, lines.last, lines.length), ("1. A10 b.", "10. Inner.", 10))
+  assertNear(pages.words.filter(_.text == "10").last.x, pages.margin)
+  assertEq(pages.run.warnings, [])
+
+@test("a label in a note has its number, and the page of the list")
+labelInNote()
+  val pages = settledDocument(raw"See \ref{n}, \autoref{n}, \pageref{n}.\endnote{\label{n}Here.}\clearpage\section{Two}\printendnotes\label{after}\nameref{after}")
+  assertEq(linesOf(pages).head, "See 1, note 1, 2.1")
+  // after the list a label names its heading, as after any other
+  assertEq(linesOf(pages, 1).last, "Notes")
+
+@test("a note is in the language that it was written in, and in the font of the list")
+languageOfNote()
+  val pages = settledDocument(raw"\selectlanguage{de}{\Large\bfseries A\endnote{\enquote{Zitat} \languagename}}\selectlanguage{fr}\printendnotes")
+  assertEq(notesIn(pages), ["1. „Zitat“ de"])
+  assertEq(pages.at("de").font.size, 8.0)
+  assert(not pages.at("de").styled("bold"))
+
+@test("what the author named means what it meant where the note was written")
+meanings()
+  assertEq(
+    notes(raw"\newcommand{\ship}{Erna}\set day {Monday}\newcommand{\crew}{\ship{} on \day}\newcounter{rule}\setcounter{rule}{3}\newcommand{\say}[who]{A\endnote{\who, \crew, \therule, \value{rule}, \the{value('rule')}.}}\say{Ann}\renewcommand{\ship}{Ida}\set day {Friday}\setcounter{rule}{8}\printendnotes\therule"),
+    ["1. Ann, Erna on Monday, 3, 3, 3.", "8"],
+  )
+
+@test("the number of a section is that of the place of the note, and the page is that of the list")
+countersAndPages()
+  val pages = settledDocument(raw"\section{A}\subsection{B}x\endnote{\thesubsection, page \thepage.}\clearpage\section{C}\subsection{D}\printendnotes")
+  assertEq(notesIn(pages), ["1. 1.1, page 2."])
+
+@test("a counter that a note steps goes on from where the document is")
+steppedCounters()
+  assertEq(
+    notes(raw"\newcounter{rule}A\endnote{\stepcounter{rule}\therule}\setcounter{rule}{5}\printendnotes\therule"),
+    ["1. 1", "6"],
+  )
+
+@test("a footnote in a note is at the foot of the page of the list")
+footnoteInNote()
+  val pages =
+    settledDocument(raw"A\footnote{Foot.} b\endnote{End\footnote{Low.}.}\clearpage\printendnotes")
+  assertEq(linesOf(pages, 1), ["Notes", "1. End2.", "2Low."])
+
+@test("no note is a warning, and notes that no list has are one")
+warnings()
+  assertEq(
+    settledDocument(raw"A \printendnotes").run.warnings,
+    [raw"\printendnotes: there is no note before it to print at line 2"],
+  )
+  assertEq(settledDocument(raw"A \printendnotes[optional]").run.warnings, [])
+  assertEq(
+    settledDocument("A\\endnote{x}\\printendnotes\n\nB\\endnote{y}\n\nC\\endnote{z}").run.warnings,
+    [
+      raw"\endnote: the notes are not printed; \printendnotes sets them where it stands at line 4",
+    ],
+  )
+
+@test("a second list has the notes since the first, and the numbers go on")
+twoLists()
+  val pages =
+    settledDocument(raw"A\endnote{One.}\printendnotes\clearpage B\endnote{Two.}\printendnotes")
+  assertEq(linesOf(pages, 1), ["B2", "Notes", "2. Two."])
+
+@test("the heading goes into the contents if that is asked for")
+contentsLine()
+  lines(options: string) -> int =
+    linesOf(settledDocument(s"\\tableofcontents A\\endnote{x}\\printendnotes$options"))
+      .count(_.startsWith("Notes"))
+  assertEq((lines(""), lines("[contents]")), (1, 2))
+
+@test("`\\let\\footnote\\endnote` makes endnotes of all footnotes")
+allFootnotes()
+  assertEq(
+    linesOf(settledDocument(raw"\newcommand{\say}{\footnote{Two.}}\let\footnote\endnote A\footnote{One.} b\say c\footnote[*]{Own.} \printendnotes")),
+    ["A1 b2 c*", "Notes", "1. One.", "2. Two.", "* Own."],
+  )
+
+@test("notes in notes have numbers of their own where `\\footnote` is `\\endnote`")
+innerFootnotes()
+  assertEq(
+    notes(raw"\let\footnote\endnote A\footnote{a\footnote{One.}} b\endnote{b\footnote{Two.}}\printendnotes"),
+    ["1. a3", "2. b4", "3. One.", "4. Two."],
+  )
+
+@test("marks of two kinds stand beside each other")
+twoKinds()
+  val pages = settledDocument(
+    raw"\renewcommand{\theendnote}{\roman{endnote}}A\footnote{Foot.} b\endnote{End.} \printendnotes"
+  )
+  assertOrder(linesOf(pages).mkString("|"), "A1 bi", "i. End.", "1Foot.")
+
+private val chapters = raw"\mainmatter\chapter{Lamp\endnote{Title.}}A\endnote{In \thechapter.}\clearpage b\endnote{Later.}\chapter{Tide}C\endnote{Has\endnote{Inner.} one.}\appendix\chapter{Tables}D\endnote{Last.}"
+
+@test("in a book the notes of each chapter begin at 1, and stand under its title at the end")
+notesOfBook()
+  val pages = settledBook(chapters + raw"\backmatter\printendnotes")
+  assertEq(
+    notesIn(pages),
+    [
+      "Chapter 1 · Lamp", "1. Title.", "2. In 1.", "3. Later.", "Chapter 2 · Tide", "1. Has2 one.",
+      "2. Inner.", "Appendix A · Tables", "1. Last.",
+    ],
+  )
+  assertEq(pages.run.warnings, [])
+  assert(outlineOf(pages).exists(_.1 == "Notes"))
+
+@test("the list may stand in an appendix, and has the notes in their order")
+listInAppendix()
+  val lines = notesIn(settledBook(chapters + raw"\printendnotes"))
+  assertEq(
+    lines.filterNot(_.head.isDigit),
+    ["Chapter 1 · Lamp", "Chapter 2 · Tide", "Appendix A · Tables"],
+  )
+
+@test("at the end of a chapter the notes are a section of it, without its title")
+notesOfChapter()
+  val pages = settledBook(raw"\mainmatter\chapter{Lamp}A\endnote{One.}\printendnotes\chapter{Tide}C\endnote{Two.}\printendnotes D\endnote{Three.}\printendnotes")
+  assertEq(notesIn(pages), ["1. One."])
+  val last = linesOf(pages, pages.sheets.length - 1)
+  assertEq(last.drop(last.indexOf("Notes")), ["Notes", "1. Two.", "D2", "Notes", "2. Three."])
+
+@test("in the back matter the notes are a chapter, though they are all of the last one")
+notesOfOneChapter()
+  val pages = settledBook(raw"\mainmatter\chapter{Lamp}A\endnote{One.}\backmatter\printendnotes")
+  assertEq(notesIn(pages), ["Chapter 1 · Lamp", "1. One."])
+  val after =
+    settledBook(
+      raw"\mainmatter\chapter{Lamp}A\backmatter\chapter{After}B\endnote{One.}\printendnotes"
+    )
+  assertEq(notesIn(after), ["1. One."])
+
+@test("with endnotesbychapter off the numbers go on through the book, and the list has no titles")
+numbersThrough()
+  assertEq(
+    notesIn(settledBook(raw"\set endnotesbychapter {false}"
+      + chapters
+      + raw"\backmatter\printendnotes")),
+    ["1. Title.", "2. In 1.", "3. Later.", "4. Has6 one.", "5. Last.", "6. Inner."],
+  )
+
+@test("the running head over the notes says which pages they are to, and ends with them")
+runningHeads()
+  val many = "x\\endnote{Words of a note.}\\clearpage ".repeat(70)
+  val pages = settledBook(s"\\mainmatter\\chapter{Lamp}$many\\backmatter\\printendnotes\\chapter{After}One.\\clearpage Two.\\clearpage Three.")
+  heads(sheet: int) -> string = reading(pages.sheets(sheet).filter(_.y < pages.top))
+  val first = pages.sheets.indexWhere(_.exists(_.text == "Notes"))
+  val own = linesOf(pages, first + 1)
+  from(line: string) -> string = line.takeWhile(_ != '.')
+  // the note n is on page n
+  assertHas(heads(first + 1), s"NOTES TO PAGES ${from(own.head)}–${from(own.last)}")
+  val after = pages.sheets.indexWhere(_.exists(_.text == "Two."))
+  assertLacks(heads(after), "NOTES")
+  assertLacks(heads(after + 1), "NOTES")

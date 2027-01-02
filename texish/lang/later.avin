@@ -1,0 +1,122 @@
+module texish.lang
+
+import avin.collections.mutable
+
+// Text that is kept where it is written and set somewhere else, once: a note of a chapter in the list at its end.
+//
+// What the author named in it means there what it meant where it was written: the variables and the macros in the text, and
+// in the document's own macros that it uses, and the numbers of the counters that it prints. So does whatever a macro or a
+// group had set for itself. All else is as it is where the text is set, the font, the size and the margins first, and what a
+// package knows of the document, as which works it has cited. What the text sets for the document stays, and a counter
+// that it steps goes on from where the document has got to.
+//
+// `bound` has the names with what they mean, `Undefined` for one that had no meaning, `counts` the counters, and `language`
+// the tag of the language that it was written in.
+class Later(
+    val body: Vector[Token],
+    val bound: Vector[(string, Value)],
+    val counts: Map[string, int],
+    val language: Option[string],
+): HostObject
+  // Whether it has been set.
+  var isUsed: bool = false
+
+  override isDrawn -> bool = true
+
+  override kind -> string = "a text that is kept for later"
+
+// As a text it is its source.
+impl Display for Later
+  display(out: Writer, spec: FormatSpec) = out.writeField(sourceText(body), spec)
+
+// Finds what of a text is as it was where that is written. See [Later].
+private class LaterFinder(processor: Processor)
+  private val handler = processor.handler
+
+  // The names that have been met, each with whether that was in what the author wrote.
+  private val seen = mutable.Map[string, bool]()
+  private val found = mutable.Map[string, Value]()
+  private val counted = mutable.Set[string]()
+
+  bound -> Vector[(string, Value)] = found.iterator().toVector.sortBy(_.0)
+
+  counts -> Map[string, int] =
+    counted.iterator().map(name -> (name, processor.counters.count(name))).toMap
+
+  visit(tokens: Vector[Token], isAuthors: bool) -> unit =
+    for (token, i) in tokens.zipWithIndex
+      token match
+        ControlSeq(name, _) ->
+          visitName(name, isAuthors, isCommand = true)
+          if isAuthors
+            if name.startsWith("the") then count(name.stripPrefix("the"))
+            if counterReaders contains name then count(nameAfter(tokens, i + 1))
+        Text(s, _) ->
+          for word in namesIn(s)
+            visitName(word, isAuthors, isCommand = false)
+            if isAuthors and s.contains("value(") then count(word)
+        Held(variable, _) -> visitValue(variable.value, isAuthors)
+        _ -> ()
+
+  // The word in the braces that come next in `tokens` from `start` on, or nothing.
+  private nameAfter(tokens: Vector[Token], start: int) -> string =
+    tokens.drop(start).dropWhile(_.isBlank).take(2) match
+      [BeginGroup(_), Text(s, _)] -> s.trim
+      _ -> ""
+
+  // Has the counter `name` be as it is now, if there is one and it is the document's own, and with it those that it is
+  // within, whose numbers stand before its own.
+  private count(name: string)
+    if not counted.contains(name) and processor.counters.isOwn(name)
+      counted += name
+      for parent in processor.counters.parentOf(name).toList do count(parent)
+
+  private visitName(name: string, isAuthors: bool, isCommand: bool)
+    if seen.get(name).exists(before -> before or not isAuthors) or handler.goesByUse(name)
+      return
+    seen(name) = isAuthors
+    val value = handler.variables.look(name)
+    if handler.variables.isLocal(name) or isAuthors and (isCommand or value is not Undefined)
+      found(name) = value
+    val isPrinter = name.startsWith("the") and processor.counters.isOwn(name.stripPrefix("the"))
+    visitValue(value, isAuthors, isPrinter)
+
+  // Goes on in the body of a macro. That of a package is none of what the author wrote, though the document has given it
+  // another name, unless it `isPrinter` of a counter.
+  private visitValue(value: Value, isAuthors: bool, isPrinter: bool = false) = value match
+    Macro(params, body, home) ->
+      val isOwn = isAuthors and (isPrinter or not processor.isOfPackage(home))
+      visit(body.tokens, isOwn)
+      for param in params
+        if param.kind is Optional(default) then visit(default.tokens, isOwn)
+    _ -> ()
+
+// The commands that print the counter that is named after them, or give its number.
+private val counterReaders: Set[string] =
+  {"value", "arabic", "roman", "Roman", "alph", "Alph", "fnsymbol", "counternumber"}
+
+impl Processor
+  // `body`, to be set somewhere else. See [Later].
+  later(body: Vector[Token]) -> Later
+    val tokens = kept(body)
+    val finder = LaterFinder(self)
+    finder.visit(tokens, true)
+    Later(tokens, finder.bound, finder.counts, handler.language)
+
+  // Sets `later` here, in a group.
+  private runLater(later: Later) -> Outcome
+    if not later.isUsed
+      later.isUsed = true
+      handler.variables.whenUndone(() -> later.isUsed = false)
+    val outerBuiltIn = handler.builtInNames
+    handler.builtInNames = {}
+    defer handler.builtInNames = outerBuiltIn
+    handler.enterScope()?
+    for (name, value) in later.bound
+      if value is Undefined then handler.variables.forget(name)
+      else handler.variables.set(name, value)
+    handler.speakIn(later.language)
+    val outcome = counters.showing(later.counts, () -> processWhole(later.body))
+    val closed = handler.exitScope()
+    outcome?
+    closed
