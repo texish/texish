@@ -91,6 +91,7 @@ The document calls such a file `files:stations`, and one in a folder `files:maps
 | `\usepackage{unicode-math}` | nothing: `\setmathfont{New Computer Modern Math}` is there, and formulas in EB Garamond are in Garamond-Math by themselves |
 | `\usepackage[protrusion=true]{microtype}` `\SetProtrusion{…}{…}` | nothing: marks at the ends of lines hang in the margin by themselves, and `\microtypesetup{protrusion=false}` turns it off; `\setmainfont{EB Garamond}[Protrusion={A={50,50}, {,}={,500}}]` for single characters |
 | `\author{Ann Lee \and Ben Hale}` | `\author{Ann Lee \\ Ben Hale}` |
+| `\usepackage{subcaption}`, `{subfig}` | `subfigure`, `subtable`, `\subcaptionbox`, `\subref` and `\ContinuedFloat` are in `document`. The captions of a row are level without `[t]` or `[b]`, and rows need no `\vspace` between them |
 | `\begin{figure}[H]`, `\usepackage{float}` | `[H]` is there without a package, and `[htbp]` and `[!t]` are as in LaTeX; without places it is `tbp` |
 | `\BeginAccSupp{ActualText={}}…\EndAccSupp{}` | `\nocopy{…}`, content that is seen and not copied |
 | `\renewcommand{\topfraction}{0.9}` | `\set topfraction {0.9}`, and so for `textfraction`, `floatpagefraction` and the like |

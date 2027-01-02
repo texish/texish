@@ -12,6 +12,7 @@ content that is turned or scaled, and measuring are here too. Text that flows ar
 | `\makebox[60pt][r]{…}` | the same in a width; the content is in the middle, at the left with `l`, at the right with `r`, or spread with `s` |
 | `\parbox{120pt}{…}` | paragraphs in a width, in the line. `\parbox[t][80pt][b]{…}{…}`: its first line on the line of the text (`t`), its last (`b`) or its middle (`c`, without this); its height; and where the content stands in that. By name they are `pos`, `height` and `inner`, `\parbox[height=80pt]{…}{…}` |
 | `\beginminipage[t]{120pt}` … `\endminipage` | the same for an environment, as `minipage` of [`document`](packages/document.md) is |
+| `\onbaseline{…}` | in a minipage: content whose line the minipage stands by, whatever its place. It is the first line, or the last where nothing in the minipage is above it. So the captions of pictures side by side are level |
 | `\shortstack[l]{a \\ b}` | short lines one under another, in the middle, or at the side named |
 | `\hbox{…}` | content side by side. Between paragraphs it is a line of its own |
 | `\vbox{…}` | paragraphs and boxes one under another, standing on the last line |

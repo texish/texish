@@ -550,6 +550,98 @@ To change the look of all captions, use `\captionstyle` and `\captionnumberstyle
 \end{figure}
 ```
 
+## Parts of a figure
+
+```text
+\begin{subfigure}[position][height][inner]{width}
+…
+\caption[short text]{text}\label{name}
+\end{subfigure}
+```
+
+Several pictures or tables in one figure or table, each with a letter, a caption and a label of its own. `\caption` in a part is that
+of the part; outside the parts it is that of the whole, above them or below.
+
+```texish
+\newcommand{\view}[height, color]{\picture[width=\linewidth, height=\height]{\fill{\color}\rect{0 0 \linewidth \height}}}
+\begin{figure}[h]
+\begin{subfigure}{0.45\linewidth}
+\view{60pt}{lightsteelblue}
+\caption{The harbor}\label{harbor}
+\end{subfigure}\hfill
+\begin{subfigure}{0.45\linewidth}
+\view{40pt}{wheat}
+\caption{The point, from the sea on a calm morning}\label{point}
+\end{subfigure}
+\caption{Two views: (\subref{harbor}) in spring, (\subref{point}) in fall}\label{views}
+\end{figure}
+
+\autoref{views} has the harbor in \ref{harbor}, and \autoref{point} the point.
+```
+
+This prints: Figure 1 has the harbor in 1a, and Figure 1b the point.
+
+| Command | Prints |
+|---|---|
+| `\ref{name}` | the number of the figure with the letter of the part: 1a |
+| `\autoref{name}` | the same after the word: Figure 1a |
+| `\subref{name}` | the letter alone, for the caption of the whole: a |
+
+`subtable` is the same with the spaces of the captions of tables. A part has a letter of what it stands in, so a `subtable` in a `figure`, a picture
+beside its data, is the next part of that figure. The letters begin again in each figure and each table.
+
+The width and the brackets are those of a [`minipage`](#a-minipage), but that without a position the parts of a row **stand by their
+captions**. The first lines of the captions are level, and the pictures over them end at one height, however high each is. Where
+the captions are above, their last lines are level, and what is under them begins at one height. With `[t]`, `[c]` or `[b]` a part
+stands as a `minipage` does.
+
+Parts stand in a row as words do: `\hfill` or `\quad` is between two, and an empty line or `\\` begins another row, `subfigurerowskip` below
+the first. So `\vspace` is needed only for more than that.
+
+- **`\caption{}`** in a part prints its letter alone, and **`\caption*{text}`** the text without a letter.
+- **`\subcaption{text}`** is the caption of a part that is made with `\parbox` or `minipage`.
+- **`\subcaptionbox{caption}{content}`** is a part as wide as its content. `\subcaptionbox{caption}[width][place]{content}` has a width, and
+  the content in it at the `l`eft, in the middle, `c`, as without it, at the `r`ight, or `s`pread. A `\label` stands in the caption. A narrow picture makes a narrow caption, so give a
+  width where the words need one.
+- **`\ContinuedFloat`**, first in a `figure` or a `table`, goes on with the one before, on the next page for one: the caption has the same number and is
+  not listed again, and the letters go on.
+
+```texish
+\begin{figure}[h]
+\centering
+\subcaptionbox{Glass\label{glass}}{\fbox{\phantom{\rule{70pt}{30pt}}}}\qquad
+\subcaptionbox{Rope}[90pt]{\fbox{\phantom{\rule{50pt}{40pt}}}}
+\caption{Finds of May}
+\end{figure}
+\begin{figure}[h]
+\ContinuedFloat
+\centering
+\subcaptionbox{Cork\label{cork}}{\fbox{\phantom{\rule{70pt}{30pt}}}}
+\caption{Finds of May, continued}
+\end{figure}
+The glass is in \ref{glass} and the cork in \ref{cork}.
+```
+
+Where the caption of the whole is `\caption*`, the figure has no number and `\ref` gives a part its letter alone.
+
+The parts are not in the list of figures. With `\set listsubcaptions {on}` each has a line there under that of its figure.
+
+To change the look, use `\thesubfigure` and `\thesubtable` for the letter, which `\ref` has too, and `\subcaptionstyle`, `\subcaptionnumberstyle` and
+`\subcaptionlayout` for the caption. What `\captionstyle` and `\captionnumberstyle` say holds for the parts as well, until those of the parts are set.
+
+```texish
+\renewcommand{\thesubfigure}{\Alph{subfigure}}
+\renewcommand{\subcaptionlayout}[num, title]{\captionpar{\inplace\subcaptionstyle\textbf{\num.} \title}}
+\begin{figure}[h]
+\centering
+\subcaptionbox{Glass\label{glass}}{\fbox{\phantom{\rule{70pt}{30pt}}}}
+\caption{A find}
+\end{figure}
+See \ref{glass}.
+```
+
+This prints: See 1A.
+
 ## Figures with text around them
 
 ```text
@@ -1002,6 +1094,14 @@ A list or a quotation in another is one level further in, and has the margin and
 | `\captionlayout{name}{num}{title}` | the arrangement | one line centered, more justified |
 | `abovecaptionskip`, `belowcaptionskip` | the space between a caption and what is above or below it in the figure | 10 |
 | `tablecaptionabove`, `tablecaptionbelow` | the same for tables | those two |
+| `\subcaptionstyle` | the caption of a part | `\small`, and over that `\captionstyle` |
+| `\subcaptionnumberstyle` | "(a)", over that | `\captionnumberstyle` |
+| `\subcaptionlayout{num}{title}` | its arrangement | as `\captionlayout` |
+| `\thesubfigure`, `\thesubtable` | the letter of a part, in references too | `\alph{subfigure}`, `\alph{subtable}` |
+| `subcaptionskip` | the space between a part and its caption | 6 |
+| `subfigurerowskip` | the space below a row of parts | 12 |
+| `listsubcaptions` | `on` or `off`: whether the parts are in the list of figures or tables | `off` |
+| `\subfigurelistlayout{num}{title}{page}`, `\subtablelistlayout` | their lines there | under the title of the figure |
 | `intextsep` | the space around a figure at a margin or here | 12pt plus 2pt minus 2pt |
 | `\datatableheadingstyle` | the headings of `\datatable` | nothing |
 | `longtableabove`, `longtablebelow` | the space around a `longtable` | 12pt plus 4pt minus 4pt |
@@ -1135,6 +1235,41 @@ caption makes the number.
 
 ```text
 Warning: \label{f} comes before the caption it is to refer to, so \ref{f} prints nothing; put it after the caption (line 2, column 1):
+```
+
+**`the parts have captions and the whole has none`**. Write a `\caption` outside the parts, or `\caption*`.
+
+```texish error
+\begin{figure}[h]
+\begin{subfigure}{100pt}Glass\caption{A find}\end{subfigure}
+\end{figure}
+```
+
+```text
+Warning: \begin{figure}: the parts have captions and the whole has none, so \ref to a part prints its letter without a number; write a \caption outside the parts, or \caption* for one without a number (line 3, column 1):
+```
+
+**`the part has no caption, and so no letter`**. Its `\caption` is missing. An empty one prints the letter.
+
+```texish error
+\begin{figure}[h]
+\begin{subfigure}{100pt}Glass\end{subfigure}
+\caption{Finds}
+\end{figure}
+```
+
+```text
+Warning: \begin{subfigure}: the part has no caption, and so no letter; write a \caption in it, which may be empty, \caption{}, or make it a minipage (line 2, column 30):
+```
+
+**`\begin{subfigure} is for a part of a figure or a table`**. It stands outside of one. Put a `figure` around the parts.
+
+```texish error
+\begin{subfigure}{100pt}Glass\caption{A find}\end{subfigure}
+```
+
+```text
+\begin{subfigure} is for a part of a figure or a table, and stands in one, between \begin{figure} and \end{figure} (line 1, column 1):
 ```
 
 **`the label 'a' has no number`**. The `\label` stands after a `\section*` or in plain text. Use `\nameref` or `\pageref`, or number the heading.

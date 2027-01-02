@@ -178,7 +178,7 @@ Without it that is the margin of the page.
 |---|---|
 | `\vspace{12pt plus 4pt}` | space down the page; it ends the paragraph, also in the midst of one, where LaTeX's puts the space under the line. A calculation may stand there, `\vspace{2 * gap}` |
 | `\vfil` `\vfill` `\vss` | space that fills what is left; `\vfill` goes before `\vfil`, and `\vss` may also shrink |
-| `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more=4pt` adds to it. With `parskip=4pt` it opens a block with paragraphs of its own, which stand so far apart to the end of the group |
+| `\addvspace{12pt}` | space between two blocks, of which the larger holds where two meet. `more=4pt` adds to it. With `belowline` it ends no paragraph, and is below the line it is written in. With `parskip=4pt` it opens a block with paragraphs of its own, which stand so far apart to the end of the group |
 | `\headingskip` | the space below a heading, for the packages: an `\addvspace` straight after it, as of the next heading, adds nothing |
 | `\addheadingskip` | an `\addvspace` that counts there too |
 | `\hrule` | a line across the page, 0.4pt thick; `\hrule[width=60pt, height=2pt]` is one of another size, and it takes `depth` too |
