@@ -1,0 +1,292 @@
+module tests.packages.documents
+
+import tests.layout.assertNear
+import texish.layout.Segment
+import texish.testing.{Recorder, Stroked}
+
+// Notes for whoever works on a draft: the package `todonotes`.
+
+private val loadTodos = raw"\usepackage{todonotes}"
+
+private val bellText =
+  "The bell rings four beats at every turn of the tide, and the birch bell answers it. "
+
+// Where the words of a note beside the text begin, right of the text: the gap, the frame and the room in it.
+private val besideTodo = 345.0 + 11.0 + 0.5 + 3.0
+
+private noted(source: string) -> Pages = settledDocument(s"$loadTodos\n$source\n")
+
+// The words of `pages` that are between the margins, each with its place.
+private inText(pages: Pages) -> Vector[Vector[(string, real, real)]] = pages.sheets.map(sheet ->
+  sheet.filter(word -> pages.margin - 1.0 <= word.x < pages.margin + 345.0)
+    .map(word -> (word.text, word.x, word.y)))
+
+// The lines drawn on the first page, each from its beginning to its end.
+private linesDrawn(pages: Pages) -> Vector[(real, real, real, real)]
+  val recorder = Recorder()
+  pages.run.sheets(0).drawFromTop(recorder, 0.0, 0.0)
+  recorder.ops.flatMap(op -> op match
+    Stroked(path, _, _) -> Some(path)
+    _ -> None).flatMap(path -> path.zip(path.tail)).flatMap((a, b) ->
+      (endOf(a), endOf(b)) match
+        (Some((x1, y1)), Some((x2, y2))) -> Some((x1, y1, x2, y2))
+        _ -> None)
+
+private endOf(segment: Segment) -> Option[(real, real)] = segment match
+  Segment.MoveTo(x, y) -> Some((x, y))
+  Segment.LineTo(x, y) -> Some((x, y))
+  _ -> None
+
+@test(
+  "a to-do note is in the margin, level with its line, and its text is as it would be without it"
+)
+todoBesideLine()
+  val plain = document(bellText.repeat(3))
+  val pages = noted(bellText + raw"\todo{Why?}" + bellText.repeat(2))
+  assertNear(pages.x("Why?"), pages.margin + besideTodo)
+  assertNear(pages.y("Why?"), pages.y("rings"), 0.000001)
+  assertEq(inText(pages), inText(plain))
+  assertEq(pages.run.warnings, [])
+
+@test(
+  "a line goes from under the place of a note along below the line of text, and then to the note"
+)
+todoLine()
+  val pages = noted(raw"The bell\todo{Why?} rings.")
+  val place = pages.at("bell")
+  val edge = pages.margin + 345.0
+  val along = linesDrawn(pages).filter((x1, y1, x2, y2) -> y1 == y2 and x2 - x1 > 200.0)
+  assertEq(along.length, 1)
+  assertNear(along(0).0, place.end)
+  assertNear(along(0).2, edge)
+  // in the middle between the depth of these letters and the height of the next line's
+  assertNear(along(0).1, place.y + (2.0 + 12.0 - 8.0) / 2.0)
+  assertEq(linesDrawn(noted(raw"The bell\todo[noline]{Why?} rings.")).length, 0)
+
+@test("notes of one line and of lines close together are not one over another, and in the order of their places")
+todosApart()
+  val names = ["One", "Two", "Three", "Four", "Five", "Six"]
+  val source = names
+    .map(name -> s"word\\todo{$name is a note of some words that are on several lines.}")
+    .mkString(" ")
+  val pages = noted(source)
+  val tops = names.map(name -> pages.y(name))
+  for (upper, lower) in tops.zip(tops.tail) do assert(lower - upper > 20.0, tops.toString)
+  // all the words in the margin have a place of their own
+  val places = pages.words.filter(_.x >= pages.margin + 345.0).map(word -> (word.x, word.y))
+  assertEq(places.distinct.length, places.length)
+
+@test("a note near the foot of a page goes up, and its line leads down to its place")
+todoAtFoot()
+  val pages = noted(raw"Above.\vfill Last.\todo{First words of a note that has rather many of them, so that it is high.}\clearpage")
+  val note = pages.words.filter(_.x >= pages.margin + 345.0)
+  assert(note.map(_.y).max <= pages.foot)
+  assert(pages.y("First") < pages.y("Last."))
+
+@test("more notes than a page has room for have the height of the paper, and those left over are told of")
+tooManyTodos()
+  val line = raw"Line.\todo{Words of a note that go over two lines.}\\"
+  val pages = noted(line.repeat(30))
+  val note = pages.words.filter(_.x >= pages.margin + 345.0)
+  assert(note.map(_.y).min < pages.top)
+  assert(note.map(_.y).max > pages.foot)
+  assert(note.map(_.y).max < 792.0)
+  assertEq(pages.run.warnings.count(_ contains "have no room on it and are left out"), 1)
+
+@test("a note is at the outer edge of a page that is printed on both sides, wherever its paragraph began")
+todosOfTwoSides()
+  val pages = noted(raw"\geometry{twoside}One.\todo{Recto.}\clearpage Two.\todo{Verso.}")
+  assertNear(pages.x("Recto."), pages.margin + besideTodo)
+  assert(pages.sheets(1).find(_.text == "Verso.").get.end
+    < pages.sheets(1).find(_.text == "Two.").get.x)
+  // the paragraph begins on a right page, and the note is on the left one after it
+  val over = noted(raw"\geometry{twoside}" + bellText.repeat(50) + raw"\todo{Verso.}")
+  assertEq(over.sheets.length, 2)
+  val verso = over.sheets(1).find(_.text == "Verso.").get
+  assert(over.sheets(1).filter(_.text == "bell").forall(_.x > verso.end))
+
+@test("a note of a column is in the margin nearest to it, and not in the other column")
+todosOfColumns()
+  val pages = noted(
+    raw"\begin{multicols}{2}Left\todo{One.} side.\columnbreak Right\todo{Two.} side.\end{multicols}"
+  )
+  assert(pages.at("One.").end < pages.margin)
+  assert(pages.x("Two.") > pages.margin + 345.0)
+  // where the inner margin is too narrow for it, it is in the outer one
+  val bound = noted(raw"\geometry{left=0.5in, right=3in}\begin{multicols}{2}Left\todo{One.} side.\columnbreak Right\end{multicols}")
+  assert(bound.x("One.") > bound.margin + bound.number("hsize"))
+
+@test("notes are as wide as a narrow margin lets them, and never off the paper")
+todosInNarrowMargin()
+  val pages = noted(raw"\geometry{a5paper, margin=1in}"
+    + bellText
+    + raw"\todo{A note with rather many words in it.}")
+  assert(pages.words.forall(word -> word.end <= 419.6))
+  assert(pages.x("note") > pages.margin + pages.number("hsize"))
+  assertEq(pages.run.warnings, [])
+
+@test(
+  "where the margin has no room for notes they are in the text, in brackets, and it is said once"
+)
+todosInText()
+  val narrow = raw"\geometry{a5paper, margin=0.5in}\tableofcontents\section{Head\todo{Better.}}"
+  val pages =
+    noted(narrow + raw"Text\todo{Why?} and $$x\todo{Is it?}$$ more.\footnote{Foot.\todo{Which?}}")
+  assertHas(pages.text, "Text [Why?] and", "Head [Better.]", "Foot. [Which?]", "[Is it?]")
+  assert(pages.words.forall(word -> word.end <= 419.6))
+  // the contents have the title alone
+  assertEq(pages.words.count(_.text contains "Better."), 1)
+  assertEq(
+    pages.run.warnings,
+    [
+      raw"\todo: the margin has room for a note of 19pt, and todominwidth is 50pt, so the notes are in the text; a wider margin of the page sets them beside it at line 3",
+    ],
+  )
+
+@test("a note may be wherever text is, and is there once")
+todosAnywhere()
+  for (name, source) in [
+    ("heading", raw"\tableofcontents\section{Head\todo{Why?}}Text."),
+    ("heading with a star", raw"\section*{Head\todo{Why?}}Text."),
+    ("caption", raw"\listoffigures\begin{figure}[h]x\caption{Head\todo{Why?}}\end{figure}"),
+    ("footnote", raw"Head.\footnote{Foot.\todo{Why?}}"),
+    ("cell", raw"\begin{tabular}{lr}Head\todo{Why?} & b\\c & d\\\end{tabular}"),
+    ("paragraph cell", raw"\begin{tabular}{lp{80pt}}a & Head\todo{Why?}\\\end{tabular}"),
+    ("long table", raw"\begin{longtable}{ll}a & b\todo{Why?}\\\end{longtable}"),
+    ("formula", raw"$$a = b\todo{Why?}$$"),
+    ("display", raw"$$$$a = b\todo{Why?}$$$$"),
+    ("script", raw"$$a^{b\todo{Why?}}$$"),
+    ("equation", raw"\begin{align}a &= b\todo{Why?}\\c &= d\end{align}"),
+    ("box", raw"\hbox{Head\todo{Why?}}"),
+    ("paragraph box", raw"\parbox{80pt}{Head\todo{Why?}}"),
+    ("frame", raw"\fbox{Head\todo{Why?}}"),
+    ("list", raw"\begin{itemize}\item Head\todo{Why?}\end{itemize}"),
+    ("item", raw"\begin{itemize}\item \todo{Why?}Head\end{itemize}"),
+    ("quotation", raw"\begin{quote}Head\todo{Why?}\end{quote}"),
+    ("turned", raw"\rotatebox{90}{Head\todo{Why?}}"),
+    ("drawing", raw"\picture[width=50pt, height=20pt]{\at{20 10}{\hbox{Head\todo{Why?}}}}"),
+    ("between paragraphs", "Head.\n\n" + raw"\todo{Why?}" + "\n\nText."),
+    ("first on the page", raw"\todo{Why?}" + "\n\nText."),
+    ("link", raw"\href{https://example.com}{Head\todo{Why?}}"),
+  ]
+    val pages = noted(source)
+    assertEq(pages.words.filter(_.text == "Why?").map(_.x), [pages.margin + beside], name)
+    assertEq(pages.run.warnings, [], name)
+
+@test("a note has several paragraphs, and the list of notes has all their words")
+paragraphsOfTodo()
+  val pages = noted("\\listoftodos\nText.\\todo{One.\n\nTwo.}")
+  val note = pages.words.filter(_.x >= pages.margin + 345.0)
+  assertEq(note.map(_.text), ["One.", "Two."])
+  assertNear(note(0).x, note(1).x)
+  assert(note(1).y > note(0).y)
+  assertEq(pages.words.count(_.text == "Two."), 2)
+  assertEq(pages.run.warnings, [])
+
+@test(
+  "the list of notes has each with its page and a link to it, and the words that its caption gives"
+)
+listOfTodos()
+  val pages = noted(raw"\listoftodos\clearpage One.\todo{First.}\todo[nolist]{Hidden.}\clearpage\todo[author=Ann, caption=Short.]{Long words.}\missingfigure{The bell}\todo[inline]{Third.}")
+  assertHas(
+    pages.texts(0),
+    "Todo list",
+    "First.",
+    "Ann: Short.",
+    "Missing figure: The bell",
+    "Third.",
+  )
+  assertLacks(pages.texts(0), "Hidden.", "Long")
+  val line = pages.lines().find(_.exists(_.text == "First.")).get
+  assertEq(line.last.text, "2")
+  val recorder = Recorder()
+  pages.run.sheets(0).drawFromTop(recorder, 0.0, 0.0)
+  assert(recorder.links.length >= 4, recorder.links.length.toString)
+  assertHas(noted(raw"\listoftodos[Open questions]x\todo{a}").text, "Open questions")
+
+@test("a list without notes is its heading, and nothing is wrong with it")
+emptyListOfTodos()
+  val pages = noted(raw"\listoftodos Text.")
+  assertHas(pages.text, "Todo list Text.")
+  assertEq(pages.run.warnings, [])
+
+@test("a note across the text stands between its lines in a frame as wide as they are")
+inlineTodo()
+  val pages = noted(raw"Above.\todo[inline, author=Ann]{Say more.} Below.")
+  assertNear(pages.x("Ann:"), pages.margin + 3.5)
+  assert(pages.y("Above.") < pages.y("Ann:") < pages.y("Below."))
+  assertEq(pages.run.warnings, [])
+  // in a line of a box it is in the line
+  val boxed = noted(raw"\hbox{Above.\todo[inline]{Say.} Below.}")
+  assertHas(boxed.text, "Above. [Say.] Below.")
+
+// All that the package has, in a text of more than a page.
+private val draft = raw"\section{Head\todo{a}}" + bellText.repeat(9) + raw"Word \todo{b} word\todo{c}, and \todo{d}"
+  + "\n" + bellText.repeat(4) + "\n\n\\todo{e}\n\n" + bellText + "\n\\todo[inline]{f}\n" + bellText
+  + "\n\n\\todo[inline]{g}\n\n"
+    + raw"\begin{figure}[t]\missingfigure{h}\caption{Bell\todo{i}}\end{figure}"
+  + raw"\begin{itemize}\item \todo{j}One\item Two\todo[inline]{k}\end{itemize}$$x\todo{l} = 1$$ A\todo{m}V"
+  + "\n\n" + bellText.repeat(40)
+
+private val finalCopy = raw"\section{Head}" + bellText.repeat(9) + "Word word, and\n" + bellText.repeat(4) + "\n\n" + bellText
+  + "\n" + bellText + "\n\n" + raw"\begin{figure}[t]\caption{Bell}\end{figure}"
+  + raw"\begin{itemize}\item One\item Two\end{itemize}$$x = 1$$ AV" + "\n\n" + bellText.repeat(40)
+
+private placesOfWords(pages: Pages) -> Vector[Vector[(string, real, real)]] =
+  pages.sheets.map(_.map(word -> (word.text, word.x, word.y)))
+
+@test("one switch makes all of it vanish, and every word is where it would be without it")
+disabledTodos()
+  val plain = settledDocument(finalCopy)
+  assert(plain.sheets.length > 1)
+  for off in [raw"\setuptodonotes{disable}", raw"\setuptodonotes{color=teal, disable=true}"]
+    val pages = noted(off + raw"\listoftodos" + draft)
+    assertEq(placesOfWords(pages), placesOfWords(plain))
+    assertEq(linesDrawn(pages), linesDrawn(plain))
+    assertEq(pages.run.warnings, [])
+
+@test("the notes in the margin of a draft move no word of the text either")
+draftMovesNothing()
+  val notes = raw"\section{Head\todo{a}}"
+    + bellText.repeat(9)
+    + raw"Word \todo{b} word\todo{c}, and"
+    + "\n"
+    + bellText.repeat(40)
+  val plain = raw"\section{Head}" + bellText.repeat(9) + "Word word, and\n" + bellText.repeat(40)
+  assertEq(inText(noted(notes)), inText(settledDocument(plain)))
+
+@test("a file that turns the notes off and then reads the document has the final copy")
+switchFromOutside()
+  val main =
+    raw"\usepackage{document}\usepackage{todonotes}\setuptodonotes{color=teal}Text\todo{Why?}."
+  val final = s"$loadTodos\\setuptodonotes{disable}\\input{main}"
+  assertEq(settled(final, {"main.texish": main}).texts, settledDocument("Text.").texts)
+
+@test("the options of the notes are checked, and where they are given")
+wrongTodoOptions()
+  for (source, said) in [
+    (
+      raw"\setuptodonotes[disable]{}",
+      raw"\setuptodonotes has its options in braces, as in \setuptodonotes{disable}, not in brackets",
+    ),
+    (raw"\setuptodonotes{disabled}", "disable"),
+    (raw"x\todo[colour=red]{a}", "did you mean color?"),
+    (raw"x\todo[color=reddish]{a}", "reddish"),
+  ]
+    val message = failedDocument(loadTodos + source).message
+    assertHas(message, said)
+
+@test("the color of a note is that of its frame, its line and its square in the list")
+todoColors()
+  for source in [raw"\todo[color=teal]{a}", raw"\setuptodonotes{color=teal}\todo{a}"]
+    val recorder = Recorder()
+    noted(raw"\listoftodos x" + source).run.sheets(0).drawFromTop(recorder, 0.0, 0.0)
+    val colors = recorder.ops.flatMap(op -> op match
+      Stroked(_, _, color) -> Some(color.toString)
+      _ -> None).distinct
+    assertEq(colors.length, 1, source)
+
+@test("a note keeps clear of a note of \\marginpar")
+todoBesideMarginpar()
+  val pages = noted(raw"One.\marginpar{PLAIN of a few words here.}\todo{NOTE.} Text.")
+  assert(pages.y("NOTE.") - pages.y("PLAIN") > 10.0)

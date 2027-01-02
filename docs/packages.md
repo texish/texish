@@ -101,7 +101,7 @@ network. The cache is shared by all documents: `~/Library/Caches/texish/pkg/<coo
 
 ## What stays with the engine
 
-`typefaces`, `base`, `document` and `drawing`, which the packages that draw share, stay in the engine's repository and always come with it, at its version. They are the
+`typefaces`, `base`, `document`, `todonotes` and `drawing`, which the packages that draw share, stay in the engine's repository and always come with it, at its version. They are the
 format itself: their macros and the engine's commands change together, and a version of one without the other would not
 work. They need no entry in a manifest.
 

@@ -3,7 +3,7 @@ module texish.typeset
 import avin.math
 
 import texish.engine.{
-  ColumnMode, HorizontalMode, NumberParam, PageMode, Param, VerticalMode, pageStyle
+  ColumnMode, HorizontalMode, NumberParam, PageMode, Param, VerticalMode, pageFrame, pageStyle
 }
 
 import texish.lang.{
@@ -12,7 +12,8 @@ import texish.lang.{
 
 import texish.layout.{
   BlockSkip, Box, Content, FloatPage, Glue, HBox, Here, InPlace, Matrix, PageFoot, PageTop,
-  Placement, Sideways, To, Unlimited, VBox, columnAscent, flex, float, lineAbove,
+  Placement, Sideways, Tie, TieLine, To, Unlimited, VBox, callout, columnAscent, flex, float,
+  lineAbove,
 }
 
 import texish.layout.{
@@ -48,6 +49,13 @@ private registerPageMatter(t: Typesetting)
     val body = t.contentArgument(place)?
     t.handler.reprinting(() -> p.processClosed(body)))
 
+  // `\ifreprint{yes}{no}`: the first where what is run has its own place elsewhere, in a `\reprint` or where only the text of a
+  // title is wanted, as for the contents, and else the second.
+  p.register("ifreprint", (_, place) ->
+    val yes = p.readBareArgument(place)?
+    val no = p.readBareArgument(place)?
+    p.processTokenList(if p.readingText or t.isRepeated then yes else no))
+
   // `\notefont`: the footnotes of what follows in the group go by the font of the text as it is here, so that one
   // in a heading is not set as large and as bold as that.
   t.bindChange("notefont", () ->
@@ -58,6 +66,17 @@ private registerPageMatter(t: Typesetting)
   p.register("closeup", (_, place) -> closeUp(t, place))
   p.register("marginalnote", (_, place) ->
     t.handler.besideText(() -> setMarginalNote(t, place)))
+  p.register("margincallout", (_, place) ->
+    t.handler.besideText(() -> setCallout(t, place)))
+
+  // `\marginroom`: how much room there is beside the text in the outer margin of the page, which is where a
+  // `\margincallout` goes.
+  t.bindValue("marginroom", _ ->
+    val frame = pageFrame(t.engine.params)
+    val width = t.engine.params.pageWidth
+    val isAtLeft = not frame.twoSided and frame.rightBound
+    Ok(Value.Dimen(if isAtLeft then frame.left else frame.paperWidth - frame.left - width)))
+
   // `\begin{multicols}[gap=18pt]{2}` … `\end{multicols}`: columns that are made level where they end, and in `multicols*`
   // such as are filled one after the other.
   for (name, level) in [("multicols", true), ("multicols*", false)]
@@ -324,9 +343,7 @@ private setMarginalNote(t: Typesetting, place: Option[Position]) -> Outcome
   val gap = math.max(offset - t.engine.params.number(Param.hsize), -offset - width)
   val note =
     detachedBox(t, body, Some(width), roomInGap(math.max(gap, 0.0)), keepsMargins = false)?
-  val first = note.content match
-    VBox(boxes) -> columnAscent(boxes)
-    _ -> note.ascent
+  val first = noteAscent(note)
   levelWith(line: real) -> Box =
     marginal(note, offset, line + rise.getOrElse(0.0), above.getOrElse(0.0))
   t.engine.mode match
@@ -335,6 +352,47 @@ private setMarginalNote(t: Typesetting, place: Option[Position]) -> Outcome
         lineAbove(v.items).fold(0.0, line -> first + (if v.endsInSpace then 0.0 else line.descent))
       v.addSideNote(levelWith(between), levelWith(first))
     _ -> t.engine.add(levelWith(first))
+
+// `\margincallout[gap=length, above=length, line=color, rule=length, drop=length]{width}{…}`: a note in the margin of the page,
+// with a line from the place in the text that it is about.
+//
+// The page sets it when it is finished, `gap` beside its text and clear of the other notes, in the outer margin, or for a
+// place in columns in the nearer one where that has room for it. So it may be written wherever text is set: in a line, a
+// cell of a table, a caption, a footnote, a formula. Its first baseline is that of its place where nothing is in its way. With
+// a color for the `line`, that goes along `drop` below the baseline, `rule` thick.
+//
+// One between two paragraphs is where a `\marginalnote` would be, and its line begins at the edge of the text.
+private setCallout(t: Typesetting, place: Option[Position]) -> Outcome
+  val name = "margincallout"
+  val given = t.optionsOf(name, ["gap", "above", "line", "rule", "drop"], place)?
+  val gap = t.amountOption(name, given, "gap", place)?.getOrElse(11.0)
+  val above = t.amountOption(name, given, "above", place)?.getOrElse(0.0)
+  val color = t.colorOption(name, given, "line", place)?
+  val rule = t.amountOption(name, given, "rule", place)?.getOrElse(0.4)
+  val drop = t.amountOption(name, given, "drop", place)?.getOrElse(0.0)
+  val width = t.amountArgument(name, place, "a dimension")?
+  val body = t.contentArgument(place)?
+  if t.isRepeated then return Ok(())
+  val note = detachedBox(t, body, Some(width), roomInGap(math.max(gap, 0.0)), keepsMargins = false)?
+  val tie = Tie(
+    gap,
+    above,
+    color.map(ink -> TieLine(drop, rule, ink)),
+    isNearest = t.inColumns,
+    number = t.navigation.nextNote(),
+  )
+  t.engine.mode match
+    v: VerticalMode ->
+      val rise = lineAbove(v.items) match
+        Some(line) -> if v.endsInSpace then 0.0 else line.descent
+        None -> -noteAscent(note)
+      v.addSideNote(callout(note, tie with {besideText = true, rise = rise}), callout(note, tie))
+    _ -> t.engine.add(callout(note, tie))
+
+// How far the first baseline of the note `box` is below its top.
+private noteAscent(box: Box) -> real = box.content match
+  VBox(boxes) -> columnAscent(boxes)
+  _ -> box.ascent
 
 // `\topinsert[places]{…}` and its like. The places are letters in the order they are wanted, `h` for here, `t`
 // for the top of a page and `b` for its foot, and `usual` where there are none. `p` lets it go to a page of floats, when there

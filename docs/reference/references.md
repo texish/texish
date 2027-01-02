@@ -176,3 +176,4 @@ The language that the PDF says it is in is that of most of its text, by [`\selec
 ## Printing something twice
 
 `\reprint{…}` sets again what has its own place elsewhere, as a title in a running head: without its footnotes, labels and lines in lists.
+`\ifreprint{yes}{no}` is the first in there, and where only the text of a title is wanted, as for the contents, and else the second.

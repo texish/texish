@@ -60,7 +60,7 @@ All are optional.
 
 Both paths stay inside the project.
 
-Any other field is your own. One whose name is nearly that of a field above is warned of, `'tilte' is no field texish knows; did
+Any other field is your own. One of them is read by a package: `todonotes = false` takes [the notes of a draft](packages/todonotes.md#the-final-copy) away. One whose name is nearly that of a field above is warned of, `'tilte' is no field texish knows; did
 you mean title?`, unless the manifest has that field too.
 
 ## Defaults

@@ -1,0 +1,180 @@
+module texish.pages
+
+import avin.collections.mutable
+import avin.math
+
+import texish.layout.{
+  Box, Matrix, Metrics, Picture, PictureOp, Reporter, Tie, TieLine, columnAscent, sheet
+}
+
+import texish.layout.{
+  Aligned, Callout, Cutout, Drawing, Frame, HBox, Kept, Marginal, Placed, Seam, Transform, VBox
+}
+
+import texish.layout.{Close, LineTo, MoveTo, NewPath, PaintPath, SetLineJoin, SetLineWidth, Solid}
+import texish.layout.{Round}
+
+// A note to be set in the margin of a page: its place, right of and below the corner of the paper, and where its left
+// edge and its top are wanted.
+private data Called(note: Box, tie: Tie, x: real, y: real, left: real, wanted: real)
+
+// What stands in the margin already, from its top to its foot.
+private data Taken(left: real, right: real, top: real, foot: real)
+
+// `page`, the sheet of a whole page that is numbered `folio`, with the notes in its margins that its text has callouts for, each
+// with its line. A note is level with its place, or else lower, clear of the one before; those at the foot go up where they
+// would reach below the text. Where that is no room for all they have the whole height of the paper. Notes that have none
+// even so are left out, and `report` is told how many.
+withCallouts(page: Box, frame: PageFrame, folio: int, report: Reporter) -> Box
+  val (callouts, taken) = calloutsIn(page)
+  if callouts.isEmpty then return page
+  val left = frame.leftOn(folio)
+  val right = left + frame.width
+  val called = callouts.map((note, tie, x, y) ->
+    val atRight = isAtRight(note, tie, x, frame, folio)
+    val edge = if atRight then right + tie.gap else left - tie.gap - note.width
+    val place = if not tie.besideText then x elif atRight then right else left
+    val first = note.content match
+      VBox(boxes) -> columnAscent(boxes)
+      _ -> note.ascent
+    (atRight, Called(note, tie, place, y, edge, y - first)))
+  val drawn = Buffer[(Box, real, real)]()
+  var lacking = 0
+  for atRight in [false, true]
+    val notes = called.filter((side, _) -> side == atRight).map((_, note) -> note).sortBy(_.y)
+    if notes.nonEmpty
+      val beside = taken.filter(other ->
+        notes.exists(note -> other.left < note.left + note.note.width and note.left < other.right))
+      val tops = topsOf(notes, beside, frame)
+      lacking += notes.length - tops.length
+      for (called, top) in notes.zip(tops)
+        drawn += (called.note, called.left, top)
+        called.tie.line.foreach(line ->
+          val edge = if atRight then right else left
+          drawn += (called.lineTo(edge, top, atRight, line), called.x, called.y))
+  if lacking > 0
+    report(
+      s"$lacking of the notes in the margin of page $folio have no room on it and are left out"
+    )
+  sheet(page.width, page.height, (page, 0.0, 0.0) +: drawn.toVector)
+
+// Whether the note of a callout at `x` is in the margin at the right.
+private isAtRight(note: Box, tie: Tie, x: real, frame: PageFrame, folio: int) -> bool
+  val left = frame.leftOn(folio)
+  val outer = frame.isOuterAtRight(folio)
+  val nearest = x > left + frame.width / 2.0
+  val room = if nearest then frame.paperWidth - left - frame.width else left
+  if tie.isNearest and note.width + tie.gap <= room then nearest else outer
+
+// Where the top of each of `notes` is, which are of one margin in the order of their places, as many of them from the first
+// as have room there beside what is `taken`.
+private topsOf(notes: Vector[Called], taken: Vector[Taken], frame: PageFrame) -> Vector[real]
+  val obstacles = taken.sortBy(_.top)
+  val text = (frame.top, frame.top + frame.height)
+  val gap = notes.head.tie.above
+  val paper = (gap, frame.paperHeight - gap)
+  for count in notes.length..1 by -1
+    for (top, foot) in [text, paper]
+      if placed(notes.take(count), obstacles, top, foot) is Some(tops) then return tops
+  []
+
+// The same for all of `notes` between `top` and `foot`, None where they have no room there.
+private placed(
+    notes: Vector[Called],
+    taken: Vector[Taken],
+    top: real,
+    foot: real,
+) -> Option[Vector[real]]
+  val places = Buffer[real]()
+  var clear = top
+  for note in notes
+    var place = math.max(note.wanted, clear)
+    for other in taken
+      if (place < other.foot + note.tie.above
+          and place + note.note.height > other.top - note.tie.above)
+        place = other.foot + note.tie.above
+    places += place
+    clear = place + note.note.height + note.tie.above
+  var end = foot
+  for i in notes.length - 1..0 by -1
+    val note = notes(i)
+    var place = math.min(places(i), end - note.note.height)
+    for other in taken.reverse
+      if (place < other.foot + note.tie.above
+          and place + note.note.height > other.top - note.tie.above)
+        place = other.top - note.tie.above - note.note.height
+    places(i) = place
+    end = place - note.tie.above
+  // less than any unit of length can show
+  Option.when(places.head >= top - 0.001, places.toVector)
+
+impl Called
+  // The line from the place to the note, whose top is at `top`, drawn from the place. A mark under the baseline points at the
+  // place, and the line goes along under the line of the text to its `edge`, and only from there to the note.
+  private lineTo(edge: real, top: real, atRight: bool, line: TieLine) -> Box
+    val inset = math.min(y - wanted, note.height) / 2.0
+    val level = y + line.drop
+    val target = math.max(top + inset, math.min(level, top + note.height - inset))
+    val side = if atRight then left else left + note.width
+    // the y axis of a picture points up
+    val down = -line.drop
+    val along: Vector[PictureOp] = if tie.besideText then [MoveTo(edge - x, 0.0)]
+    else [MoveTo(0.0, down), LineTo(edge - x, down)]
+    val mark: Vector[PictureOp] =
+      if tie.besideText then []
+      else
+        val half = line.drop / 2.0
+        [
+          NewPath,
+          MoveTo(0.0, down + line.drop * 0.75),
+          LineTo(-half, down),
+          LineTo(half, down),
+          Close,
+          PaintPath(Some(Solid(line.color)), None),
+        ]
+    val ops: Vector[PictureOp] = [NewPath, SetLineWidth(line.thickness), SetLineJoin(Round)]
+      ++ along
+      ++ [LineTo(side - x, y - target), PaintPath(None, Some(line.color))]
+      ++ mark
+    Box(Metrics(0.0, 0.0, 0.0), Drawing(Picture(ops), 0.0, 0.0))
+
+// The callouts on `page`, each with its note and its place, in the order they are read, and the notes beside the text that
+// have their places already. One in a box that is on the page twice is there once. One in a drawing is where the drawing is.
+private calloutsIn(page: Box) -> (Vector[(Box, Tie, real, real)], Vector[Taken])
+  val found = Buffer[(Box, Tie, real, real)]()
+  val taken = Buffer[Taken]()
+  val seen = mutable.Set[int]()
+  column(boxes: Vector[Box], x: real, top: real, at: Matrix)
+    var edge = top
+    for box in boxes
+      look(box, x, edge + box.ascent, at)
+      edge += box.height
+  row(boxes: Vector[Box], x: real, y: real, at: Matrix)
+    var left = x
+    for box in boxes
+      look(box, left, y, at)
+      left += box.width
+  look(box: Box, x: real, y: real, at: Matrix) -> unit = box.content match
+    Callout(note, tie) ->
+      if not seen.contains(tie.number)
+        seen += tie.number
+        val (px, py) = at.map(x, y - tie.rise)
+        found += (note, tie, px, py)
+    Marginal(inner, offset, rise, _) ->
+      val (left, top) = at.map(x + offset, y - rise)
+      taken += Taken(left, left + inner.width, top, top + inner.height)
+      look(inner, x + offset, y - rise + inner.ascent, at)
+    HBox(boxes) -> row(boxes, x, y, at)
+    VBox(boxes) -> column(boxes, x, y - box.ascent, at)
+    Kept(boxes) -> column(boxes, x, y - box.ascent, at)
+    Seam(_, _, unbroken, _) -> column(unbroken, x, y - box.ascent, at)
+    Placed(parts) -> for part in parts do look(part.box, x + part.dx, y + part.dy, at)
+    Cutout(_, _, _, _, _, figure, _, _, _) ->
+      figure.foreach(part -> look(part.box, x + part.dx, y + part.dy, at))
+    Aligned(inner, shift) -> look(inner, x + shift, y, at)
+    Frame(inner, pad, _, _, _) -> look(inner, x + pad, y, at)
+    Transform(inner, matrix) ->
+      look(inner, 0.0, 0.0, at.times(matrix with {dx = matrix.dx + x, dy = matrix.dy + y}))
+    _ -> box.eachInner(inner -> look(inner, x, y, at))
+  look(page, 0.0, page.ascent, Matrix.identity)
+  (found.toVector, taken.toVector)

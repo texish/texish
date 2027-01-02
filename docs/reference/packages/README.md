@@ -23,6 +23,7 @@ The links are set by `tools/docs-commands.zsh --write`; the words are written he
 | | [`exercises`](https://github.com/texish/exercises/blob/v1.1.0/README.md) | exercises, with the solutions at the back |
 | | [`glossary`](https://github.com/texish/glossary/blob/v1.1.0/README.md) | terms and abbreviations |
 | | [`math`](https://github.com/texish/math/blob/v1.1.1/README.md) | theorems, proofs, truth tables |
+| | [`todonotes`](todonotes.md) | notes for a draft, in the margin and across the text, which one switch takes away |
 | | [`units`](https://github.com/texish/units/blob/v1.1.0/README.md) | quantities with their units |
 | | [`calendar`](https://github.com/texish/calendar/blob/v1.1.0/README.md) | a month or a year |
 | | [`barcode`](https://github.com/texish/barcode/blob/v1.1.0/README.md) | bar codes, QR codes, Data Matrix codes |

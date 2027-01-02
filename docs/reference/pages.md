@@ -147,6 +147,7 @@ Still four.
 |---|---|
 | `\footnote{…}` | a number here, and the note at the foot of the page. `\footnote[*]{…}` with a mark of your own, which is not counted |
 | `\marginalnote{offset}{width}{…}` | a note beside the text, `offset` from its left edge. Its first line is level with the line that it is written in, or before a paragraph with the first line of that, whatever the size of either, and its first paragraph has no indent. Of its options `rise` moves it up, and `above` is the least space between two |
+| `\margincallout{width}{…}` | a note in the margin of the page for the place where it is written, be that in a line, a cell, a caption or a footnote. See [below](#a-note-with-a-line-to-its-place) |
 | `\notefont` | in a heading: its footnotes are in the font of the text as it is here |
 | `\closeup{…}` | what belongs to the word before it, as a mark does: no space before it, and a stop that follows is set first. `\closeup[stops=.,]{…}` says which characters those are |
 
@@ -175,6 +176,27 @@ on pages of its own.
 The number of the last note is the counter `footnote`, and `\setcounter{footnote}{0}` begins again.
 
 [`document`](packages/document.md) has `\marginpar`, which finds the margin by itself.
+
+### A note with a line to its place
+
+`\margincallout{width}{…}` is for packages that set notes in the margin, as [`todonotes`](packages/todonotes.md) does. The page sets the note when it is finished, so the note is
+in the right margin of the right page wherever the command stands. It is in the outer margin, or for a place in `multicols` in the nearer one if that has room
+for it, level with its place and clear of the other notes. The text takes no notice of it.
+
+| Option | What it is | Default |
+|---|---|---|
+| `gap` | between the text and the note | 11pt |
+| `above` | the least space between two notes | 0pt |
+| `line` | the color of a line from the place to the note | none, and no line |
+| `rule` | how thick that is | 0.4pt |
+| `drop` | how far below the baseline it goes along | 0pt |
+
+`\marginroom` is a length, the room there is beside the text in that margin, for the width of the note.
+
+```texish
+\geometry{margin=2in}
+The bell rings four beats\margincallout[line=navy, drop=3.5pt]{marginroom - 30pt}{Or eight?} at the turn of the tide.
+```
 
 ## Columns
 
