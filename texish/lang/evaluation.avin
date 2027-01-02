@@ -192,7 +192,7 @@ impl Processor
           _ -> "").mkString("")
         placed(() ->
           notePlace(at)
-          Ok(Value.Text(text)))
+          Ok(traced(Value.Text(text), span.tokens)))
       _ -> evalSpan(span, place)
 
   // The value of a run of tokens: a variable's, a field's of a map, what a command or a macro gives for the
@@ -206,6 +206,52 @@ impl Processor
   evalSpan(span: Span, place: Option[Position]) -> Result[Value, TexishError]
     val value = placed(() -> valueOf(span, place))?
     Ok(if keeping then value else value.plain)
+
+  // `value`, which `tokens` are worth, with where the characters of it were written, if it is a text that these show as.
+  private traced(value: Value, tokens: Vector[Token]) -> Value = value match
+    Text(text, origin) if text.nonEmpty and not origin.isKnown ->
+      val writer = OriginWriter()
+      if tokens is [Text(written, at)] and written == text then value writtenAt originAt(at)
+      elif trace(writer, tokens, 0) and writer.text == text then value writtenAt writer.origin
+      else value
+    _ -> value
+
+  // Writes what `tokens` show as, and answers whether that can be said without running them.
+  private trace(writer: OriginWriter, tokens: Vector[Token], depth: int) -> bool
+    traceNamed(name: string, value: Value, at: Option[Position]) -> bool = value match
+      Macro([], body, _) -> depth < inlineLimit and trace(writer, body.tokens, depth + 1)
+      Macro(_, _, _) | Mapping(_) | Sequence(_) | Native(_) -> false
+      Undefined -> primitives.get(name).flatMap(_.fixedText) match
+        Some(text) ->
+          writer.addWritten(text, at)
+          true
+        None -> false
+      held ->
+        writer.addValue(held)
+        true
+    for token in tokens
+      val isShown = token match
+        Text(s, at) ->
+          writer.addWritten(s, at)
+          true
+        Space(s, at) ->
+          writer.addSign(s, at)
+          true
+        Newline(at) ->
+          writer.addSign("\n", at)
+          true
+        Active(c, at) ->
+          writer.addSign(c.toString, at)
+          true
+        BeginGroup(_) | EndGroup(_) -> true
+        ControlSeq(" " | "\n" | "\r" | "\t", at) ->
+          writer.addSign(" ", at)
+          true
+        ControlSeq(name, at) -> traceNamed(name, handler.get(name), at)
+        Held(variable, at) -> traceNamed("", variable.value, at)
+        _ -> false
+      if not isShown then return false
+    true
 
   private valueOf(span: Span, place: Option[Position]) -> Result[Value, TexishError]
     // a group that is the whole of it is only an expression in parentheses
@@ -387,12 +433,13 @@ impl Processor
     rest.tokens match
       [Text(s, at)] ->
         notePlace(at)
+        given.expect(s, originAt(at))
         given.write(s)
       _ ->
         if rest.isGroup then given.openGroup()
         given.addValue(evalSpan(rest, place)?)
         if rest.isGroup then given.closeGroup()
-    Ok(given.textOrMaterial)
+    Ok(given.textOrMaterial.writtenAt(given.origin))
 
   // The value of text and commands together. Where each command in it is a fixed text or a variable it is
   // read as a text with those in it, so a glue or a colour stays what it is. Where one does something, or is a
@@ -476,7 +523,9 @@ impl Processor
   evalText(tokens: Vector[Token], isItem: bool = false) -> Value = stripOuterBraces(tokens) match
     [Text(s, at)] ->
       notePlace(at)
-      if isItem then parseItem(s, handler.fontUnit) else parseWritten(s, handler.fontUnit)
+      val value =
+        if isItem then parseItem(s, handler.fontUnit) else parseWritten(s, handler.fontUnit)
+      if value is Text(_, _) then value writtenAt originAt(at) else value
     [token] if token.isNamed -> meaningOf(token)
     parts ->
       val out = StringWriter()
@@ -498,7 +547,7 @@ impl Processor
               value.display(out, FormatSpec())
           _ -> ()
       if out.isEmpty then Nil
-      else parseWritten(out.text, handler.fontUnit)
+      else traced(parseWritten(out.text, handler.fontUnit), parts)
 
   // The value of the macro `name`, which takes its arguments from `rest`, and of what it leaves of that.
   private evalMacroExpr(
@@ -533,7 +582,9 @@ impl Processor
   // Output is collected even while it is suppressed around this, as it is when a package loads. Nothing in them reads what
   // comes after them.
   evalBodyExpr(span: Span, place: Option[Position]) -> Result[Value, TexishError] =
-    walled(() -> evalSource(SpanSource(span))).mapErr(_.at(place))
+    walled(() -> evalSource(SpanSource(span)))
+      .map(value -> traced(value, span.tokens))
+      .mapErr(_.at(place))
 
   private evalSource(source: TokenSource) -> Result[Value, TexishError] =
     collected(() -> processSource(source))
@@ -548,7 +599,8 @@ impl Processor
       // a sequence or a point writes nothing, and the spaces around the command that gave it are no text
       Some(value) if resultText.isEmpty and printed.trim.isEmpty -> value
       _ if printed.isEmpty -> result.getOrElse(Nil)
-      _ -> if keeping then written.textOrMaterial else Text(printed)
+      _ ->
+        (if keeping then written.textOrMaterial else Text(printed)).writtenAt(written.origin)
     Ok(if keeping then value else value.plain)
 
   // Runs `body` with what it writes collected, and answers that and the last result given.

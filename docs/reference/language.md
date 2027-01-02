@@ -691,5 +691,20 @@ A macro of your own says what is wrong with `\error{…}`. One that reads a text
 place in it: `\errorat{\text}{5}{…}` is an error at its fifth character. For an ordinary argument the number counts
 the items that `\seq` makes of it. `\warningat{\text}{5}{…}` is a warning there.
 
+A text keeps its place when it is put in a variable, handed on to another macro, divided with `\slice`, `\characters`, `\words` or `text[i]`, and
+put together again: `\for\c{\characters{\text}}{\if {c = "?"}\errorat{\c}{1}{no questions here}\fi}` points to the question mark. A text that was
+made has none, as what `\MakeUppercase` or `\replace` gives, and the error is then at the macro. A parameter is known only in the
+body of its own macro: one that runs another, with `\inplace` or without, gives it the text as an argument or in a variable.
+
+So it is with a text that is run again. A mistake in what `\scantokens` reads is shown where the document, or a file that it includes, has it. If the
+text was made, the mistake is at the macro that made it, and the message shows the line of the text that it is in:
+
+```text
+Unknown command: \nosuch (line 5, column 6):
+Here \m{a Q}
+     ^
+(in the text that was made there: a \nosuch)
+```
+
 Where a macro runs `\ref`, `\pageref`, `\cutout` or `\wrapbox` and one of them has something to say, `\onbehalf{sight}{\ref{\key}}` has
 the message name `\sight`, the macro that was written.

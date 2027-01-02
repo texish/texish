@@ -1,0 +1,184 @@
+module tests.lang
+
+// The places that errors and warnings name in a text that is read again, by `\scantokens` or by a macro that looks
+// through it: where the document has it.
+import texish.assets.MemoryAssets
+import texish.lang.{Processor, Value}
+
+private val scanning: string = raw"\newcommand{\m}[code: verbatim]{\scantokens{\code}}"
+
+// The place of the error that `source` stops with, a package with `package` in it having been loaded before.
+private placeAfter(package: string, source: string) -> string
+  val processor = Processor(SayingHandler())
+  assert(processor.loadModule(package, "pkg", Some("pkg/scans.texish")).isOk)
+  val error = processor.process(source).err.get
+  error.position.fold("nowhere", p -> s"${p.line}:${p.column}")
+
+// The same, where the document has the macros itself.
+private placeIn(source: string) -> string = errorOf(source).1
+
+@test("a mistake in a text that scantokens reads is where the document has it")
+scannedText()
+  assertEq(
+    errorOf(s"$scanning\n\nHere \\m{a \\end{q}}"),
+    ("Unknown environment 'q'", "3:11"),
+  )
+  assertEq(placeAfter(scanning, "a\n\nHere \\m{a \\end{q}}"), "3:11")
+  // on a later line of it
+  assertEq(placeAfter(scanning, "\\m {a\n  b\n  c \\end{q}}"), "3:5")
+
+@test("so it is through several macros, by way of a variable, and with more around it")
+scannedThroughMacros()
+  val two = raw"\newcommand{\n}[a]{\scantokens{\a}}\newcommand{\m}[code: verbatim]{\n{\code}}"
+  assertEq(placeAfter(two, "x\n \\m{a \\end{q}}"), "2:7")
+  val valued =
+    raw"\newcommand{\n}[a: value]{\scantokens{\a}}\newcommand{\m}[code: verbatim]{\n{\code}}"
+  assertEq(placeAfter(valued, "x\n \\m{a \\end{q}}"), "2:7")
+  val kept = raw"\newcommand{\n}{\scantokens{\t}}\newcommand{\m}[code: verbatim]{\set t {\code}\n}"
+  assertEq(placeAfter(kept, "x\n \\m{a \\end{q}}"), "2:7")
+  for around in [
+    raw"(\code)",
+    raw"\chr{65}\code\chr{66}",
+    raw"\chr{123}\code\chr{125}",
+    raw"\wrap{\code}",
+    raw"\the{code}",
+    raw"\the{cat('ab', code)}",
+  ]
+    val package = raw"\newcommand{\wrap}[x]{<\x>}\newcommand{\m}[code: verbatim]{\scantokens{"
+      + around
+      + "}}"
+    assertEq(placeAfter(package, "x\n \\m{a \\end{q}}"), "2:7", around)
+  // in a text that is scanned in one that is
+  assertEq(placeAfter(scanning, "x\n\\m{b\n \\m{a \\end{q}}}"), "3:7")
+
+@test("a part of a text that was taken by its place, or put together from its characters, has the place it had")
+scannedParts()
+  for make in [
+    raw"\slice{\code}{3}{20}",
+    raw"\the{slice(code, 3, 20)}",
+    raw"\trim{\slice{\code}{2}{20}}",
+    raw"\the{words(code)[2]}",
+    raw"\the{split(code, ' ')[2]}",
+    raw"\tail{\tail{\code}}",
+    raw"\join{\slice{\characters{\code}}{3}{9}}{}",
+    raw"\detokenize{\code}",
+  ]
+    val package = raw"\newcommand{\m}[code: verbatim]{\scantokens{" + make + "}}"
+    assertEq(placeAfter(package, "x\n \\m{a \\end{q}}"), "2:7", make)
+  val each = raw"\newcommand{\m}[code: verbatim]{\set t {}\for\c{\characters{\code}}{\set t {\t\c}}\scantokens{\t}}"
+  assertEq(placeAfter(each, "x\n \\m{a\n \\end{q}}"), "3:2")
+  val numbered = raw"\newcommand{\m}[code: verbatim]{\set t {}\for\i{\range{1}{size(code)}}{\set t = {cat(t, code[i])}}\scantokens{\t}}"
+  assertEq(placeAfter(numbered, "x\n \\m{a\n \\end{q}}"), "3:2")
+
+@test("the body of an environment that is read as it is written keeps its places")
+scannedBody()
+  val package = raw"\newrawenvironment{r}{\scantokens{\rawbody}}"
+  assertEq(placeAfter(package, "x\n\\begin{r}\nb\n  \\end{q}\n\\end{r}"), "4:3")
+  val wrapped = raw"\newenvironment{g}{}{}\newrawenvironment{r}{\scantokens{\chr{92}begin\chr{123}g\chr{125}\rawbody\chr{92}end\chr{123}g\chr{125}}}"
+  assertEq(placeAfter(wrapped, "x\n\\begin{r}\nb\n  \\end{q}\n\\end{r}"), "4:3")
+  // one that stands in an argument
+  assertEq(
+    placeAfter(
+      package + raw"\newcommand{\id}[x]{\x}",
+      "x\n\\id{\n\\begin{r}\nb\n  \\end{q}\n\\end{r}}",
+    ),
+    "5:3",
+  )
+
+@test("a mistake in a text that was made is at the command in the document that made it, and the text is shown")
+madeText()
+  val made = raw"\newcommand{\m}[x]{\scantokens{\replace{\x}{Q}{\chr{92}end\chr{123}q\chr{125}}}}"
+  assertEq(placeAfter(made, "one\n  \\m{a Q}"), "2:3")
+  assertEq(placeIn(s"$made\n  \\m{a Q}"), "2:3")
+  val processor = Processor(SayingHandler())
+  assert(processor.loadModule(s"\n$made", "pkg", Some("pkg/made.texish")).isOk)
+  val error = processor.process("one\n  \\m{a Q}").err.get
+  assertEq(
+    error.toString,
+    "Unknown environment 'q' (line 2, column 3):\n  \\m{a Q}\n  ^\n(found by made.texish, line 2)\n(in the text that was made there: a \\end{q})\n",
+  )
+
+@test(
+  "a mistake in a text that a package has written is the package's, at the command that came to it"
+)
+packageText()
+  val processor = Processor(SayingHandler())
+  val package = "\n\\newcommand{\\m}{\\set t {\\chr{92}end\\chr{123}q\\chr{125}}\\scantokens{\\t}}"
+  assert(processor.loadModule(package, "pkg", Some("pkg/own.texish")).isOk)
+  val error = processor.process("one\n  \\m").err.get
+  assertEq(error.position.map(p -> (p.line, p.column)), Some((2, 3)))
+  assertEq(error.within.map(_.line), Some(2))
+
+@test("a text from an included file names the file")
+includedText()
+  val files = {"doc/part": "x\n\\m{a\n \\end{q}}"}
+  val done = runAmong(MemoryAssets(files), scanning + "\n\n\\input{part}")
+  val place = done.error.flatMap(_.position).get
+  assertEq((place.source.name, place.line, place.column), (Some("part"), 3, 2))
+
+@test(
+  "errorat finds the place of a text that a macro hands on to another, by a parameter or a variable"
+)
+placeHandedOn()
+  for (kind, column) in [("code", "3:11"), ("code: verbatim", "3:10"), ("code: value", "3:11")]
+    for (taken, call) in [
+      ("[t]", raw"\inplace\q{\code}"),
+      ("[t]", raw"\q{\code}"),
+      ("[t: value]", raw"\q{\code}"),
+      ("", raw"\set t {\code}\inplace\q"),
+      ("", raw"\set t {\code}\q"),
+      ("", raw"\set t = {code}\inplace\q"),
+    ]
+      val package =
+        s"\\newcommand{\\q}$taken{\\errorat{\\t}{2}{bad}}\\newcommand{\\m}[$kind]{$call}"
+      assertEq(placeAfter(package, "a\n\nHere \\m{a b}"), column, s"$kind $taken $call")
+      assertEq(placeIn(s"$package\n\nHere \\m{a b}"), column, s"$kind $taken $call")
+  // a parameter is one of the macro in whose body it is named, and no variable of those that this one runs
+  val unseen = raw"\newcommand{\q}{\errorat{\t}{2}{bad}}\newcommand{\m}[t]{\inplace\q}"
+  assertEq(placeAfter(unseen, "a\n\nHere \\m{a b}"), "3:6")
+
+@test("errorat finds the place of a part of a text, and of an item of a list in a variable")
+placeOfPart()
+  place(
+      run: string,
+      call: string = "a\n\\m{ab cd\n ef}",
+      kind: string = "code: verbatim",
+  ) -> string =
+    placeAfter(s"\\newcommand{\\m}[$kind]{$run}", call)
+  assertEq(place(raw"\set t {\code}\errorat{\t}{8}{no}"), "3:2")
+  assertEq(place(raw"\set t {\code}\errorat{\t}{3}{no}", kind = "code"), "3:2")
+  assertEq(place(raw"\set t {\slice{\code}{4}{5}}\errorat{\t}{2}{no}"), "2:8")
+  assertEq(place(raw"\for\c{\characters{\code}}{\if {c = 'd'}\errorat{\c}{1}{no}\fi}"), "2:8")
+  assertEq(place(raw"\for\w{\words{\code}}{\if {w = 'ef'}\errorat{\w}{2}{no}\fi}"), "3:3")
+  assertEq(place(raw"\for\w{\code}{\if {w = 'ef'}\errorat{\w}{2}{no}\fi}", kind = "code"), "3:3")
+  assertEq(place(raw"\set t = {code[5]}\errorat{\t}{1}{no}"), "2:8")
+  // letters of several bytes, and past the end
+  assertEq(place(raw"\set t = {code[3]}\errorat{\t}{1}{no}", "\\m{é𝜋x}"), "1:6")
+  assertEq(place(raw"\set t {\code}\errorat{\t}{99}{no}", "\\m{é𝜋x}"), "1:7")
+  // what was made has no place, and is at the command
+  assertEq(place(raw"\set t {\MakeUppercase{\code}}\errorat{\t}{2}{no}"), "2:1")
+
+@test("warningat in a text that is scanned names the document's line")
+warnedInScanned()
+  val handler = SayingHandler()
+  val processor = Processor(handler)
+  val package = scanning + raw"\newcommand{\w}[t: verbatim]{\warningat{\t}{2}{bad}}"
+  assert(processor.loadModule(package, "pkg").isOk)
+  assertEq(processor.process("a\n\\m{x\n\\w{ab\n}\n\\w{c\nd}}").err.map(_.message), None)
+  assertEq(Vector.from(handler.said), ["warning at 3: bad", "warning at 5: bad"])
+
+@test("where a text was written is no part of what it is")
+originOfValues()
+  val keep = raw"\newcommand{\m}[code: verbatim]{\global\set v {\code}}"
+  assertEq(valueOf(keep + raw"\m{ab}"), Value.Text("ab"))
+  assertEq(valueOf(keep + raw"\m{ab}").hash, Value.Text("ab").hash)
+
+@test("a long text is gone through by number as by its characters")
+longText()
+  val text = "abcdefghé ".repeat(2000)
+  val count = raw"\newcommand{\m}[code: verbatim]{\set t {\code}\set n {0}\for\i{\range{1}{size(t)}}{\if {t[i] = 'é'}\set n = {n + 1}\fi}\the\n}"
+  assertEq(written(count + s"\\m{$text}"), "2000")
+  assertEq(
+    written(raw"\set a {" + text + raw"}\the{a[20000]}|\the{a[20001]}|\the{a[0]}|\the{a[19999]}"),
+    " |||é",
+  )
