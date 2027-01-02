@@ -167,8 +167,9 @@ The notes stand at the foot of the text block, also on a page that has little te
 A note that does not fit is divided. What there is room for stands on the page of its number, and the rest at the foot of the next page, above the
 notes of that, and so on over as many pages as it takes. No single line of a paragraph is parted from the others, as in the text. Where the page would
 be only a little short without the line that has the number, the line goes to the next page with its whole note instead: `interfootnotelinepenalty`
-says how much is to be left empty for that, and with 10000 no note is divided that a page has room for. One that is higher than a page is
-divided all the same, between any two lines, and a warning says so. `\clearpage` and the end of the document set the rest of a note
+says how much is to be left empty for that, and with 10000 no note is divided that a page has room for, be it of several paragraphs or with a
+`\newpage` in it. One that is higher than a page is divided all the same, between paragraphs where they have room and else between any two
+lines, and a warning says so. `\clearpage` and the end of the document set the rest of a note
 on pages of its own.
 
 The number of the last note is the counter `footnote`, and `\setcounter{footnote}{0}` begins again.
@@ -198,7 +199,7 @@ at its head when a list goes on in it, as an index does.
 | `\topinsert{…}` | content for the top of a page, this one if there is room |
 | `\midinsert{…}` | here if there is room, and else at the top of the next page |
 | `\botinsert{…}` | for the foot of a page |
-| `\topinsert[hbt]{…}` | the places in the order they are wanted: `h` here, `t` top, `b` foot, `p` a page without text; `!` with them goes past the limits below, and `[!]` alone is `[!tbp]` |
+| `\topinsert[hbt]{…}` | the places in the order they are wanted: `h` here, `t` top, `b` foot, `p` a page without text; `!` with them goes past the limits below, and `[!]` alone is `[!tbp]`. `[H]` alone is where it is written, whatever room there is: see [the figures of `document`](packages/document.md#figures-and-tables) |
 | `\beginfloat[ht, kind=figure]` … `\endfloat` | the same, for an environment; those of one kind keep their order |
 | `\suppressfloats` | none at the head or the foot of this page after this; `\suppressfloats[t]` none at its head |
 

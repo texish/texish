@@ -52,6 +52,19 @@ its depth too, so that two of one height are as high as each other.
 | `\phantom{…}` | the room of the content, and nothing in it; `\hphantom{…}` its width alone, `\vphantom{…}` its height |
 | `\smash{…}` | the content, and no height; `\smash[t]{…}` without what is above the line, `\smash[b]{…}` without what is below it |
 
+## Content that is seen and not copied
+
+`\nocopy{…}` sets content, in one piece as `\mbox` does, that is not in the text of the PDF: who copies the text, searches it or has
+it read aloud does not meet it. It is for marks that are beside the text and no part of it, as the numbers of verses or of the lines
+of a program. What is on both sides is read as if it were not there, so that a word with a mark in it is found as one word. Between the signs of a formula a reader may see a space there.
+
+```texish
+\nocopy{\textsuperscript{16}}The light turns\nocopy{\textsuperscript{17}} twice in the syl\nocopy{·}la\nocopy{·}ble of a wave.
+```
+
+It stands wherever a box does, in an `\hbox`, a table and a note in the margin. In a title it is set, and is not in the outline of the PDF. Its letters are
+drawn as shapes, some 600 bytes for each, since some readers copy whatever is a letter in the file.
+
 ## Frames and colored boxes
 
 | Command | What it does |
@@ -92,12 +105,12 @@ braces. A stop or a comma straight after it is of the text:
 | `\setbox name \hbox{…}` | builds a box now and keeps it. With `\global` before it, beyond the group |
 | `\copy name` | sets it, and it is kept |
 | `\box name` | sets it, and the name is empty again |
-| `\unhbox name` `\unvbox name` | sets what is in it, in a line or down the page, and empties the name |
+| `\unhbox name` `\unvbox name` | sets what is in it without the box, [in a paragraph](#what-was-in-a-box) or down the page, and empties the name |
 | `\wd name` `\ht name` `\dp name` | its width, its height above the line, and its depth below it; `wd("name")` in an expression |
 | `\isvoid name` | whether there is no box of the name |
 | `\vsplit name [to=100pt]` | cuts so much from the top of it, as at the end of a page. Where even the first line is higher, that is the piece. A figure at a margin in it counts as far down as it reaches: where it has no room the cut is above it, and if there is no place above it, the piece is as high as the figure. `minlines=2` is the fewest lines on either side, and `room=200pt` what the piece and its footnotes may take of the page together |
 | `\noteroom name` `\noteheight name` | how high the footnotes in it are at the foot of this page, below those that are there, and of a page that has no others. `\noteheight` is the same everywhere; `\noteroom` is asked between paragraphs, and is 0pt in a paragraph or a box, which is on no page yet |
-| `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment |
+| `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment. What is opened between them, a brace or another such pair, is closed between them |
 | `\boxparts name` | what is in it, as a list of maps for a macro to look at. Each has `kind`, `x`, `y`, `width`, `height`, `depth`, and more by its kind |
 
 A name is a letter, and after it letters, digits and `_` between them, `sign_2`. It ends where they do, so the period in
@@ -112,6 +125,18 @@ another box, which it replaces, but not under one that means anything else: `\se
 \setbox sign \hbox{Four beats}
 The sign is \the{wd("sign")} wide: \copy sign. Twice: \box sign.
 ```
+
+### What was in a box
+
+`\unhbox name` sets what a kept `\hbox` was made of as if it had been typed there. A line may end at its spaces, which stretch and shrink
+with those of the line, and words are divided; the fonts, colors, links and footnotes are those of the box:
+
+```texish
+\setbox bells \hbox{Ash rings the \textbf{seven bells} of the harbor, and Birch answers}
+All of it is \the{wd("bells")} long. \parbox{120pt}{\unhbox bells.}
+```
+
+`\unvbox name` does it for a `\vbox`: a page may end between its lines, and its spaces stretch with the page. A box in the box stays whole.
 
 ## Measuring
 

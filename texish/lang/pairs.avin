@@ -1,0 +1,96 @@
+module texish.lang
+
+// Pairs of commands that take no braces, `\beginvbox` and `\endvbox`: what stands between the two is read as the document is,
+// so that an environment can be made of them. Each pair is ended where it was begun: in the same group, in the content of the
+// same command, and after every pair that was begun in it.
+
+// A pair that is begun and not ended: the two commands, how many groups were open where it began, and its place.
+private data OpenPair(begin: string, ending: string, group: int, place: Option[Position])
+
+impl Processor
+  // Notes that `\begin`, which stands at `place`, has begun what `\ending` ends.
+  beginPair(begin: string, ending: string, place: Option[Position]) =
+    openPairs += OpenPair(begin, ending, openGroups.length, placeNamed(place))
+
+  // Ends the pair that was begun last, for `\ending` at `place`. Fails where that is another or there is none, and where a
+  // group or an environment is open that was opened in it.
+  endPair(begin: string, ending: string, place: Option[Position]) -> Outcome
+    val end = writtenAt(place).getOrElse(s"\\$ending")
+    if openPairs.length <= pairFloor
+      // one around the content that this stands in
+      if openPairs.findLast(_.ending == ending) is Some(outer)
+        return failure(
+          s"$end stands in the content of a command, and ends nothing outside of it, as ${shown(outer, place)}",
+          place,
+        )
+      return failure(s"\\$ending without a matching \\$begin", place)
+    val pair = openPairs.last
+    if pair.ending != ending
+      if not openPairs.drop(pairFloor).exists(_.ending == ending)
+        return failure(s"\\$ending without a matching \\$begin", place)
+      return failure(
+        s"$end: ${shown(pair, place)} is still open${endOf(pair).fold("", end -> s"; $end ends it")}",
+        place,
+      )
+    if openGroups.length > pair.group
+      val at = openGroups(pair.group)
+      val opened = openEnvironments.find(_.group == pair.group) match
+        Some(environment) -> s"\\begin{${environment.name}} is not ended"
+        None -> "the brace opened here is not closed"
+      return failure(s"$opened before $end, which ends ${shown(pair, at)}", at)
+    openPairs.remove(openPairs.length - 1)
+    Ok(())
+
+  // Runs `body`, which processes the content of a command. Every pair that is begun in it is to be ended in it.
+  private withPairsOfItsOwn(body: () -> Outcome) -> Outcome
+    val outer = pairFloor
+    pairFloor = openPairs.length
+    defer
+      openPairs.trimEnd(openPairs.length - pairFloor)
+      pairFloor = outer
+    body()?
+    checkPairsEnded("the content that it stands in ends")
+
+  // Fails if a pair is open that was begun since the content began which is being read, at the outermost. `end` says what has
+  // come to its end.
+  private checkPairsEnded(end: string) -> Outcome
+    if openPairs.length <= pairFloor then return Ok(())
+    val pair = openPairs(pairFloor)
+    failure(
+      s"${nameOf(pair)} is never ended: $end ${endOf(pair).fold("before it does", end -> s"without $end")}",
+      pair.place,
+    )
+
+  // Fails if a pair is open that was begun in the group that ends at `place`, which is the innermost.
+  private checkPairsEndedInGroup(place: Option[Position]) -> Outcome
+    if openPairs.length > pairFloor and openPairs.last.group >= openGroups.length
+      val pair = openPairs.last
+      return failure(
+        s"the group ends here in which ${shown(pair, place)} stands, and ${endOf(pair).fold("it is not ended", end -> s"there was no $end")}",
+        place,
+      )
+    Ok(())
+
+  // Where the author wrote what led to the command at `place`, for what a package begins.
+  private placeNamed(place: Option[Position]) -> Option[Position] =
+    authorsPlace(place) orElse lines.command orElse place
+
+  // What the author wrote at `place`: the command, or the environment or the macro that has it.
+  private writtenAt(place: Option[Position]) -> Option[string] =
+    placeNamed(place).flatMap(_.command)
+
+  private nameOf(pair: OpenPair) -> string = writtenAt(pair.place).getOrElse(s"\\${pair.begin}")
+
+  // What the author is to write to end `pair`: `\end{note}` for `\begin{note}`, `\endnote` for `\beginnote`. `None` where a macro
+  // of another name began it, which does not tell what ends it.
+  private endOf(pair: OpenPair) -> Option[string] =
+    val name = nameOf(pair)
+    Option.when(name.startsWith("\\begin"), s"\\end${name.stripPrefix("\\begin")}")
+
+  // `pair` as an error at `place` names it, with the line it was begun in.
+  private shown(pair: OpenPair, place: Option[Position]) -> string = pair.place match
+    None -> nameOf(pair)
+    Some(there) ->
+      val isHere = placeNamed(place).exists(_.source === there.source)
+      val file = if isHere then "" else there.source.name.fold("", name -> s" of $name")
+      s"the ${nameOf(pair)} of line ${there.line}$file"

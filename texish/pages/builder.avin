@@ -3,8 +3,8 @@ module texish.pages
 import avin.math
 
 import texish.layout.{
-  Box, Float, Glue, Here, Landmark, Leading, PageFoot, PageTop, Penalty, Placement, Reporter, Seam,
-  Stacked, Strip, aboveSpace
+  Box, Float, Glue, Here, InPlace, Landmark, Leading, PageFoot, PageTop, Penalty, Placement,
+  Reporter, Seam, Stacked, Strip, aboveSpace
 }
 
 import texish.layout.{
@@ -66,6 +66,9 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
   // How many pages there have been, and how many there had been when floats last yielded to the text.
   private var shipped = 0
   private var yieldedAt = -1
+
+  // The kind of the float that is being set in the text, or nothing.
+  private var kindSet = ""
 
   // The footnotes that came to this page from the one shipped last, for want of room there.
   private var goingOn = Vector[Note]()
@@ -136,6 +139,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
         for item in parts.above do add(item)
         makeRoomUntil(() -> fitsBelow(group))
         if fitsBelow(group) then
+          for kind in kindsInPlace(parts.migrating) do bringBack(kind, fromFoot = true)
           for item in group +: (parts.migrating ++ parts.below) do add(item)
         else addLoose(items.drop(parts.above.length))
       _ -> addLoose(items)
@@ -176,10 +180,13 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     answer
 
   // Has the floats of the page go to the next, and the text stay. Floats that yielded to the page before take this one
-  // for themselves, and the text goes to the next.
+  // for themselves, and the text goes to the next. So do those that one of their kind in the text would else be ahead of.
   private yieldFloats()
     val (floats, text) = list.toVector.partition(isFloat)
-    if yieldedAt == shipped - 1 and yieldedAt >= 0
+    val isOvertaken = floats.exists(box ->
+      val kind = kindOf(box)
+      kind.nonEmpty and isAtTop(box) and (kind == kindSet or passesAtTop(text, kind)))
+    if isOvertaken or yieldedAt == shipped - 1 and yieldedAt >= 0
       replaceList(floats)
       shipPage()
       for item in withoutHeadSpace(text) do append(item)
@@ -220,6 +227,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       fromRight: bool = false,
   )
     var rest = withoutHeadSpace(settledFloats(items, style()))
+    for kind in kindsInPlace(rest) do bringBack(kind, fromFoot = true)
     var hasMoved = false
     while rest.nonEmpty
       val all = rest
@@ -413,6 +421,7 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
       pageBreak(list.toVector, style()).foreach(breakAt)
     Float(inner, _, kind, wanted) if wanted.headOption.exists(p -> p is Here) ->
       addHere(inner, wanted.tail, kind, leaded)
+    Float(inner, [InPlace, _*], kind, _) -> addInPlace(inner, kind, leaded)
     Float -> addFloat(box)
     _ ->
       if box.isMaterial and not hasContent
@@ -435,12 +444,59 @@ class PageBuilder(style: () -> PageStyle, ship: PageBody -> unit, report: Report
     val s = style()
     val box = float(inner, if others.isEmpty then [PageTop] else others, kind)
     if not isAwaited(kind) and not passesFoot(list, kind) and s.mayBeHere(box, list, extent)
-      if hasContent then contribute(flex(s.inTextSep), leaded)
-      // its space is all there is between it and the line above
-      contribute(inner, false)
-      contribute(floatMark(kind, inner.height), false)
-      contribute(flex(s.inTextSep), leaded)
-    else contribute(box, leaded)
+      then setInText(inner, kind, leaded, counted = true)
+      else contribute(box, leaded)
+
+  // Put `inner`, what is in a float, in the text with space around it, which is all there is between it and the line above.
+  private setInText(inner: Box, kind: string, leaded: bool, counted: bool)
+    val gap = flex(style().inTextSep)
+    if hasContent then contribute(gap, leaded)
+    val outer = kindSet
+    kindSet = kind
+    contribute(inner, false)
+    kindSet = outer
+    contribute(floatMark(kind, inner.height, counted), false)
+    contribute(gap, leaded)
+
+  // Set what is in a float where it is written. It goes to the next page, and the text after it, where it has no room on
+  // this. Those of its kind that wait go to the edges of that page first.
+  private addInPlace(inner: Box, kind: string, leaded: bool)
+    settle()
+    var tries = waiting.length
+    while tries >= 0 and isAwaited(kind) and hasContent and not staysHere(inner)
+      breakBefore()
+      tries -= 1
+    bringBack(kind, fromFoot = staysHere(inner))
+    setInText(inner, kind, leaded, counted = false)
+
+  // Whether `inner` fits below what is on the page, with its space above it.
+  private staysHere(inner: Box) -> bool
+    val s = style()
+    val gap = if hasContent then [flex(s.inTextSep)] else []
+    not extent.addAll(gap :+ inner).isTooFull(s)
+
+  // End the page before what comes next, and what no page may part from that. The floats that wait go on.
+  private breakBefore() = pageEnd(list.toVector) match
+    Some(at) if 0 < at and list.drop(at).exists(_.isMaterial) and list.take(at).exists(_.isMaterial) ->
+      breakAt(at)
+    _ -> newPage()
+
+  // Set the floats of the kind `kind` that wait in the text, and with `fromFoot` those at the foot of this page, so that they
+  // come before one of their kind that is set there next. A page that lies on its side cannot be.
+  private bringBack(kind: string, fromFoot: bool)
+    if kind.isEmpty then return ()
+    val whole = list.toVector
+    val (low, rest) = whole.partition(box ->
+      fromFoot and isFloat(box) and kindOf(box) == kind and not isAtTop(box))
+    if low.nonEmpty then replaceList(rest)
+    val (own, others) = waiting.toVector.partition(kindsOf(_) contains kind)
+    val (lying, upright) = own.partition(liesSideways)
+    if upright.nonEmpty
+      waiting.clear()
+      waiting ++= others ++ lying
+    if lying.nonEmpty
+      report(s"a $kind that is set where it is written ([H]) comes before one that lies on its side, which waits for a page")
+    for box in low ++ upright do setInText(box.floatSetHere, kind, true, counted = true)
 
   // Take a float for this page, or have it wait. One that a page with text has no room for has a page without, which is this
   // one if nothing is on it yet.

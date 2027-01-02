@@ -58,7 +58,7 @@ Birch & 87.25 & as far as berth 9 \\
 | `\tablerows\r{items}{…}` | a row for each item of a list; see [rows from a list](#rows-from-a-list) |
 | `\omit` | at the start of a cell: without what the column sets around it |
 
-A cell is a group: what is changed in it ends with it. A line end in a cell of paragraphs is `\newline`.
+A cell is a group: what is changed in it ends with it. A line end in a cell of paragraphs is `\newline`. What a conditional passes over, `\if {…}a & b\fi`, ends no cell and no row, whatever is in it but the `\end` of the table.
 
 ```texish
 \begin{tabular}{|l|r|r|}
