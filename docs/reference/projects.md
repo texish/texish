@@ -537,7 +537,7 @@ document {
   title = "Harbor Lines"
   author = "Ann Lee"
   language = "en-US"
-  texish = "0.0.9"
+  texish = "0.0.10"
 }
 
 defaults {
