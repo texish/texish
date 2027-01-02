@@ -362,7 +362,7 @@ and \foreignlanguage{de}{\enquote{Ich komme}} those of German.
 
 - The marks are letters like any other. They are kerned, they hang in the margin, and they are in the font around the quotation.
 - White space at the ends of the braces is not set. A full stop or a comma stands where you write it, inside the braces or after them.
-- In French there is room inside « and ». It does not stretch, and no line ends at it. So it is with a narrow no-break space, U+202F, that is typed there.
+- In French there is room inside « and ». It is the same as where the marks are typed, and no line ends at it. A narrow no-break space, U+202F, that is typed there is that room, and adds none.
 - A quotation may have several paragraphs. It has one mark at its beginning and one at its end.
 - In a title the marks are in the contents and in the outline of the PDF too. They are settled where the title is written. So they are in a variable.
 - A footnote, a float and a note in the margin begin anew with the outer marks.
