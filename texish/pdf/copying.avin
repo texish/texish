@@ -1,0 +1,127 @@
+module texish.pdf
+
+import avin.binary.BinaryWriter
+import avin.collections.mutable
+import avin.compress.{Zlib, compress}
+
+// An object to be written to a PDF: its number, what it is, and its data if it is a stream.
+data PdfObject(number: int, source: string, data: Option[Array[byte]] = None)
+
+// Copies pages of `file` into another PDF, each as a form, with all that they use. What several pages use, as a font, is
+// copied once. `allot` gives the next number that is free there.
+//
+// Links and the other notes on a page are no part of what is drawn, and are not copied. Nor is what a page says of itself
+// to those who read it aloud, whose numbers would be taken for those of the document it is in.
+class PdfCopier(private val file: PdfFile, allot: () -> int)
+  private val numbers = mutable.Map[int, int]()
+  private val waiting = Buffer[(int, int)]()
+  private val made = Buffer[PdfObject]()
+  private val layers = Buffer[(int, bool)]()
+
+  // What has been copied.
+  objects -> Vector[PdfObject] = made.toVector
+
+  // The numbers of the layers that what has been copied may be on, and whether each is hidden.
+  copiedLayers -> Vector[(int, bool)] = layers.toVector
+
+  // Copies `page` as a form with the number `number`, which is drawn as an image is, 1 wide and 1 high.
+  copy(page: PdfPage, number: int) -> Result[unit, string]
+    val content = BinaryWriter()
+    content.text(firstState)
+    content.bytes(page.content?)
+    val box = page.box
+    val form = {
+      "Filter": PdfValue.Name("FlateDecode"),
+      "Type": PdfValue.Name("XObject"),
+      "Subtype": PdfValue.Name("Form"),
+      "BBox": PdfValue.Items([box.left, box.bottom, box.right, box.top].map(numberOf)),
+      "Matrix": PdfValue.Items(page.toUnit.map(n -> PdfValue.Number(n, f"$n%.10f"))),
+      "Resources": file.entry(page.entries, "Resources"),
+    }
+    write(
+      number,
+      group(page).fold(form, value -> form.updated("Group", value)),
+      compress(content.toArray(), Zlib),
+    )
+    while waiting.nonEmpty
+      val (old, now) = waiting.remove(waiting.length - 1)
+      file.objectOf(old) match
+        PdfValue.Stream(own, _, _) -> write(now, own, file.packed(PdfValue.Reference(old, 0)))
+        value ->
+          val entries = value.asEntries
+          val kind = entries.get("Type")
+          if kind == Some(PdfValue.Name("OCG")) then layers += (now, file.hides(old))
+          // what leads to the other pages is no part of this one
+          val kept =
+            if ["Page", "Pages", "Catalog"].exists(name -> kind == Some(PdfValue.Name(name)))
+              PdfValue.Absent
+            else value
+          made += PdfObject(now, sourceOf(moved(kept)))
+    Ok(())
+
+  // How the page is put down on what is below it. A page is a whole of its own: what is mixed with what is below it on the
+  // page is not mixed with what is below the page here.
+  private group(page: PdfPage) -> Option[PdfValue] = file.entry(page.entries, "Group") match
+    PdfValue.Entries(own) -> Some(PdfValue.Entries(own.updated("I", PdfValue.Truth(true))))
+    _ if file.mixes(file.entry(page.entries, "Resources")) ->
+      Some(PdfValue.Entries({
+        "S": PdfValue.Name("Transparency"),
+        "I": PdfValue.Truth(true),
+      }))
+    _ -> None
+
+  private write(number: int, entries: Map[string, PdfValue], data: Array[byte])
+    val length = PdfValue.Number(real(data.length), data.length.toString)
+    val own = PdfValue.Entries(entries.updated("Length", length))
+    made += PdfObject(number, sourceOf(moved(own)), Some(data))
+
+  // `value` with the numbers that what it refers to has in the other PDF.
+  private moved(value: PdfValue) -> PdfValue = value match
+    PdfValue.Reference(old, _) ->
+      if file.objectOf(old) == PdfValue.Absent then PdfValue.Absent
+      else PdfValue.Reference(numberFor(old), 0)
+    PdfValue.Items(items) -> PdfValue.Items(items.map(moved))
+    PdfValue.Entries(entries) -> PdfValue.Entries(entries
+      .filter((key, _) -> not (notCopied contains key))
+      .map((key, held) -> (key, moved(held))))
+    other -> other
+
+  // The number that the object `old` of the file has in the other PDF, where it is to be copied if it is not there yet.
+  private numberFor(old: int) -> int = numbers.get(old) match
+    Some(number) -> number
+    None ->
+      val number = allot()
+      numbers(old) = number
+      waiting += (old, number)
+      number
+
+// The state that a page begins in. A form begins in that of what draws it, whose color may be any.
+private val firstState = "0 g 0 G 1 w 0 J 0 j 10 M [] 0 d 0 Tc 0 Tw 100 Tz 0 TL 0 Tr 0 Ts\n"
+
+// What objects say that is of use only in the file they are from.
+private val notCopied: Set[string] =
+  {"StructParent", "StructParents", "Metadata", "PieceInfo", "LastModified", "OPI"}
+
+impl PdfFile
+  // Whether the layer that is the object `n` is hidden when the file is opened.
+  hides(n: int) -> bool
+    val usual = entryOf(entry(catalog, "OCProperties"), "D")
+    lists(key: string) -> bool =
+      entryOf(usual, key).asItems.exists(match
+        PdfValue.Reference(number, _) -> number == n
+        _ -> false)
+    lists("OFF") or entryOf(usual, "BaseState") == PdfValue.Name("OFF") and not lists("ON")
+
+  // Whether anything drawn with `resources` is mixed with what is below it in another way than by covering it.
+  private mixes(resources: PdfValue) -> bool
+    val seen = mutable.Set[int]()
+    look(held: PdfValue) -> bool =
+      entryOf(held, "ExtGState").asEntries.exists((_, state) ->
+        entryOf(state, "BM") match
+          PdfValue.Absent | PdfValue.Name("Normal" | "Compatible") -> false
+          _ -> true)
+        or entryOf(held, "XObject").asEntries.exists((_, form) ->
+          form match
+            PdfValue.Reference(number, _) -> seen.add(number) and look(entryOf(form, "Resources"))
+            _ -> false)
+    look(resources)

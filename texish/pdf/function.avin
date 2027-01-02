@@ -1,0 +1,258 @@
+module texish.pdf
+
+import avin.math
+
+// A function of a PDF file (ISO 32000-1, 7.10), from numbers to numbers.
+data PdfFunction
+  // A table of `samples`, `outputs` for each place of a grid of `sizes`, the first number changing fastest.
+  Sampled(
+      domain: Vector[real],
+      sizes: Vector[int],
+      encode: Vector[real],
+      outputs: int,
+      samples: Vector[real],
+  )
+  Exponential(domain: Vector[real], from: Vector[real], to: Vector[real], power: real)
+  Stitched(
+      domain: Vector[real],
+      parts: Vector[PdfFunction],
+      bounds: Vector[real],
+      encode: Vector[real],
+  )
+
+  // A program in the small part of PostScript that there is for it.
+  Calculated(domain: Vector[real], range: Vector[real], program: Vector[PdfStep])
+
+  // Several functions of the same numbers, each for some of the results.
+  Joined(parts: Vector[PdfFunction])
+
+// A step of a calculated function.
+private data PdfStep
+  Push(value: real)
+  Apply(name: string)
+  If(yes: Vector[PdfStep], no: Vector[PdfStep])
+
+impl PdfFunction
+  // What it makes of `inputs`.
+  at(inputs: Vector[real]) -> Vector[real] = self match
+    Joined(parts) -> parts.flatMap(_ at inputs)
+    Exponential(domain, from, to, power) ->
+      val x = within(inputs.headOption.getOrElse(0.0), domain, 0)
+      val t = if power == 1.0 then x else math.pow(x, power)
+      from.zip(to).map((a, b) -> a + t * (b - a))
+    Stitched(domain, parts, bounds, encode) ->
+      val x = within(inputs.headOption.getOrElse(0.0), domain, 0)
+      val i = math.min(bounds.count(_ <= x), parts.length - 1)
+      val from = if i == 0 then domain(0) else bounds(i - 1)
+      val to = if i == bounds.length then domain(1) else bounds(i)
+      val (a, b) = (encode.lift(2 * i).getOrElse(0.0), encode.lift(2 * i + 1).getOrElse(1.0))
+      parts(i) at [if to == from then a else a + (x - from) * (b - a) / (to - from)]
+    Calculated(domain, range, program) ->
+      val stack = Buffer[real]()
+      for (x, i) in inputs.zipWithIndex do stack += within(x, domain, i)
+      run(program, stack)
+      val outputs = range.length / 2
+      val last = stack.toVector.takeRight(outputs)
+      (Vector.fill(outputs - last.length, 0.0) ++ last).zipWithIndex
+        .map((y, i) -> within(y, range, i))
+    Sampled(domain, sizes, encode, outputs, samples) ->
+      val places = sizes.zipWithIndex.map((size, i) ->
+        val x = within(inputs.lift(i).getOrElse(0.0), domain, i)
+        val (low, high) = (domain(2 * i), domain(2 * i + 1))
+        val (a, b) = (encode(2 * i), encode(2 * i + 1))
+        val e = if high == low then a else a + (x - low) * (b - a) / (high - low)
+        math.max(0.0, math.min(real(size - 1), e)))
+      // the values at the corners of the cell, each by how near it is
+      val sums = Array.fill(outputs, 0.0)
+      for corner in 0..<(1 << sizes.length)
+        var (weight, index, step) = (1.0, 0, 1)
+        for (place, i) in places.zipWithIndex
+          val low = math.min(int(place), math.max(0, sizes(i) - 2))
+          val part = place - real(low)
+          val isHigh = (corner >> i & 1) == 1
+          weight *= if isHigh then part else 1.0 - part
+          index += step * math.min(sizes(i) - 1, if isHigh then low + 1 else low)
+          step *= sizes(i)
+        if weight > 0.0
+          for k in 0..<outputs do sums(k) += weight * samples(index * outputs + k)
+      sums.toVector
+
+private within(x: real, limits: Vector[real], i: int) -> real =
+  if limits.length < 2 * i + 2 then x else math.max(limits(2 * i), math.min(limits(2 * i + 1), x))
+
+private run(program: Vector[PdfStep], stack: Buffer[real])
+  pop() -> real = if stack.isEmpty then 0.0 else stack.remove(stack.length - 1)
+  one(f: real -> real) = stack += f(pop())
+  two(f: (real, real) -> real)
+    val b = pop()
+    val a = pop()
+    stack += f(a, b)
+  truth(b: bool) -> real = if b then 1.0 else 0.0
+  for step in program do step match
+    Push(value) -> stack += value
+    If(yes, no) -> run(if pop() != 0.0 then yes else no, stack)
+    Apply(name) -> name match
+      "add" -> two((a, b) -> a + b)
+      "sub" -> two((a, b) -> a - b)
+      "mul" -> two((a, b) -> a * b)
+      "div" -> two((a, b) -> if b == 0.0 then 0.0 else a / b)
+      "idiv" -> two((a, b) -> if b == 0.0 then 0.0 else math.trunc(a / b))
+      "mod" -> two((a, b) -> if b == 0.0 then 0.0 else a - b * math.trunc(a / b))
+      "neg" -> one(a -> -a)
+      "abs" -> one(a -> a.abs)
+      "ceiling" -> one(a -> math.ceil(a))
+      "floor" -> one(a -> math.floor(a))
+      "round" -> one(a -> math.floor(a + 0.5))
+      "truncate" | "cvi" -> one(a -> math.trunc(a))
+      "cvr" -> ()
+      "sqrt" -> one(a -> math.sqrt(math.max(0.0, a)))
+      "sin" -> one(a -> math.sin(a * math.Pi / 180.0))
+      "cos" -> one(a -> math.cos(a * math.Pi / 180.0))
+      "atan" -> two((a, b) ->
+        val angle = math.atan2(a, b) * 180.0 / math.Pi
+        if angle < 0.0 then angle + 360.0 else angle)
+      "exp" -> two((a, b) -> math.pow(a, b))
+      "ln" -> one(a -> math.log(math.max(1e-300, a)))
+      "log" -> one(a -> math.log(math.max(1e-300, a)) / math.log(10.0))
+      "eq" -> two((a, b) -> truth(a == b))
+      "ne" -> two((a, b) -> truth(a != b))
+      "gt" -> two((a, b) -> truth(a > b))
+      "ge" -> two((a, b) -> truth(a >= b))
+      "lt" -> two((a, b) -> truth(a < b))
+      "le" -> two((a, b) -> truth(a <= b))
+      "and" -> two((a, b) -> real(int(a) & int(b)))
+      "or" -> two((a, b) -> real(int(a) | int(b)))
+      "xor" -> two((a, b) -> real(int(a) ^ int(b)))
+      "not" -> one(a -> truth(a == 0.0))
+      "bitshift" -> two((a, b) ->
+        if b >= 0.0 then a * math.pow(2.0, b) else math.floor(a / math.pow(2.0, -b)))
+      "true" -> stack += 1.0
+      "false" -> stack += 0.0
+      "pop" -> _ = pop()
+      "dup" -> if stack.nonEmpty then stack += stack.last
+      "exch" ->
+        val b = pop()
+        val a = pop()
+        stack += b
+        stack += a
+      "copy" ->
+        val n = int(pop())
+        if 0 < n <= stack.length then for x in stack.toVector.takeRight(n) do stack += x
+      "index" ->
+        val n = int(pop())
+        stack += (if 0 <= n < stack.length then stack(stack.length - 1 - n) else 0.0)
+      "roll" ->
+        val turns = int(pop())
+        val n = int(pop())
+        if 0 < n <= stack.length
+          val top = stack.toVector.takeRight(n)
+          val by = turns mod n
+          for _ in 1..n do _ = pop()
+          for x in top.takeRight(by) ++ top.dropRight(by) do stack += x
+      _ -> ()
+
+impl PdfFile
+  // The function that `value` is: one, or one for each of the results.
+  functionOf(value: PdfValue) -> Option[PdfFunction]
+    val held = settled(value)
+    if held is PdfValue.Items(parts)
+      val made = parts.map(functionOf)
+      return if made.forall(_.isDefined) then Some(
+        PdfFunction.Joined(made.flatMap(f -> f))
+      ) else None
+    val says = held.asEntries
+    val (domain, range) = (numbers(entry(says, "Domain")), numbers(entry(says, "Range")))
+    given(key: string, usual: Vector[real]) -> Vector[real]
+      val found = numbers(entry(says, key))
+      if found.isEmpty then usual else found
+    entry(says, "FunctionType").asInt? match
+      0 -> sampled(held, domain, range, given("Decode", range))
+      2 ->
+        val (from, to) = (given("C0", [0.0]), given("C1", [1.0]))
+        Some(PdfFunction.Exponential(domain, from, to, entry(says, "N").asNumber.getOrElse(1.0)))
+      3 ->
+        val parts = entry(says, "Functions").asItems.flatMap(part -> functionOf(part))
+        if parts.isEmpty or domain.length < 2 then None
+        else
+          Some(PdfFunction.Stitched(
+            domain,
+            parts,
+            numbers(entry(says, "Bounds")),
+            numbers(entry(says, "Encode")),
+          ))
+      4 ->
+        val scanner = scannerOf(data(held).ok?)
+        _ = scanner.next()
+        Some(PdfFunction.Calculated(domain, range, stepsIn(scanner)))
+      _ -> None
+
+  private sampled(
+      held: PdfValue,
+      domain: Vector[real],
+      range: Vector[real],
+      decode: Vector[real],
+  ) -> Option[PdfFunction]
+    val says = held.asEntries
+    val sizes = numbers(entry(says, "Size")).map(size -> int(size))
+    val bits = entry(says, "BitsPerSample").asInt?
+    val outputs = range.length / 2
+    val count = sizes.foldLeft(long(1), (n, size) -> n * long(size))
+    val content = data(held).ok?
+    val isWhole = long(content.length) * 8 >= count * long(outputs) * long(bits)
+    if (sizes.isEmpty
+        or sizes.length > 4
+        or domain.length != 2 * sizes.length
+        or outputs == 0
+        or not isWhole
+        or count <= 0)
+      return None
+    val most = math.pow(2.0, real(bits)) - 1.0
+    val reader = PdfSamples(content, bits)
+    val samples = (0..<int(count) * outputs).map(i ->
+      val k = i rem outputs
+      decode(2 * k) + real(reader.next()) / most * (decode(2 * k + 1) - decode(2 * k))).toVector
+    val written = numbers(entry(says, "Encode"))
+    val encode = if written.nonEmpty then written else sizes.flatMap(size -> [0.0, real(size - 1)])
+    Some(PdfFunction.Sampled(domain, sizes, encode, outputs, samples))
+
+// The values in `content`, written out on a page or in a program.
+scannerOf(content: Array[byte]) -> PdfScanner =
+  PdfScanner(content, 0, content.length, hasReferences = false)
+
+// The steps up to the brace that closes them.
+private stepsIn(scanner: PdfScanner) -> Vector[PdfStep]
+  val steps = Buffer[PdfStep]()
+  val blocks = Buffer[Vector[PdfStep]]()
+  while scanner.next() is Some(value) do value match
+    PdfValue.Word("}") -> return steps.toVector
+    PdfValue.Word("{") -> blocks += stepsIn(scanner)
+    PdfValue.Word("if") -> if blocks.nonEmpty then steps += If(blocks.remove(blocks.length - 1), [])
+    PdfValue.Word("ifelse") ->
+      if blocks.length >= 2
+        val no = blocks.remove(blocks.length - 1)
+        steps += If(blocks.remove(blocks.length - 1), no)
+    PdfValue.Word(name) -> steps += Apply(name)
+    PdfValue.Number(n, _) -> steps += Push(n)
+    PdfValue.Truth(b) -> steps += Push(if b then 1.0 else 0.0)
+    _ -> ()
+  steps.toVector
+
+// Reads samples of `bits` bits, 1 to 32, one after another. Past the end they are 0.
+class PdfSamples(private val content: Array[byte], bits: int)
+  private var at = long(0)
+
+  next() -> long
+    if bits == 8
+      val i = int(at / 8)
+      at += 8
+      return if i < content.length then long(int(content(i))) else 0
+    var n = long(0)
+    for _ in 0..<bits
+      val i = int(at / 8)
+      val bit = if i < content.length then int(content(i)) >> int(7 - at rem 8) & 1 else 0
+      n = n * 2 + long(bit)
+      at += 1
+    n
+
+  // Goes to the byte that the next row begins at.
+  endRow() = at = (at + 7) / 8 * 8

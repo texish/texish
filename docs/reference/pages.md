@@ -258,7 +258,39 @@ which nobody hears twice in one night unless the fog is thick and the keeper has
 |---|---|
 | `\begin{landscape}…\end{landscape}` | content that is wider than it is high, on the next page, turned a quarter; the text goes on filling this one. See [below](#a-page-on-its-side) |
 | `\shipout[label=cover]{…}` | a page made of this alone, from the corner of the paper, with no head, foot or number. `folds={…}` marks where a cover is folded |
+| `\includepdf[pages={1, 3-5}]{report.pdf}` | pages of a PDF file, each on a page of its own. See [below](#pages-of-a-pdf-file) |
 | `\pagecolor{ivory}` | the [color of the paper](color.md#the-color-of-the-paper), for this page and all after it; `\nopagecolor` takes it back |
+
+### Pages of a PDF file
+
+```texish
+\usepackage{document}
+\tableofcontents
+
+The report is on page \pageref{report}.
+\includepdf[pages=-, firstpagecommand={\addcontentsline{toc}{section}{The report}\label{report}}]{report.pdf}
+\includepdf[pages={last, 1-2}, nup=2x2, frame, delta=12pt]{report.pdf}
+```
+
+The page that is being filled ends, as with `\clearpage`, and the pages of the file come next, each as large as the paper lets it be and in its middle.
+They are pages of the document: they are counted, and the one after them has the next number.
+
+| Option | What it does |
+|---|---|
+| `pages={1, 3-5, last}` | which pages, in that order: numbers, ranges, and `last`. `5-3` goes backwards, `3-` to the last, `-4` from the first, and `-` is all. Without it the first |
+| `nup=2x3` | several on one: 2 beside each other, 3 rows |
+| `delta=10pt` | the gap between those, or `10pt 20pt`, one across and one down |
+| `frame` | a line around each, `fboxrule` thick, in the color of the text |
+| `scale=0.8` | so much of the size that the page has in its file, and not as large as the paper |
+| `width=4in`, `height=6in` | a size; one alone keeps the proportions. What is larger than its place is warned of |
+| `fitpaper` | the paper of these pages is as large as the page of the file |
+| `landscape` | the content is turned a quarter to the left, as in the [environment of that name](#a-page-on-its-side) |
+| `running` | the head and the foot of the document are on these pages too, over what is there |
+| `pagecommand={…}` | content to set on each of these pages, from the upper left corner of the text on |
+| `firstpagecommand={…}` | the same on the first of them alone: a label, or a line for the contents |
+
+What of a page is kept, and what is not, is told [with the images](drawing.md#a-page-of-a-pdf-file), where a page of a file is set in the text.
+Two that face each other in the file do so here if the first of them has an even number here.
 
 ### A page on its side
 

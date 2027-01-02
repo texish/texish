@@ -1,0 +1,190 @@
+module texish.pdf
+
+import avin.compress.{CompressError, Decoder, RawDeflate, Zlib, decompress}
+import avin.io.{IoError, Reader}
+import avin.math
+
+// The most bytes that the data of one stream may have when it is unpacked, which guards against a file made to fill the
+// memory.
+private val mostUnpacked: long = 1_000_000_000
+
+// `data` with the filter `name` undone, which `says` has the settings of. `None` for the filters of images, which are not
+// undone here.
+undone(
+    data: Array[byte],
+    name: string,
+    says: Map[string, PdfValue],
+) -> Option[Result[Array[byte], string]] = name match
+  "FlateDecode" | "Fl" -> Some(inflated(data).flatMap(plain -> unpredicted(plain, says)))
+  "LZWDecode" | "LZW" ->
+    val early = says.get("EarlyChange").flatMap(_.asInt).getOrElse(1)
+    Some(unpredicted(fromLzw(data, early), says))
+  "ASCIIHexDecode" | "AHx" -> Some(Ok(fromHex(data)))
+  "ASCII85Decode" | "A85" -> Some(Ok(fromAscii85(data)))
+  "RunLengthDecode" | "RL" -> Some(Ok(fromRuns(data)))
+  _ -> None
+
+// Where the checksum at the end is wrong or missing, or the end of a line follows it, as some programs leave them, the data
+// counts.
+private inflated(data: Array[byte]) -> Result[Array[byte], string] =
+  if data.length == 0 then Ok(data)
+  else decompress(data, Zlib, mostUnpacked) match
+    Ok(plain) -> Ok(plain)
+    Err(e) ->
+      if data.length < 3 then Err(e.message)
+      else toItsEnd(data.slice(2, data.length)).mapErr(_ -> e.message)
+
+// What the deflate data that `data` begins with stands for, whatever follows its end.
+private toItsEnd(data: Array[byte]) -> Result[Array[byte], CompressError]
+  val decoder = Decoder(Held(data), RawDeflate, mostUnpacked)
+  val out = Buffer[byte]()
+  loop
+    decoder.read(65536) match
+      Ok(piece) ->
+        if piece.length == 0 then return Ok(out.toArray())
+        out.addAll(piece)
+      Err(_) -> return decoder.failure match
+        Some(CompressError.Corrupt("bytes follow the end of the stream")) | None ->
+          Ok(out.toArray())
+        Some(why) -> Err(why)
+  Ok(out.toArray())
+
+// Bytes in memory, read a piece at a time.
+private class Held(data: Array[byte]): Reader
+  private var at = 0
+  override read(max: int) -> Result[Array[byte], IoError]
+    val from = at
+    at = math.min(data.length, at + max)
+    Ok(data.slice(from, at))
+
+// Undoes what a program did to rows of samples to have them packed better: the filters of PNG, or the differences of TIFF.
+private unpredicted(
+    data: Array[byte],
+    says: Map[string, PdfValue],
+) -> Result[Array[byte], string]
+  setting(name: string, usual: int) -> int = says.get(name).flatMap(_.asInt).getOrElse(usual)
+  val predictor = setting("Predictor", 1)
+  if predictor < 2 then return Ok(data)
+  val (colors, bits, columns) =
+    (setting("Colors", 1), setting("BitsPerComponent", 8), setting("Columns", 1))
+  if not (1 <= colors <= 64 and 1 <= bits <= 16 and 1 <= columns <= 10_000_000)
+    return Err("the rows of a stream have no size that can be")
+  val (step, width) = (math.max(1, colors * bits / 8), (colors * bits * columns + 7) / 8)
+  Ok(if predictor == 2 then undifferenced(data, step, width, bits)
+    else unfiltered(data, step, width))
+
+private undifferenced(data: Array[byte], step: int, width: int, bits: int) -> Array[byte]
+  // other depths are written by no program that is known of
+  if bits != 8 then return data
+  val out = data.copy()
+  for i in 0..<out.length if i rem width >= step
+    out(i) = byte((int(out(i)) + int(out(i - step))) & 255)
+  out
+
+private unfiltered(data: Array[byte], step: int, width: int) -> Array[byte]
+  val rows = (data.length + width) / (width + 1)
+  val out = Array.fill(rows * width, byte(0))
+  for y in 0..<rows
+    val (from, to) = (y * (width + 1), y * width)
+    val kind = int(data(from))
+    for x in 0..<math.min(width, data.length - from - 1)
+      val left = if x >= step then int(out(to + x - step)) else 0
+      val above = if y > 0 then int(out(to + x - width)) else 0
+      val guess = kind match
+        1 -> left
+        2 -> above
+        3 -> (left + above) / 2
+        4 -> paeth(left, above, if x >= step and y > 0 then int(out(to + x - width - step)) else 0)
+        _ -> 0
+      out(to + x) = byte((int(data(from + 1 + x)) + guess) & 255)
+  out
+
+private paeth(left: int, above: int, corner: int) -> int
+  val p = left + above - corner
+  val (a, b, c) = ((p - left).abs, (p - above).abs, (p - corner).abs)
+  if a <= b and a <= c then left else if b <= c then above else corner
+
+private fromLzw(data: Array[byte], early: int) -> Array[byte]
+  val out = Buffer[byte]()
+  // the text of a code is that of another and one byte more
+  val (before, last, size) =
+    (Array.fill(4096, -1), Array.fill(4096, byte(0)), Array.fill(4096, 1))
+  for i in 0..<256 do last(i) = byte(i)
+  var (next, width, previous) = (258, 9, -1)
+  var (held, count, at) = (0, 0, 0)
+  put(code: int)
+    val from = out.length
+    for _ in 0..<size(code) do out += byte(0)
+    var (c, i) = (code, from + size(code) - 1)
+    while i >= from
+      out(i) = last(c)
+      c = before(c)
+      i -= 1
+  while at < data.length or count >= width
+    while count < width and at < data.length
+      held = (held << 8 | int(data(at))) & 0xffffff
+      count += 8
+      at += 1
+    if count < width then return out.toArray()
+    val code = (held >> (count - width)) & ((1 << width) - 1)
+    count -= width
+    if code == 257 then return out.toArray()
+    if code == 256
+      next = 258
+      width = 9
+      previous = -1
+    else
+      if code > next or code == next and previous < 0 then return out.toArray()
+      if previous >= 0 and next < 4096
+        before(next) = previous
+        size(next) = size(previous) + 1
+        last(next) = firstOf(before, if code == next then previous else code)
+        next += 1
+      if code >= next then return out.toArray()
+      put(code)
+      previous = code
+      if next + early >= 1 << width and width < 12 then width += 1
+  out.toArray()
+
+private firstOf(before: Array[int], code: int) -> byte
+  var c = code
+  while before(c) >= 0 do c = before(c)
+  byte(c)
+
+private fromHex(data: Array[byte]) -> Array[byte]
+  val end = data.indices.find(i -> data(i) == '>').getOrElse(data.length)
+  val digits = (0..<end).map(i -> hexOf(data(i))).filter(_ >= 0).toVector
+  (0..<(digits.length + 1) / 2).map(i ->
+    byte(digits(2 * i) * 16 + digits.lift(2 * i + 1).getOrElse(0))).toArray()
+
+private fromAscii85(data: Array[byte]) -> Array[byte]
+  val out = Buffer[byte]()
+  val group = Buffer[int]()
+  flush()
+    val count = group.length - 1
+    while group.length < 5 do group += 84
+    val n = group.foldLeft(long(0), (sum, digit) -> sum * long(85) + long(digit))
+    for i in 0..<count do out += byte(int(n >> long(24 - 8 * i) & long(255)))
+    group.clear()
+  for b in data
+    if b == '~' then break
+    if b == 'z' and group.isEmpty then out.addAll([0, 0, 0, 0])
+    else if '!' <= b <= 'u' then
+      group += int(b) - 33
+      if group.length == 5 then flush()
+  if group.length > 1 then flush()
+  out.toArray()
+
+private fromRuns(data: Array[byte]) -> Array[byte]
+  val out = Buffer[byte]()
+  var at = 0
+  while at < data.length
+    val n = int(data(at))
+    if n == 128 then return out.toArray()
+    if n < 128
+      for i in at + 1..math.min(at + 1 + n, data.length - 1) do out += data(i)
+      at += n + 2
+    else
+      if at + 1 < data.length then for _ in 1..257 - n do out += data(at + 1)
+      at += 2
+  out.toArray()

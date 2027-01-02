@@ -1,0 +1,211 @@
+module texish.typeset
+
+import avin.math
+import texish.engine.Param
+import texish.lang.{Outcome, Position, TexishError, Token, Value, failure, formatPoints}
+import texish.layout.{Box, Image, Matrix, frame, imageBox, sheet, transform}
+
+// Pages of a PDF file as pages of the document.
+private registerPdfPages(t: Typesetting) =
+  t.processor.register("includepdf", (_, place) -> includePdf(t, place))
+
+private val pdfOptions = [
+  "pages", "nup", "delta", "frame", "width", "height", "scale", "landscape", "fitpaper", "running",
+  "pagecommand", "firstpagecommand",
+]
+
+// How the pages of a file are put on those of the document.
+private data PdfLayout(
+    columns: int,
+    rows: int,
+    gaps: (real, real),
+    framed: bool,
+    size: ImageSize,
+    hasSize: bool,
+    landscape: bool,
+    fitsPaper: bool,
+)
+
+// `\includepdf[pages={1, 3-5, last}]{file.pdf}`: pages of a PDF file, each on a page of its own, as large as that is. The page that
+// is being filled ends before them, as with `\clearpage`.
+//
+// They are pages of the document and are counted, and have a head and a foot if they are `running`. What `pagecommand` has is
+// set on each, from the corner of the text on, and what `firstpagecommand` has on the first.
+private includePdf(t: Typesetting, place: Option[Position]) -> Outcome
+  val given = t.processor.optionsOf(
+    "includepdf",
+    pdfOptions,
+    place,
+    switches = ["frame", "landscape", "fitpaper", "running"],
+    asWritten = ["pages", "nup", "delta", "pagecommand", "firstpagecommand"],
+  )?
+  written(name: string) -> Result[string, TexishError] = given.written.get(name) match
+    Some(span) -> t.processor.evalTokensExpr(span.tokens, place).map(_.toString.trim)
+    None -> Ok("")
+  amount(name: string, what: string = "a dimension") -> Result[Option[real], TexishError] =
+    t.amountOption("includepdf", given, name, place, what)
+  val (columns, rows) = gridOf(written("nup")?, place)?
+  val size =
+    ImageSize(amount("width")?, amount("height")?, amount("scale", "a number")?.getOrElse(1.0))
+  val layout = PdfLayout(
+    columns,
+    rows,
+    gapsOf(t, written("delta")?, place)?,
+    given.isOn("frame"),
+    size,
+    ["width", "height", "scale"].exists(name -> given contains name),
+    given.isOn("landscape"),
+    given.isOn("fitpaper"),
+  )
+  val isRunning = given.isOn("running")
+  if isRunning and layout.fitsPaper
+    return failure(
+      raw"\includepdf: fitpaper makes a page that the head and the foot have no place on, so it goes without running",
+      place,
+    )
+  if layout.fitsPaper and not t.pages.hasSheetEach
+    return failure(
+      raw"\includepdf: fitpaper makes a page of another size, and \arrange puts several pages of one size on a sheet",
+      place,
+    )
+  val chosen = written("pages")?
+  val at = t.argumentPlace(place)
+  val found = readImage(t, "includepdf", place)?
+  if found.pages is not Some(all)
+    return failure(raw"\includepdf: this is an image and no PDF file; \includegraphics sets it", at)
+  val numbers = pageNumbers(chosen, all.count, found.file).mapErr(message ->
+    TexishError(raw"\includepdf: " + message, place))?
+  if t.engine.mode is ValueMode or t.handler.isRehearsal then return Ok(())
+  if not t.engine.isOnPage
+    return failure(
+      raw"\includepdf makes pages, and cannot stand in a box, in columns or in a formula",
+      place,
+    )
+  t.engine.fillPage()?
+  endColumn(t)?
+  command(name: string) -> Result[Option[Box], TexishError] = given.written.get(name) match
+    None -> Ok(None)
+    Some(span) -> detachedBox(t, span.tokens, Some(t.engine.params.number(Param.hsize))).map(Some)
+  for (group, i) in numbers.grouped(columns * rows).zipWithIndex
+    val images = Buffer[Image]()
+    for n in group
+      images += all
+        .page(n)
+        .mapErr(why -> TexishError(raw"\includepdf: " + s"'${found.file}' $why", place))?
+    val over = (if i == 0 then command("firstpagecommand")?.toVector else [])
+      ++ command("pagecommand")?.toVector
+    setPdfPage(t, images.toVector, layout, over, isRunning, place)?
+  Ok(())
+
+// Ships a page with `images` on it, and the boxes `over` them.
+private setPdfPage(
+    t: Typesetting,
+    images: Vector[Image],
+    layout: PdfLayout,
+    over: Vector[Box],
+    isRunning: bool,
+    place: Option[Position],
+) -> Outcome
+  val params = t.engine.params
+  val (columns, rows) = (layout.columns, layout.rows)
+  val (across, down) = (real(columns - 1) * layout.gaps.0, real(rows - 1) * layout.gaps.1)
+  own(image: Image) -> (real, real) =
+    val (width, height) = image.size.getOrElse((real(image.pixelWidth), real(image.pixelHeight)))
+    if layout.hasSize then layout.size.of(width, height) else (width, height)
+  val paper = params.paper
+  val (rule, _) = frameSizes(t)?
+  // the page as its content has it, before that is turned
+  val (width, height) =
+    if layout.fitsPaper
+      (
+        images.map(image -> own(image).0).max * real(columns) + across,
+        images.map(image -> own(image).1).max * real(rows) + down,
+      )
+    else if layout.landscape then (paper.1, paper.0)
+    else paper
+  val (cellWidth, cellHeight) = ((width - across) / real(columns), (height - down) / real(rows))
+  if cellWidth <= 0.0 or cellHeight <= 0.0
+    return failure(raw"\includepdf: the gaps of delta leave no room for the pages", place)
+  val parts = Buffer[(Box, real, real)]()
+  var widest = 0.0
+  for (image, i) in images.zipWithIndex
+    val (w, h) = own(image)
+    val scale =
+      if layout.hasSize or layout.fitsPaper then 1.0 else math.min(cellWidth / w, cellHeight / h)
+    val (wide, high) = (w * scale, h * scale)
+    widest = math.max(widest, math.max(wide - cellWidth, high - cellHeight))
+    val x = real(i rem columns) * (cellWidth + layout.gaps.0) + (cellWidth - wide) / 2.0
+    val y = real(i / columns) * (cellHeight + layout.gaps.1) + (cellHeight - high) / 2.0
+    parts += (imageBox(image, wide, high), x, y)
+    if layout.framed
+      // the line is inside the edge, so that it is seen where that is the edge of the paper
+      val inside = imageSpace(wide - 2.0 * rule, high - 2.0 * rule)
+      parts += (frame(inside, 0.0, rule, Some(t.engine.documentColor), None), x, y)
+  if widest > 0.01
+    t.handler.warning(
+      raw"\includepdf: "
+        + s"a page is ${formatPoints(real(math.round(widest * 10.0)) / 10.0)}pt larger than its place",
+      place,
+    )
+  val lying = sheet(width, height, parts.toVector)
+  val upright = if layout.landscape then transform(lying, quarterLeft) else lying
+  val size = if layout.landscape then (height, width) else (width, height)
+  val corner = (params.number(Param.hoffset), params.number(Param.voffset))
+  val whole =
+    sheet(size.0, size.1, [(upright, 0.0, 0.0)] ++ over.map(box -> (box, corner.0, corner.1)))
+  t.pages.deliverWhole(whole, size, isRunning, layout.landscape).mapErr(e ->
+    TexishError(e.message, e.position orElse place))
+
+private imageSpace(width: real, height: real) -> Box =
+  sheet(math.max(0.0, width), math.max(0.0, height), [])
+
+// The columns and rows that `nup` says, `2x3`, or 1 of each.
+private gridOf(text: string, place: Option[Position]) -> Result[(int, int), TexishError]
+  if text.isEmpty then return Ok((1, 1))
+  text.splitOnce("x").flatMap((columns, rows) ->
+    columns.trim.toIntOption.flatMap(a -> rows.trim.toIntOption.map(b -> (a, b)))) match
+    Some((columns, rows)) if 1 <= columns <= 20 and 1 <= rows <= 20 -> Ok((columns, rows))
+    _ -> failure(
+      raw"\includepdf: "
+        + s"nup is the columns and the rows of pages on one, such as 2x1, not '$text'",
+      place,
+    )
+
+// The gaps between the pages on one, across and down: one length for both, or two.
+private gapsOf(
+    t: Typesetting,
+    text: string,
+    place: Option[Position],
+) -> Result[(real, real), TexishError]
+  val lengths = Buffer[real]()
+  for word in text.words do lengths += t.lengthOf(word, raw"\includepdf delta", place)?
+  if lengths.exists(_ < 0.0)
+    return failure(raw"\includepdf: a gap of delta is not less than nothing", place)
+  lengths.toVector match
+    [] -> Ok((0.0, 0.0))
+    [both] -> Ok((both, both))
+    [across, down] -> Ok((across, down))
+    _ -> failure(raw"\includepdf: delta is one length, or one across and one down", place)
+
+// The numbers that `text` says of the pages of the file `file`, which has `count`: numbers and ranges with commas between them.
+// A range may go backwards, and one without a beginning or an end goes from the first page or to the last, which is called
+// `last`. Nothing is the first page.
+pageNumbers(text: string, count: int, file: string) -> Result[Vector[int], string]
+  if text.trim.isEmpty then return Ok([1])
+  val numbers = Buffer[int]()
+  one(written: string, usual: int) -> Result[int, string] =
+    val name = written.trim
+    if name.isEmpty then return Ok(usual)
+    val n =
+      if name == "last" then count
+      else
+        name.toIntOption.okOr(s"'$name' is no page: pages has numbers, ranges such as 3-5, and last, with commas between them")?
+    if 1 <= n <= count then Ok(n) else Err(noPage(file, n.toString, count))
+  for part in text.split(",")
+    if part.trim.isEmpty then return Err("there is nothing between two commas of pages")
+    part.replace("–", "-").splitOnce("-") match
+      Some((first, last)) ->
+        val (from, to) = (one(first, 1)?, one(last, count)?)
+        numbers.addAll(if from <= to then (from..to).toVector else (to..from).toVector.reverse)
+      None -> numbers += one(part, 1)?
+  Ok(numbers.toVector)

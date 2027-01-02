@@ -229,12 +229,31 @@ In the text a point is printed, `(4, 6)`, and so is a number; a list is not:
 
 | Command | What it does |
 |---|---|
-| `\includegraphics[width=0.5\linewidth]{bell.png}` | an image, PNG or JPEG, in a width; also `height` and `scale` |
+| `\includegraphics[width=0.5\linewidth]{bell.png}` | an image, PNG or JPEG, or a page of a PDF file, in a width; also `height` and `scale` |
+| `\includegraphics[page=3, width=3in]{report.pdf}` | a page of a PDF file, the first without `page`, as large as it is there unless a size is given. [More below](#a-page-of-a-pdf-file) |
 | `\includegraphics{bell.png}` | one at its own size, a pixel being `imageScaling` points, 1. `files:bell` is one that [the manifest names](projects.md#files-in-the-document), as in `\readgeojson` too |
 | `\defbitmap{mark}{8}{8}{1}{…}` | a small black image written in the document: its name, width and height in pixels, bits for each, and those in base64 |
 | `\usebitmap[width=10pt]{mark}` | sets it, in a `width`, a `height` or both. `\imagessupported` is 0 where no image can be shown |
 
 A file is looked for beside the file that names it and beside the document. In a [project](projects.md#naming-files) it is a path from the root, or from the chapter with `./`.
+
+### A page of a PDF file
+
+```texish
+The first page of the report, \includegraphics[height=60pt]{report.pdf}, and the second,
+\fbox{\includegraphics[page=2, height=60pt]{report.pdf}}.
+```
+
+To have pages of a file as pages of the document, see [`\includepdf`](pages.md#pages-of-a-pdf-file).
+
+- **In a PDF it is the page itself**: its lines stay lines, its text can be searched and copied, its fonts and colors are those it has. What
+  several pages of a file share, a font or a logo, is in the document once. What of a page is outside its CropBox is not shown, and a page that is
+  kept turned is set as it is shown.
+- **In a PNG it is drawn.** A font that is not in the file is shown in another, and a picture packed as JPEG 2000, JBIG2 or fax is a gray
+  place, as a shading made of patches is left out. A warning says so for each. In a PDF all of them are as they were.
+- **Links to an address work**, `https://…` and the like. Those to another page of its file, form fields, notes and the outline of the file are not taken over.
+- **A file with a password is an error**, also where it opens without asking, and so is a damaged one some of whose pages are lost. One whose
+  table alone is damaged is read.
 
 ## Maps
 

@@ -1,0 +1,134 @@
+module texish.pdf
+
+import avin.math
+
+// How the numbers of a color are to be read (ISO 32000-1, 8.6). Colors measured by a profile are taken for the plain ones
+// of as many components.
+data PdfColors
+  Gray
+  Rgb
+  Cmyk
+
+  // CIE L*a*b* with a white point and the limits of `a` and `b`.
+  Lab(white: Vector[real], range: Vector[real])
+
+  // A table of `count` colors of `base`, as they come out.
+  Indexed(table: Vector[(real, real, real)])
+
+  // Inks by their names, each color made of them by a function for `base`.
+  Inks(count: int, base: PdfColors, function: PdfFunction, areNone: bool)
+
+  // A pattern, and the colors for one that has none of its own.
+  Patterned(base: Option[PdfColors])
+
+impl PdfColors
+  // How many numbers a color has.
+  count -> int = self match
+    Gray | Indexed(_) -> 1
+    Rgb | Lab(_, _) -> 3
+    Cmyk -> 4
+    Inks(count, _, _, _) -> count
+    Patterned(base) -> base.fold(0, _.count)
+
+  // The color that there is before one is chosen.
+  first -> Vector[real] = self match
+    Cmyk -> [0.0, 0.0, 0.0, 1.0]
+    Inks(count, _, _, _) -> Vector.fill(count, 1.0)
+    _ -> Vector.fill(count, 0.0)
+
+  // The limits that the samples of an image in these colors are spread over, `most` being the largest sample.
+  limits(most: real) -> Vector[real] = self match
+    Indexed(_) -> [0.0, most]
+    Lab(_, range) -> [0.0, 100.0] ++ range
+    _ -> Vector.fill(count, [0.0, 1.0]).flatMap(pair -> pair)
+
+  // The red, green and blue, from 0 to 1, of the color with the numbers `c`.
+  toRgb(c: Vector[real]) -> (real, real, real)
+    if c.length < count then return (0.0, 0.0, 0.0)
+    self match
+      Gray -> (part(c(0)), part(c(0)), part(c(0)))
+      Rgb -> (part(c(0)), part(c(1)), part(c(2)))
+      Cmyk ->
+        val k = 1.0 - part(c(3))
+        ((1.0 - part(c(0))) * k, (1.0 - part(c(1))) * k, (1.0 - part(c(2))) * k)
+      Lab(white, _) -> fromLab(c, white)
+      Indexed(table) ->
+        if table.isEmpty then (0.0, 0.0, 0.0)
+        else table(math.max(0, math.min(table.length - 1, int(c(0)))))
+      Inks(_, base, function, _) -> base.toRgb(function at c)
+      Patterned(base) -> base.fold((0.0, 0.0, 0.0), _.toRgb(c))
+
+private part(x: real) -> real = math.max(0.0, math.min(1.0, x))
+
+private fromLab(c: Vector[real], white: Vector[real]) -> (real, real, real)
+  val m = (c(0) + 16.0) / 116.0
+  curve(t: real) -> real =
+    if t >= 6.0 / 29.0 then t * t * t else 108.0 / 841.0 * (t - 4.0 / 29.0)
+  // the white of the paper is the white of the screen, and the matrix is that of sRGB for a white of its own
+  val (x, y, z) = (
+    0.9505 * curve(m + c(1) / 500.0),
+    curve(m),
+    1.089 * curve(m - c(2) / 200.0),
+  )
+  gamma(v: real) -> real =
+    val u = part(v)
+    if u <= 0.0031308 then 12.92 * u else 1.055 * math.pow(u, 1.0 / 2.4) - 0.055
+  (
+    gamma(3.2406 * x - 1.5372 * y - 0.4986 * z),
+    gamma(-0.9689 * x + 1.8758 * y + 0.0415 * z),
+    gamma(0.0557 * x - 0.2040 * y + 1.0570 * z),
+  )
+
+impl PdfFile
+  // The colors that `value` names or describes, with the names that `resources` has for some.
+  colorsOf(value: PdfValue, resources: PdfValue, depth: int = 0) -> Option[PdfColors]
+    if depth > 8 then return None
+    inner(held: PdfValue) -> Option[PdfColors] = colorsOf(held, resources, depth + 1)
+    settled(value) match
+      PdfValue.Name(name) -> name match
+        "DeviceGray" | "G" | "CalGray" -> Some(Gray)
+        "DeviceRGB" | "RGB" | "CalRGB" -> Some(Rgb)
+        "DeviceCMYK" | "CMYK" -> Some(Cmyk)
+        "Pattern" -> Some(Patterned(None))
+        other -> entryOf(entryOf(resources, "ColorSpace"), other) match
+          PdfValue.Absent -> None
+          found -> inner(found)
+      PdfValue.Items(items) if items.nonEmpty ->
+        held(i: int) -> PdfValue = settled(items.lift(i).getOrElse(PdfValue.Absent))
+        held(0).asName.getOrElse("") match
+          "ICCBased" ->
+            entryOf(held(1), "N").asInt.getOrElse(0) match
+              1 -> Some(Gray)
+              3 -> if entryOf(held(1), "Alternate").asItems.headOption == Some(PdfValue.Name("Lab"))
+                then inner(entryOf(held(1), "Alternate")) else Some(Rgb)
+              4 -> Some(Cmyk)
+              _ -> inner(entryOf(held(1), "Alternate"))
+          "Lab" ->
+            val range = numbers(entryOf(held(1), "Range"))
+            Some(Lab(
+              numbers(entryOf(held(1), "WhitePoint")),
+              if range.length == 4 then range else [-100.0, 100.0, -100.0, 100.0],
+            ))
+          "Indexed" | "I" ->
+            val base = inner(held(1))?
+            val content = held(3) match
+              PdfValue.Text(bytes) -> bytes.toArray()
+              table -> data(table).ok?
+            val n = base.count
+            if n == 0 then return None
+            val limits = base.limits(255.0)
+            val count = math.min(held(2).asInt.getOrElse(255) + 1, content.length / n)
+            Some(Indexed((0..<count).map(i ->
+              base.toRgb((0..<n).map(k ->
+                val sample = real(int(content(i * n + k))) / 255.0
+                limits(2 * k) + sample * (limits(2 * k + 1) - limits(2 * k))).toVector)).toVector))
+          "Separation" | "DeviceN" ->
+            val names = held(1) match
+              PdfValue.Items(names) -> names
+              name -> [name]
+            val areNone = names.forall(name -> settled(name) == PdfValue.Name("None"))
+            Some(Inks(names.length, inner(held(2))?, functionOf(held(3))?, areNone))
+          "Pattern" -> Some(Patterned(items.lift(1).flatMap(inner)))
+          // the names of plain ones may stand in brackets too
+          _ -> inner(held(0))
+      _ -> None

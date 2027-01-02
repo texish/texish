@@ -1,0 +1,368 @@
+module texish.render
+
+import avin.c.ByteBlock
+import avin.collections.mutable
+import avin.math
+import dev.avinlang.cairo
+import dev.avinlang.freetype
+import texish.pdf.{PdfFile, PdfScanner, PdfValue, charIn, charOfGlyph, glyphName, scannerOf}
+
+// A character of a text on a page of a PDF file: the glyph that it is drawn with, how far the next is from it where the
+// font is 1 high, and whether it is the space that `Tw` widens.
+private data PdfGlyph(glyph: int, advance: real, isSpace: bool)
+
+// A font of a PDF file. `face` draws its glyphs. A font whose glyphs are drawn as pages are has none, and `drawings`
+// instead.
+private class PdfFont(
+    val face: Option[cairo.FontFace],
+    val drawings: Option[PdfDrawings],
+    private val isWide: bool,
+    private val glyphOf: int -> int,
+    private val advanceOf: int -> real,
+    private val codes: Array[byte] -> Vector[(int, int)],
+)
+  private val known = mutable.Map[int, PdfGlyph]()
+
+  // The glyphs for the codes in `text`. That of a font with drawings is the code.
+  glyphs(text: Array[byte]) -> Vector[PdfGlyph] = codes(text).map((code, length) ->
+    known.get(code) match
+      Some(found) -> found
+      None ->
+        val made = PdfGlyph(glyphOf(code), advanceOf(code), length == 1 and code == 32)
+        known(code) = made
+        made)
+
+// The glyphs of a font that are drawn by commands like those of a page: the stream for each code, the matrix that they are
+// drawn through, and the resources of the font.
+private class PdfDrawings(
+    val streams: int -> Option[PdfValue],
+    val matrix: Vector[real],
+    val resources: PdfValue,
+)
+
+// The fonts of `file`, each opened once. `report` is told of what cannot be drawn as it is.
+private class PdfFonts(file: PdfFile, report: string -> unit)
+  private val opened = mutable.Map[int, Option[PdfFont]]()
+  private lazy val library: Option[freetype.Library] = freetype.library().ok
+
+  // The bytes of the fonts that are open, which are read for as long as they are.
+  private val held = Buffer[(ByteBlock, freetype.Face)]()
+
+  // The font that `value` refers to.
+  font(value: PdfValue) -> Option[PdfFont] = value match
+    PdfValue.Reference(number, _) -> opened.get(number) match
+      Some(found) -> found
+      None ->
+        val made = make(file.settled(value))
+        opened(number) = made
+        made
+    _ -> make(value)
+
+  private make(font: PdfValue) -> Option[PdfFont] = file.entryOf(font, "Subtype") match
+    PdfValue.Name("Type0") -> composite(font)
+    PdfValue.Name("Type3") -> Some(drawn(font))
+    PdfValue.Absent -> None
+    _ -> simple(font)
+
+  // The face in the file of the font that `descriptor` describes.
+  private faceIn(descriptor: PdfValue) -> Option[freetype.Face]
+    val program = ["FontFile", "FontFile2", "FontFile3"]
+      .map(key -> file.entryOf(descriptor, key)).find(_ != PdfValue.Absent)?
+    val bytes = file.data(program).ok?
+    val block = ByteBlock(bytes.length)
+    block.write(0, bytes)
+    val face = library?.openMemoryFace(block).ok?
+    held += (block, face)
+    Some(face)
+
+  private nameOf(font: PdfValue) -> string =
+    val name = file.entryOf(font, "BaseFont").asName.getOrElse("")
+    // a part of a font has six letters and a plus before its name
+    if name.indexOf("+") == 6 then name.drop(7) else name
+
+  // A font of one byte for each character.
+  private simple(font: PdfValue) -> Option[PdfFont]
+    val descriptor = file.entryOf(font, "FontDescriptor")
+    val face = faceIn(descriptor)
+    val encoding = file.entryOf(font, "Encoding")
+    val base = encoding.asName.orElse(file.entryOf(encoding, "BaseEncoding").asName)
+    val names = differences(encoding)
+    val first = file.entryOf(font, "FirstChar").asInt.getOrElse(0)
+    val widths =
+      file.entryOf(font, "Widths").asItems.map(width -> file.settled(width).asNumber.getOrElse(0.0))
+    val missing = file.entryOf(descriptor, "MissingWidth").asNumber.getOrElse(0.0)
+    val one = (text: Array[byte]) -> text.map(b -> (int(b), 1)).toVector
+    given(code: int) -> Option[real] =
+      if widths.isEmpty then None else Some(widths.lift(code - first).getOrElse(missing) / 1000.0)
+    face match
+      Some(open) ->
+        val isSymbolic = (file.entryOf(descriptor, "Flags").asInt.getOrElse(0) & 4) != 0
+        val isTrueType = open.isSfnt() and not open.hasGlyphNames()
+          or file.entryOf(descriptor, "FontFile2") != PdfValue.Absent
+        val find =
+          if isTrueType
+            trueTypeGlyph(open, base, names, isSymbolic)
+          else
+            namedGlyph(open, base, names)
+        Some(PdfFont(
+          Some(cairo.fontFace(open, freetype.LoadFlags.noHinting).ok?),
+          None,
+          false,
+          find,
+          code -> given(code).getOrElse(0.0),
+          one,
+        ))
+      None ->
+        val other =
+          Substitute.of(nameOf(font), file.entryOf(descriptor, "Flags").asInt.getOrElse(0))?
+        report(s"the font ${nameOf(font)} is not in the file, and another is shown for it")
+        charFor(code: int) -> char =
+          names
+            .get(code)
+            .flatMap(charOfGlyph)
+            .orElse(charIn(base.getOrElse("StandardEncoding"), code))
+            .getOrElse(' ')
+        Some(PdfFont(
+          Some(other.face),
+          None,
+          false,
+          code -> other glyph charFor(code),
+          code -> given(code).getOrElse(other advance charFor(code)),
+          one,
+        ))
+
+  // The names of glyphs that an encoding has for some codes.
+  private differences(encoding: PdfValue) -> Map[int, string]
+    val names = Buffer[(int, string)]()
+    var code = 0
+    for item in file.entryOf(encoding, "Differences").asItems do file.settled(item) match
+      PdfValue.Name(name) ->
+        names += (code, name)
+        code += 1
+      value -> code = value.asInt.getOrElse(code)
+    names.toMap
+
+  // How a font with names for its glyphs finds one: by the name that the encoding has for the code, or else by the code in
+  // the encoding of the font itself.
+  private namedGlyph(
+      face: freetype.Face,
+      base: Option[string],
+      names: Map[int, string],
+  ) -> int -> int
+    val own = [
+      freetype.Encoding.AdobeCustom,
+      freetype.Encoding.AdobeStandard,
+      freetype.Encoding.AdobeLatin1,
+      freetype.Encoding.AdobeExpert,
+    ]
+    val hasOwn = own.exists(encoding -> face.selectCharmap(encoding).isOk)
+    builtIn(code: int) -> int = if hasOwn then face.codeIndex(long(code)) else 0
+    code ->
+      names.get(code).map(face.nameIndex).filter(_ != 0)
+        .orElse(names
+          .get(code)
+          .flatMap(charOfGlyph)
+          .flatMap(glyphName)
+          .map(face.nameIndex)
+          .filter(_ != 0))
+        .orElse(base
+          .flatMap(name -> charIn(name, code))
+          .flatMap(glyphName)
+          .map(face.nameIndex)
+          .filter(_ != 0))
+        .getOrElse(if names contains code then 0 else builtIn(code))
+
+  // The same for a TrueType font, which has tables from codes to glyphs and may have no names.
+  private trueTypeGlyph(
+      face: freetype.Face,
+      base: Option[string],
+      names: Map[int, string],
+      isSymbolic: bool,
+  ) -> int -> int
+    by(encoding: freetype.Encoding, code: int) -> int =
+      if face.selectCharmap(encoding).isOk then face.codeIndex(long(code)) else 0
+    ofCode(code: int) -> int =
+      [
+        () -> by(freetype.Encoding.MsSymbol, 0xf000 + code),
+        () -> by(freetype.Encoding.MsSymbol, code),
+        () -> by(freetype.Encoding.AppleRoman, code),
+        () -> by(freetype.Encoding.Unicode, 0xf000 + code),
+      ].map(find -> find()).find(_ != 0).getOrElse(0)
+    ofChar(code: int) -> int =
+      val name = names.get(code)
+      name.flatMap(charOfGlyph).orElse(charIn(base.getOrElse("StandardEncoding"), code))
+        .map(c -> by(freetype.Encoding.Unicode, int(c))).filter(_ != 0)
+        .orElse(name.map(face.nameIndex)).getOrElse(0)
+    val isNamed = names.nonEmpty or base.isDefined
+    code ->
+      val (here, there) =
+        if isSymbolic or not isNamed
+          (ofCode(code), () -> ofChar(code))
+        else
+          (ofChar(code), () -> ofCode(code))
+      if here != 0 then here else there()
+
+  // A font whose characters have codes of several bytes.
+  private composite(font: PdfValue) -> Option[PdfFont]
+    val inner = file.settled(file.entryOf(font, "DescendantFonts").asItems.headOption?)
+    val descriptor = file.entryOf(inner, "FontDescriptor")
+    val map = file.entryOf(font, "Encoding") match
+      PdfValue.Name(name) if name.startsWith("Identity") -> PdfCodes.identity
+      PdfValue.Name(name) ->
+        report(s"the text in the encoding $name is not shown, which is not in the file")
+        return None
+      stream -> PdfCodes.of(file.data(stream).ok?)
+    val usual = file.entryOf(inner, "DW").asNumber.getOrElse(1000.0)
+    val widths = widthsOf(file.entryOf(inner, "W").asItems.map(file.settled))
+    if faceIn(descriptor) is not Some(face)
+      report(s"the text in the font ${nameOf(font)} is not shown, which is not in the file")
+      return None
+    val toGlyph = file.entryOf(inner, "CIDToGIDMap") match
+      PdfValue.Stream(_, _, _) ->
+        val data = file.data(file.entryOf(inner, "CIDToGIDMap")).ok?
+        (cid: int) -> if 2 * cid + 1 < data.length then int(data(2 * cid)) * 256 + int(data(2 * cid + 1)) else 0
+      _ -> (cid: int) -> cid
+    Some(PdfFont(
+      Some(cairo.fontFace(face, freetype.LoadFlags.noHinting).ok?),
+      None,
+      true,
+      toGlyph,
+      cid -> widths.getOrElse(cid, usual) / 1000.0,
+      map.read,
+    ))
+
+  // Widths as a composite font has them: `c [w w]` for the characters from `c` on, and `a b w` for those from `a` to `b`.
+  private widthsOf(items: Vector[PdfValue]) -> Map[int, real]
+    val widths = Buffer[(int, real)]()
+    var i = 0
+    while i + 1 < items.length
+      val first = items(i).asInt.getOrElse(0)
+      items(i + 1) match
+        PdfValue.Items(each) ->
+          for (width, k) in each.zipWithIndex
+            widths += (first + k, file.settled(width).asNumber.getOrElse(0.0))
+          i += 2
+        last ->
+          val width = items.lift(i + 2).flatMap(_.asNumber).getOrElse(0.0)
+          for cid in first..math.min(last.asInt.getOrElse(0), 0xffff) do widths += (cid, width)
+          i += 3
+    widths.toMap
+
+  private drawn(font: PdfValue) -> PdfFont
+    val names = differences(file.entryOf(font, "Encoding"))
+    val streams = file.entryOf(font, "CharProcs").asEntries
+    val given = file.numbers(file.entryOf(font, "FontMatrix"))
+    val matrix = if given.length == 6 then given else [0.001, 0.0, 0.0, 0.001, 0.0, 0.0]
+    val first = file.entryOf(font, "FirstChar").asInt.getOrElse(0)
+    val widths = file.numbers(file.entryOf(font, "Widths"))
+    PdfFont(
+      None,
+      Some(PdfDrawings(
+        code -> names.get(code).flatMap(name -> streams.get(name)),
+        matrix,
+        file.entryOf(font, "Resources"),
+      )),
+      false,
+      code -> code,
+      code -> widths.lift(code - first).getOrElse(0.0) * matrix(0),
+      text -> text.map(b -> (int(b), 1)).toVector,
+    )
+
+// A typeface of the machine for one that a PDF file names and does not have in it.
+private class Substitute(val face: cairo.FontFace, measure: cairo.ScaledFont)
+  glyph(c: char) -> int = glyphs(c).headOption.fold(0, glyph -> int(glyph.index))
+
+  // How wide `c` is where the font is 1 high.
+  advance(c: char) -> real =
+    if glyphs(c).isEmpty then 0.0 else measure.glyphExtents(glyphs(c).toArray()).xAdvance
+
+  private glyphs(c: char) -> Vector[cairo.Glyph] =
+    measure.textToGlyphs(c.toString).ok.fold([], _.toVector)
+
+private object Substitute
+  // The one most like the font `name`, whose descriptor has `flags`.
+  of(name: string, flags: int) -> Option[Substitute]
+    val plain = name.toLower
+    says(words: string*) -> bool = words.exists(word -> plain.contains(word))
+    val family =
+      if says("courier", "mono") or (flags & 1) != 0 then "Courier"
+      else if says("symbol") then "Symbol"
+      else if says("dingbat") then "Zapf Dingbats"
+      else if says(
+        "times", "roman", "serif", "georgia", "garamond"
+      ) or (flags & 2) != 0 then "Times"
+      else "Helvetica"
+    val slant =
+      if says("italic", "oblique") or (flags & 64) != 0
+        cairo.FontSlant.Italic
+      else
+        cairo.FontSlant.Upright
+    val weight = if says("bold", "black") then cairo.FontWeight.Bold else cairo.FontWeight.Regular
+    val face = cairo.toyFontFace(family, slant, weight).ok?
+    val options = cairo.fontOptions().ok?
+    options.setHintMetrics(cairo.HintMetrics.Off)
+    val whole = cairo.identityMatrix()
+    Some(Substitute(face, cairo.scaledFont(face, whole, whole, options).ok?))
+
+// How the bytes of a text are parted into codes, and the number that the font has for each character.
+private class PdfCodes(
+    private val lengths: Vector[(int, int, int)],
+    private val single: Map[int, int],
+    private val ranges: Vector[(int, int, int)],
+)
+  // The characters of `text`, each with the bytes its code has.
+  read(text: Array[byte]) -> Vector[(int, int)]
+    val out = Buffer[(int, int)]()
+    var at = 0
+    while at < text.length
+      var (code, length) = (0, 0)
+      var isWhole = false
+      while not isWhole and length < 4 and at + length < text.length
+        code = code * 256 + int(text(at + length))
+        length += 1
+        isWhole = lengths.exists((n, low, high) -> n == length and low <= code <= high)
+      if not isWhole then length = lengths.map(_.0).minOption.getOrElse(1)
+      at += length
+      out += (numberOf(code), length)
+    out.toVector
+
+  private numberOf(code: int) -> int =
+    single.get(code).orElse(ranges.find((low, high, _) -> low <= code <= high).map((low, _, first) ->
+      first + code - low)).getOrElse(if ranges.isEmpty and single.isEmpty then code else 0)
+
+private object PdfCodes
+  // Two bytes, which are the number.
+  val identity: PdfCodes = PdfCodes([(2, 0, 0xffff)], {}, [])
+
+  // The codes that the program `content` says.
+  of(content: Array[byte]) -> PdfCodes
+    val lengths = Buffer[(int, int, int)]()
+    val single = Buffer[(int, int)]()
+    val ranges = Buffer[(int, int, int)]()
+    val scanner = scannerOf(content)
+    val held = Buffer[PdfValue]()
+    codeOf(value: PdfValue) -> int = value match
+      PdfValue.Text(bytes) -> bytes.take(3).foldLeft(0, (n, b) -> n * 256 + int(b))
+      _ -> value.asInt.getOrElse(0)
+    while scanner.next() is Some(value) do value match
+      PdfValue.Word(word) ->
+        word match
+          "endcodespacerange" -> for pair in held.toVector.grouped(2) do pair.toVector match
+            [PdfValue.Text(low), high] -> lengths += (
+              low.length,
+              codeOf(PdfValue.Text(low)),
+              codeOf(high),
+            )
+            _ -> ()
+          "endcidchar" -> for pair in held.toVector.grouped(2)
+            if pair.length == 2 then single += (codeOf(pair(0)), codeOf(pair(1)))
+          "endcidrange" -> for row in held.toVector.grouped(3)
+            if row.length == 3 then ranges += (codeOf(row(0)), codeOf(row(1)), codeOf(row(2)))
+          _ -> ()
+        held.clear()
+      _ -> held += value
+    PdfCodes(
+      if lengths.isEmpty then [(2, 0, 0xffff)] else lengths.toVector,
+      single.toMap,
+      ranges.toVector,
+    )

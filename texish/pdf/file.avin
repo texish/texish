@@ -1,0 +1,343 @@
+module texish.pdf
+
+import avin.collections.mutable
+import avin.math
+
+// Where an object of a PDF file is: at an offset, or the one counted from 0 of those in the stream that is another object.
+private data ObjectPlace
+  At(offset: int)
+  Within(stream: int, index: int)
+
+// A PDF file (ISO 32000-1), read object by object as they are asked for. A file whose table of objects is damaged is read
+// by looking for the objects themselves.
+class PdfFile private (
+    val bytes: Array[byte],
+    private val places: mutable.Map[int, ObjectPlace],
+    private val trailer: Map[string, PdfValue],
+)
+  // What messages call the file.
+  var name = "a PDF file"
+
+  private val known = mutable.Map[int, PdfValue]()
+
+  // The objects in each stream of objects that has been opened, by their numbers.
+  private val opened = mutable.Map[int, Vector[(int, PdfValue)]]()
+
+  // The object of the number `n`, which is absent where the file has none.
+  objectOf(n: int) -> PdfValue = known.get(n) match
+    Some(value) -> value
+    None ->
+      // one that is read while it is asked for again leads nowhere
+      known(n) = PdfValue.Absent
+      val value = places.get(n) match
+        Some(At(offset)) ->
+          objectAt(bytes, offset, length -> settled(length))
+            .filter(_.0 == n)
+            .fold(PdfValue.Absent, _.1)
+        Some(Within(stream, index)) ->
+          val objects = objectsIn(stream)
+          objects
+            .lift(index)
+            .filter(_.0 == n)
+            .orElse(objects.find(_.0 == n))
+            .fold(PdfValue.Absent, _.1)
+        None -> PdfValue.Absent
+      known(n) = value
+      value
+
+  // `value` itself, or the object that it refers to.
+  settled(value: PdfValue) -> PdfValue
+    var found = value
+    for _ in 1..20
+      if found is PdfValue.Reference(number, _) then found = objectOf(number) else return found
+    PdfValue.Absent
+
+  // The value of `key` among `entries`, settled.
+  entry(entries: Map[string, PdfValue], key: string) -> PdfValue =
+    settled(entries.getOrElse(key, PdfValue.Absent))
+
+  // The entry `key` of what `value` is or refers to.
+  entryOf(value: PdfValue, key: string) -> PdfValue = entry(settled(value).asEntries, key)
+
+  // The numbers that `value` has, or none where it has anything else.
+  numbers(value: PdfValue) -> Vector[real]
+    val items = settled(value).asItems.map(item -> settled(item).asNumber)
+    if items.forall(_.isDefined) then items.flatMap(n -> n) else []
+
+  private objectsIn(stream: int) -> Vector[(int, PdfValue)] = opened.get(stream) match
+    Some(found) -> found
+    None ->
+      opened(stream) = []
+      val value = objectOf(stream)
+      val found = data(value).ok.fold([], content ->
+        objectsOf(content, entryOf(value, "N").asInt.getOrElse(0), entryOf(value, "First").asInt.getOrElse(0)))
+      opened(stream) = found
+      found
+
+  // The data of the stream `value` as its filters have left it.
+  packed(value: PdfValue) -> Array[byte] = settled(value) match
+    PdfValue.Stream(_, start, length) -> bytes.slice(start, start + length)
+    _ -> []
+
+  // The data of the stream `value`, its filters undone.
+  data(value: PdfValue) -> Result[Array[byte], string] = unpacked(value).flatMap((content, filter) ->
+    filter match
+      Some(name) -> Err(s"has data packed as $name, which cannot be read")
+      None -> Ok(content))
+
+  // The same as far as the filter of an image, if there is one, whose name is beside it.
+  unpacked(value: PdfValue) -> Result[(Array[byte], Option[string]), string]
+    val entries = settled(value).asEntries
+    unpackedBy(packed(value), entries)
+
+  // `content` with the filters that `entries` names undone.
+  unpackedBy(
+      content: Array[byte],
+      entries: Map[string, PdfValue],
+  ) -> Result[(Array[byte], Option[string]), string]
+    many(key: string, short: string) -> Vector[PdfValue] =
+      entry(entries, if entries contains key then key else short) match
+        PdfValue.Items(items) -> items.map(settled)
+        PdfValue.Absent -> []
+        one -> [one]
+    val (names, settings) = (many("Filter", "F"), many("DecodeParms", "DP"))
+    var data = content
+    for (filter, i) in names.zipWithIndex
+      val name = filter.asName.getOrElse("")
+      if name != "Crypt"
+        val says = settings.lift(i).fold({}, _.asEntries).map((key, held) -> (key, settled(held)))
+        undone(data, name, says) match
+          Some(Ok(plain)) -> data = plain
+          Some(Err(why)) -> return Err(s"has a damaged stream: $why")
+          None -> return Ok((data, Some(name)))
+    Ok((data, None))
+
+  // The entries of the catalog.
+  catalog -> Map[string, PdfValue] = entry(trailer, "Root").asEntries
+
+  // The pages in their order, or why they are not known.
+  lazy val pages: Result[Vector[PdfPage], string] = readPages()
+
+  private readPages() -> Result[Vector[PdfPage], string]
+    val found = Buffer[PdfPage]()
+    val seen = mutable.Set[int]()
+    var isBroken = false
+    // Pages have from those above them in the tree what they do not say themselves.
+    walk(node: PdfValue, above: Map[string, PdfValue], depth: int)
+      if node is PdfValue.Reference(number, _) and not seen.add(number) or depth > 100
+        isBroken = true
+        return ()
+      val entries = settled(node).asEntries
+      var held = above
+      for key in ["Resources", "MediaBox", "CropBox", "Rotate"]
+        if entries.get(key) is Some(value) then held = held.updated(key, value)
+      if entry(entries, "Kids") is PdfValue.Items(kids) then
+        for kid in kids do walk(kid, held, depth + 1)
+      elif entries.isEmpty then isBroken = true
+      else
+        val page = PdfPage(self, held ++ entries)
+        if page.contents.exists(stream -> settled(stream) is not PdfValue.Stream(_, _, _))
+          isBroken = true
+        found += page
+    walk(catalog.getOrElse("Pages", PdfValue.Absent), {}, 0)
+    if isBroken then Err("is a damaged PDF file: some of its pages are lost")
+    elif found.isEmpty then Err("is a PDF file without pages")
+    else Ok(found.toVector)
+
+object PdfFile
+  // The file with the contents `bytes`, which messages call `name`. An `Err` says what is wrong, as it follows that name.
+  open(bytes: Array[byte], name: string = "a PDF file") -> Result[PdfFile, string]
+    val file = throughTable(bytes)
+      .filter(file -> file.isEncrypted or file.pages.isOk)
+      .getOrElse(throughObjects(bytes))
+    file.name = name
+    if file.isEncrypted
+      Err("is an encrypted PDF file, which is not read: save it without its password first")
+    elif file.catalog.isEmpty then Err("is a damaged PDF file: there is no catalog in it")
+    else file.pages.map(_ -> file)
+
+  // The file by its tables, from the last back to the first. None where there is anything wrong with them.
+  private throughTable(bytes: Array[byte]) -> Option[PdfFile]
+    val places = mutable.Map[int, ObjectPlace]()
+    val freed = mutable.Set[int]()
+    var trailer = Map.empty[string, PdfValue]()
+    val from = lastOf(bytes, "startxref")?
+    val waiting = Buffer[int]()
+    waiting += PdfScanner(bytes, from + 9, bytes.length).next()?.asInt?
+    val seen = mutable.Set[int]()
+    while waiting.nonEmpty
+      val at = waiting.remove(0)
+      if seen.add(at)
+        if not (0 <= at < bytes.length) then return None
+        val scanner = PdfScanner(bytes, at, bytes.length)
+        val says =
+          if scanner.next() == Some(PdfValue.Word("xref")) then readTable(scanner, places, freed)?
+          else readPackedTable(bytes, at, places, freed)?
+        for key in ["XRefStm", "Prev"]
+          if says.get(key).flatMap(_.asInt) is Some(other) then waiting += other
+        trailer = says ++ trailer
+    Some(PdfFile(bytes, places, trailer))
+
+  // The places in a table that is written out, and what the trailer below it says.
+  private readTable(
+      scanner: PdfScanner,
+      places: mutable.Map[int, ObjectPlace],
+      freed: mutable.Set[int],
+  ) -> Option[Map[string, PdfValue]]
+    loop
+      scanner.next()? match
+        PdfValue.Word("trailer") -> return scanner.next().map(_.asEntries)
+        first ->
+          val (start, count) = (first.asInt?, scanner.next()?.asInt?)
+          for n in start..<start + count
+            val offset = scanner.next()?.asInt?
+            _ = scanner.next()?
+            scanner.next()? match
+              PdfValue.Word("n") ->
+                if not (places contains n) and not (freed contains n) then places(n) = At(offset)
+              PdfValue.Word("f") -> if not (places contains n) then _ = freed.add(n)
+              _ -> return None
+    None
+
+  // The same of a table that is a stream.
+  private readPackedTable(
+      bytes: Array[byte],
+      at: int,
+      places: mutable.Map[int, ObjectPlace],
+      freed: mutable.Set[int],
+  ) -> Option[Map[string, PdfValue]]
+    val value = objectAt(bytes, at, length -> length)?.1
+    val entries = value.asEntries
+    if entries.get("Type") != Some(PdfValue.Name("XRef")) then return None
+    val rows = PdfFile(bytes, mutable.Map[int, ObjectPlace](), {}).data(value).ok?
+    val widths = entries.get("W")?.asItems.flatMap(_.asInt)
+    if widths.length != 3 or widths.exists(w -> w < 0 or w > 8) then return None
+    val size = entries.get("Size").flatMap(_.asInt).getOrElse(0)
+    val index = entries.get("Index").fold([0, size], _.asItems.flatMap(_.asInt))
+    var from = 0
+    field(width: int, usual: long) -> long
+      if width == 0 then return usual
+      val n = (from..<from + width)
+        .foldLeft(long(0), (sum, i) -> sum << 8 | long(int(bytesAt(rows, i))))
+      from += width
+      n
+    for pair in index.grouped(2)
+      for n in pair(0)..<pair(0) + pair.lift(1).getOrElse(0)
+        if from + widths.sum > rows.length then return Some(entries)
+        val (kind, a, b) = (field(widths(0), 1), field(widths(1), 0), field(widths(2), 0))
+        if not (places contains n) and not (freed contains n) and 0 <= a < long(bytes.length)
+          kind match
+            0 -> _ = freed.add(n)
+            1 -> places(n) = At(int(a))
+            2 -> places(n) = Within(int(a), int(math.min(b, long(1_000_000))))
+            _ -> ()
+    Some(entries)
+
+  // The file by the objects that are found in it, the later of two with one number being the one that counts.
+  private throughObjects(bytes: Array[byte]) -> PdfFile
+    val places = mutable.Map[int, ObjectPlace]()
+    var trailer = Map.empty[string, PdfValue]()
+    val streams = Buffer[int]()
+    for at in 0..<bytes.length
+      val isFirst = at == 0
+        or isSpace(bytes(at - 1))
+        or bytes(at - 1) == 'j'
+        or bytes(at - 1) == 'f'
+      if isFirst and '0' <= bytes(at) <= '9' and headOf(bytes, at) is Some((n, _))
+        places(n) = At(at)
+        if objectAt(bytes, at, length -> length) is Some((_, value))
+          value.asEntries.get("Type") match
+            Some(PdfValue.Name("ObjStm")) -> streams += n
+            Some(PdfValue.Name("XRef")) -> trailer = trailer ++ value.asEntries
+            Some(PdfValue.Name("Catalog")) ->
+              trailer = trailer.updated("Root", PdfValue.Reference(n, 0))
+            _ -> ()
+      elif isFirst and bytes(at) == 't' and startsAt(bytes, at, "trailer")
+        PdfScanner(bytes, at + 7, bytes.length)
+          .next()
+          .foreach(says -> trailer = trailer ++ says.asEntries)
+    val file = PdfFile(bytes, places, trailer)
+    for stream in streams
+      for ((n, value), index) in file.objectsIn(stream).zipWithIndex
+        if not (places contains n)
+          places(n) = Within(stream, index)
+          if (value.asEntries.get("Type") == Some(PdfValue.Name("Catalog"))
+              and not (trailer contains "Root"))
+            trailer = trailer.updated("Root", PdfValue.Reference(n, 0))
+    PdfFile(bytes, places, trailer)
+
+impl PdfFile
+  // Whether it can be read only by who has its password, or by a program that knows the empty one.
+  private isEncrypted -> bool = trailer.get("Encrypt").exists(_ != PdfValue.Absent)
+
+private bytesAt(bytes: Array[byte], i: int) -> byte = if i < bytes.length then bytes(i) else 0
+
+// The number of the object that begins at `at`, and where its value begins.
+private headOf(bytes: Array[byte], at: int) -> Option[(int, int)]
+  val scanner = PdfScanner(bytes, at, math.min(bytes.length, at + 40), hasReferences = false)
+  val number = scanner.next()?.asInt?
+  _ = scanner.next()?.asInt?
+  scanner.skipSpace()
+  if startsAt(bytes, scanner.at, "obj") then Some((number, scanner.at + 3)) else None
+
+// The object that begins at `at`, and its number. `settle` finds the length of a stream that is written elsewhere.
+private objectAt(
+    bytes: Array[byte],
+    at: int,
+    settle: PdfValue -> PdfValue,
+) -> Option[(int, PdfValue)]
+  val (number, from) = headOf(bytes, at)?
+  val scanner = PdfScanner(bytes, from, bytes.length)
+  val value = scanner.next()?
+  value match
+    PdfValue.Entries(entries) ->
+      scanner.skipSpace()
+      if not startsAt(bytes, scanner.at, "stream") then return Some((number, value))
+      var start = scanner.at + 6
+      if bytesAt(bytes, start) == '\r' then start += 1
+      if bytesAt(bytes, start) == '\n' then start += 1
+      val said = settle(entries.getOrElse("Length", PdfValue.Absent)).asInt
+      val length = said
+        .filter(n -> n >= 0 and n <= bytes.length - start and endsStream(bytes, start + n))
+        .getOrElse(lengthFrom(bytes, start))
+      Some((number, PdfValue.Stream(entries, start, length)))
+    _ -> Some((number, value))
+
+private endsStream(bytes: Array[byte], at: int) -> bool
+  var i = at
+  while i < bytes.length and isSpace(bytes(i)) do i += 1
+  startsAt(bytes, i, "endstream")
+
+// How long a stream is that does not say so rightly: up to its `endstream`, and the end of the line before that.
+private lengthFrom(bytes: Array[byte], start: int) -> int
+  var end = start
+  while end < bytes.length and not (bytes(end) == 'e' and startsAt(bytes, end, "endstream"))
+    end += 1
+  if end > start and bytes(end - 1) == '\n' then end -= 1
+  if end > start and bytes(end - 1) == '\r' then end -= 1
+  end - start
+
+// The objects in the data of a stream of `count`, whose numbers and places are before `first`.
+private objectsOf(content: Array[byte], count: int, first: int) -> Vector[(int, PdfValue)]
+  val scanner = PdfScanner(content, 0, math.min(first, content.length), hasReferences = false)
+  val heads = Buffer[(int, int)]()
+  while heads.length < count and scanner.next().flatMap(_.asInt) is Some(number)
+    heads += (number, scanner.next().flatMap(_.asInt).getOrElse(0))
+  heads.map((number, offset) ->
+    (
+      number,
+      PdfScanner(content, first + math.max(0, offset), content.length)
+        .next()
+        .getOrElse(PdfValue.Absent),
+    )
+  ).toVector
+
+private startsAt(bytes: Array[byte], at: int, word: string) -> bool
+  val sought = word.bytes
+  at + sought.length <= bytes.length and sought.indices.forall(i -> bytes(at + i) == sought(i))
+
+private lastOf(bytes: Array[byte], word: string) -> Option[int] =
+  (math.max(0, bytes.length - 2048)..<bytes.length)
+    .filter(at -> startsAt(bytes, at, word))
+    .toVector
+    .lastOption
