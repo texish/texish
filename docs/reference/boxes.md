@@ -110,7 +110,7 @@ braces. A stop or a comma straight after it is of the text:
 | `\isvoid name` | whether there is no box of the name |
 | `\vsplit name [to=100pt]` | cuts so much from the top of it, as at the end of a page. Where even the first line is higher, that is the piece. A figure at a margin in it counts as far down as it reaches: where it has no room the cut is above it, and if there is no place above it, the piece is as high as the figure. `minlines=2` is the fewest lines on either side, and `room=200pt` what the piece and its footnotes may take of the page together |
 | `\noteroom name` `\noteheight name` | how high the footnotes in it are at the foot of this page, below those that are there, and of a page that has no others. `\noteheight` is the same everywhere; `\noteroom` is asked between paragraphs, and is 0pt in a paragraph or a box, which is on no page yet |
-| `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment |
+| `\beginvbox name` … `\endvbox` | keeps what stands between them, for an environment. What is opened between them, a brace or another such pair, is closed between them |
 | `\boxparts name` | what is in it, as a list of maps for a macro to look at. Each has `kind`, `x`, `y`, `width`, `height`, `depth`, and more by its kind |
 
 A name is a letter, and after it letters, digits and `_` between them, `sign_2`. It ends where they do, so the period in
