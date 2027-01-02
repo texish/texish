@@ -105,7 +105,7 @@ braces. A stop or a comma straight after it is of the text:
 | `\setbox name \hbox{…}` | builds a box now and keeps it. With `\global` before it, beyond the group |
 | `\copy name` | sets it, and it is kept |
 | `\box name` | sets it, and the name is empty again |
-| `\unhbox name` `\unvbox name` | sets what is in it, in a line or down the page, and empties the name |
+| `\unhbox name` `\unvbox name` | sets what is in it without the box, [in a paragraph](#what-was-in-a-box) or down the page, and empties the name |
 | `\wd name` `\ht name` `\dp name` | its width, its height above the line, and its depth below it; `wd("name")` in an expression |
 | `\isvoid name` | whether there is no box of the name |
 | `\vsplit name [to=100pt]` | cuts so much from the top of it, as at the end of a page. Where even the first line is higher, that is the piece. A figure at a margin in it counts as far down as it reaches: where it has no room the cut is above it, and if there is no place above it, the piece is as high as the figure. `minlines=2` is the fewest lines on either side, and `room=200pt` what the piece and its footnotes may take of the page together |
@@ -125,6 +125,18 @@ another box, which it replaces, but not under one that means anything else: `\se
 \setbox sign \hbox{Four beats}
 The sign is \the{wd("sign")} wide: \copy sign. Twice: \box sign.
 ```
+
+### What was in a box
+
+`\unhbox name` sets what a kept `\hbox` was made of as if it had been typed there. A line may end at its spaces, which stretch and shrink
+with those of the line, and words are divided; the fonts, colors, links and footnotes are those of the box:
+
+```texish
+\setbox bells \hbox{Ash rings the \textbf{seven bells} of the harbor, and Birch answers}
+All of it is \the{wd("bells")} long. \parbox{120pt}{\unhbox bells.}
+```
+
+`\unvbox name` does it for a `\vbox`: a page may end between its lines, and its spaces stretch with the page. A box in the box stays whole.
 
 ## Measuring
 
