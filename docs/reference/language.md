@@ -30,6 +30,10 @@ variable's name may have `_` between its letters, where it stays without a backs
 digits, for `\a2` is `\a` and a 2: `\set a2 {5}` is an error. A field of a map, a counter and a box may have them after the
 first letter: `\row.q2`, `\value{c2}`, `\box a2`.
 
+A number that is written in braces is printed as it is written, `\set n {007}`, `{1.50}`, `{4e4}`, and counts as the number it
+is: `\the{n + 1}` is 8. `\set n = {007}` computes it, and prints 7. A number above 9007199254740991 is a text, `{5e16}`. A length
+is printed in points, `\set w {2cm}` as 56.69291pt.
+
 A variable may have any name, but a name that is something else does nothing as a variable. `\set margin {1in}` is an option of
 `\geometry`, `\set color {red}` the name of a command, and `\set parindnet {0pt}` a slip: where nothing uses the variable there is a
 warning at its place. The name of a sign, as `sum`, is the variable from then on, in formulas too, and a formula that has it is warned of. A
@@ -207,6 +211,14 @@ A list may stand in a variable as it is written. Its items in braces stay items,
 ```texish
 \set pairs {{1 2} {3 4}}
 \for\p{\pairs}{(\p) }                                // twice: (1 2) and (3 4)
+```
+
+An item is printed as it is written, a number too, and a length whose unit is no size of the font. In an expression it
+is that number or length:
+
+```texish
+\for\x{007 1.50 4e4 2cm}{[\x] }                       // [007] [1.50] [4e4] [2cm]
+\for\x{007 1.50 4e4}{\the{x + 1} }                    // 8 2.5 40001
 ```
 
 ## Data from a file
