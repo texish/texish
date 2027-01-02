@@ -34,6 +34,14 @@ class Scopes
   // is running. A scope with a higher number was opened by that macro.
   var running: int = -1
 
+  // Whether what is run now is what a column of a table has before its entries or after them. What is set by that ends
+  // with the cell, whatever makes the cell.
+  private var ofColumn = false
+
+  // Where what a column has after an entry is run: what goes on past the end of each group that it closes, as
+  // [Scopes.exitHolding] takes it.
+  private var carried: Option[(int) -> Option[Holder]] = None
+
   // While [Scopes.restoring] runs, each variable changed since it began, as it was then.
   private var before: Option[Buffer[Replaced]] = None
 
@@ -148,12 +156,15 @@ class Scopes
       if depth > 0 then replaced.addOne(variable.asItIs)
       variable.depth = depth
     variable.value = value
-    variable.isKept = false
+    variable.isKept = ofColumn
 
   // How many scopes are open with the innermost. The one of the macro that is running is opened now, if it has none and
-  // has opened no group either. The group of a cell is none that it has opened, so there it gets a scope in the cell.
+  // has opened no group either. The group of a cell is none that it has opened, so there it gets a scope in the cell, but
+  // for what the column sets there.
   private scopeHere() -> int
-    if numbers.length > base and numbers.last > running and (running < 0 or kinds.last != OfCell)
+    if (numbers.length > base
+        and numbers.last > running
+        and (running < 0 or kinds.last != OfCell or ofColumn))
       return numbers.length
     if running < 0 then return 0
     open(OfMacro)
@@ -169,8 +180,11 @@ class Scopes
 
   private open(kind: ScopeKind)
     latest += 1
+    openNumbered(latest, kind)
+
+  private openNumbered(number: int, kind: ScopeKind)
     starts += replaced.length
-    numbers += latest
+    numbers += number
     kinds += kind
 
   // Those of the variables `names` that are set in some open scope, each with the value it has outside all of them.
@@ -194,11 +208,52 @@ class Scopes
     require kinds.nonEmpty and kinds.last == OfGroup, "a group to be a cell's"
     kinds(kinds.length - 1) = OfCell
 
+  // Says that what a column has before an entry is run from now on.
+  beginColumn() = ofColumn = true
+
+  // Says that the entry begins. The groups that the column has opened around it are as the cell's: a macro that began
+  // before the cell and ends in the entry has opened none of them. One of the column's own that has ended and opened
+  // such a group has what it set until that closes.
+  beginEntry()
+    ofColumn = false
+    var i = kinds.length - 1
+    while i >= base and kinds(i) != OfCell
+      if kinds(i) == OfGroup then kinds(i) = OfCell
+      elif kinds(i) == OfEndedMacro then kinds(i) = OfNothing
+      i -= 1
+
+  // Says that the entry has ended, and that what its column has after it is run from now on. The groups that this closes
+  // were around the entry, and what was set in the entry goes on past them as far as `heldBy` says.
+  private endEntry(heldBy: Option[(int) -> Option[Holder]])
+    ofColumn = true
+    carried = heldBy
+
+  // Says that this has been run too.
+  endColumn()
+    ofColumn = false
+    carried = None
+
+  // Runs `body`, which may read a table that stands in another, or in what a column has.
+  apartFromColumn[A](body: () -> A) -> A
+    val outer = (ofColumn, carried)
+    endColumn()
+    defer
+      ofColumn = outer.0
+      carried = outer.1
+    body()
+
   private isGroup(scope: int) -> bool = kinds(scope) == OfGroup or kinds(scope) == OfCell
 
   // Closes the innermost group, and with it the scopes of the macros that are running in it, which may go on after it,
   // and of those that opened it and have ended.
-  exit()
+  exit() = carried match
+    Some(heldBy) ->
+      val held = heldIn(heldBy)
+      closeGroup()
+      putOutside(held, heldBy)
+    None -> closeGroup()
+
+  private closeGroup()
     require groups > 0, "a group to close"
     while not isGroup(kinds.length - 1) do close()
     close()
@@ -213,10 +268,17 @@ class Scopes
 
   // Runs `exit`, which closes the innermost group, and sets again outside it what was set in it, and in the scopes of the
   // macros that are running in it, as far as `heldBy` says. That is asked of the number of each of these scopes, and
-  // answers what [Scopes.running] is in the macro that its variables go on with, or None where they end here. What was kept
-  // in the group ends with it.
-  exitHolding(exit: () -> Outcome, heldBy: (int) -> Option[int]) -> Outcome
-    var held: Vector[(Variable, Value, int)] = []
+  // answers what its variables go on with, or None where they end here. What was kept in the group ends with it, and so
+  // does what the column of the cell has set.
+  private exitHolding(exit: () -> Outcome, heldBy: (int) -> Option[Holder]) -> Outcome
+    val held = heldIn(heldBy)
+    exit()?
+    putOutside(held, heldBy)
+    Ok(())
+
+  // What goes on past the end of the innermost group, the outermost scope first.
+  private heldIn(heldBy: (int) -> Option[Holder]) -> Vector[HeldScope]
+    var held: Vector[HeldScope] = []
     // what each variable is in the scopes that have not been gone through yet
     val under = mutable.Map[Variable, Replaced]()
     var i = numbers.length
@@ -226,23 +288,42 @@ class Scopes
       i -= 1
       isLast = isGroup(i)
       val holder = heldBy(numbers(i))
-      var own: Vector[(Variable, Value, int)] = []
+      var own: Vector[(Variable, Value)] = []
       while end > starts(i)
         end -= 1
         val entry = replaced(end)
         val variable = entry.variable
         val set = under.getOrElse(variable, variable.asItIs)
         if set.depth == i + 1
-          if holder is Some(macro) and not set.isKept then own = (variable, set.value, macro) +: own
+          if holder.isDefined and not set.isKept then own = (variable, set.value) +: own
           under(variable) = entry
-      held = own ++ held
-    exit()?
-    val outer = running
-    defer running = outer
-    for (variable, value, macro) in held
-      running = macro
-      put(variable, value, scopeHere())
-    Ok(())
+      if holder is Some(known) and own.nonEmpty
+        held = HeldScope(numbers(i), known, own) +: held
+    held
+
+  // Sets what was `held` again, after the group it was set in has closed. What a macro has set is in a scope of its own,
+  // which has the number of the one that it was in: so it is none of a macro that began later and ends first.
+  private putOutside(held: Vector[HeldScope], heldBy: (int) -> Option[Holder])
+    val outer = (running, ofColumn)
+    ofColumn = false
+    defer
+      running = outer.0
+      ofColumn = outer.1
+    for scope in held
+      val place = scope.holder match
+        ByLoop(around) ->
+          running = around
+          val isInGroup = numbers.length > base and isGroup(numbers.length - 1)
+          if isInGroup and numbers.last > around then numbers.length else scopeHere()
+        ByMacro(since) ->
+          running = since
+          val isOpen =
+            numbers.length > base
+              and kinds.last != OfCell
+              and heldBy(numbers.last) == Some(scope.holder)
+          if not isOpen then openNumbered(scope.number, OfMacro)
+          numbers.length
+      for (variable, value) in scope.settings do put(variable, value, place)
 
   // The macro to begin now, as [Scopes.running] has it.
   nextMacro -> int = latest
@@ -470,8 +551,18 @@ private data ScopeKind
   OfMacro
   // A macro that ended with a group still open in it, or in one of the scopes in it.
   OfEndedMacro
-  // A macro that ended in a cell, whose settings have been put back.
+  // A macro that ended in a cell, whose settings have been put back, or one of its column, whose settings hold until the
+  // group over it closes.
   OfNothing
+
+// What a variable that was set in a cell goes on with after it: the macro that began when `since` was the number of the
+// scope opened last, or a loop in a table for which [Scopes.running] is `around`.
+private data Holder
+  ByMacro(since: int)
+  ByLoop(around: int)
+
+// The variables of a closed scope that go on after it.
+private data HeldScope(number: int, holder: Holder, settings: Vector[(Variable, Value)])
 
 private data Replaced(variable: Variable, value: Value, depth: int, isKept: bool)
 

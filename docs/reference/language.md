@@ -204,7 +204,16 @@ $$\matrix{\for\i{1 2 3}{\i \for\j{2 3}{& \the{i ^ j}} \\}}$$
 
 The variables of the loop hold in every cell of its rows, and what its body sets goes on to the next cell and the next turn,
 as in any loop: a sum may be kept in one. What a macro sets holds in all the cells that it makes. What is typed in a cell
-itself holds in that cell alone. A loop without items makes no row.
+itself holds in that cell alone, and so does what its column sets in `>{…}` or `<{…}`. A loop without items makes no row.
+
+So it is in every kind of column, also in one that is a formula or has a font of its own:
+
+```texish
+\tabular{>{$}l<{$} *{4}{>{$}r<{$}}}{
+  n \for\n{1 2 3 4}{& \n} \\
+  n^2 \for\n{1 2 3 4}{& \the{n ^ 2}} \\
+}
+```
 
 A list may stand in a variable as it is written. Its items in braces stay items, wherever the variable is used as a list:
 
