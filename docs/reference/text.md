@@ -21,7 +21,7 @@ letters look, bold or in another typeface, is on [the page of fonts](fonts.md).
 | `\space` | a space, for the body of a macro. In a formula it is nothing, as every space there: write `\ ` |
 | `\,` `\:` `\;` | thin spaces: 3, 4 and 5 eighteenths of the size of the type; also `\thinspace`, `\medspace`, `\thickspace`. `\negthinspace`, `\negmedspace` and `\negthickspace` go back as far |
 | `\!` | takes away 3 eighteenths |
-| `\quad` `\qquad` | the size of the type, and twice that |
+| `\quad` `\qquad` | the size of the type, and twice that; a line may end there |
 | `\@` | before a stop: it ends a sentence, though a capital is before it: `at NASA\@.` |
 | `\ignorespaces` | leaves out the space that comes next, for the end of a macro; the end of a line in the macro and that of the line it stands on both |
 

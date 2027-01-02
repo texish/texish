@@ -621,7 +621,8 @@ an environment. A loop is none, and neither is a branch of an `\if`:
 \for\x{\xs}{\set total = {total + x}}              // total is the sum afterwards; \x is what it was before
 ```
 
-A macro reads the variables of the macro that calls it, and changes none of them. To hand something back, give a value:
+A macro reads the variables that the macro which calls it has set, and changes none of them. The parameters of that one it does not see: give it them as
+arguments. To hand something back, give a value:
 
 ```texish
 \newcommand{\tax}[price: value]{\set rate = {0.2}\the{price * rate}}    // rate is the macro's own
