@@ -126,6 +126,8 @@ These hold what is run at their place, and are replaced: `\renewcommand{\headlin
 
 What each [package](packages/README.md) defines, on its page. An environment, as `theorem`, is written `\begin{theorem}`.
 
+**[algorithm](https://github.com/texish/algorithm/blob/v1.0.0/README.md)** `\algblock` · `\algblockdefx` · `\algdef` · `\alglinenumber` · `\algnotext` · `\algorithm` · `\algorithmcaptionlayout` · `\algorithmcaptionnumberstyle` · `\algorithmcaptionstyle` · `\algorithmcommentlayout` · `\algorithmcommentstyle` · `\algorithmhang` · `\algorithmiccomment` · `\algorithmicdo` · `\algorithmicelse` · `\algorithmicelsif` · `\algorithmicend` · `\algorithmicendlayout` · `\algorithmicensure` · `\algorithmicfor` · `\algorithmicforall` · `\algorithmicfunction` · `\algorithmicif` · `\algorithmicindent` · `\algorithmicinput` · `\algorithmicloop` · `\algorithmicoutput` · `\algorithmicprocedure` · `\algorithmicrepeat` · `\algorithmicrequire` · `\algorithmicreturn` · `\algorithmicthen` · `\algorithmicuntil` · `\algorithmicwhile` · `\algorithmindent` · `\algorithmkeyword` · `\algorithmkeywordstyle` · `\algorithmname` · `\algorithmnamestyle` · `\algorithmnumberlayout` · `\algorithmnumbersep` · `\algorithmnumberstyle` · `\algorithmstyle` · `\algrenewcommand` · `\algrestore` · `\algstore` · `\floatname` · `\listalgorithmname` · `\listofalgorithms` · `\newalgorithmblock` · `\newalgorithmbranch` · `\thealgorithm`
+
 **[barcode](https://github.com/texish/barcode/blob/v1.1.0/README.md)** `\datamatrix` · `\ean` · `\isbn` · `\qrcode`
 
 **[base](packages/base.md)** `\beginlevel` · `\bigskip` · `\bylevel` · `\center` · `\centerabove` · `\centerbelow` · `\centering` · `\centerline` · `\centerpar` · `\codenumberstyle` · `\footnotesize` · `\fussy` · `\huge` · `\large` · `\leftline` · `\leftpar` · `\levelmargin` · `\llap` · `\medskip` · `\normalsize` · `\quotationparindent` · `\quote` · `\quoteabove` · `\quotebelow` · `\quoteclose` · `\quoteindent` · `\quoteopen` · `\quoteparsep` · `\quotestyle` · `\raggedleft` · `\raggedlines` · `\raggedright` · `\rightline` · `\rlap` · `\rubystyle` · `\scriptsize` · `\sloppy` · `\small` · `\smallskip` · `\tiny` · `\verbatimnumberstyle` · `\verse` · `\verserunoverindent` · `\versestanzasep`
@@ -166,7 +168,7 @@ What each [package](packages/README.md) defines, on its page. An environment, as
 
 **[math](https://github.com/texish/math/blob/v1.1.1/README.md)** `\corollaryname` · `\definitionname` · `\lemmaname` · `\newtheorem` · `\proofclose` · `\proofheadstyle` · `\proofname` · `\proofopen` · `\proofstyle` · `\qed` · `\qedhere` · `\qedsymbol` · `\remarkname` · `\theorembodystyle` · `\theoremclose` · `\theoremheadstyle` · `\theoremname` · `\theoremopen` · `\theoremstyle` · `\truthtable` · `\truthtablefalse` · `\truthtablestyle` · `\truthtabletrue`
 
-**[music](https://github.com/texish/music/blob/v1.4.0/README.md)** `\chordbox` · `\chordshape` · `\musiccaponame` · `\musicchordboxstyle` · `\musicchordsignstyle` · `\musicchordstyle` · `\score`
+**[music](https://github.com/texish/music/blob/v1.5.0/README.md)** `\chordbox` · `\chordshape` · `\musiccaponame` · `\musicchordboxstyle` · `\musicchordsignstyle` · `\musicchordstyle` · `\score`
 
 **[plot](https://github.com/texish/plot/blob/v1.1.0/README.md)** `\plot` · `\plotclipped` · `\plotrow`
 
