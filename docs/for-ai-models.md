@@ -244,7 +244,7 @@ These stop the run:
 |---|---|
 | `\section{x}` without `\usepackage{document}` | `Unknown command: \section`, and `Unknown environment 'itemize'` for a list |
 | `\begin{document}` | `Unknown environment 'document'` |
-| `\usepackage{tikz}` | `tikz: drawing is in texish itself; leave the line out`; for a package that nobody knows `module 'name' not found` |
+| `\usepackage{tikz}` | `tikz: drawing is in texish itself; leave the line out`, and for `algpseudocode` that the package is `algorithm`; for a package that nobody knows `module 'name' not found` |
 | `\set x = 5` | `what is computed stands in braces: \set x = {5}` |
 | `\set n += {1}` | `what is computed stands in braces: \set n = {n + …}` |
 | `\color[HTML]{14213d}` | `a colour is written with its code or its parts and no model, as \color{#14213d}` |
