@@ -4,6 +4,7 @@ import avin.binary.BinaryWriter
 import avin.collections.mutable
 import avin.compress.{Zlib, decompress}
 import avin.math
+import texish.pdf.PdfObject
 
 // Reads the objects of a PDF that Cairo has written, and adds to them what Cairo has no way to say.
 //
@@ -15,49 +16,71 @@ import avin.math
 // `file` with each of `entries`, which are written as they are to be read, added to the page counted from 0 beside it.
 // `isDated` says that Cairo was given the date of the document: it writes that without the `D:` that the format has
 // before a date, which is put there. `language` is the tag of the document's language, by BCP 47, for its catalog, which
-// says `fromRight` that the pages follow one another from right to left. Where there is nothing to add it is `file` itself.
+// says `fromRight` that the pages follow one another from right to left. The pages of other files that `forms` has come in
+// the place of the images that stand for them. Where there is nothing to add it is `file` itself.
 private withPageEntries(
     file: Array[byte],
     entries: Vector[(int, string)],
     isDated: bool = false,
     language: Option[string] = None,
     fromRight: bool = false,
+    forms: PdfForms = PdfForms(),
 ) -> Result[Array[byte], RenderError]
   val ofDocument = language.fold("", tag -> s" /Lang ($tag)")
     + (if fromRight then " /ViewerPreferences << /Direction /R2L >>" else "")
-  if entries.isEmpty and not isDated and ofDocument.isEmpty then return Ok(file)
+  if entries.isEmpty and not isDated and ofDocument.isEmpty and forms.isEmpty then return Ok(file)
   val objects = PdfObjects.of(file)?
-  val changed = Buffer[(int, string)]()
+  val changed = Buffer[PdfObject]()
+  var size = objects.size
+  allot() -> int
+    size += 1
+    size - 1
+  val (copies, layers) =
+    if forms.isEmpty then ([], []) else forms.copy(objects.imagesOf(forms.samples)?, allot)?
+  changed.addAll(copies)
   if isDated
     val info = number(objects.origin, "/Info")?
-    changed += (info, objects.text(info)?.trim.replace("/CreationDate (", "/CreationDate (D:"))
-  if ofDocument.nonEmpty
+    changed += PdfObject(info, objects.text(info)?.trim.replace("/CreationDate (", "/CreationDate (D:"))
+  val ofCatalog = ofDocument + layersEntry(layers)
+  if ofCatalog.nonEmpty
     val catalog = number(objects.origin, "/Root")?
-    changed += (catalog, withEntries(objects.text(catalog)?, ofDocument)?)
+    changed += PdfObject(catalog, withEntries(objects.text(catalog)?, ofCatalog)?)
   if entries.nonEmpty
     val pages = objects.pages?
     for (page, more) in entries
-      changed += (pages(page), withEntries(objects.text(pages(page))?, more)?)
+      changed += PdfObject(pages(page), withEntries(objects.text(pages(page))?, more)?)
   val out = BinaryWriter()
   out.bytes(file)
   val table = BinaryWriter()
   val written = Buffer[int]()
-  for (number, text) in changed.toVector.sortBy((number, _) -> number)
+  for object in changed.toVector.sortBy(_.number)
     addPlace(table, out.length)
-    written += number
-    out.text(s"$number 0 obj\n$text\nendobj\n")
+    written += object.number
+    out.text(s"${object.number} 0 obj\n${object.source}\n")
+    if object.data is Some(data)
+      out.text("stream\n")
+      out.bytes(data)
+      out.text("\nendstream\n")
+    out.text("endobj\n")
   val start = out.length
   addPlace(table, start)
-  written += objects.size
+  written += size
   val index = written.map(number -> s"$number 1").mkString(" ")
   val rows = table.toArray()
   out.text(
-    s"${objects.size} 0 obj\n<< /Type /XRef /Size ${objects.size + 1} /Index [$index] /W [1 4 1]"
+    s"$size 0 obj\n<< /Type /XRef /Size ${size + 1} /Index [$index] /W [1 4 1]"
   )
   out.text(s" /Prev ${objects.start} ${objects.origin} /Length ${rows.length} >>\nstream\n")
   out.bytes(rows)
   out.text(s"\nendstream\nendobj\nstartxref\n$start\n%%EOF\n")
   Ok(out.toArray())
+
+// What the catalog says of the layers, which those who look at the document may show and hide.
+private layersEntry(layers: Vector[(int, bool)]) -> string
+  if layers.isEmpty then return ""
+  listed(each: Vector[(int, bool)]) -> string = each.map((number, _) -> s"$number 0 R").mkString("[", " ", "]")
+  val (all, hidden) = (listed(layers), listed(layers.filter(_.1)))
+  s" /OCProperties << /OCGs $all /D << /Order $all /OFF $hidden >> >>"
 
 // The dictionary `text` with `more` in it.
 private withEntries(text: string, more: string) -> Result[string, RenderError]
@@ -96,6 +119,20 @@ private class PdfObjects(
     val root = number(origin, "/Root")?
     val tree = number(text(root)?, "/Pages")?
     Ok(numbers(text(tree)?, "/Kids").grouped(2).map(_.head).toVector)
+
+  // The numbers of the images whose samples are each of `samples`.
+  imagesOf(samples: Vector[Vector[byte]]) -> Result[Vector[int], RenderError]
+    val found = mutable.Map[Vector[byte], int]()
+    for (place, n) in places.zipWithIndex
+      if place is At(offset)
+        val head = textOf(file.slice(offset, math.min(file.length, offset + 400)))
+        if head.contains("/Subtype /Image") and head.contains("/Width 8") and head.contains("/Height 4")
+          val (_, data) = streamAt(offset)?
+          found(data.toVector) = n
+    val numbers = samples.flatMap(each -> found.get(each))
+    // Cairo draws pixels where it has no way to put down an image as it is
+    if numbers.length == samples.length then Ok(numbers)
+    else Err(unreadable("a page of another PDF file is mixed with what is below it in a way that it cannot be"))
 
   // The object `n` as it is written.
   text(n: int) -> Result[string, RenderError] = places.lift(n) match

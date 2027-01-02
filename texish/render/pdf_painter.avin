@@ -1,0 +1,151 @@
+module texish.render
+
+import avin.math
+import dev.avinlang.cairo
+import texish.pdf.{PdfColors, PdfFile, PdfFunction, PdfPage, PdfScanner, PdfValue, scannerOf}
+
+// What a page of a PDF file draws with: how it fills or strokes.
+private data PdfInk(
+    space: PdfColors = PdfColors.Gray,
+    numbers: Vector[real] = [0.0],
+    pattern: Option[PdfValue] = None,
+    opacity: real = 1.0,
+)
+
+// A mask for what is drawn: the form whose light or opacity it is, and the matrix it is drawn through.
+private data PdfVeil(form: PdfValue, isLight: bool, backdrop: Vector[real], matrix: cairo.Matrix)
+
+// The state of a page that `q` keeps and `Q` gives back, beyond what Cairo keeps itself.
+private data PdfState(
+    fill: PdfInk = PdfInk(),
+    stroke: PdfInk = PdfInk(),
+    blend: cairo.Operator = cairo.Operator.Over,
+    veil: Option[PdfVeil] = None,
+    font: Option[PdfFont] = None,
+    size: real = 1.0,
+    letterSpace: real = 0.0,
+    wordSpace: real = 0.0,
+    stretch: real = 1.0,
+    leading: real = 0.0,
+    rise: real = 0.0,
+    mode: int = 0,
+)
+
+// Draws pages of a PDF file on an image, where there is nobody else to read them. `report` is told of what is not drawn.
+private class PdfPainter(
+    context: cairo.Context,
+    file: PdfFile,
+    fonts: PdfFonts,
+    report: string -> unit,
+)
+  // How many forms and patterns are open in one another.
+  private var depth = 0
+
+  // Draws `page` from the top left corner of the context on, a point being 1.
+  draw(page: PdfPage)
+    context.save()
+    defer context.restore()
+    // the page's own units go up, and the places here go down
+    val m = page.toUnit
+    val (w, h) = (page.width, page.height)
+    context.rectangle(0.0, 0.0, w, h)
+    context.clip()
+    context.pushGroup()
+    context.transform(cairo.matrix(m(0) * w, -m(1) * h, m(2) * w, -m(3) * h, m(4) * w, (1.0 - m(5)) * h))
+    page.content match
+      Ok(content) -> run(content, file.entry(page.entries, "Resources"), PdfState())
+      Err(why) -> report(why)
+    context.popGroupToSource()
+    context.paint()
+
+  // Runs the commands in `content`. Nothing that they change lasts.
+  private run(content: Array[byte], resources: PdfValue, start: PdfState, hasColors: bool = true)
+    if depth > 24 then return ()
+    depth += 1
+    defer depth -= 1
+    context.save()
+    defer context.restore()
+    PdfProgram(self, context, file, fonts, report, resources, start, hasColors).run(scannerOf(content))
+
+  // Draws the form `form`, its group, if it is one, put down as `state` says.
+  private drawForm(form: PdfValue, outer: PdfValue, state: PdfState)
+    val says = file.settled(form).asEntries
+    val content = file.data(form) match
+      Ok(content) -> content
+      Err(why) ->
+        report(s"a part of the page $why")
+        return ()
+    val own = file.entry(says, "Resources")
+    val resources = if own == PdfValue.Absent then outer else own
+    val isGroup = file.entry(says, "Group") != PdfValue.Absent
+    drawn(inner: PdfState)
+      context.save()
+      defer context.restore()
+      val matrix = file.numbers(file.entry(says, "Matrix"))
+      if matrix.length == 6 then context.transform(matrixOf(matrix))
+      val box = file.numbers(file.entry(says, "BBox"))
+      if box.length == 4
+        context.newPath()
+        context.rectangle(box(0), box(1), box(2) - box(0), box(3) - box(1))
+        context.setFillRule(cairo.FillRule.Winding)
+        context.clip()
+      run(content, resources, inner)
+    if isGroup and (state.fill.opacity < 1.0 or state.veil.isDefined or state.blend != cairo.Operator.Over)
+      asOne(state, state.fill.opacity, () -> drawn(state with {
+        fill = state.fill with {opacity = 1.0},
+        stroke = state.stroke with {opacity = 1.0},
+        veil = None,
+        blend = cairo.Operator.Over,
+      }))
+    else drawn(state)
+
+  // What `draw` draws, put down as one.
+  private asOne(state: PdfState, opacity: real, draw: () -> unit)
+    context.pushGroup()
+    draw()
+    if context.popGroup() is Ok(whole)
+      defer whole.close()
+      context.save()
+      context.setOperator(state.blend)
+      context.setSource(whole)
+      if state.veil is Some(veil) then
+        if maskOf(veil) is Some(mask)
+          defer mask.close()
+          context.mask(mask)
+      else context.paintWithAlpha(opacity)
+      context.restore()
+
+  // The mask that `veil` is, over all that can be drawn on now.
+  private maskOf(veil: PdfVeil) -> Option[cairo.Pattern]
+    context.save()
+    defer context.restore()
+    context.pushGroup()
+    context.setMatrix(veil.matrix)
+    if veil.isLight
+      // what the form does not cover has the light of what is under it
+      context.save()
+      context.identityMatrix()
+      val space = file.colorsOf(
+        file.entryOf(file.entryOf(veil.form, "Group"), "CS"),
+        PdfValue.Absent,
+      ).getOrElse(PdfColors.Gray)
+      val (r, g, b) = space.toRgb(if veil.backdrop.isEmpty then space.first else veil.backdrop)
+      context.setSourceRgb(r, g, b)
+      context.paint()
+      context.restore()
+    drawForm(veil.form, PdfValue.Absent, PdfState())
+    val target = context.groupTarget()
+    if veil.isLight
+      target.flush()
+      val (stride, rows) = (target.stride(), target.height())
+      if target.pixels() is Some(pixels)
+        for y in 0..<rows
+          for x in 0..<target.width()
+            val at = y * stride + 4 * x
+            val light = (int(pixels(at + 2)) * 77 + int(pixels(at + 1)) * 151 + int(pixels(at)) * 28) / 256
+            pixels(at + 3) = byte(light)
+      target.markDirty()
+    context.popGroup().ok
+
+// The matrix whose six numbers are `m`.
+private matrixOf(m: Vector[real]) -> cairo.Matrix = cairo.matrix(m(0), m(1), m(2), m(3), m(4), m(5))

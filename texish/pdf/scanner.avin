@@ -1,0 +1,224 @@
+module texish.pdf
+
+// Reads the values in `bytes` one after another from `at` on, up to `end`. In the objects of a file two numbers and an `R`
+// are a reference; on a page, which has none, they are not looked for.
+//
+// It never fails: what is no value is a [PdfValue.Word].
+class PdfScanner(
+    private val bytes: Array[byte],
+    var at: int = 0,
+    private val end: int,
+    private val hasReferences: bool = true,
+)
+  // The next value, or `None` at the end. Brackets that are never closed end there too.
+  next() -> Option[PdfValue] = read(0)
+
+  private read(depth: int) -> Option[PdfValue]
+    skipSpace()
+    if at >= end then return None
+    val b = bytes(at)
+    b match
+      '/' ->
+        at += 1
+        Some(PdfValue.Name(readName()))
+      '(' -> Some(readText())
+      '<' if at + 1 < end and bytes(at + 1) == '<' ->
+        at += 2
+        val items = readUntil(">", depth)
+        if at < end and bytes(at) == '>' then at += 1
+        Some(entriesOf(items))
+      '<' -> Some(readHexText())
+      '[' ->
+        at += 1
+        Some(PdfValue.Items(readUntil("]", depth)))
+      ']' | '>' | '{' | '}' | ')' ->
+        at += 1
+        Some(PdfValue.Word(char(int(b)).toString))
+      _ -> Some(readPlain())
+
+  // The values up to the word `closing`, which is passed.
+  private readUntil(closing: string, depth: int) -> Vector[PdfValue]
+    val items = Buffer[PdfValue]()
+    // no file that a program has written is so deep
+    if depth > 200
+      at = end
+      return []
+    while read(depth + 1) is Some(value) do value match
+      PdfValue.Word(word) if word == closing -> return items.toVector
+      _ -> items += value
+    items.toVector
+
+  // The data of an image that is written on a page, whose `ID` has just been read, up to its `EI`, which is passed.
+  inlineData() -> Array[byte]
+    // one character of white space is no part of it
+    if at < end then at += 1
+    val from = at
+    while at < end
+      val isEnd = (at + 1 < end and bytes(at) == 'E' and bytes(at + 1) == 'I'
+        and (at == from or isSpace(bytes(at - 1)))
+        and (at + 2 == end or isSpace(bytes(at + 2)))
+        and looksWritten(at + 2))
+      if isEnd
+        at += 2
+        return bytes.slice(from, at - 2)
+      at += 1
+    bytes.slice(from, end)
+
+  // Whether what comes at `from` is text, as commands are, and not the middle of the data of an image.
+  private looksWritten(from: int) -> bool =
+    (from..<(if from + 12 < end then from + 12 else end)).forall(i -> isSpace(bytes(i)) or ' ' <= bytes(i) <= '~')
+
+  // Passes white space and comments.
+  skipSpace()
+    while at < end
+      if isSpace(bytes(at)) then at += 1
+      else if bytes(at) == '%' then
+        while at < end and bytes(at) != '\n' and bytes(at) != '\r' do at += 1
+      else return ()
+
+  private readName() -> string
+    val out = Buffer[char]()
+    while at < end and isPlain(bytes(at))
+      if bytes(at) == '#' and at + 2 < end and hexOf(bytes(at + 1)) >= 0 and hexOf(bytes(at + 2)) >= 0
+        out += char(hexOf(bytes(at + 1)) * 16 + hexOf(bytes(at + 2)))
+        at += 3
+      else
+        out += char(int(bytes(at)))
+        at += 1
+    out.mkString("")
+
+  // A number, a reference, or a word.
+  private readPlain() -> PdfValue
+    val from = at
+    while at < end and isPlain(bytes(at)) do at += 1
+    if digitsAt(from) is Some(number) and hasReferences
+      val after = at
+      if referenceAfter(number) is Some(reference) then return reference
+      at = after
+    numberIn(from, at).getOrElse(
+      wordIn(from, at) match
+        "null" -> PdfValue.Absent
+        "true" -> PdfValue.Truth(true)
+        "false" -> PdfValue.Truth(false)
+        word -> PdfValue.Word(word))
+
+  // The reference that `number` begins, with a generation and an `R` after it.
+  private referenceAfter(number: int) -> Option[PdfValue]
+    skipSpace()
+    val generation = digitsAt(at)?
+    while at < end and isPlain(bytes(at)) do at += 1
+    skipSpace()
+    if at < end and bytes(at) == 'R' and (at + 1 == end or not isPlain(bytes(at + 1)))
+      at += 1
+      Some(PdfValue.Reference(number, generation))
+    else None
+
+  // The number of up to nine digits that begins at `from` and is all there is there.
+  private digitsAt(from: int) -> Option[int]
+    var (n, i) = (0, from)
+    while i < end and '0' <= bytes(i) <= '9' and i - from < 10
+      n = n * 10 + (int(bytes(i)) - int('0')) rem 1000000000
+      if i - from >= 9 then return None
+      i += 1
+    if i == from or (i < end and isPlain(bytes(i))) then None else Some(n)
+
+  private wordIn(from: int, until: int) -> string =
+    (from..<until).map(i -> char(int(bytes(i)))).mkString("")
+
+  private numberIn(from: int, until: int) -> Option[PdfValue]
+    var i = from
+    var negative = false
+    while i < until and (bytes(i) == '-' or bytes(i) == '+')
+      negative = negative or bytes(i) == '-'
+      i += 1
+    var (value, scale, digits, hasPoint) = (0.0, 1.0, 0, false)
+    while i < until
+      val b = bytes(i)
+      if '0' <= b <= '9'
+        digits += 1
+        value = value * 10.0 + real(int(b) - int('0'))
+        if hasPoint then scale *= 10.0
+      elif b == '.' and not hasPoint then hasPoint = true
+      // `12-34`, which some programs write, is 12
+      elif b == '-' and digits > 0 then i = until
+      else return None
+      i += 1
+    if digits == 0 and not hasPoint then return None
+    val size = value / scale
+    Some(PdfValue.Number(if negative then -size else size, wordIn(from, until)))
+
+  private readText() -> PdfValue
+    val out = Buffer[byte]()
+    at += 1
+    var depth = 1
+    while at < end
+      val b = bytes(at)
+      at += 1
+      b match
+        '(' ->
+          depth += 1
+          out += b
+        ')' ->
+          depth -= 1
+          if depth == 0 then return PdfValue.Text(out.toVector)
+          out += b
+        '\\' -> readEscape(out)
+        _ -> out += b
+    PdfValue.Text(out.toVector)
+
+  private readEscape(out: Buffer[byte])
+    if at >= end then return ()
+    val b = bytes(at)
+    at += 1
+    b match
+      'n' -> out += byte(10)
+      'r' -> out += byte(13)
+      't' -> out += byte(9)
+      'b' -> out += byte(8)
+      'f' -> out += byte(12)
+      '\r' -> if at < end and bytes(at) == '\n' then at += 1
+      '\n' -> ()
+      '0'..'7' ->
+        var (n, count) = (int(b) - int('0'), 1)
+        while count < 3 and at < end and '0' <= bytes(at) <= '7'
+          n = n * 8 + int(bytes(at)) - int('0')
+          at += 1
+          count += 1
+        out += byte(n rem 256)
+      _ -> out += b
+
+  private readHexText() -> PdfValue
+    at += 1
+    val digits = Buffer[int]()
+    while at < end and bytes(at) != '>'
+      if hexOf(bytes(at)) >= 0 then digits += hexOf(bytes(at))
+      at += 1
+    at += 1
+    if digits.length rem 2 == 1 then digits += 0
+    PdfValue.Text((0..<digits.length / 2).map(i -> byte(digits(2 * i) * 16 + digits(2 * i + 1))).toVector)
+
+// The entries that the keys and values `items` are. A key without a value is none.
+private entriesOf(items: Vector[PdfValue]) -> PdfValue
+  val entries = Buffer[(string, PdfValue)]()
+  var i = 0
+  while i + 1 < items.length
+    items(i) match
+      PdfValue.Name(key) ->
+        entries += (key, items(i + 1))
+        i += 2
+      _ -> i += 1
+  PdfValue.Entries(entries.toMap)
+
+private isSpace(b: byte) -> bool = b == ' ' or b == '\n' or b == '\r' or b == '\t' or int(b) == 12 or int(b) == 0
+
+// Whether `b` is neither white space nor a delimiter.
+private isPlain(b: byte) -> bool = b match
+  '(' | ')' | '<' | '>' | '[' | ']' | '{' | '}' | '/' | '%' -> false
+  _ -> not isSpace(b)
+
+// What the hexadecimal digit `b` is worth, or -1.
+private hexOf(b: byte) -> int = b match
+  '0'..'9' -> int(b) - int('0')
+  'a'..'f' -> int(b) - int('a') + 10
+  'A'..'F' -> int(b) - int('A') + 10
+  _ -> -1

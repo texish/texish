@@ -3,12 +3,13 @@ module texish.typeset
 import avin.collections.mutable
 import avin.encoding.fromBase64Url
 import avin.io.IoError
+import avin.math
 import texish.assets.{Asset, AssetKind, unreadable}
-import texish.engine.{ImageLibrary, Param}
+import texish.engine.{ImageLibrary, ImagePages, Param}
 import texish.lang.{Options}
 
 import texish.lang.{
-  HostObject, Outcome, Part, Position, TexishError, Value, VerbatimText, failure, foldersFor
+  HostObject, Outcome, Part, Position, TexishError, Value, VerbatimText, failure, foldersFor, formatPoints
 }
 
 import texish.layout.{Image, imageBox}
@@ -19,11 +20,12 @@ private registerImages(t: Typesetting)
 
   // The image that the argument of `command` names, for a value to hold.
   imageFor(command: string) -> Part =
-    Part.Found(place -> Ok(Bitmap(readImage(t, command, place)?)))
+    Part.Found(place -> Ok(readImage(t, command, place)?))
 
-  // `\includegraphics[width=…, height=…, scale=…]{file}`: an image of a size. A width or a height is a
+  // `\includegraphics[width=…, height=…, scale=…, page=…]{file}`: an image of a size. A width or a height is a
   // length, or a part of `\linewidth`; one alone keeps the proportions. Without either `scale` multiplies the image's own size, a
-  // pixel being `imageScaling` points. It is part of a line, and begins a paragraph.
+  // pixel being `imageScaling` points. It is part of a line, and begins a paragraph. Of a PDF file it is the page `page`, or
+  // the first, as large as that is.
   p.registerInLine("includegraphics", [
       Options(imageOptions),
       imageFor("includegraphics"),
@@ -40,7 +42,10 @@ private registerImages(t: Typesetting)
         lengthOf("height")?,
         t.amountOption("includegraphics", given, "scale", place, "a number")?.getOrElse(1.0),
       )
-      val image = readImage(t, "includegraphics", place)?
+      val found = readImage(t, "includegraphics", place)?
+      val image = t.amountOption("includegraphics", given, "page", place, "a number")? match
+        Some(number) -> found.pageOf("includegraphics", number, place)?
+        None -> found.image
       placeImage(t, image, size))
 
   // `\defbitmap{name}{width}{height}{depth}{data}`: an image in black that the document has in it. Each pixel is `depth`
@@ -72,8 +77,22 @@ private registerImages(t: Typesetting)
       _ -> Ok(()))
 
 // An image that a document has defined, or that a value holds.
-private class Bitmap(val image: Image): HostObject
+//
+// That of a file with pages is the first of them, and has the others with it.
+private class Bitmap(val image: Image, val file: string = "", val pages: Option[ImagePages] = None): HostObject
   override isDrawn -> bool = true
+
+  // The page `number` of its file, which `command` asks for.
+  private pageOf(command: string, number: real, place: Option[Position]) -> Result[Image, TexishError] = pages match
+    None -> failure(s"\\$command: only a PDF file has pages to choose from", place)
+    Some(all) ->
+      if number != math.floor(number) or not (1.0 <= number <= real(all.count))
+        return failure(s"\\$command: ${noPage(file, formatPoints(number), all.count)}", place)
+      all.page(int(number)).mapErr(why -> TexishError(s"\\$command: '$file' $why", place))
+
+// What is said where the file `file`, which has `count` pages, has no page `written`.
+private noPage(file: string, written: string, count: int) -> string =
+  s"'$file' has no page $written: it has ${if count == 1 then "one page" else s"$count pages"}"
 
 impl Display for Bitmap
   display(out: Writer, spec: FormatSpec) = out.writeField("<bitmap>", spec)
@@ -95,9 +114,11 @@ impl ImageSize
 
 private placeImage(t: Typesetting, image: Image, size: ImageSize) -> Outcome
   val pixel = t.engine.params.number(Param.imageScaling)
-  val (width, height) =
-    if pixel == 0.0 then (size.width.getOrElse(0.0), size.height.getOrElse(0.0))
-    else size.of(real(image.pixelWidth) * pixel, real(image.pixelHeight) * pixel)
+  val (width, height) = image.size match
+    Some((ownWidth, ownHeight)) -> size.of(ownWidth, ownHeight)
+    None ->
+      if pixel == 0.0 then (size.width.getOrElse(0.0), size.height.getOrElse(0.0))
+      else size.of(real(image.pixelWidth) * pixel, real(image.pixelHeight) * pixel)
   t.handler.leaveVertical()
   t.handler.addBox(imageBox(image, width, height))
 
@@ -105,18 +126,23 @@ private readImage(
     t: Typesetting,
     command: string,
     place: Option[Position],
-) -> Result[Image, TexishError]
+) -> Result[Bitmap, TexishError]
   val from = t.processor.searchDirs
   val named = t.processor.evalArgumentExpr(place)?
   named match
-    Value.Native(found: Bitmap) -> Ok(found.image)
+    Value.Native(found: Bitmap) -> Ok(found)
     Value.Text(file, _) ->
       val found = t.processor.findFile(AssetKind.Image, file, foldersFor(named, from))
-      t.images.open(file, found).mapErr(message -> TexishError(s"\\$command: $message", place))
+      wrong(message: string) -> TexishError = TexishError(s"\\$command: $message", place)
+      t.images.pages(file, found).mapErr(wrong)? match
+        Some(pages) ->
+          val first = pages.page(1).mapErr(why -> wrong(s"'$file' $why"))?
+          Ok(Bitmap(first, file, Some(pages)))
+        None -> t.images.open(file, found).mapErr(wrong).map(image -> Bitmap(image))
     _ -> failure(s"\\$command expects a path", place)
 
 // The options that say how large an image is.
-private val imageOptions = ["width", "height", "scale"]
+private val imageOptions = ["width", "height", "scale", "page"]
 
 private defineBitmap(t: Typesetting, place: Option[Position]) -> Outcome
   val name = t.textArgument(place)?
@@ -171,11 +197,27 @@ unpackOpacity(bits: Array[byte], width: int, height: int, depth: int) -> Array[b
 // The images of a document. A file is opened once, however often it is shown.
 class ImageShelf(library: ImageLibrary)
   private val opened = mutable.Map[string, Image]()
+  private val paged = mutable.Map[string, Option[ImagePages]]()
 
   supported -> bool = library.supported
 
   stencil(width: int, height: int, opacity: Array[byte]) -> Result[Image, string] =
     library.stencil(width, height, opacity)
+
+  // The pages of the file that a document calls `file`, which was looked for with the outcome `found`, if it is of a kind that
+  // has pages. An `Err` names the file and what is wrong.
+  pages(file: string, found: Result[Asset, IoError]) -> Result[Option[ImagePages], string]
+    val asset = found.mapErr(e -> unreadable(file, e))?
+    if opened contains asset.identity then return Ok(None)
+    paged.get(asset.identity) match
+      Some(known) -> Ok(known)
+      None ->
+        val bytes = asset.bytes().mapErr(e -> unreadable(file, e))?
+        val pages = library.openPages(bytes) match
+          Some(read) -> Some(read.mapErr(reason -> s"'${asset.path}' $reason")?)
+          None -> None
+        if pages.isDefined then paged(asset.identity) = pages
+        Ok(pages)
 
   // The image in the file that a document calls `file`, which was looked for with the outcome `found`. An `Err`
   // names the file and what is wrong.

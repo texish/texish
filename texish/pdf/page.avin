@@ -1,0 +1,95 @@
+module texish.pdf
+
+import avin.math
+
+// An address that a place on a page leads to. The corners are on the page as it is shown, from its top left corner down.
+data PdfLink(uri: string, left: real, top: real, right: real, bottom: real)
+
+// A page of `file`, with `entries` of its own and those it has from the tree of pages.
+class PdfPage(val file: PdfFile, val entries: Map[string, PdfValue])
+  // What is shown of the page, in its own units: its CropBox, as far as that is on its MediaBox. A page that says nothing
+  // of its size is a letter sheet.
+  lazy val box: PdfBox =
+    val media = boxIn("MediaBox").getOrElse(PdfBox(0.0, 0.0, 612.0, 792.0))
+    boxIn("CropBox").flatMap(crop -> crop meet media).getOrElse(media)
+
+  // By how many quarters it is turned to the right to be shown.
+  lazy val quarters: int =
+    val turn = file.entry(entries, "Rotate").asNumber.getOrElse(0.0)
+    if (turn / 90.0).isFinite then math.round(turn / 90.0).toInt mod 4 else 0
+
+  // How many points its units are.
+  private lazy val unit: real =
+    file.entry(entries, "UserUnit").asNumber.filter(_ > 0.0).getOrElse(1.0)
+
+  // Its size as it is shown, in points.
+  lazy val width: real = (if quarters rem 2 == 0 then box.width else box.height) * unit
+  lazy val height: real = (if quarters rem 2 == 0 then box.height else box.width) * unit
+
+  // Where a place on it is when it is shown `1` wide and `1` high, from the lower left corner up: the numbers of the
+  // matrix that a PDF has for that.
+  lazy val toUnit: Vector[real] =
+    val (w, h) = (1.0 / box.width, 1.0 / box.height)
+    val (x, y) = (box.left * w, box.bottom * h)
+    quarters match
+      1 -> [0.0, -w, h, 0.0, -y, 1.0 + x]
+      2 -> [-w, 0.0, 0.0, -h, 1.0 + x, 1.0 + y]
+      3 -> [0.0, w, -h, 0.0, 1.0 + y, -x]
+      _ -> [w, 0.0, 0.0, h, -x, -y]
+
+  // What draws it: the data of its streams, one after another.
+  content -> Result[Array[byte], string]
+    val streams = contents
+    if streams.length == 1 then return file.data(streams(0))
+    val out = Buffer[byte]()
+    for stream in streams
+      out.addAll(file.data(stream)?)
+      // a word ends where its stream does
+      out += byte(10)
+    Ok(out.toArray())
+
+  // The streams that draw it.
+  contents -> Vector[PdfValue] = file.entry(entries, "Contents") match
+    PdfValue.Items(streams) -> streams
+    PdfValue.Absent -> []
+    one -> [one]
+
+  // The links on it that lead to an address.
+  links -> Vector[PdfLink] = file.entry(entries, "Annots").asItems.flatMap(annotation ->
+    val action = file.entryOf(annotation, "A")
+    val corners = file.numbers(file.entryOf(annotation, "Rect"))
+    file.entryOf(action, "URI") match
+      PdfValue.Text(uri) if corners.length == 4 and file.entryOf(annotation, "Subtype") == PdfValue.Name("Link") ->
+        val m = toUnit
+        place(x: real, y: real) -> (real, real) =
+          ((m(0) * x + m(2) * y + m(4)) * width, (1.0 - (m(1) * x + m(3) * y + m(5))) * height)
+        val (ax, ay) = place(corners(0), corners(1))
+        val (bx, by) = place(corners(2), corners(3))
+        val (left, right) = (math.max(0.0, math.min(ax, bx)), math.min(width, math.max(ax, bx)))
+        val (top, bottom) = (math.max(0.0, math.min(ay, by)), math.min(height, math.max(ay, by)))
+        if left < right and top < bottom
+          Some(PdfLink(string.fromUtf8Lossy(uri.toArray()), left, top, right, bottom))
+        else None
+      _ -> None)
+
+  private boxIn(key: string) -> Option[PdfBox] = file.numbers(file.entry(entries, key)) match
+    [x1, y1, x2, y2] if x1 != x2 and y1 != y2 ->
+      Some(PdfBox(math.min(x1, x2), math.min(y1, y2), math.max(x1, x2), math.max(y1, y2)))
+    _ -> None
+
+// A rectangle on a page, whose units go up and to the right.
+data PdfBox(left: real, bottom: real, right: real, top: real)
+
+impl PdfBox
+  width -> real = right - left
+  height -> real = top - bottom
+
+  // What is in both, if anything is.
+  private meet(other: PdfBox) -> Option[PdfBox]
+    val shared = PdfBox(
+      math.max(left, other.left),
+      math.max(bottom, other.bottom),
+      math.min(right, other.right),
+      math.min(top, other.top),
+    )
+    Option.when(shared.width > 0.0 and shared.height > 0.0, shared)

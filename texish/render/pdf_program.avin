@@ -1,0 +1,589 @@
+module texish.render
+
+import avin.collections.mutable
+import avin.math
+import dev.avinlang.cairo
+import texish.pdf.{PdfColors, PdfFile, PdfFunction, PdfScanner, PdfValue}
+
+// Carries out the commands of a page, a form, a pattern or a drawn glyph of a PDF file (ISO 32000-1, annex A), beginning in
+// the state `start`. Without `hasColors` they are a shape, and are all in the color that it begins with.
+private class PdfProgram(
+    painter: PdfPainter,
+    context: cairo.Context,
+    file: PdfFile,
+    fonts: PdfFonts,
+    report: string -> unit,
+    resources: PdfValue,
+    start: PdfState,
+    hasColors: bool,
+)
+  // Where the units of the page or form begin, which patterns go by.
+  private val base = context.matrix()
+  private var state = start
+  private val kept = Buffer[PdfState]()
+  private val held = Buffer[PdfValue]()
+
+  // Whether each marked part that is open hides what is in it.
+  private val parts = Buffer[bool]()
+  private val isHidden = mutable.Map[int, bool]()
+  private var clipRule: Option[cairo.FillRule] = None
+
+  // Where the next glyph is, and where the line began.
+  private var place = cairo.identityMatrix()
+  private var line = cairo.identityMatrix()
+
+  // The outlines of the text that is to be clipped to.
+  private val clipText = Buffer[cairo.Path]()
+
+  run(scanner: PdfScanner)
+    context.newPath()
+    context.setLineWidth(1.0)
+    context.setMiterLimit(10.0)
+    while scanner.next() is Some(value) do value match
+      PdfValue.Word("BI") ->
+        drawInline(scanner)
+        held.clear()
+      PdfValue.Word(name) ->
+        carryOut(name)
+        held.clear()
+      // what stands before a command that there is none of is dropped
+      _ -> if held.length < 1000 then held += value
+    for _ in kept do context.restore()
+
+  private n(i: int) -> real = held.lift(i).flatMap(_.asNumber).getOrElse(0.0)
+
+  private count -> int = held.length
+
+  // The last `size` of the operands as numbers.
+  private numbers -> Vector[real] = held.toVector.flatMap(_.asNumber)
+
+  private named(kind: string, i: int) -> PdfValue =
+    held.lift(i).flatMap(_.asName).fold(PdfValue.Absent, name ->
+      file.entryOf(resources, kind).asEntries.getOrElse(name, PdfValue.Absent))
+
+  private carryOut(name: string) = name match
+    "q" ->
+      kept += state
+      context.save()
+    "Q" ->
+      if kept.nonEmpty
+        state = kept.remove(kept.length - 1)
+        // the path is no part of the state
+        context.restore()
+    "cm" -> if isRegular(n(0), n(1), n(2), n(3)) then context.transform(cairo.matrix(n(0), n(1), n(2), n(3), n(4), n(5)))
+    "w" -> context.setLineWidth(n(0))
+    "J" -> context.setLineCap(int(n(0)) match
+        1 -> cairo.LineCap.Round
+        2 -> cairo.LineCap.Square
+        _ -> cairo.LineCap.Butt)
+    "j" -> context.setLineJoin(int(n(0)) match
+        1 -> cairo.LineJoin.Round
+        2 -> cairo.LineJoin.Bevel
+        _ -> cairo.LineJoin.Miter)
+    "M" -> context.setMiterLimit(math.max(1.0, n(0)))
+    "d" -> setDashes(held.lift(0).fold([], file.numbers), n(1))
+    "gs" -> setMany(file.settled(named("ExtGState", 0)).asEntries)
+    "m" -> context.moveTo(n(0), n(1))
+    "l" -> context.lineTo(n(0), n(1))
+    "c" -> context.curveTo(n(0), n(1), n(2), n(3), n(4), n(5))
+    "v" ->
+      val (x, y) = context.currentPoint().getOrElse((n(0), n(1)))
+      context.curveTo(x, y, n(0), n(1), n(2), n(3))
+    "y" -> context.curveTo(n(0), n(1), n(2), n(3), n(2), n(3))
+    "h" -> context.closePath()
+    "re" -> context.rectangle(n(0), n(1), n(2), n(3))
+    "W" -> clipRule = Some(cairo.FillRule.Winding)
+    "W*" -> clipRule = Some(cairo.FillRule.EvenOdd)
+    "n" -> endPath()
+    "S" -> paintPath(None, true)
+    "s" ->
+      context.closePath()
+      paintPath(None, true)
+    "f" | "F" -> paintPath(Some(cairo.FillRule.Winding), false)
+    "f*" -> paintPath(Some(cairo.FillRule.EvenOdd), false)
+    "B" -> paintPath(Some(cairo.FillRule.Winding), true)
+    "B*" -> paintPath(Some(cairo.FillRule.EvenOdd), true)
+    "b" ->
+      context.closePath()
+      paintPath(Some(cairo.FillRule.Winding), true)
+    "b*" ->
+      context.closePath()
+      paintPath(Some(cairo.FillRule.EvenOdd), true)
+    "g" -> setFill(state.fill with {space = PdfColors.Gray, numbers = numbers, pattern = None})
+    "G" -> setStroke(state.stroke with {space = PdfColors.Gray, numbers = numbers, pattern = None})
+    "rg" -> setFill(state.fill with {space = PdfColors.Rgb, numbers = numbers, pattern = None})
+    "RG" -> setStroke(state.stroke with {space = PdfColors.Rgb, numbers = numbers, pattern = None})
+    "k" -> setFill(state.fill with {space = PdfColors.Cmyk, numbers = numbers, pattern = None})
+    "K" -> setStroke(state.stroke with {space = PdfColors.Cmyk, numbers = numbers, pattern = None})
+    "cs" -> setFill(inSpace(state.fill))
+    "CS" -> setStroke(inSpace(state.stroke))
+    "sc" | "scn" -> setFill(inColor(state.fill))
+    "SC" | "SCN" -> setStroke(inColor(state.stroke))
+    "sh" -> if isSeen then painted(state.fill.opacity, () -> shade(named("Shading", 0)))
+    "Do" -> if isSeen then drawObject(file.settled(named("XObject", 0)), named("XObject", 0))
+    "BMC" -> parts += false
+    "BDC" -> parts += held.lift(1) is Some(PdfValue.Name(_)) and hidesPart(named("Properties", 1))
+    "EMC" -> if parts.nonEmpty then _ = parts.remove(parts.length - 1)
+    _ -> carryOutText(name)
+
+  private isSeen -> bool = not parts.exists(hides -> hides)
+
+  private setFill(ink: PdfInk)
+    if hasColors then state = state with {fill = ink}
+
+  private setStroke(ink: PdfInk)
+    if hasColors then state = state with {stroke = ink}
+
+  private inSpace(ink: PdfInk) -> PdfInk =
+    held.lift(0).flatMap(value -> file.colorsOf(value, resources)) match
+      Some(space) -> ink with {space = space, numbers = space.first, pattern = None}
+      None ->
+        report("a color on it is of a kind that is not known, and is shown as black")
+        ink with {space = PdfColors.Gray, numbers = [0.0], pattern = None}
+
+  private inColor(ink: PdfInk) -> PdfInk = held.lastOption match
+    Some(PdfValue.Name(_)) -> ink with {numbers = numbers, pattern = Some(named("Pattern", count - 1))}
+    _ -> ink with {numbers = numbers, pattern = None}
+
+  private setDashes(dashes: Vector[real], offset: real)
+    val isPlain = dashes.exists(_ > 0.0) and dashes.forall(_ >= 0.0)
+    context.setDash(if isPlain then dashes.toArray() else [], if isPlain then offset else 0.0)
+
+  private setMany(says: Map[string, PdfValue])
+    for (key, held) in says
+      val value = file.settled(held)
+      val number = value.asNumber
+      key match
+        "LW" -> number foreach context.setLineWidth
+        "ML" -> number.foreach(limit -> context.setMiterLimit(math.max(1.0, limit)))
+        "D" -> setDashes(file.numbers(value.asItems.lift(0).getOrElse(PdfValue.Absent)), value.asItems.lift(1).flatMap(_.asNumber).getOrElse(0.0))
+        "ca" -> state = state with {fill = state.fill with {opacity = number.getOrElse(1.0)}}
+        "CA" -> state = state with {stroke = state.stroke with {opacity = number.getOrElse(1.0)}}
+        "BM" -> state = state with {blend = operatorNamed(value.asItems.headOption.getOrElse(value).asName.getOrElse(""))}
+        "Font" ->
+          val parts = value.asItems
+          state = state with {
+            font = parts.headOption.flatMap(fonts.font),
+            size = parts.lift(1).flatMap(_.asNumber).getOrElse(1.0),
+          }
+        "SMask" ->
+          val form = file.entryOf(value, "G")
+          val veil =
+            if form == PdfValue.Absent then None
+            else Some(PdfVeil(
+              form,
+              file.entryOf(value, "S") == PdfValue.Name("Luminosity"),
+              file.numbers(file.entryOf(value, "BC")),
+              context.matrix(),
+            ))
+          state = state with {veil = veil}
+        _ -> ()
+
+  // Has the path clip what comes, where it is to, and ends it.
+  private endPath()
+    if clipRule is Some(rule)
+      context.setFillRule(rule)
+      context.clip()
+      clipRule = None
+    context.newPath()
+
+  // Fills the path by `rule`, if there is one, and then strokes it.
+  private paintPath(rule: Option[cairo.FillRule], isStroked: bool)
+    if isSeen
+      if rule is Some(filling)
+        painted(state.fill.opacity, () ->
+          context.setFillRule(filling)
+          inked(state.fill, () -> context.fillPreserve(), Some(() -> context.clipPreserve())))
+      if isStroked
+        painted(state.stroke.opacity, () ->
+          inked(state.stroke, () -> strokeSeen(), None))
+    endPath()
+
+  // Strokes the path. A line is never thinner than a pixel.
+  private strokeSeen()
+    val width = context.lineWidth()
+    val (x, y) = context.userToDeviceDistance(1.0, 1.0)
+    val scale = math.sqrt((x * x + y * y) / 2.0)
+    if scale > 0.0 and width * scale < 1.0 then context.setLineWidth(1.0 / scale)
+    context.strokePreserve()
+    context.setLineWidth(width)
+
+  // Does `draw` as the state has it mixed and masked.
+  private painted(opacity: real, draw: () -> unit)
+    if state.veil.isEmpty
+      context.setOperator(state.blend)
+      draw()
+      context.setOperator(cairo.Operator.Over)
+    else
+      val path = context.copyPath()
+      painter.asOne(state, opacity, () ->
+        if path is Ok(same) then context.appendPath(same)
+        draw())
+      context.newPath()
+      if path is Ok(same) then context.appendPath(same)
+
+  // Has `draw` draw in `ink`. A pattern that is no source for Cairo is drawn where `clip` clips to, or else, as for a
+  // stroke, which Cairo cannot clip to, apart, for `draw` to draw with.
+  private inked(ink: PdfInk, draw: () -> unit, clip: Option[() -> unit])
+    if ink.space is PdfColors.Inks(_, _, _, true) then return ()
+    ink.pattern match
+      None ->
+        setColor(ink)
+        draw()
+      Some(pattern) -> file.entryOf(pattern, "PatternType").asInt match
+        Some(2) ->
+          if shading(pattern) is Some(source)
+            defer source.close()
+            context.setSource(source)
+            draw()
+          else patterned(pattern, ink, draw, clip)
+        Some(1) -> patterned(pattern, ink, draw, clip)
+        _ -> report("a pattern on it is not known")
+
+  private patterned(pattern: PdfValue, ink: PdfInk, draw: () -> unit, clip: Option[() -> unit])
+    val path = context.copyPath()
+    context.save()
+    clip match
+      Some(make) -> make()
+      None ->
+        val (left, top, right, bottom) = context.strokeExtents()
+        context.newPath()
+        context.rectangle(left, top, right - left, bottom - top)
+        context.clip()
+        context.pushGroup()
+    context.newPath()
+    drawPattern(pattern, ink)
+    val apart = if clip.isEmpty then context.popGroup().ok else None
+    context.restore()
+    context.newPath()
+    if path is Ok(same) then context.appendPath(same)
+    if apart is Some(source)
+      defer source.close()
+      context.setSource(source)
+      draw()
+
+  private setColor(ink: PdfInk)
+    val (r, g, b) = ink.space.toRgb(ink.numbers)
+    context.setSourceRgba(r, g, b, opacityOf(ink))
+
+  // A mask has the opacity of what is drawn through it with its own.
+  private opacityOf(ink: PdfInk) -> real = math.max(0.0, math.min(1.0, ink.opacity))
+
+  // Draws a pattern over all that the clip lets through.
+  private drawPattern(pattern: PdfValue, ink: PdfInk)
+    val matrix = file.numbers(file.entryOf(pattern, "Matrix"))
+    context.setMatrix(base)
+    if matrix.length == 6 then context.transform(matrixOf(matrix))
+    if file.entryOf(pattern, "PatternType").asInt == Some(2)
+      shade(file.entryOf(pattern, "Shading"))
+      return ()
+    val box = file.numbers(file.entryOf(pattern, "BBox"))
+    val (across, down) =
+      (file.entryOf(pattern, "XStep").asNumber.getOrElse(0.0).abs, file.entryOf(pattern, "YStep").asNumber.getOrElse(0.0).abs)
+    if box.length != 4 or across == 0.0 or down == 0.0 or file.data(pattern) is not Ok(content) then return ()
+    val (left, top, right, bottom) = context.clipExtents()
+    val columns = int(math.floor((left - box(2)) / across))..int(math.ceil((right - box(0)) / across))
+    val rows = int(math.floor((top - box(3)) / down))..int(math.ceil((bottom - box(1)) / down))
+    if long(columns.length) * long(rows.length) > 40_000
+      report("a pattern on it is too fine to be shown")
+      return ()
+    val hasOwn = file.entryOf(pattern, "PaintType").asInt != Some(2)
+    val plain = ink with {
+      space = ink.space match
+        PdfColors.Patterned(Some(under)) -> under
+        other -> other,
+      pattern = None,
+    }
+    val inner = if hasOwn then PdfState(PdfInk(opacity = ink.opacity), PdfInk(opacity = ink.opacity)) else PdfState(plain, plain)
+    for row in rows
+      for column in columns
+        context.save()
+        context.translate(real(column) * across, real(row) * down)
+        context.newPath()
+        context.rectangle(box(0), box(1), box(2) - box(0), box(3) - box(1))
+        context.clip()
+        painter.run(content, file.entryOf(pattern, "Resources"), inner, hasOwn)
+        context.restore()
+
+  // The gradient that `pattern` is, where it is one that Cairo has.
+  private shading(pattern: PdfValue) -> Option[cairo.Pattern]
+    val source = gradient(file.entryOf(pattern, "Shading"))?
+    val matrix = file.numbers(file.entryOf(pattern, "Matrix"))
+    // a pattern is placed by where the page begins, and Cairo places a source by where it is now
+    val whole = if matrix.length == 6 then matrixOf(matrix) multiply base else base
+    val toPattern = (context.matrix() multiply whole.invert().ok?)
+    source.setMatrix(toPattern)
+    Some(source)
+
+  private gradient(shading: PdfValue) -> Option[cairo.Pattern]
+    val says = file.settled(shading).asEntries
+    val kind = file.entry(says, "ShadingType").asInt?
+    val space = file.colorsOf(file.entry(says, "ColorSpace"), resources)?
+    if not ([2, 3] contains kind) then return None
+    val coords = file.numbers(file.entry(says, "Coords"))
+    val goesOn = file.entry(says, "Extend").asItems.map(value -> file.settled(value) == PdfValue.Truth(true))
+    val (before, after) = (goesOn.lift(0).getOrElse(false), goesOn.lift(1).getOrElse(false))
+    val function = file.functionOf(file.entry(says, "Function"))?
+    val domain =
+      val found = file.numbers(file.entry(says, "Domain"))
+      if found.length == 2 then found else [0.0, 1.0]
+    val pattern =
+      if kind == 2 and coords.length == 4 then cairo.linearGradient(coords(0), coords(1), coords(2), coords(3)).ok?
+      elif kind == 3 and coords.length == 6 then
+        cairo.radialGradient(coords(0), coords(1), coords(2), coords(3), coords(4), coords(5)).ok?
+      else return None
+    val opacity = opacityOf(state.fill)
+    val steps = 128
+    if not before then pattern.addColorStopRgba(0.0, 0.0, 0.0, 0.0, 0.0)
+    for i in 0..steps
+      val t = real(i) / real(steps)
+      val (r, g, b) = space.toRgb(function at [domain(0) + t * (domain(1) - domain(0))])
+      pattern.addColorStopRgba(t, r, g, b, opacity)
+    if not after then pattern.addColorStopRgba(1.0, 0.0, 0.0, 0.0, 0.0)
+    pattern.setExtend(cairo.Extend.Pad)
+    Some(pattern)
+
+  // Paints a shading over all that the clip lets through.
+  private shade(shading: PdfValue)
+    val says = file.settled(shading).asEntries
+    context.save()
+    defer context.restore()
+    val box = file.numbers(file.entry(says, "BBox"))
+    if box.length == 4
+      context.newPath()
+      context.rectangle(box(0), box(1), box(2) - box(0), box(3) - box(1))
+      context.clip()
+    if gradient(shading) is Some(source)
+      defer source.close()
+      context.setSource(source)
+      context.paint()
+    elif file.entry(says, "ShadingType").asInt == Some(1) then shadeByPlace(says)
+    else report("a shading on it is of a kind that is not shown")
+
+  // Paints a shading whose color is a function of the place.
+  private shadeByPlace(says: Map[string, PdfValue])
+    if file.functionOf(file.entry(says, "Function")) is not Some(function) then return ()
+    if file.colorsOf(file.entry(says, "ColorSpace"), resources) is not Some(space) then return ()
+    val given = file.numbers(file.entry(says, "Domain"))
+    val domain = if given.length == 4 then given else [0.0, 1.0, 0.0, 1.0]
+    val matrix = file.numbers(file.entry(says, "Matrix"))
+    if matrix.length == 6 then context.transform(matrixOf(matrix))
+    val steps = 128
+    val colors = Array.tabulate(steps * steps, i ->
+      at(k: int, from: int) -> real =
+        domain(from) + (real(k) + 0.5) / real(steps) * (domain(from + 1) - domain(from))
+      packed(space.toRgb(function at [at(i rem steps, 0), at(i / steps, 2)])))
+    if PdfPicture(steps, steps, colors, None).surface() is Some(surface)
+      defer surface.close()
+      context.translate(domain(0), domain(2))
+      context.scale((domain(1) - domain(0)) / real(steps), (domain(3) - domain(2)) / real(steps))
+      paintSurface(surface, opacityOf(state.fill), cairo.Filter.Good)
+
+  // Paints `surface` from the corner on, a pixel being 1.
+  private paintSurface(surface: cairo.Surface, opacity: real, filter: cairo.Filter)
+    context.setSourceSurface(surface, 0.0, 0.0)
+    val source = context.source()
+    source.setExtend(cairo.Extend.Pad)
+    source.setFilter(filter)
+    context.newPath()
+    context.rectangle(0.0, 0.0, real(surface.width()), real(surface.height()))
+    context.clip()
+    context.paintWithAlpha(opacity)
+
+  private drawObject(found: PdfValue, reference: PdfValue)
+    if hidesPart(file.entryOf(found, "OC")) then return ()
+    file.entryOf(found, "Subtype") match
+      PdfValue.Name("Form") ->
+        val path = context.copyPath()
+        painter.drawForm(reference, resources, state)
+        context.newPath()
+        if path is Ok(same) then context.appendPath(same)
+      PdfValue.Name("Image") -> file.unpacked(found) match
+        Ok((data, filter)) -> drawImage(PdfImageData(file, found.asEntries, data, filter, resources))
+        Err(why) -> report(s"a picture on it $why")
+      _ -> ()
+
+  // An image whose data is among the commands.
+  private drawInline(scanner: PdfScanner)
+    val items = Buffer[PdfValue]()
+    while scanner.next() is Some(value) and value != PdfValue.Word("ID") do items += value
+    val entries = items.toVector.grouped(2).flatMap(pair -> pair.toVector match
+      [PdfValue.Name(key), value] -> Some((key, value))
+      _ -> None).toMap
+    val content = scanner.inlineData()
+    if not isSeen then return ()
+    file.unpackedBy(content, entries) match
+      Ok((data, filter)) -> drawImage(PdfImageData(file, entries, data, filter, resources))
+      Err(why) -> report(s"a picture on it $why")
+
+  private drawImage(image: PdfImageData)
+    painted(state.fill.opacity, () ->
+      context.save()
+      if image.isStencil then image.stencil() match
+        Ok(mask) -> if mask.surface() is Some(surface)
+          defer surface.close()
+          placeImage(surface, () ->
+            setColor(state.fill)
+            if cairo.surfacePattern(surface) is Ok(shape)
+              defer shape.close()
+              context.mask(shape))
+        Err(why) -> showNone(why)
+      else image.picture() match
+        Ok(picture) -> if picture.surface() is Some(surface)
+          defer surface.close()
+          placeImage(surface, () ->
+            paintSurface(surface, opacityOf(state.fill), filterFor(surface, image.isSmooth)))
+        Err(why) -> showNone(why)
+      context.restore())
+
+  // An image is 1 wide and 1 high, its first row at the top.
+  private placeImage(surface: cairo.Surface, draw: () -> unit)
+    context.transform(cairo.matrix(1.0 / real(surface.width()), 0.0, 0.0, -1.0 / real(surface.height()), 0.0, 1.0))
+    draw()
+
+  // The samples of an enlarged picture are squares, unless it asks for more.
+  private filterFor(surface: cairo.Surface, isSmooth: bool) -> cairo.Filter
+    val (x, y) = context.userToDeviceDistance(1.0, 0.0)
+    if not isSmooth and math.sqrt(x * x + y * y) > 1.5 then cairo.Filter.Nearest else cairo.Filter.Good
+
+  // A gray place where a picture would be.
+  private showNone(why: string)
+    report(why)
+    context.setSourceRgb(0.85, 0.85, 0.85)
+    context.newPath()
+    context.rectangle(0.0, 0.0, 1.0, 1.0)
+    context.fill()
+
+  // Whether what is on the layer `value`, or the set of layers, is hidden.
+  private hidesPart(value: PdfValue) -> bool = value match
+    PdfValue.Reference(number, _) ->
+      isHidden.get(number).getOrElse(
+        file.entryOf(value, "OCGs") match
+          PdfValue.Absent -> file.hides(number)
+          PdfValue.Items(layers) -> layers.nonEmpty and layers.forall(hidesPart)
+          _ -> hidesPart(file.settled(value).asEntries.getOrElse("OCGs", PdfValue.Absent)))
+    _ -> false
+
+  private carryOutText(name: string) = name match
+    "BT" ->
+      place = cairo.identityMatrix()
+      line = place
+    "ET" ->
+      if clipText.nonEmpty
+        context.newPath()
+        for path in clipText do context.appendPath(path)
+        context.setFillRule(cairo.FillRule.Winding)
+        context.clip()
+        context.newPath()
+        clipText.clear()
+    "Tc" -> state = state with {letterSpace = n(0)}
+    "Tw" -> state = state with {wordSpace = n(0)}
+    "Tz" -> state = state with {stretch = n(0) / 100.0}
+    "TL" -> state = state with {leading = n(0)}
+    "Ts" -> state = state with {rise = n(0)}
+    "Tr" -> state = state with {mode = int(n(0))}
+    "Tf" -> state = state with {font = fonts.font(named("Font", 0)), size = n(1)}
+    "Td" -> goBy(n(0), n(1))
+    "TD" ->
+      state = state with {leading = -n(1)}
+      goBy(n(0), n(1))
+    "Tm" ->
+      line = cairo.matrix(n(0), n(1), n(2), n(3), n(4), n(5))
+      place = line
+    "T*" -> goBy(0.0, -state.leading)
+    "Tj" -> held.lift(0) foreach show
+    "'" ->
+      goBy(0.0, -state.leading)
+      held.lift(0) foreach show
+    "\"" ->
+      state = state with {wordSpace = n(0), letterSpace = n(1)}
+      goBy(0.0, -state.leading)
+      held.lift(2) foreach show
+    "TJ" -> for item in held.lift(0).fold([], _.asItems) do item match
+      PdfValue.Number(by, _) -> place = place.translate(-by / 1000.0 * state.size * state.stretch, 0.0)
+      text -> show(text)
+    _ -> ()
+
+  private goBy(x: real, y: real)
+    line = line.translate(x, y)
+    place = line
+
+  // Draws the characters of a text, and goes to where the next would be.
+  private show(value: PdfValue)
+    if value is not PdfValue.Text(bytes) or state.font is not Some(font) then return ()
+    var x = 0.0
+    val glyphs = Buffer[cairo.Glyph]()
+    for PdfGlyph(glyph, advance, isSpace) in font.glyphs(bytes.toArray())
+      glyphs += cairo.Glyph(long(glyph), x, state.rise)
+      x += (advance * state.size + state.letterSpace + (if isSpace then state.wordSpace else 0.0)) * state.stretch
+    val whole = place multiply context.matrix()
+    if isSeen and isRegular(whole.xx, whole.yx, whole.xy, whole.yy) and state.size != 0.0 and state.stretch != 0.0
+      font.drawings match
+        Some(drawings) -> drawEach(drawings, glyphs.toVector)
+        None -> if font.face is Some(face) then drawGlyphs(face, glyphs.toArray())
+    place = place.translate(x, 0.0)
+
+  private drawGlyphs(face: cairo.FontFace, glyphs: Array[cairo.Glyph])
+    val outer = context.matrix()
+    context.newPath()
+    context.transform(place)
+    context.setFontFace(face)
+    // glyphs are upright where places go down, and here they go up
+    context.setFontMatrix(cairo.matrix(state.size * state.stretch, 0.0, 0.0, -state.size, 0.0, 0.0))
+    context.glyphPath(glyphs)
+    context.setMatrix(outer)
+    val mode = state.mode rem 4
+    if mode == 0 or mode == 2
+      painted(state.fill.opacity, () ->
+        context.setFillRule(cairo.FillRule.Winding)
+        inked(state.fill, () -> context.fillPreserve(), Some(() -> context.clipPreserve())))
+    if mode == 1 or mode == 2
+      painted(state.stroke.opacity, () -> inked(state.stroke, () -> strokeSeen(), None))
+    if state.mode >= 4
+      if context.copyPath() is Ok(path) then clipText += path
+    context.newPath()
+
+  // Draws glyphs that are made of commands, whose codes are what `glyphs` has.
+  private drawEach(drawings: PdfDrawings, glyphs: Vector[cairo.Glyph])
+    if state.mode == 3 then return ()
+    for glyph in glyphs
+      if drawings.streams(int(glyph.index)) is Some(stream) and file.data(stream) is Ok(content)
+        context.save()
+        context.transform(place)
+        context.translate(glyph.x, glyph.y)
+        context.scale(state.size * state.stretch, state.size)
+        if isRegular(drawings.matrix(0), drawings.matrix(1), drawings.matrix(2), drawings.matrix(3))
+          context.transform(matrixOf(drawings.matrix))
+          val own = if drawings.resources == PdfValue.Absent then resources else drawings.resources
+          val inner = state with {stroke = state.fill, font = None}
+          painter.run(content, own, inner, not isShape(content))
+        context.restore()
+
+// Whether the commands of a glyph say that it is a shape without colors.
+private isShape(content: Array[byte]) -> bool
+  val scanner = PdfScanner(content, 0, math.min(content.length, 400), false)
+  while scanner.next() is Some(value)
+    if value == PdfValue.Word("d1") then return true
+    if value == PdfValue.Word("d0") then return false
+  false
+
+// Whether a matrix of these leaves a plane a plane. Cairo draws nothing more after one that does not.
+private isRegular(xx: real, yx: real, xy: real, yy: real) -> bool = (xx * yy - xy * yx).abs > 1e-12
+
+private operatorNamed(name: string) -> cairo.Operator = name match
+  "Multiply" -> cairo.Operator.Multiply
+  "Screen" -> cairo.Operator.Screen
+  "Overlay" -> cairo.Operator.Overlay
+  "Darken" -> cairo.Operator.Darken
+  "Lighten" -> cairo.Operator.Lighten
+  "ColorDodge" -> cairo.Operator.ColorDodge
+  "ColorBurn" -> cairo.Operator.ColorBurn
+  "HardLight" -> cairo.Operator.HardLight
+  "SoftLight" -> cairo.Operator.SoftLight
+  "Difference" -> cairo.Operator.Difference
+  "Exclusion" -> cairo.Operator.Exclusion
+  "Hue" -> cairo.Operator.HslHue
+  "Saturation" -> cairo.Operator.HslSaturation
+  "Color" -> cairo.Operator.HslColor
+  "Luminosity" -> cairo.Operator.HslLuminosity
+  _ -> cairo.Operator.Over

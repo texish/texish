@@ -1,0 +1,169 @@
+module texish.render
+
+import avin.math
+import dev.avinlang.{cairo, jpeg}
+import dev.avinlang.jpeg.{DecodeOptions, PixelFormat}
+import texish.pdf.{PdfColors, PdfFile, PdfSamples, PdfValue}
+
+// The most pixels of a picture on a page of a PDF file that are decoded.
+private val mostPixels: long = 200_000_000
+
+// A picture on a page of a PDF file, its colors as 24-bit numbers, and how opaque each pixel is.
+private class PdfPicture(
+    val width: int,
+    val height: int,
+    private val colors: Array[int],
+    private val opacity: Option[PdfMask],
+)
+  // The picture on a surface, as large as it or the mask that it is seen through, whichever is the larger.
+  surface() -> Option[cairo.Surface]
+    val (w, h) = opacity.fold((width, height), mask -> (math.max(width, mask.width), math.max(height, mask.height)))
+    val made = cairo.imageSurface(cairo.Format.Argb32, w, h).ok?
+    val stride = made.stride()
+    val pixels = made.pixels()?
+    val row = Array.fill(w * 4, byte(0))
+    for y in 0..<h
+      val from = y * height / h * width
+      for x in 0..<w
+        val color = colors(from + (if w == width then x else int(long(x) * long(width) / long(w))))
+        val alpha = opacity.fold(255, mask -> mask.at(x * mask.width / w, y * mask.height / h))
+        // the surface has its colors multiplied by the opacity
+        channel(shift: int) -> byte =
+          val c = color >> shift & 255
+          if alpha == 255 then byte(c) else byte((c * alpha + 127) / 255)
+        row(4 * x) = channel(0)
+        row(4 * x + 1) = channel(8)
+        row(4 * x + 2) = channel(16)
+        row(4 * x + 3) = byte(alpha)
+      pixels.write(y * stride, row)
+    made.markDirty()
+    Some(made)
+
+// How opaque each place of a grid is, from 0 to 255.
+private class PdfMask(val width: int, val height: int, private val values: Array[byte])
+  at(x: int, y: int) -> int = int(values(y * width + x))
+
+  // A surface that lets through what is opaque.
+  surface() -> Option[cairo.Surface]
+    val made = cairo.imageSurface(cairo.Format.Argb32, width, height).ok?
+    val stride = made.stride()
+    val pixels = made.pixels()?
+    val row = Array.fill(width * 4, byte(0))
+    for y in 0..<height
+      for x in 0..<width do row(4 * x + 3) = values(y * width + x)
+      pixels.write(y * stride, row)
+    made.markDirty()
+    Some(made)
+
+// What an image on a page says of itself, with `content` as its filters have left it, and the filter of an image that
+// is left.
+private class PdfImageData(
+    file: PdfFile,
+    entries: Map[string, PdfValue],
+    content: Array[byte],
+    filter: Option[string],
+    resources: PdfValue,
+)
+  private entry(name: string, short: string) -> PdfValue =
+    file.entry(entries, if entries contains name then name else short)
+
+  val width: int = file.entry(entries, if entries contains "Width" then "Width" else "W").asInt.getOrElse(0)
+  val height: int = file.entry(entries, if entries contains "Height" then "Height" else "H").asInt.getOrElse(0)
+
+  // Whether it has no colors, and is the shape that a color is painted in.
+  isStencil -> bool = entry("ImageMask", "IM") == PdfValue.Truth(true)
+
+  isSmooth -> bool = entry("Interpolate", "I") == PdfValue.Truth(true)
+
+  private isPossible -> bool =
+    width > 0 and height > 0 and long(width) * long(height) <= mostPixels
+
+  // The shape of a stencil, or why it cannot be read.
+  stencil() -> Result[PdfMask, string]
+    if not isPossible then return Err("a picture has no size that can be")
+    if filter is Some(name) then return Err(s"a picture packed as $name is not shown")
+    val isInverted = file.numbers(entry("Decode", "D")).headOption == Some(1.0)
+    val reader = PdfSamples(content, 1)
+    val values = Array.fill(width * height, byte(0))
+    for y in 0..<height
+      for x in 0..<width
+        if (reader.next() == 1) == isInverted then values(y * width + x) = 255
+      reader.endRow()
+    Ok(PdfMask(width, height, values))
+
+  // How opaque the picture that this is the mask of is at each place: as its samples are light.
+  private opacities() -> Result[PdfMask, string] = colors().map((each, _) ->
+    PdfMask(width, height, each.map(color -> byte(color & 255))))
+
+  // The picture with its mask, or why it cannot be read.
+  picture() -> Result[PdfPicture, string]
+    val (each, keyed) = colors()?
+    val other = file.entry(entries, "SMask")
+    val hard = file.entry(entries, "Mask")
+    inner(value: PdfValue) -> Result[PdfImageData, string]
+      val (data, left) = file.unpacked(value)?
+      Ok(PdfImageData(file, value.asEntries, data, left, resources))
+    val mask =
+      if other != PdfValue.Absent then Some(inner(other)?.opacities()?)
+      else if hard.asItems.nonEmpty then keyed
+      else if hard != PdfValue.Absent then Some(inner(hard)?.stencil()?)
+      else None
+    Ok(PdfPicture(width, height, each, mask))
+
+  // The color of each pixel, and which are to be seen where the picture says a color that is not.
+  private colors() -> Result[(Array[int], Option[PdfMask]), string]
+    if not isPossible then return Err("a picture has no size that can be")
+    val space = file.colorsOf(entry("ColorSpace", "CS"), resources)
+    val given = file.numbers(entry("Decode", "D"))
+    filter match
+      Some("DCTDecode" | "DCT") -> Ok((photograph(space, given.length >= 2 and given(0) > given(1))?, None))
+      Some(name) -> Err(s"a picture packed as $name is not shown")
+      None ->
+        val isMask = isStencil
+        val bits = if isMask then 1 else entry("BitsPerComponent", "BPC").asInt.getOrElse(8)
+        if not ([1, 2, 4, 8, 16] contains bits) then return Err(s"a picture has samples of $bits bits")
+        val found = if isMask then PdfColors.Gray else space.okOr("a picture has colors that are not known")?
+        Ok(unpack(found, bits, given))
+
+  private photograph(space: Option[PdfColors], isInverted: bool) -> Result[Array[int], string]
+    val image = jpeg.decode(content, DecodeOptions(PixelFormat.Bgra)).mapErr(e -> s"a photograph is damaged: $e")?
+    if image.width != width or image.height != height
+      return Err("a photograph is not of the size that is said of it")
+    val table = space.filter(found -> found.count == 1 and found != PdfColors.Gray).map(tableOf(_, 255.0, []))
+    val flip = if isInverted and image.info.colorSpace is jpeg.ColorSpace.Gray then 0xffffff else 0
+    Ok(Array.tabulate(width * height, i ->
+      val at = i / width * image.stride + i rem width * 4
+      val (b, g, r) = (int(image.pixels(at)), int(image.pixels(at + 1)), int(image.pixels(at + 2)))
+      table.fold((r << 16 | g << 8 | b) ^ flip, colors -> colors(b ^ flip & 255))))
+
+  private unpack(space: PdfColors, bits: int, given: Vector[real]) -> (Array[int], Option[PdfMask])
+    val (n, most) = (math.max(1, space.count), math.pow(2.0, real(bits)) - 1.0)
+    val limits = if given.length >= 2 * n then given else space.limits(most)
+    val table = if n == 1 and bits <= 8 then Some(tableOf(space, most, limits)) else None
+    val isPlain = space == PdfColors.Rgb and bits == 8 and given.isEmpty
+    val out = Array.fill(width * height, 0)
+    val key = file.numbers(file.entry(entries, "Mask"))
+    val seen = if key.length == 2 * n then Some(Array.fill(width * height, byte(255))) else None
+    val reader = PdfSamples(content, bits)
+    val samples = Array.fill(n, long(0))
+    for y in 0..<height
+      for x in 0..<width
+        for k in 0..<n do samples(k) = reader.next()
+        out(y * width + x) =
+          if table is Some(colors) then colors(int(samples(0)))
+          elif isPlain then int(samples(0)) << 16 | int(samples(1)) << 8 | int(samples(2))
+          else packed(space.toRgb((0..<n).map(k ->
+            limits(2 * k) + real(samples(k)) / most * (limits(2 * k + 1) - limits(2 * k))).toVector))
+        if seen is Some(values) and (0..<n).forall(k -> key(2 * k) <= real(samples(k)) <= key(2 * k + 1))
+          values(y * width + x) = 0
+      reader.endRow()
+    (out, seen.map(values -> PdfMask(width, height, values)))
+
+// The colors of `space` for all the samples up to `most`.
+private tableOf(space: PdfColors, most: real, given: Vector[real]) -> Vector[int]
+  val limits = if given.isEmpty then space.limits(most) else given
+  (0..int(most)).map(i ->
+    packed(space.toRgb([limits(0) + real(i) / most * (limits(1) - limits(0))]))).toVector
+
+private packed(color: (real, real, real)) -> int =
+  int(math.round(color.0 * 255.0)) << 16 | int(math.round(color.1 * 255.0)) << 8 | int(math.round(color.2 * 255.0))
