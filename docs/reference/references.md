@@ -176,3 +176,21 @@ The language that the PDF says it is in is that of most of its text, by [`\selec
 ## Printing something twice
 
 `\reprint{…}` sets again what has its own place elsewhere, as a title in a running head: without its footnotes, labels and lines in lists.
+
+`\onlyonce{…}` is for what a macro does of that kind: its code is run where the text has its place, and not where that is read for the
+contents or set again by `\reprint`, so that what it counts is counted once.
+
+## Text for another place
+
+`\later{…}` is a value: text that is kept where it is written and set where a variable with it is used.
+
+```texish
+\newcounter{beat}\setcounter{beat}{2}
+\set hint {\later{Two bells are \thebeat{} beats.}}
+\setcounter{beat}{4}
+\hint{} Four bells are \thebeat.
+```
+
+Its own variables, macros, counters and its language are those of the place where it is written, the font and the size those of the place
+where it is set, as in an [endnote](packages/document.md#endnotes). `\later[unset={The hint is not printed}]{…}` warns at the end of the document, at the place of
+the text, if it has been set nowhere; of several with the same warning it names the first.
