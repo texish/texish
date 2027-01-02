@@ -480,7 +480,7 @@ name:
 - A name before an `=` that is no option is an error at its place, wherever it stands: `\recipe: unknown option 'serve' (it takes serves, time, quick); did you mean serves?`
 - A text for the first option that begins so stands in braces, `\recipe[{x = 3}]{Bread}`, or has the name of the option before it, `\recipe[serves={x = 3}]{Bread}`. A formula needs none, `[$x = 3$]`, nor does what is no name before the
   sign, `[4 = 2 + 2]`, `[https://example.org/?q=1]`.
-- An option that the macro gives to another command in its brackets passes on options, `\newcommand{\photo}[options=, file]{\includegraphics[\options]{\file}}`: `\photo[width=3cm]{ash.jpg}`. So does one
+- An option that the macro gives to another command in its brackets passes on options, `\newcommand{\photo}[options=, file]{\includegraphics[\options]{\file}}`: `\photo[width=3cm]{ash.jpg}`. So do one that goes there through another macro, `\show{\options}{\file}`, one
   without a name, `[2][]`, and one that is all the macro takes, `[options=]`: what is in the brackets of `\item` is its label, `\item[x = 3]`.
 - After the last argument a bracket belongs to the command only straight after the brace, so in `\bell{Ash} [sic]` it is text.
 - Where an argument is wanted and the command has no option, a `[` is an error; a bracket itself is written `{[}`.
