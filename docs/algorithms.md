@@ -258,7 +258,8 @@ Every message has the place in the source. In the trial the first, second and fo
 | text before the first command | `\begin{algorithmic}: a line begins with a command, as \State` |
 | `\EndIf \Return $x$` | a warning: `\Return stands in the line of \EndIf; a line of its own is \State \Return` |
 | a second `\begin{algorithmic}` in one | `\begin{algorithmic} stands in another one; \State and the blocks go on in the same` |
-| `{\State a}` | `\begin{algorithmic}: braces hold a part of one line, and here they hold \State or another command that begins a line` |
+| `\State a {\State b}` | `the brace opened here is not closed before \State, which ends the \State of line 4`, from texish itself |
+| `{\State a}` | `the group ends here in which the \State of line 4 stands, …`, as well |
 | `\ElsIf` after an `\Else` | `\ElsIf: this \If has its \Else already, and after that only \EndIf comes` |
 | `\Return` where no line is open | `\Return stands in a line: \State \Return` |
 | a `\label` in a line of `\Require` | a warning: `\label{a} comes before the \State it is to refer to, so \ref{a} prints nothing; put it after the \State` |
@@ -314,12 +315,13 @@ About 620 lines, a third of them comments and messages.
 4. **Words by the language**, as said above.
 5. **`[H]`** for figures and tables: `'H' is no place for a float (h is here, …)`. Pasted documents have it often. `document` takes it for all floats: the figure stands where it is written, and does not float.
 
-1, 2 and 5 are made. 3 and 4 are work of their own, and the package did not wait for them. Building it showed three more:
+6. **`\unhbox` in a paragraph** gave words between which no line ended. Now a comment is set once in a box, measured there, and given to the paragraph from it where it is wider than a line.
+7. **`\endvbox` inside braces that were opened after `\beginvbox`** ended the group of the braces, and nothing was said. Now it is an error that names what the author wrote, and the package does not look for it.
+8. **The brackets of a `\newcommand`** took no macro. Now they do, `\newcommand{\name}[\parameters]{…}`, and `\newalgorithmblock` is written with it.
+9. **A line that is begun inside braces that end before it**, `{\State a}`: "the group ends here in which the `\State` of line 4 stands, and there was no \endvbox". The author has no `\endvbox`. Wanted: an
+   error for a pair that a macro begins without the name of the command that ends it.
 
-6. **`\unhbox` in a paragraph gives words between which no line ends**: `\hsize=100pt \setbox ww \hbox{one two three four five six seven eight}\noindent\unhbox ww` is one line that is too wide. In TeX the spaces are places
-   to end a line. The package measures a comment with `\widthof` and sets it once, as `styling.md` says.
-7. **`\endvbox` inside braces that were opened after `\beginvbox`** ends the group of the braces and not that of the box, and nothing is said. The package looks for it itself.
-8. **The brackets of a `\newcommand` take no macro**, `\newcommand{\name}[\parameters]{…}`, so `\newalgorithmblock` puts the definition together as source, for `\scantokens`.
+All but 3, 4 and 9 are made; those are work of their own, and the package does not wait for them.
 
 ## What is left out
 
