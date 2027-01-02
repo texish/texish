@@ -541,6 +541,21 @@ It is the same for a parameter that is a text and for an option. The setting end
 group in it. For a text, `\set\name {…}` sets the variable whose name was given: `\store{total}` with
 `\newcommand{\store}[name]{\keep\set\name {5}}` sets `total`. `\newcommand{\name}{…}` defines a command by it in the same way.
 
+### A macro that defines commands
+
+A macro can define a command whose name, parameters and body it is given. The name is given with its backslash or without.
+`\keep` lets the command stay when the macro has ended:
+
+```texish
+\newcommand{\newsign}[name, params=, body]{\keep\newcommand{\name}[\params]{\fbox{\body}}}
+\newsign{\berth}[number, side=left]{Berth \number, \side}
+\berth{12} \berth[side=right]{7}
+```
+
+What is wrong in the parameters or in the body is shown where the document has them. The parameters of several commands may also be
+kept in a variable or in a macro that takes nothing, alone or among others: after `\set looks {ink=navy, size=12pt}`, or
+`\newcommand{\looks}{ink=navy, size=12pt}`, there is `\newcommand{\sign}[\looks, words]{…}`.
+
 ### Text as it is written
 
 `code: verbatim` is an argument that is read as it is written: no command in it is run, and `//`, `%` and `#` are themselves. `address: address` is the same, but the commands in it are carried out, and the text may
