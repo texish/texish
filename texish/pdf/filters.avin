@@ -1,6 +1,7 @@
 module texish.pdf
 
-import avin.compress.{RawDeflate, Zlib, decompress}
+import avin.compress.{CompressError, Decoder, RawDeflate, Zlib, decompress}
+import avin.io.{IoError, Reader}
 import avin.math
 
 // The most bytes that the data of one stream may have when it is unpacked, which guards against a file made to fill the
@@ -9,7 +10,7 @@ private val mostUnpacked: long = 1_000_000_000
 
 // `data` with the filter `name` undone, which `says` has the settings of. `None` for the filters of images, which are not
 // undone here.
-private undone(
+undone(
     data: Array[byte],
     name: string,
     says: Map[string, PdfValue],
@@ -23,14 +24,38 @@ private undone(
   "RunLengthDecode" | "RL" -> Some(Ok(fromRuns(data)))
   _ -> None
 
-// Where the checksum at the end is wrong or missing, as some programs leave it, the data counts.
+// Where the checksum at the end is wrong or missing, or the end of a line follows it, as some programs leave them, the data
+// counts.
 private inflated(data: Array[byte]) -> Result[Array[byte], string] =
   if data.length == 0 then Ok(data)
   else decompress(data, Zlib, mostUnpacked) match
     Ok(plain) -> Ok(plain)
     Err(e) ->
       if data.length < 3 then Err(e.message)
-      else decompress(data.slice(2, data.length), RawDeflate, mostUnpacked).mapErr(_ -> e.message)
+      else toItsEnd(data.slice(2, data.length)).mapErr(_ -> e.message)
+
+// What the deflate data that `data` begins with stands for, whatever follows its end.
+private toItsEnd(data: Array[byte]) -> Result[Array[byte], CompressError]
+  val decoder = Decoder(Held(data), RawDeflate, mostUnpacked)
+  val out = Buffer[byte]()
+  loop
+    decoder.read(65536) match
+      Ok(piece) ->
+        if piece.length == 0 then return Ok(out.toArray())
+        out.addAll(piece)
+      Err(_) -> return decoder.failure match
+        Some(CompressError.Corrupt("bytes follow the end of the stream")) | None ->
+          Ok(out.toArray())
+        Some(why) -> Err(why)
+  Ok(out.toArray())
+
+// Bytes in memory, read a piece at a time.
+private class Held(data: Array[byte]): Reader
+  private var at = 0
+  override read(max: int) -> Result[Array[byte], IoError]
+    val from = at
+    at = math.min(data.length, at + max)
+    Ok(data.slice(from, at))
 
 // Undoes what a program did to rows of samples to have them packed better: the filters of PNG, or the differences of TIFF.
 private unpredicted(
@@ -101,7 +126,7 @@ private fromLzw(data: Array[byte], early: int) -> Array[byte]
       count += 8
       at += 1
     if count < width then return out.toArray()
-    val code = held >> count - width & (1 << width) - 1
+    val code = (held >> (count - width)) & ((1 << width) - 1)
     count -= width
     if code == 257 then return out.toArray()
     if code == 256
@@ -143,7 +168,7 @@ private fromAscii85(data: Array[byte]) -> Array[byte]
     group.clear()
   for b in data
     if b == '~' then break
-    if b == 'z' and group.isEmpty then for _ in 1..4 do out += byte(0)
+    if b == 'z' and group.isEmpty then out.addAll([0, 0, 0, 0])
     else if '!' <= b <= 'u' then
       group += int(b) - 33
       if group.length == 5 then flush()
