@@ -10,8 +10,9 @@ import texish.layout.{
 
 private val tolerance = 0.000001
 
-// Columns filled from a list, and what of the list they do not hold.
-data ColumnFill(columns: Vector[Vector[Box]], rest: Vector[Box])
+// Columns filled from a list, and what of the list they do not hold. It `isParted` where a column ends between lines that are
+// to stay together.
+data ColumnFill(columns: Vector[Vector[Box]], rest: Vector[Box], isParted: bool = false)
 
 // A place a column may end, and how far the column it makes reaches below its first baseline.
 private data ColumnEnd(at: int, depth: real)
@@ -19,8 +20,13 @@ private data ColumnEnd(at: int, depth: real)
 // Every place `items`, which is not empty, may end a column: each break, and the end of the list, or the first place
 // where the column is ended by hand. The depth of the last line counts as it does at the foot of a page. Space at the foot of a column does not count, and the floats in a column do, with
 // what sets them off from the text. A figure at the margin that ends below the text ends the column. A column that begins at
-// the top of its row begins `top` above the first baseline.
-private columnEnds(items: Vector[Box], top: real, style: PageStyle) -> Vector[ColumnEnd]
+// the top of its row begins `top` above the first baseline. `mayEnd` answers whether a column may end at an item.
+private columnEnds(
+    items: Vector[Box],
+    top: real,
+    style: PageStyle,
+    mayEnd: (Vector[Box], int) -> bool = isListBreak,
+) -> Vector[ColumnEnd]
   val ascent = headAscent(items, top, style)
 
   // How far each prefix reaches below the first baseline, without the space at its end.
@@ -47,7 +53,7 @@ private columnEnds(items: Vector[Box], top: real, style: PageStyle) -> Vector[Co
   val last = items.indexWhere(isForced) match
     -1 -> items.length
     at -> at
-  val ends = (1..<last).filter(i -> isListBreak(items, i)) :+ last
+  val ends = (1..<last).filter(i -> mayEnd(items, i)) :+ last
   ends.map(i ->
     val hanging = endedAt(extents(i), items, i) with {notes = []}
     val text = depths(i) + cutHeight(items, i) - hanging.hangingAtFoot(style)
@@ -110,9 +116,9 @@ private isForced(box: Box) -> bool = box.content match
 // A float is set in the column it comes to, at its top or its foot. Where it has no room there it waits for the next,
 // and the text goes on filling the column. Floats of one kind keep their order in it, as on a page.
 //
-// Filling stops at a column nothing fits in. Where that is the first the answer is None, unless
-// `force`, which ends the first column at the earliest break: a column too long is better than material
-// that is never set.
+// Filling stops at a column nothing fits in. Where that is the first the answer is None, unless `force`. Then lines that are
+// to stay together and have no room in a column are parted, as on a page, and what is too high by itself has the
+// first column: one too long is better than material that is never set.
 //
 // A column does not leave one row of a table alone where it may end at another place that fits. With `keepsRows` it does not
 // where there is none either: then nothing fits in it. With `pairsRows` it leaves no row alone in the column itself either.
@@ -128,15 +134,47 @@ fillColumns(
   var rest = items
   val columns = Buffer[Vector[Box]]()
   val top = lineTop(items, style)
+  var isParted = false
 
   while columns.length < count and rest.nonEmpty
-    fillColumn(rest, depth, top, force and columns.isEmpty, style, keepsRows, pairsRows) match
+    fillColumn(rest, depth, top, false, style, keepsRows, pairsRows) match
       Some((column, left)) ->
         columns += column
         rest = left
-      None if columns.isEmpty -> return None
-      None -> return Some(ColumnFill(columns.toVector, rest))
-  Some(ColumnFill(columns.toVector, rest))
+      None -> forcedEnd(rest, depth, top, style).filter(_ -> force) match
+        Some(at) ->
+          val (column, left) = cutColumn(rest, at, [])
+          columns += column
+          rest = left
+          isParted = true
+        None if columns.isEmpty and not force -> return None
+        None if columns.isEmpty ->
+          val (column, left) = fillColumn(rest, depth, top, true, style, keepsRows, pairsRows).get
+          columns += column
+          rest = left
+        None -> break
+  Some(ColumnFill(columns.toVector, rest, isParted))
+
+// Where a column that begins `items`, in which nothing fits that may stand alone, is ended between lines that are to stay
+// together, as [forcedBreak] does on a page. None where it may end elsewhere, where a float comes before that, or where what
+// is next has no room in any column.
+private forcedEnd(
+    items: Vector[Box],
+    depth: real,
+    top: real,
+    style: PageStyle,
+) -> Option[int]
+  fits(end: ColumnEnd) -> bool =
+    end.depth <= depth + tolerance and items.take(end.at).exists(_.isMaterial)
+  if columnEnds(items, top, style).exists(fits) then return None
+  for mayEnd in [isForbiddenBreak, isBetweenLines]
+    val end = columnEnds(items, top, style, mayEnd)
+      .init
+      .findLast(fits)
+    if end is Some(ColumnEnd(at, _)) and not items.take(at).exists(isFloat)
+        and items.drop(at).find(isSet).exists(next -> next.height <= depth + top + tolerance)
+      return Some(at)
+  None
 
 // One column from the top of `items`, and what is left for the next, with the floats that wait first. None where
 // nothing fits, unless `force`.

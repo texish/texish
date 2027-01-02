@@ -104,6 +104,10 @@ spaces would have to stretch far. With `\raggedbottom` it is how much is left em
 half as much. So a `\penalty{-50}` ends a page that is nearly full, and does nothing near the top of one. With `\flushbottom`, on a page whose spaces cannot
 stretch, a penalty below 0 does nothing: every such page that is not full is as bad as can be, and the fullest is taken. One of -10000 ends any page.
 
+Lines that are kept together, by `\nobreak` or an `interlinepenalty` of 10000, and are more than a page or a column holds go on over the next all the same: it ends at
+the place among them where it is filled best, with a warning. Nothing is lost at its foot. Only what is one box, a picture, a `\vbox` or a table that is no `longtable`, and is higher
+than a page runs over the foot, with a warning of its own.
+
 ## Head and foot
 
 `\headline` and `\footline` are macros of yours, set at the top and the bottom of every page. `\thepage` is its number.
