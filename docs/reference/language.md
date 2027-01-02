@@ -699,10 +699,14 @@ body of its own macro: one that runs another, with `\inplace` or without, gives 
 So it is with a text that is run again. A mistake in what `\scantokens` reads is shown where the document, or a file that it includes, has it. If the
 text was made, the mistake is at the macro that made it, and the message shows the line of the text that it is in:
 
+```texish error
+\newcommand{\m}[code]{\scantokens{\replace{\code}{Q}{\chr{92}nosuch}}}
+
+Here \m{a Q}.
+```
+
 ```text
-Unknown command: \nosuch (line 5, column 6):
-Here \m{a Q}
-     ^
+Unknown command: \nosuch (line 3, column 6):
 (in the text that was made there: a \nosuch)
 ```
 
