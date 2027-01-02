@@ -477,8 +477,10 @@ name:
 \recipe[8]{Bread}[quick]
 ```
 
-- A name that is nearly that of an option is an error at its place: `\recipe: unknown option 'serve' (it takes serves, time, quick); did you mean serves?` Any other text with an `=` in it is
-  the first option without its name, as in `\recipe[4 = 2 + 2]{Bread}`.
+- A name before an `=` that is no option is an error at its place, wherever it stands: `\recipe: unknown option 'serve' (it takes serves, time, quick); did you mean serves?`
+- A text for the first option that begins so stands in braces, `\recipe[{x = 3}]{Bread}`, or has the name of the option before it, `\recipe[serves={x = 3}]{Bread}`. A formula needs none, `[$x = 3$]`, nor does what is no name before the
+  sign, `[4 = 2 + 2]`, `[https://example.org/?q=1]`.
+- To pass on options to another command a macro has an option without a name, `\newcommand{\photo}[2][]{\includegraphics[#1]{#2}}`: `\photo[width=3cm]{ash.jpg}`. So has one that takes nothing else but a text in brackets, `[options=]`.
 - After the last argument a bracket belongs to the command only straight after the brace, so in `\bell{Ash} [sic]` it is text.
 - Where an argument is wanted and the command has no option, a `[` is an error; a bracket itself is written `{[}`.
 - An argument has no name in a call and cannot be left out. In `\oven{425}, and`, where `\oven` takes two, the second is the comma, and there is a warning of that, as there is for `\textcolor{red}, hot`. An empty argument is written `{}`.
