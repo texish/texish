@@ -1,0 +1,236 @@
+module texish.lang
+
+import avin.math
+
+// Where the characters of a text were written, which a value keeps, so that a mistake in the text, or in a part of it, is
+// shown in the file that it came from, whatever macros, variables and loops it has passed through.
+//
+// `folder` is that of the file, as [Value] has it. Two origins with one folder are equal: where a text was written is no
+// part of what it is.
+data Origin
+  // Nothing is known, as of a text that was made and not written.
+  Unknown
+  // Only the folder is known.
+  InFolder(folder: string)
+  // A text that may be put together from several. The first characters stand from `skipped` characters after `place` on,
+  // one after the other, and each of `more` says the same of those that come later. Those without a place were made.
+  //
+  // It `isOneRun` where it was read as one run of characters, as it is written or as a word, and not as items with white
+  // space between them.
+  Written(
+      directory: Option[string],
+      place: Option[Position],
+      skipped: int,
+      isOneRun: bool,
+      more: Vector[OriginPart],
+  )
+
+// The characters from `from` on, as an [Origin] has its first.
+data OriginPart(from: int, place: Option[Position], skipped: int)
+
+impl Eq for Origin
+  equals(other: Origin) -> bool = folder == other.folder
+
+impl Hash for Origin
+  hash -> long = folder.hash
+
+impl Origin
+  // The folder of the file, where that is known.
+  folder -> Option[string] = self match
+    Unknown -> None
+    InFolder(folder) -> Some(folder)
+    Written(directory, _, _, _, _) -> directory
+
+  // Whether the place of any of the characters is known.
+  isKnown -> bool = self is Written(_, _, _, _, _)
+
+  // Whether it is known, and the text one run of characters.
+  isOneRun -> bool = self is Written(_, _, _, true, _)
+
+  // The same places in another folder.
+  inFolder(other: Option[string]) -> Origin = self match
+    Written(directory, place, skipped, isOneRun, more) ->
+      if directory == other then self else Written(other, place, skipped, isOneRun, more)
+    _ -> other.fold(Unknown, InFolder(_))
+
+  // Where the characters from `from` up to `until` were written, counted from 0. It has no folder.
+  slice(from: int, until: int = int.MaxValue) -> Origin = self match
+    Written(_, _, _, isOneRun, more) ->
+      val index = partWith(from)
+      val first = part(index)
+      val isInOne = index + 1 >= more.length or more(index + 1).from >= until
+      val rest =
+        if isInOne then []
+        else more
+          .drop(index + 1)
+          .takeWhile(_.from < until)
+          .map(later -> later with {from = later.from - from})
+      Written(None, first.place, first.skipped + from - first.from, isOneRun, rest)
+    _ -> Unknown
+
+  // The parts after the first.
+  private laterParts -> Vector[OriginPart] = self match
+    Written(_, _, _, _, more) -> more
+    _ -> []
+
+  // The part with the number `index` among the later ones, -1 being the first characters.
+  private part(index: int) -> OriginPart = self match
+    Written(_, place, skipped, _, more) ->
+      if index < 0 then OriginPart(0, place, skipped) else more(index)
+    _ -> OriginPart(0, None, 0)
+
+  // The number of the part that the character `at` is in.
+  private partWith(at: int) -> int
+    val more = laterParts
+    var (low, high) = (-1, more.length - 1)
+    while low < high
+      val middle = (low + high + 1) div 2
+      if more(middle).from <= at then low = middle else high = middle - 1
+    low
+
+// The origin of a text that was read at `place`.
+originAt(place: Option[Position]) -> Origin =
+  if place.isEmpty then Unknown else Written(None, place, 0, true, [])
+
+// Puts a text together from others, and keeps where each was written.
+private class OriginWriter
+  private val out = StringWriter()
+  private val parts = Buffer[OriginPart]()
+  private var count = 0
+  private var isOneRun = true
+
+  text -> string = out.text
+
+  // Adds `text`, which was written as `origin` says.
+  add(text: string, origin: Origin = Unknown)
+    if text.isEmpty then return ()
+    val length = text.charCount
+    note(origin.part(-1) with {from = count})
+    for later in origin.laterParts do
+      if later.from < length then note(later with {from = count + later.from})
+    if origin.isKnown and not origin.isOneRun then isOneRun = false
+    out.write(text)
+    count += length
+
+  // Adds `text`, which is a part of a source and stands at `place`.
+  addWritten(text: string, place: Option[Position]) = add(text, originAt(place))
+
+  // Adds `text`, which is written nowhere. White space in it makes items of what is around it.
+  addMade(text: string)
+    add(text)
+    if text.exists(isBetweenWords) then isOneRun = false
+
+  // Adds white space or a sign, which makes items of what is around it.
+  addSign(text: string, place: Option[Position])
+    addWritten(text, place)
+    isOneRun = false
+
+  // Adds what a value shows as.
+  addValue(value: Value) = add(value.toString, value.origin)
+
+  // What goes straight on from the part before it in the source is one with that.
+  private note(part: OriginPart) =
+    if not parts.lastOption.exists(goesOn(_, part)) then parts += part
+
+  origin -> Origin = parts.toVector match
+    [] | [OriginPart(_, None, _)] -> Unknown
+    [first, more*] -> Written(None, first.place, first.skipped, isOneRun, more.toVector)
+
+// Whether `next` stands in the source where the characters of `part` lead to.
+private goesOn(part: OriginPart, next: OriginPart) -> bool = (part.place, next.place) match
+  (None, None) -> true
+  (Some(a), Some(b)) ->
+    (a.source === b.source
+      and a.offset + part.skipped + (next.from - part.from) == b.offset + next.skipped)
+  _ -> false
+
+// Finds the places of the characters of a text, which are `chars`. Going on through the text from one to a later one costs
+// no more than what is between them.
+private class PlacedText(origin: Origin, chars: Array[char])
+  // The part that was looked at last: its characters, where it begins, and whether it is there character for character.
+  // One that is not, as the `%` that `\%` is, is where the place of it is.
+  private var from = 0
+  private var until = 0
+  private var start: Option[Position] = None
+  private var isExact = false
+
+  // The place found last, and the character it is of.
+  private var near: Option[Position] = None
+  private var nearAt = 0
+
+  // The place of the character `at`, counted from 0, or of the end of the text. None where it was made.
+  placeAt(at: int) -> Option[Position]
+    if not (from <= at < until) then enter(at)
+    if not isExact then return start
+    if at < nearAt
+      near = start
+      nearAt = from
+    if at > nearAt
+      near = near.map(_.after(at - nearAt))
+      nearAt = at
+    near
+
+  private enter(at: int)
+    val index = origin.partWith(at)
+    val part = origin.part(index)
+    from = part.from
+    until = origin.laterParts.lift(index + 1).fold(int.MaxValue, _.from)
+    isExact = part.place.exists(place -> isThere(place, place.offset + part.skipped))
+    start = if isExact then part.place.map(_.after(part.skipped)) else part.place
+    near = start
+    nearAt = from
+
+  // Whether the source of `place` has the characters of the part from `offset` on.
+  private isThere(place: Position, offset: int) -> bool
+    val written = place.source.chars
+    val count = math.min(until, chars.length) - from
+    offset + count <= written.length
+      and (0..<count).forall(i -> written(offset + i) == chars(from + i))
+
+// The place of the character `at` of `text`, counted from 0, or of the end of the text where that is nearer.
+private placeIn(text: string, origin: Origin, at: int) -> Option[Position] =
+  if not origin.isKnown then None
+  else
+    val chars = text.chars.toArray()
+    PlacedText(origin, chars).placeAt(math.min(at, chars.length))
+
+// The place of the word `number` of `text`, counted from 0, white space standing between the words.
+private placeOfWord(text: string, origin: Origin, number: int) -> Option[Position] =
+  if not origin.isKnown then None
+  else wordStarts(text).lift(number).flatMap(placeIn(text, origin, _))
+
+// Where the words of `text` begin, as [splitWords] has them, in characters.
+private wordStarts(text: string) -> Vector[int]
+  val starts = Vector.newBuilder[int]()
+  var isInWord = false
+  var at = 0
+  for c in text.charIterator()
+    val isBlank = isBetweenWords(c)
+    if not isBlank and not isInWord then starts.addOne(at)
+    isInWord = not isBlank
+    at += 1
+  starts.result()
+
+// Going through a long text by the number of each character would take time in proportion to the square of its length, were
+// its characters made anew for each. This keeps those of the texts that were asked last.
+private class IndexedTexts
+  private val kept = Buffer[(string, Vector[char])]()
+  private var next = 0
+
+  // The character `at` of `text`, counted from 0. None past either end.
+  characterAt(text: string, at: int) -> Option[char] =
+    if at < 0 then None
+    elif text.byteLength <= shortText then text.charIterator().drop(at).headOption
+    else charactersOf(text).lift(at)
+
+  private charactersOf(text: string) -> Vector[char]
+    if kept.find((held, _) -> held == text) is Some((_, chars)) then return chars
+    val chars = text.chars
+    if kept.length < textsKept then kept += (text, chars)
+    else
+      kept(next) = (text, chars)
+      next = (next + 1) rem textsKept
+    chars
+
+private val shortText: int = 64
+private val textsKept: int = 4
